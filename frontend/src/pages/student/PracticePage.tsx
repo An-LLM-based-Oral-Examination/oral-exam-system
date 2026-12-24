@@ -18,6 +18,7 @@ import {
   Info,
   Lightbulb,
   LoaderCircle,
+  LockKeyhole,
   Mic2,
   Minus,
   Plus,
@@ -27,6 +28,7 @@ import {
   Volume2,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { normalizeExamInputMode } from '@/lib/examInputMode'
 import { userMessage } from '@/lib/userMessage'
 import { CompactPagination } from '@/components/common/CompactPagination'
 import { DialogFooter, FormDialog } from '@/design/overlays'
@@ -51,6 +53,7 @@ import { PracticeSessionScorecard } from '@/components/practice/PracticeSessionS
 import { BannerFact, PageBanner } from '@/design/ui'
 import type {
   CourseDto,
+  ExamInputMode,
   PracticeDifficulty,
   PracticeHistoryItem,
   PracticeMode,
@@ -202,6 +205,7 @@ export function PracticePage() {
   const [selectedDifficulties, setSelectedDifficulties] = useState<PracticeDifficulty[]>(['medium'])
   const [minMixedQuestions, setMinMixedQuestions] = useState(DEFAULT_FULL_SESSION_MIN_QUESTIONS)
   const [maxMixedQuestions, setMaxMixedQuestions] = useState(DEFAULT_FULL_SESSION_MAX_QUESTIONS)
+  const [runtimeExamInputMode, setRuntimeExamInputMode] = useState<ExamInputMode | null>(null)
   const [questionCount, setQuestionCount] = useState(5)
   const [questionCountInput, setQuestionCountInput] = useState('5')
   const [coursesLoadFailed, setCoursesLoadFailed] = useState(false)
@@ -265,6 +269,9 @@ export function PracticePage() {
   const selectedCourse = useMemo(
     () => courses.find((course) => course.id === selectedCourseId) ?? null,
     [courses, selectedCourseId],
+  )
+  const selectedCourseExamInputMode = normalizeExamInputMode(
+    runtimeExamInputMode ?? selectedCourse?.examInputMode,
   )
   const estimatedMinutes = questionCount * 3
 
@@ -426,6 +433,11 @@ export function PracticePage() {
         )
         setMinMixedQuestions(bounds.min)
         setMaxMixedQuestions(bounds.max)
+        setRuntimeExamInputMode(
+          runtimeConfig.examInputMode
+            ? normalizeExamInputMode(runtimeConfig.examInputMode)
+            : null,
+        )
         const clamped = Math.min(bounds.max, Math.max(bounds.min, questionCountRef.current))
         setQuestionCount(clamped)
         setQuestionCountInput(String(clamped))
@@ -434,6 +446,7 @@ export function PracticePage() {
         if (cancelled) return
         setMinMixedQuestions(DEFAULT_FULL_SESSION_MIN_QUESTIONS)
         setMaxMixedQuestions(DEFAULT_FULL_SESSION_MAX_QUESTIONS)
+        setRuntimeExamInputMode(null)
         const clamped = Math.min(
           DEFAULT_FULL_SESSION_MAX_QUESTIONS,
           Math.max(DEFAULT_FULL_SESSION_MIN_QUESTIONS, questionCountRef.current),
@@ -501,12 +514,19 @@ export function PracticePage() {
         }
       }
 
+      const resolvedExamInputMode = normalizeExamInputMode(
+        session.examInputMode ?? selectedCourseExamInputMode,
+      )
       savePracticeRuntime({
         version: 1,
         sessionId: session.sessionId,
         studentId: user.id,
         transcriptBufferSeconds: session.transcriptBufferSeconds,
-        config,
+        examInputMode: resolvedExamInputMode,
+        config: {
+          ...config,
+          examInputMode: resolvedExamInputMode,
+        },
         questions: session.questions,
         drafts: [],
         currentQuestionIndex: 0,
@@ -629,6 +649,21 @@ export function PracticePage() {
                     </p>
                   </div>
                 </div>
+                {selectedCourse && selectedCourseExamInputMode === 'VoiceOnly' && (
+                  <div
+                    role="status"
+                    className="mt-2.5 flex items-start gap-2 rounded-xl border border-[#9EB7D2] bg-[#E7F3FB] px-3 py-2 text-xs font-semibold leading-relaxed text-[#0F2854]"
+                  >
+                    <LockKeyhole
+                      className="mt-0.5 size-3.5 shrink-0 text-[#1C4D8D]"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      Môn học áp dụng chế độ chỉ thu giọng nói (VoiceOnly) — bạn chỉ trả lời bằng
+                      micro và không chỉnh sửa thủ công văn bản bóc băng.
+                    </span>
+                  </div>
+                )}
               </div>
             )}
 

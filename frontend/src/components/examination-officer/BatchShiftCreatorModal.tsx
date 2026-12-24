@@ -3,10 +3,15 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { AlertTriangle, Building2, LoaderCircle, Plus, Wand2 } from 'lucide-react'
 import { officialExamService } from '@/services/officialExam.service'
 import type { ShiftStaffCandidate } from '@/services/course.service'
-import type { CheckInPhotoPolicy, ExamShift } from '@/types/officialExam.types'
+import type {
+  BusyScheduleShift,
+  CheckInPhotoPolicy,
+  ExamShift,
+} from '@/types/officialExam.types'
 import { DialogFooter, FormDialog } from '@/design/overlays'
 import { cn } from '@/lib/utils'
 import { eoUi } from './eoUi'
+import { RECOMMENDED_MAX_ROOMS_PER_SHIFT } from './eoFormatters'
 import { toast } from '@/components/common/toastStore'
 import { userMessage } from '@/lib/userMessage'
 import {
@@ -16,11 +21,13 @@ import {
   validateShiftCapacityInput,
 } from '@/lib/shiftCapacity'
 import {
-  addMinutesToLocalDateTime,
   collectBusyScheduleForWindow,
-  getDefaultShiftWindow,
-  getLocalTodayDate,
+  isShiftWindowInsideSemester,
+  mergeBusyScheduleSources,
   normalizeRoomKey,
+  suggestNextShiftGroupName,
+  suggestNextShiftWindowFromExisting,
+  toDateTimeLocalValue,
 } from './shiftStaffHelpers'
 import { ExamRoomSelect } from './ExamRoomSelect'
 import { ShiftTimeRangePicker } from './ShiftTimeRangePicker'
@@ -40,27 +47,23 @@ interface BatchShiftCreatorModalProps {
   recommendedRooms: number
   blueprintDurationMinutes?: number | null
   unallocatedStudentCount?: number
+  handedOverExamSetCount?: number
+  semesterBounds?: {
+    startDate?: string
+    endDate?: string
+    code?: string
+  }
+  presetShiftGroup?: {
+    shiftGroupName: string
+    startTime: string
+    endTime: string
+  } | null
   proctors: ShiftStaffCandidate[]
   examiners: ShiftStaffCandidate[]
   existingShifts?: ExamShift[]
+  busySchedules?: BusyScheduleShift[]
   onClose: () => void
   onCreated: () => Promise<void> | void
-}
-
-function suggestNextShiftGroupName(existingShifts: readonly ExamShift[]): string {
-  const activeShifts = existingShifts.filter(
-    (item) => (item.status ?? '').trim().toLowerCase() !== 'cancelled',
-  )
-  let maxNumber = 0
-  for (const shift of activeShifts) {
-    const match = /\bCa\s*(\d+)/i.exec(shift.shiftName ?? '')
-    if (match) {
-      const num = Number(match[1])
-      if (Number.isFinite(num) && num > maxNumber) maxNumber = num
-    }
-  }
-  const nextNumber = maxNumber > 0 ? maxNumber + 1 : activeShifts.length + 1
-  return `Ca ${nextNumber}`
 }
 
 function suggestBatchRoomLab(
@@ -86,16 +89,11 @@ function pickBatchStaff(
   busyStaffIds: ReadonlySet<string>,
   forbiddenId: string,
 ): ShiftStaffCandidate | undefined {
-  return (
-    options.find(
-      (candidate) =>
-        !usedStaff.has(candidate.userId) &&
-        candidate.userId !== forbiddenId &&
-        !busyStaffIds.has(candidate.userId),
-    ) ??
-    options.find(
-      (candidate) => !usedStaff.has(candidate.userId) && candidate.userId !== forbiddenId,
-    )
+  return options.find(
+    (candidate) =>
+      !usedStaff.has(candidate.userId) &&
+      candidate.userId !== forbiddenId &&
+      !busyStaffIds.has(candidate.userId),
   )
 }
 
@@ -134,6 +132,9 @@ export function BatchShiftCreatorModal(props: BatchShiftCreatorModalProps) {
   return <BatchShiftCreatorModalContent {...props} />
 }
 
+const EMPTY_EXISTING_SHIFTS: ExamShift[] = []
+const EMPTY_BUSY_SCHEDULES: BusyScheduleShift[] = []
+
 function BatchShiftCreatorModalContent({
   open,
   sessionId,
@@ -142,9 +143,13 @@ function BatchShiftCreatorModalContent({
   recommendedRooms,
   blueprintDurationMinutes = null,
   unallocatedStudentCount = 0,
+  handedOverExamSetCount = 0,
+  semesterBounds,
+  presetShiftGroup = null,
   proctors,
   examiners,
-  existingShifts = [],
+  existingShifts = EMPTY_EXISTING_SHIFTS,
+  busySchedules = EMPTY_BUSY_SCHEDULES,
   onClose,
   onCreated,
 }: BatchShiftCreatorModalProps) {
@@ -152,32 +157,43 @@ function BatchShiftCreatorModalContent({
     45,
     blueprintDurationMinutes && blueprintDurationMinutes > 0 ? blueprintDurationMinutes : 60,
   )
-  const todayLocal = getLocalTodayDate()
-  const baseDate = defaultExamDate?.slice(0, 10) || todayLocal
-  const initialWindow =
-    baseDate === todayLocal
-      ? getDefaultShiftWindow(undefined, effectiveDurationMinutes)
-      : {
-          startTime: `${baseDate}T08:00`,
-          endTime: addMinutesToLocalDateTime(`${baseDate}T08:00`, effectiveDurationMinutes),
-        }
+  const mergedBusyShifts = useMemo(
+    () => mergeBusyScheduleSources(existingShifts, busySchedules),
+    [busySchedules, existingShifts],
+  )
+  const initialWindow = presetShiftGroup
+    ? {
+        startTime: toDateTimeLocalValue(presetShiftGroup.startTime),
+        endTime: toDateTimeLocalValue(presetShiftGroup.endTime),
+      }
+    : suggestNextShiftWindowFromExisting(
+        existingShifts,
+        effectiveDurationMinutes,
+        semesterBounds,
+        defaultExamDate,
+      )
   const [shiftGroupName, setShiftGroupName] = useState(() =>
-    suggestNextShiftGroupName(existingShifts),
+    presetShiftGroup?.shiftGroupName?.trim()
+      ? presetShiftGroup.shiftGroupName.trim()
+      : suggestNextShiftGroupName(existingShifts),
   )
   const [startTime, setStartTime] = useState(initialWindow.startTime)
   const [endTime, setEndTime] = useState(initialWindow.endTime)
   const [autoAllocateUnallocated, setAutoAllocateUnallocated] = useState(
     () => unallocatedStudentCount > 0,
   )
+  const [assignHandedOverExamSets, setAssignHandedOverExamSets] = useState(
+    () => handedOverExamSetCount > 0,
+  )
   const [checkInPhotoPolicy, setCheckInPhotoPolicy] = useState<CheckInPhotoPolicy>('REQUIRED_WITH_PROCTOR_FALLBACK')
   const [allowMultipleDisplays, setAllowMultipleDisplays] = useState(false)
   const [enforceUniqueDevice, setEnforceUniqueDevice] = useState(true)
   const [enableKeyboardLockdown, setEnableKeyboardLockdown] = useState(true)
   const [enableFocusMonitoring, setEnableFocusMonitoring] = useState(true)
-  const initialRoomCount = Math.max(1, Math.min(50, recommendedRooms || 1))
+  const initialRoomCount = Math.max(1, Math.min(50, presetShiftGroup ? 1 : recommendedRooms || 1))
   const [rooms, setRooms] = useState<RoomDraftRow[]>(() => {
     const initialBusy = collectBusyScheduleForWindow(
-      existingShifts,
+      mergedBusyShifts,
       initialWindow.startTime,
       initialWindow.endTime,
     )
@@ -198,15 +214,15 @@ function BatchShiftCreatorModalContent({
 
   const existingRoomNames = useMemo(
     () =>
-      existingShifts
+      mergedBusyShifts
         .map((shift) => shift.roomLab)
         .filter((room): room is string => Boolean(room && room.trim())),
-    [existingShifts],
+    [mergedBusyShifts],
   )
 
   const busySchedule = useMemo(
-    () => collectBusyScheduleForWindow(existingShifts, startTime, endTime),
-    [endTime, existingShifts, startTime],
+    () => collectBusyScheduleForWindow(mergedBusyShifts, startTime, endTime),
+    [endTime, mergedBusyShifts, startTime],
   )
 
   useEffect(() => {
@@ -387,6 +403,12 @@ function BatchShiftCreatorModalContent({
     if (shiftDurationMinutes < 45) {
       return `Độ dài ca thi (${Math.floor(shiftDurationMinutes)} phút) phải tối thiểu 45 phút.`
     }
+    const semesterCheck = isShiftWindowInsideSemester(startTime, endTime, semesterBounds)
+    if (!semesterCheck.valid) {
+      return semesterCheck.reason === 'end'
+        ? 'Ngày kết thúc ca phải nằm trong thời gian của học kỳ đã chọn.'
+        : 'Ngày bắt đầu ca phải nằm trong thời gian của học kỳ đã chọn.'
+    }
     const seenRooms = new Set<string>()
     const seenStaff = new Set<string>()
     for (let i = 0; i < rooms.length; i += 1) {
@@ -476,7 +498,7 @@ function BatchShiftCreatorModalContent({
         try {
           const alloc = await officialExamService.autoAllocateStudents(sessionId, {
             shiftIds: createdShiftIds,
-            assignHandedOverExamSets: false,
+            assignHandedOverExamSets: handedOverExamSetCount > 0 && assignHandedOverExamSets,
             dryRun: false,
           })
           toast.success(
@@ -569,6 +591,7 @@ function BatchShiftCreatorModalContent({
             mode="create"
             minDurationMinutes={45}
             recommendedDurationMinutes={blueprintDurationMinutes}
+            semesterBounds={semesterBounds}
             disabled={busy}
             onChange={(nextStart, nextEnd) => {
               setStartTime(nextStart)
@@ -670,6 +693,39 @@ function BatchShiftCreatorModalContent({
           </button>
         </div>
 
+        {rooms.length > RECOMMENDED_MAX_ROOMS_PER_SHIFT ? (
+          <div
+            role="status"
+            className={cn(
+              eoUi.focusWarn,
+              'flex flex-wrap items-center justify-between gap-2.5 rounded-xl border px-4 py-3 text-xs font-medium text-[#8A5307]',
+            )}
+          >
+            <div className="flex min-w-0 flex-1 items-start gap-2">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-700" aria-hidden="true" />
+              <span>
+                Ca này đang có <strong>{rooms.length} phòng</strong> (khuyến nghị tối đa{' '}
+                {RECOMMENDED_MAX_ROOMS_PER_SHIFT} phòng/ca). Bạn vẫn có thể giữ nguyên nếu đủ phòng
+                máy và Giám thị.
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                const overflowCount = rooms.length - RECOMMENDED_MAX_ROOMS_PER_SHIFT
+                applyRoomCount(RECOMMENDED_MAX_ROOMS_PER_SHIFT)
+                setAutoFillNotice(
+                  `Đã giữ ${RECOMMENDED_MAX_ROOMS_PER_SHIFT} phòng cho ca này. Sau khi tạo xong, mở lại "+ Tạo Ca / Phòng" để tạo ${overflowCount} phòng còn lại cho ca kế tiếp (tự nối giờ +15 phút).`,
+                )
+              }}
+              className={cn(eoUi.btnOutline, 'h-8 shrink-0 px-3 text-xs whitespace-nowrap')}
+            >
+              Giữ {RECOMMENDED_MAX_ROOMS_PER_SHIFT} phòng ở ca này (tách phần dư sang Ca sau)
+            </button>
+          </div>
+        ) : null}
+
         {autoFillNotice ? (
           <p
             role="status"
@@ -704,7 +760,39 @@ function BatchShiftCreatorModalContent({
               />
               <span>
                 Tự động xếp ngẫu nhiên toàn bộ <strong>{unallocatedStudentCount} thí sinh</strong>{' '}
-                chưa có phòng vào các phòng vừa tạo (cân bằng đều, chưa phát đề).
+                chưa có phòng vào các phòng vừa tạo (cân bằng đều).
+              </span>
+            </label>
+            <label
+              className={cn(
+                'flex items-start gap-2 font-medium text-[#1E3A5F]',
+                autoAllocateUnallocated && canAutoAllocateAllUnallocated && handedOverExamSetCount > 0
+                  ? 'cursor-pointer'
+                  : 'cursor-not-allowed opacity-65',
+              )}
+            >
+              <input
+                type="checkbox"
+                className="mt-0.5 size-4 shrink-0 accent-[#1C4D8D]"
+                disabled={
+                  busy ||
+                  !autoAllocateUnallocated ||
+                  !canAutoAllocateAllUnallocated ||
+                  handedOverExamSetCount <= 0
+                }
+                checked={
+                  handedOverExamSetCount > 0 &&
+                  autoAllocateUnallocated &&
+                  canAutoAllocateAllUnallocated &&
+                  assignHandedOverExamSets
+                }
+                onChange={(event) => setAssignHandedOverExamSets(event.target.checked)}
+              />
+              <span>
+                Phát bộ đề đã bàn giao ngay khi chia phòng
+                {handedOverExamSetCount > 0
+                  ? ` (${handedOverExamSetCount} bộ đề đã bàn giao)`
+                  : ' (chưa có bộ đề bàn giao ở Bước 3)'}
               </span>
             </label>
             {!canAutoAllocateAllUnallocated ? (
@@ -728,6 +816,26 @@ function BatchShiftCreatorModalContent({
             const examinerBusyLabel = room.examinerUserId
               ? busySchedule.busyStaffLabels.get(room.examinerUserId)
               : undefined
+            const hasFreeProctorForRoom = proctors.some((candidate) => {
+              if (candidate.userId === room.examinerUserId) return false
+              if (busySchedule.busyStaffIds.has(candidate.userId)) return false
+              return !rooms.some(
+                (other, otherIdx) =>
+                  otherIdx !== index &&
+                  (other.proctorUserId === candidate.userId ||
+                    other.examinerUserId === candidate.userId),
+              )
+            })
+            const hasFreeExaminerForRoom = examiners.some((candidate) => {
+              if (candidate.userId === room.proctorUserId) return false
+              if (busySchedule.busyStaffIds.has(candidate.userId)) return false
+              return !rooms.some(
+                (other, otherIdx) =>
+                  otherIdx !== index &&
+                  (other.examinerUserId === candidate.userId ||
+                    other.proctorUserId === candidate.userId),
+              )
+            })
 
             return (
               <div
@@ -810,6 +918,11 @@ function BatchShiftCreatorModalContent({
                         <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
                         Đang bận ca khác cùng giờ ({proctorBusyLabel})
                       </span>
+                    ) : !room.proctorUserId && proctors.length > 0 && !hasFreeProctorForRoom ? (
+                      <span className="flex items-center gap-1 text-[11px] font-medium text-amber-800">
+                        <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
+                        Không còn Giám thị rảnh trong khung giờ này — hãy đổi giờ ca hoặc chọn thủ công.
+                      </span>
                     ) : null}
                   </label>
 
@@ -849,6 +962,11 @@ function BatchShiftCreatorModalContent({
                       <span className="flex items-center gap-1 text-[11px] font-medium text-amber-800">
                         <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
                         Đang bận ca khác cùng giờ ({examinerBusyLabel})
+                      </span>
+                    ) : !room.examinerUserId && examiners.length > 0 && !hasFreeExaminerForRoom ? (
+                      <span className="flex items-center gap-1 text-[11px] font-medium text-amber-800">
+                        <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
+                        Không còn Giám khảo rảnh trong khung giờ này — hãy đổi giờ ca hoặc chọn thủ công.
                       </span>
                     ) : null}
                   </label>

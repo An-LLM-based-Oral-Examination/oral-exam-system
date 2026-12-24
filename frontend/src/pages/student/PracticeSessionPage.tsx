@@ -22,8 +22,13 @@ import {
   X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import {
+  isVoiceOnlyModeError,
+  normalizeExamInputMode,
+  VOICE_ONLY_MODE_ERROR_MESSAGE,
+} from '@/lib/examInputMode'
 import { renderTtsFormattedPrompt } from '@/lib/ttsPromptFormat'
-import { userMessage } from '@/lib/userMessage'
+import { extractProblemErrorCode, userMessage } from '@/lib/userMessage'
 import { shouldIgnoreSpaceShortcut } from '@/lib/keyboardShortcuts'
 import {
   classifySegmentError,
@@ -164,19 +169,24 @@ function findStoredQuestionAnswer(
 
 function getErrorInfo(error: unknown) {
   if (typeof error !== 'object' || error === null) {
-    return { status: 500, message: 'Không thể xử lý yêu cầu. Vui lòng thử lại.' }
+    return { status: 500, code: null as string | null, message: 'Không thể xử lý yêu cầu. Vui lòng thử lại.' }
   }
   const candidate = error as Record<string, unknown>
   const status = typeof candidate.status === 'number' ? candidate.status : 500
+  const code = extractProblemErrorCode(error)
   const rawMessage = candidate.detail ?? candidate.error ?? candidate.message ?? candidate.title
+  const fallback = isVoiceOnlyModeError(error)
+    ? VOICE_ONLY_MODE_ERROR_MESSAGE
+    : 'Không thể xử lý yêu cầu. Vui lòng thử lại.'
   const message = userMessage(
-    typeof rawMessage === 'string' ? rawMessage : error,
-    'Không thể xử lý yêu cầu. Vui lòng thử lại.',
+    typeof rawMessage === 'string' && rawMessage.trim() ? rawMessage : error,
+    fallback,
   )
 
   if ([502, 503, 504].includes(status) || /status code (502|503|504)/i.test(message)) {
     return {
       status,
+      code,
       message:
         'Máy chủ đang tạm thời không phản hồi. Nội dung hiện tại vẫn được giữ; vui lòng thử lại sau giây lát.',
     }
@@ -184,6 +194,7 @@ function getErrorInfo(error: unknown) {
 
   return {
     status,
+    code,
     message,
   }
 }
@@ -422,7 +433,11 @@ export const PracticeSessionPage: React.FC = () => {
     Boolean(sessionId && !loadPracticeRuntime(sessionId)),
   )
   const hydratedSessionIdRef = useRef<string | null>(null)
-  const initialDraftMode: AnswerInputMode = runtime?.draftAnswerMode ?? 'voice'
+  const initialIsVoiceOnly =
+    normalizeExamInputMode(runtime?.examInputMode ?? runtime?.config.examInputMode) === 'VoiceOnly'
+  const initialDraftMode: AnswerInputMode = initialIsVoiceOnly
+    ? 'voice'
+    : (runtime?.draftAnswerMode ?? 'voice')
   const [answerInputMode, setAnswerInputMode] = useState<AnswerInputMode>(initialDraftMode)
   const [transcript, setTranscript] = useState(() =>
     initialDraftMode === 'voice' ? (runtime?.draftAnswerText ?? '') : '',
@@ -597,6 +612,11 @@ export const PracticeSessionPage: React.FC = () => {
   )
 
   const mode = runtime?.config.mode ?? null
+  const examInputMode = normalizeExamInputMode(
+    runtime?.examInputMode ?? runtime?.config.examInputMode,
+  )
+  const isVoiceOnly = examInputMode === 'VoiceOnly'
+  const effectiveAnswerInputMode: AnswerInputMode = isVoiceOnly ? 'voice' : answerInputMode
   const currentQuestion = runtime?.questions[runtime.currentQuestionIndex] ?? null
   const currentDifficulty = currentQuestion
     ? (runtime?.questionDifficulties[currentQuestion.questionId] ??
@@ -640,7 +660,7 @@ export const PracticeSessionPage: React.FC = () => {
     vocabularyHintRef.current = practiceVocabularyHint
   }, [practiceVocabularyHint])
   const hasQuestionImage = Boolean(currentQuestion?.imageUrl?.trim())
-  const isTextLayout = answerInputMode === 'text'
+  const isTextLayout = effectiveAnswerInputMode === 'text'
   const isImageTextLayout = hasQuestionImage && isTextLayout
   const currentQuestionNumber = (runtime?.currentQuestionIndex ?? 0) + 1
   const allResults = useMemo(
@@ -758,6 +778,24 @@ export const PracticeSessionPage: React.FC = () => {
         }
         const session = await practiceService.getSession(sessionId)
         setSyncedResults(session.answers)
+        if (session.examInputMode) {
+          const serverInputMode = normalizeExamInputMode(session.examInputMode)
+          const currentInputMode = normalizeExamInputMode(
+            activeRuntime.examInputMode ?? activeRuntime.config.examInputMode,
+          )
+          if (serverInputMode !== currentInputMode) {
+            updateRuntime((current) => ({
+              ...current,
+              examInputMode: serverInputMode,
+              config: { ...current.config, examInputMode: serverInputMode },
+              ...(serverInputMode === 'VoiceOnly' ? { draftAnswerMode: 'voice' } : {}),
+            }))
+            if (serverInputMode === 'VoiceOnly') {
+              setAnswerInputMode('voice')
+              setTextAnswer('')
+            }
+          }
+        }
         const normalizedStatus = session.status?.trim().toLowerCase() ?? ''
         const isExpectedCompletedFullSession =
           normalizedStatus === 'completed' &&
@@ -804,7 +842,7 @@ export const PracticeSessionPage: React.FC = () => {
         if (notifyUser) setIsManualSyncing(false)
       }
     },
-    [applyExpiredSessionState, isClosedSessionError, sessionId, userId],
+    [applyExpiredSessionState, isClosedSessionError, sessionId, updateRuntime, userId],
   )
 
   useEffect(() => {
@@ -825,7 +863,12 @@ export const PracticeSessionPage: React.FC = () => {
       const stored = loadPracticeRuntime(sessionId)
       if (stored && stored.studentId === user.id) {
         hydratedSessionIdRef.current = sessionId
-        const restoredMode: AnswerInputMode = stored.draftAnswerMode ?? 'voice'
+        const storedIsVoiceOnly =
+          normalizeExamInputMode(stored.examInputMode ?? stored.config.examInputMode) ===
+          'VoiceOnly'
+        const restoredMode: AnswerInputMode = storedIsVoiceOnly
+          ? 'voice'
+          : (stored.draftAnswerMode ?? 'voice')
         setRuntime(stored)
         setAnswerInputMode(restoredMode)
         setTranscript(restoredMode === 'voice' ? (stored.draftAnswerText ?? '') : '')
@@ -1018,6 +1061,7 @@ export const PracticeSessionPage: React.FC = () => {
           return
         }
 
+        const hydratedExamInputMode = normalizeExamInputMode(serverSession.examInputMode)
         const hydratedRuntime: StoredPracticeRuntime = {
           version: 1,
           sessionId: serverSession.sessionId,
@@ -1026,6 +1070,7 @@ export const PracticeSessionPage: React.FC = () => {
             serverSession.transcriptBufferSeconds > 0
               ? serverSession.transcriptBufferSeconds
               : 60,
+          examInputMode: hydratedExamInputMode,
           config: {
             courseId: serverSession.courseId,
             courseCode: serverSession.courseCode,
@@ -1034,6 +1079,7 @@ export const PracticeSessionPage: React.FC = () => {
             selectedDifficulties: [],
             questionCount: hydratedMode === 'FULL_SESSION' ? questions.length : null,
             microphoneName: 'Micro mặc định',
+            examInputMode: hydratedExamInputMode,
           },
           questions,
           drafts,
@@ -1058,6 +1104,10 @@ export const PracticeSessionPage: React.FC = () => {
 
         savePracticeRuntime(hydratedRuntime)
         setRuntime(hydratedRuntime)
+        if (hydratedExamInputMode === 'VoiceOnly') {
+          setAnswerInputMode('voice')
+          setTextAnswer('')
+        }
         setSessionNotice('Đã khôi phục phiên luyện tập đang làm dở từ máy chủ.')
       } catch (hydrateError) {
         if (cancelled) return
@@ -1601,7 +1651,11 @@ export const PracticeSessionPage: React.FC = () => {
         setSessionNotice(chunkWarning)
       } else {
         setBufferWarning('')
-        setSessionNotice('Đã bóc băng xong. Hãy rà soát thuật ngữ trước khi nộp.')
+        setSessionNotice(
+          isVoiceOnly
+            ? 'Đã bóc băng xong. Hãy kiểm tra nội dung rồi nộp, hoặc bấm Thu âm lại nếu cần.'
+            : 'Đã bóc băng xong. Hãy rà soát thuật ngữ trước khi nộp.',
+        )
       }
     } catch (uploadError) {
       setPageError(getErrorInfo(uploadError).message)
@@ -1617,7 +1671,7 @@ export const PracticeSessionPage: React.FC = () => {
   })
 
   useEffect(() => {
-    if (answerInputMode !== 'voice') return
+    if (effectiveAnswerInputMode !== 'voice') return
 
     const handleSpaceShortcut = (event: KeyboardEvent) => {
       if (shouldIgnoreSpaceShortcut(event)) return
@@ -1654,7 +1708,7 @@ export const PracticeSessionPage: React.FC = () => {
     window.addEventListener('keydown', handleSpaceShortcut)
     return () => window.removeEventListener('keydown', handleSpaceShortcut)
   }, [
-    answerInputMode,
+    effectiveAnswerInputMode,
     currentQuestion,
     fullSessionSubmitConfirmation,
     isSessionExpired,
@@ -1857,13 +1911,14 @@ export const PracticeSessionPage: React.FC = () => {
               : current,
           )
           setTranscript(pendingSubmission.answerText)
-          setTextAnswer(pendingSubmission.answerText)
-          if (answerInputMode === 'voice') {
+          if (effectiveAnswerInputMode === 'voice') {
+            setVoiceBaselineTranscript(pendingSubmission.answerText)
             setBufferDeadlineTimestamp(
               Date.now() + runtimeAtSubmission.transcriptBufferSeconds * 1_000,
             )
             setShowBuffer(true)
           } else {
+            setTextAnswer(pendingSubmission.answerText)
             setBufferDeadlineTimestamp(null)
             setShowBuffer(false)
           }
@@ -1894,7 +1949,7 @@ export const PracticeSessionPage: React.FC = () => {
         setIsSubmitting(false)
       }
     },
-    [answerInputMode, applyConfirmedSubmission, updateRuntime],
+    [applyConfirmedSubmission, effectiveAnswerInputMode, updateRuntime],
   )
 
   useEffect(() => {
@@ -1944,6 +1999,29 @@ export const PracticeSessionPage: React.FC = () => {
       unansweredCount: Math.max(runtime.questions.length - answeredQuestionIds.size, 0),
     })
   }
+
+  const applyVoiceOnlyEnforcement = useCallback(
+    (message: string) => {
+      setAnswerInputMode('voice')
+      setTextAnswer('')
+      setBufferError(message)
+      setPageError(message)
+      setSessionNotice(
+        'Môn học áp dụng chế độ chỉ thu giọng nói (VoiceOnly). Vui lòng bấm "Thu âm lại" để ghi âm câu trả lời mới.',
+      )
+      updateRuntime((current) => ({
+        ...current,
+        examInputMode: 'VoiceOnly',
+        config: {
+          ...current.config,
+          examInputMode: 'VoiceOnly',
+        },
+        draftAnswerMode: 'voice',
+        pendingSubmission: null,
+      }))
+    },
+    [updateRuntime],
+  )
 
   const submitConfirmedFullSession = async () => {
     if (
@@ -2026,6 +2104,12 @@ export const PracticeSessionPage: React.FC = () => {
         )
         return
       }
+      if (isVoiceOnlyModeError(batchError)) {
+        setFullSessionSubmitConfirmation(null)
+        applyVoiceOnlyEnforcement(problem.message)
+        setIsSubmitting(false)
+        return
+      }
       setBufferError(problem.message)
       setPageError(problem.message)
       setSessionNotice('Chưa nộp được bài. Nội dung vẫn được giữ để bạn thử lại.')
@@ -2048,7 +2132,30 @@ export const PracticeSessionPage: React.FC = () => {
     ) {
       return
     }
-    const normalizedAnswer = finalText.trim()
+    const rawTrimmed = finalText.trim()
+    const isFullSessionFinalBlankSkip =
+      mode === 'FULL_SESSION' &&
+      runtime.currentQuestionIndex >= runtime.questions.length - 1 &&
+      rawTrimmed.length === 0
+    const voiceBaseline = voiceBaselineTranscript.trim()
+    const savedVoiceDraft =
+      runtime.drafts
+        .find((answer) => answer.questionId === currentQuestion.questionId && !answer.isFollowUp)
+        ?.answerText.trim() ?? ''
+    if (isVoiceOnly && !isFullSessionFinalBlankSkip) {
+      const verifiedVoiceText = voiceBaseline.length >= 10 ? voiceBaseline : savedVoiceDraft
+      if (verifiedVoiceText.length < 10) {
+        const validationMessage =
+          'Môn học áp dụng chế độ chỉ thu giọng nói (VoiceOnly). Vui lòng ghi âm câu trả lời trước khi nộp.'
+        setBufferError(validationMessage)
+        setPageError(validationMessage)
+        return
+      }
+    }
+    const normalizedAnswer =
+      isVoiceOnly && !isFullSessionFinalBlankSkip && voiceBaseline.length >= 10
+        ? voiceBaseline
+        : rawTrimmed
     if (
       mode === 'FULL_SESSION' &&
       runtime.currentQuestionIndex >= runtime.questions.length - 1
@@ -2056,7 +2163,7 @@ export const PracticeSessionPage: React.FC = () => {
       if (normalizedAnswer.length > 0 && normalizedAnswer.length < 10) {
         const validationMessage = 'Câu trả lời cần tối thiểu 10 ký tự trước khi xác nhận nộp.'
         setBufferError(validationMessage)
-        if (answerInputMode === 'text') setPageError(validationMessage)
+        if (effectiveAnswerInputMode === 'text') setPageError(validationMessage)
         return
       }
       requestFullSessionSubmitConfirmation(normalizedAnswer)
@@ -2065,14 +2172,14 @@ export const PracticeSessionPage: React.FC = () => {
     if (normalizedAnswer.length < 10) {
       const validationMessage = 'Câu trả lời cần ít nhất 10 ký tự trước khi nộp.'
       setBufferError(validationMessage)
-      if (answerInputMode === 'text') setPageError(validationMessage)
+      if (effectiveAnswerInputMode === 'text') setPageError(validationMessage)
       return
     }
     if (runtime.pendingSubmission) {
       const pendingMessage =
         'Lần nộp trước đang được xác minh. Không nộp lại để tránh tạo câu trả lời trùng.'
       setBufferError(pendingMessage)
-      if (answerInputMode === 'text') setPageError(pendingMessage)
+      if (effectiveAnswerInputMode === 'text') setPageError(pendingMessage)
       return
     }
     setIsSubmitting(true)
@@ -2117,6 +2224,11 @@ export const PracticeSessionPage: React.FC = () => {
                 ? 'Phiên luyện tập này không còn tồn tại trên máy chủ. Hãy tạo phiên mới.'
                 : 'Phiên luyện tập đã hết hạn không tương tác. Các câu đã lưu trước đó vẫn được bảo toàn.',
             )
+            return
+          }
+          if (isVoiceOnlyModeError(progressiveError)) {
+            applyVoiceOnlyEnforcement(problem.message)
+            setIsSubmitting(false)
             return
           }
           if (problem.status === 409) {
@@ -2202,6 +2314,12 @@ export const PracticeSessionPage: React.FC = () => {
             ? 'Phiên luyện tập này không còn tồn tại trên máy chủ. Hãy tạo phiên mới.'
             : 'Phiên đã hết hạn do không có tương tác. Hãy tạo phiên mới.',
         )
+        return
+      }
+
+      if (isVoiceOnlyModeError(submitError)) {
+        applyVoiceOnlyEnforcement(problem.message)
+        setIsSubmitting(false)
         return
       }
 
@@ -2458,8 +2576,8 @@ export const PracticeSessionPage: React.FC = () => {
       pendingAnswerId: null,
       resolvedAnswer: null,
       draftAnswerText: previousAnswerText,
-      voiceBaselineTranscript: answerInputMode === 'voice' ? previousAnswerText : '',
-      draftAnswerMode: answerInputMode,
+      voiceBaselineTranscript: effectiveAnswerInputMode === 'voice' ? previousAnswerText : '',
+      draftAnswerMode: effectiveAnswerInputMode,
       showBuffer: false,
       bufferDeadlineTimestamp: null,
     }
@@ -2469,9 +2587,9 @@ export const PracticeSessionPage: React.FC = () => {
     setRuntime(nextRuntime)
     setShowBuffer(false)
     setBufferDeadlineTimestamp(null)
-    setTranscript(answerInputMode === 'voice' ? previousAnswerText : '')
-    setVoiceBaselineTranscript(answerInputMode === 'voice' ? previousAnswerText : '')
-    setTextAnswer(answerInputMode === 'text' ? previousAnswerText : '')
+    setTranscript(effectiveAnswerInputMode === 'voice' ? previousAnswerText : '')
+    setVoiceBaselineTranscript(effectiveAnswerInputMode === 'voice' ? previousAnswerText : '')
+    setTextAnswer(effectiveAnswerInputMode === 'text' ? previousAnswerText : '')
     setScorecard(null)
     setLatestResult(null)
     setPageError('')
@@ -2551,15 +2669,15 @@ export const PracticeSessionPage: React.FC = () => {
         pendingAnswerId: null,
         resolvedAnswer: null,
         draftAnswerText: nextAnswerText,
-        voiceBaselineTranscript: answerInputMode === 'voice' ? nextAnswerText : '',
+        voiceBaselineTranscript: effectiveAnswerInputMode === 'voice' ? nextAnswerText : '',
         showBuffer: false,
         bufferDeadlineTimestamp: null,
       }))
 
       setScorecard(null)
-      setTranscript(answerInputMode === 'voice' ? nextAnswerText : '')
-      setVoiceBaselineTranscript(answerInputMode === 'voice' ? nextAnswerText : '')
-      setTextAnswer(answerInputMode === 'text' ? nextAnswerText : '')
+      setTranscript(effectiveAnswerInputMode === 'voice' ? nextAnswerText : '')
+      setVoiceBaselineTranscript(effectiveAnswerInputMode === 'voice' ? nextAnswerText : '')
+      setTextAnswer(effectiveAnswerInputMode === 'text' ? nextAnswerText : '')
       setHideRecognizedAnswerHeader(false)
       setLatestResult(null)
     } catch (skipError) {
@@ -2625,7 +2743,7 @@ export const PracticeSessionPage: React.FC = () => {
     Boolean(currentQuestion && runtime.submittedAnswerIdsByQuestion?.[currentQuestion.questionId])
   const isAnswerLocked =
     isVerifyingSubmission || isWaitingForGrade || isSessionExpired || isResolvedPerQuestion
-  const currentAnswerDraft = answerInputMode === 'voice' ? transcript : textAnswer
+  const currentAnswerDraft = effectiveAnswerInputMode === 'voice' ? transcript : textAnswer
   const showGradingCard =
     showGradingComplete ||
     isWaitingForGrade ||
@@ -2666,11 +2784,13 @@ export const PracticeSessionPage: React.FC = () => {
     : isWaitingForGrade
       ? 'Vui lòng chờ hệ thống hoàn tất chấm điểm.'
       : currentAnswerDraft.trim().length < 10
-        ? answerInputMode === 'voice'
+        ? effectiveAnswerInputMode === 'voice'
           ? 'Hãy ghi âm câu trả lời trước khi chuyển sang bước rà soát.'
           : 'Câu trả lời cần ít nhất 10 ký tự trước khi chuyển sang bước rà soát.'
-        : answerInputMode === 'voice'
-          ? `Bạn có ${runtime.transcriptBufferSeconds} giây để hiệu đính trước khi nộp.`
+        : effectiveAnswerInputMode === 'voice'
+          ? isVoiceOnly
+            ? 'Chế độ chỉ thu giọng nói — kiểm tra lại bản bóc băng rồi xác nhận nộp, hoặc ghi âm lại nếu cần.'
+            : `Bạn có ${runtime.transcriptBufferSeconds} giây để hiệu đính trước khi nộp.`
           : 'Nội dung sẽ được gửi trực tiếp để AI chấm sau khi bạn xác nhận.'
 
   return (
@@ -2776,6 +2896,11 @@ export const PracticeSessionPage: React.FC = () => {
                   <Sparkles className="size-3.5 text-[#BDE8F5]" /> Thời gian hiệu đính{' '}
                   {runtime.transcriptBufferSeconds} giây
                 </span>
+                {isVoiceOnly && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Mic className="size-3.5 text-[#BDE8F5]" /> Chế độ chỉ thu giọng nói (VoiceOnly)
+                  </span>
+                )}
               </div>
             </div>
           )}
@@ -3192,13 +3317,28 @@ export const PracticeSessionPage: React.FC = () => {
                 showGradingCard && 'hidden',
               )}
             >
-              {answerInputMode === 'voice' && (
+              {effectiveAnswerInputMode === 'voice' && (
                   <div
                     className={cn(
                       'relative flex flex-col items-center gap-2 overflow-hidden border-0 bg-transparent p-0 text-center',
                       hasQuestionImage && 'justify-center',
                     )}
                   >
+                  {isVoiceOnly && (
+                    <div
+                      role="status"
+                      className="mb-1 flex w-full max-w-2xl items-start gap-2 rounded-xl border border-[#9EB7D2] bg-[#E7F3FB] px-3.5 py-2 text-left text-xs font-semibold leading-relaxed text-[#0F2854]"
+                    >
+                      <LockKeyhole
+                        className="mt-0.5 size-3.5 shrink-0 text-[#1C4D8D]"
+                        aria-hidden="true"
+                      />
+                      <span>
+                        Chế độ chỉ thu giọng nói (VoiceOnly) — văn bản bóc băng chỉ để xem, không
+                        thể chỉnh sửa thủ công. Hãy ghi âm lại nếu cần điều chỉnh.
+                      </span>
+                    </div>
+                  )}
                   <MicrophoneRecoveryBanner
                     className="mb-1 w-full max-w-xl text-left"
                     issue={recorderMicIssue}
@@ -3239,10 +3379,10 @@ export const PracticeSessionPage: React.FC = () => {
               <div
                 className={cn(
                   'rounded-2xl border p-3 sm:p-4',
-                  answerInputMode === 'text'
+                  effectiveAnswerInputMode === 'text'
                     ? 'border-[#9EB7D2] bg-[#f8fbff] shadow-[0_8px_22px_rgba(31,61,105,0.06)]'
                     : 'border-[#9EB7D2] bg-white',
-                  answerInputMode === 'voice' && !currentAnswerDraft.trim() && 'hidden',
+                  effectiveAnswerInputMode === 'voice' && !currentAnswerDraft.trim() && 'hidden',
                   isTextLayout && 'flex min-h-0 flex-1 flex-col overflow-hidden p-2.5 sm:p-3',
                 )}
               >
@@ -3257,7 +3397,7 @@ export const PracticeSessionPage: React.FC = () => {
                     </span>
                   </div>
                 )}
-                {!(answerInputMode === 'voice' && hideRecognizedAnswerHeader) && (
+                {!(effectiveAnswerInputMode === 'voice' && hideRecognizedAnswerHeader) && (
                   <div
                     className={cn(
                       'flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between',
@@ -3266,7 +3406,7 @@ export const PracticeSessionPage: React.FC = () => {
                   >
                   <div className="flex min-w-0 items-start gap-2.5">
                     <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[#e8f2ff] text-[#1C4D8D]">
-                      {answerInputMode === 'voice' ? (
+                      {effectiveAnswerInputMode === 'voice' ? (
                         <Mic className="size-4" />
                       ) : (
                         <Keyboard className="size-4" />
@@ -3274,13 +3414,15 @@ export const PracticeSessionPage: React.FC = () => {
                     </span>
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-[#0F2854]">
-                        {answerInputMode === 'voice'
+                        {effectiveAnswerInputMode === 'voice'
                           ? 'Bản trả lời nhận diện từ giọng nói'
                           : 'Nhập câu trả lời bằng văn bản'}
                       </p>
                     <p className="mt-0.5 text-xs text-[#1E3A5F]">
-                      {answerInputMode === 'voice'
-                        ? 'Bạn có thể hiệu đính thuật ngữ kỹ thuật ở bước tiếp theo.'
+                      {effectiveAnswerInputMode === 'voice'
+                        ? isVoiceOnly
+                          ? 'Văn bản bóc băng chỉ để xem — không thể chỉnh sửa thủ công. Hãy ghi âm lại nếu cần.'
+                          : 'Bạn có thể hiệu đính thuật ngữ kỹ thuật ở bước tiếp theo.'
                         : 'Trình bày đầy đủ ý chính bằng bàn phím; nội dung sẽ được gửi để AI chấm.'}
                     </p>
                     </div>
@@ -3288,7 +3430,7 @@ export const PracticeSessionPage: React.FC = () => {
                   {currentAnswerDraft.trim() && (
                     <span className="inline-flex items-center gap-1.5 self-start rounded-full border border-[#b7e4cf] bg-[#eaf8f4] px-2.5 py-1 text-xs font-bold text-[#14765e] sm:self-auto">
                       <CheckCircle2 className="size-3" />
-                      {answerInputMode === 'voice'
+                      {effectiveAnswerInputMode === 'voice'
                         ? 'Đã nhận diện'
                         : `${textAnswer.trim().length} ký tự`}
                     </span>
@@ -3297,48 +3439,52 @@ export const PracticeSessionPage: React.FC = () => {
                 )}
                 <textarea
                   aria-label={
-                    answerInputMode === 'voice'
+                    effectiveAnswerInputMode === 'voice'
                       ? 'Bản trả lời được nhận diện từ giọng nói'
                       : 'Nhập câu trả lời bằng văn bản'
                   }
+                  aria-readonly={effectiveAnswerInputMode === 'voice' ? 'true' : undefined}
                   className={cn(
-                    'w-full rounded-xl border border-[#4988C4] bg-white text-sm leading-relaxed text-[#0F2854] outline-none placeholder:text-[#27476E] disabled:cursor-not-allowed disabled:bg-[#f3f6fa]',
+                    'w-full rounded-xl border border-[#4988C4] text-sm leading-relaxed outline-none placeholder:text-[#27476E] disabled:cursor-not-allowed disabled:bg-[#f3f6fa]',
+                    effectiveAnswerInputMode === 'voice' && isVoiceOnly
+                      ? 'cursor-default border-[#9EB7D2] bg-[#f4f7fb] text-[#1E3A5F]'
+                      : 'bg-white text-[#0F2854]',
                     isTextLayout
                       ? 'mt-2 h-[clamp(8.5rem,23vh,15rem)] min-h-[8.5rem] flex-1 resize-none overflow-y-auto p-3.5 focus:border-[#1C4D8D] focus:ring-3 focus:ring-[#1C4D8D]/10'
                       : 'mt-3 min-h-28 max-h-32 p-3.5',
-                    answerInputMode === 'text'
+                    effectiveAnswerInputMode === 'text'
                       ? 'resize-none overflow-y-auto focus:border-[#1C4D8D] focus:ring-3 focus:ring-[#1C4D8D]/10'
                       : 'resize-none',
                   )}
                   value={currentAnswerDraft}
                   onChange={(event) => {
-                    if (answerInputMode !== 'text' || isInputModeLocked) return
+                    if (isVoiceOnly || effectiveAnswerInputMode !== 'text' || isInputModeLocked) return
                     setTextAnswer(event.target.value)
                     persistAnswerDraft(event.target.value, 'text')
                     setPageError('')
                     setBufferError('')
                   }}
                   onPaste={(event) => {
-                    if (answerInputMode === 'text') event.preventDefault()
+                    if (effectiveAnswerInputMode === 'text') event.preventDefault()
                   }}
                   onCopy={(event) => {
-                    if (answerInputMode === 'text') event.preventDefault()
+                    if (effectiveAnswerInputMode === 'text') event.preventDefault()
                   }}
                   onCut={(event) => {
-                    if (answerInputMode === 'text') event.preventDefault()
+                    if (effectiveAnswerInputMode === 'text') event.preventDefault()
                   }}
                   onDrop={(event) => {
-                    if (answerInputMode === 'text') event.preventDefault()
+                    if (effectiveAnswerInputMode === 'text') event.preventDefault()
                   }}
-                  readOnly={answerInputMode === 'voice'}
-                  disabled={answerInputMode === 'text' && isInputModeLocked}
+                  readOnly={effectiveAnswerInputMode === 'voice'}
+                  disabled={effectiveAnswerInputMode === 'text' && isInputModeLocked}
                   placeholder={
-                    answerInputMode === 'voice'
+                    effectiveAnswerInputMode === 'voice'
                       ? 'Nội dung câu trả lời sẽ xuất hiện tại đây sau khi bạn dừng ghi âm…'
                       : 'Nhập câu trả lời của bạn tại đây…'
                   }
                 />
-                {answerInputMode === 'text' && (
+                {effectiveAnswerInputMode === 'text' && (
                   <div
                     className={cn(
                       'mt-2 flex flex-wrap items-center justify-between gap-2 text-xs',
@@ -3375,7 +3521,7 @@ export const PracticeSessionPage: React.FC = () => {
                 type="button"
                 onClick={() => {
                   if (!canSubmitCurrentAnswer) return
-                  if (answerInputMode === 'text') {
+                  if (effectiveAnswerInputMode === 'text') {
                     void handleConfirmSubmit(currentAnswerDraft)
                     return
                   }
@@ -3398,7 +3544,7 @@ export const PracticeSessionPage: React.FC = () => {
                 )}
                 {isSubmitting
                   ? 'Đang gửi câu trả lời…'
-                  : answerInputMode === 'voice'
+                  : effectiveAnswerInputMode === 'voice'
                     ? 'Rà soát và gửi câu trả lời'
                     : 'Gửi câu trả lời bằng văn bản'}
               </button>
@@ -3406,7 +3552,7 @@ export const PracticeSessionPage: React.FC = () => {
           </section>
 
           {mode === 'PER_QUESTION' &&
-            answerInputMode === 'text' &&
+            effectiveAnswerInputMode === 'text' &&
             !scorecard &&
             !showGradingCard &&
             (isSubmitting || isWaitingForGrade) && (
@@ -3421,35 +3567,46 @@ export const PracticeSessionPage: React.FC = () => {
             )}
 
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                if (isInputModeLocked) return
-                const nextMode: AnswerInputMode = answerInputMode === 'voice' ? 'text' : 'voice'
-                stopSpeechPlayback()
-                if (isRecording) cancelRecording()
-                setHideRecognizedAnswerHeader(false)
-                setAnswerInputMode(nextMode)
-                setShowBuffer(false)
-                setBufferDeadlineTimestamp(null)
-                setPageError('')
-                setBufferError('')
-                const nextDraft = nextMode === 'voice' ? transcript : textAnswer
-                persistAnswerDraft(nextDraft, nextMode, false, null)
-              }}
-              disabled={isInputModeLocked}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1C4D8D] shadow-[0_4px_12px_rgba(31,61,105,0.06)] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] enabled:hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none"
-            >
-              {answerInputMode === 'voice' ? (
-                <>
-                  <Keyboard className="size-3.5 shrink-0" /> Chuyển sang trả lời bằng văn bản
-                </>
-              ) : (
-                <>
-                  <Mic className="size-3.5 shrink-0" /> Chuyển sang trả lời bằng giọng nói
-                </>
-              )}
-            </button>
+            {isVoiceOnly ? (
+              <span
+                role="status"
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#9EB7D2] bg-[#E7F3FB] px-3 text-xs font-bold text-[#0F2854]"
+              >
+                <LockKeyhole className="size-3.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                Chỉ thu giọng nói (VoiceOnly)
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  if (isInputModeLocked || isVoiceOnly) return
+                  const nextMode: AnswerInputMode =
+                    effectiveAnswerInputMode === 'voice' ? 'text' : 'voice'
+                  stopSpeechPlayback()
+                  if (isRecording) cancelRecording()
+                  setHideRecognizedAnswerHeader(false)
+                  setAnswerInputMode(nextMode)
+                  setShowBuffer(false)
+                  setBufferDeadlineTimestamp(null)
+                  setPageError('')
+                  setBufferError('')
+                  const nextDraft = nextMode === 'voice' ? transcript : textAnswer
+                  persistAnswerDraft(nextDraft, nextMode, false, null)
+                }}
+                disabled={isInputModeLocked}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1C4D8D] shadow-[0_4px_12px_rgba(31,61,105,0.06)] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] enabled:hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none"
+              >
+                {effectiveAnswerInputMode === 'voice' ? (
+                  <>
+                    <Keyboard className="size-3.5 shrink-0" /> Chuyển sang trả lời bằng văn bản
+                  </>
+                ) : (
+                  <>
+                    <Mic className="size-3.5 shrink-0" /> Chuyển sang trả lời bằng giọng nói
+                  </>
+                )}
+              </button>
+            )}
             <div className="ml-auto flex items-center gap-2">
               {mode === 'FULL_SESSION' && (
                 <button
@@ -3523,24 +3680,26 @@ export const PracticeSessionPage: React.FC = () => {
 
       </div>
 
-      {showBuffer && answerInputMode === 'voice' && (
+      {showBuffer && effectiveAnswerInputMode === 'voice' && (
         <BufferScreen
-          key={`${answerInputMode}-${bufferDeadlineTimestamp ?? 'practice-buffer'}`}
+          key={`${effectiveAnswerInputMode}-${bufferDeadlineTimestamp ?? 'practice-buffer'}`}
           initialTranscript={voiceBaselineTranscript || currentAnswerDraft}
           durationSeconds={runtime.transcriptBufferSeconds}
           deadlineTimestamp={bufferDeadlineTimestamp}
+          isVoiceOnly={isVoiceOnly}
           onConfirmSubmit={(finalText) => void handleConfirmSubmit(finalText)}
           onTranscriptChange={(text) => {
-            if (answerInputMode === 'voice') setTranscript(text)
+            if (isVoiceOnly) return
+            if (effectiveAnswerInputMode === 'voice') setTranscript(text)
             else setTextAnswer(text)
-            persistAnswerDraft(text, answerInputMode, true, bufferDeadlineTimestamp)
+            persistAnswerDraft(text, effectiveAnswerInputMode, true, bufferDeadlineTimestamp)
           }}
           onCancel={(currentTranscript) => {
             setShowBuffer(false)
             setBufferDeadlineTimestamp(null)
             setBufferError('')
             setBufferWarning('')
-            if (answerInputMode === 'voice') {
+            if (effectiveAnswerInputMode === 'voice') {
               setTranscript('')
               setVoiceBaselineTranscript('')
               persistAnswerDraft('', 'voice', false, null, '')
@@ -3556,7 +3715,7 @@ export const PracticeSessionPage: React.FC = () => {
             setBufferDeadlineTimestamp(null)
             setBufferError('')
             setBufferWarning('')
-            if (answerInputMode === 'voice') {
+            if (effectiveAnswerInputMode === 'voice') {
               setTranscript('')
               setVoiceBaselineTranscript('')
               persistAnswerDraft('', 'voice', false, null, '')

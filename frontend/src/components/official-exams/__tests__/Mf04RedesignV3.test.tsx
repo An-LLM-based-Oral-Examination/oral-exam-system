@@ -521,7 +521,7 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
     expect(screen.getByText(/Quy đổi: 1\.50 \/ 2\.50 đ/)).toBeInTheDocument()
   })
 
-  it('ExaminationOfficerExamDetailPage enforces strict 5-step order, removes Follow-up config, warns on duration mismatch, and handles 422 SHIFTS_REQUIRED_BEFORE_PREPARATION', async () => {
+  it('ExaminationOfficerExamDetailPage shows 5-step workflow, removes Follow-up config, warns on duration mismatch, and allows early preparation request with 0 shifts', async () => {
     vi.mocked(officialExamService.getSessions).mockResolvedValue([
       {
         id: 'session-1',
@@ -558,12 +558,13 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
       examiners: [],
     })
     vi.mocked(examPreparationService.list).mockResolvedValue([])
-    vi.mocked(examPreparationService.request).mockRejectedValue({
-      response: {
-        status: 422,
-        data: { detail: 'SHIFTS_REQUIRED_BEFORE_PREPARATION: Cần tạo ca thi trước' },
-      },
-    })
+    vi.mocked(examPreparationService.request).mockResolvedValue({
+      id: 'prep-early-1',
+      sessionId: 'session-1',
+      requiredSetCount: 2,
+      suggestedRequiredSetCount: 2,
+      deadline: '2026-12-19T17:00:00Z',
+    } as never)
 
     render(
       <MemoryRouter initialEntries={['/examination-officer/exams/session-1?step=3']}>

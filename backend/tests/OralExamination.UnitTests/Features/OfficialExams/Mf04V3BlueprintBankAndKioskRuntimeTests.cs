@@ -877,7 +877,7 @@ public sealed class Mf04V3BlueprintBankAndKioskRuntimeTests
         await db.SaveChangesAsync();
 
         var unlockRes = await new UnlockExamTicketDeviceCommandHandler(db).Handle(
-            new UnlockExamTicketDeviceCommand(officer.Id, ticket.Id, "Thí sinh đổi máy BYOD dự phòng sau sự cố"), default);
+            new UnlockExamTicketDeviceCommand(officer.Id, ticket.Id, "Thí sinh đổi máy BYOD dự phòng sau sự cố", ReconciliationConfirmed: true), default);
         unlockRes.IsSuccess.Should().BeTrue(unlockRes.Error);
 
         var rebindDevice = "BYOD-LAPTOP-00002";

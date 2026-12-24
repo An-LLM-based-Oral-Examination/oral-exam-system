@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common.Helpers;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.Practice.Common;
@@ -23,7 +24,8 @@ public sealed record PracticeRuntimeConfigDto(
     int? LiveRemainingSessionsTodayForCourse = null,
     int LiveMaxDurationSeconds = 300,
     int LiveIdleTimeoutSeconds = 45,
-    int LiveMaxOffTopicStrikes = 2);
+    int LiveMaxOffTopicStrikes = 2,
+    string ExamInputMode = "VoiceWithTranscriptEdit");
 
 public sealed record GetPracticeRuntimeConfigQuery(Guid? CourseId = null, Guid? StudentId = null)
     : IRequest<Result<PracticeRuntimeConfigDto>>;
@@ -73,6 +75,7 @@ public sealed class GetPracticeRuntimeConfigQueryHandler(
         Guid? effectiveCourseId = request.CourseId is { } cid && cid != Guid.Empty ? cid : null;
         int? courseBuffer = null;
         int? courseLiveMaxOverride = null;
+        string? courseExamInputMode = null;
         var courseExists = false;
 
         if (effectiveCourseId.HasValue)
@@ -80,7 +83,7 @@ public sealed class GetPracticeRuntimeConfigQueryHandler(
             var courseInfo = await context.Courses
                 .AsNoTracking()
                 .Where(c => c.Id == effectiveCourseId.Value && c.IsActive)
-                .Select(c => new { c.TranscriptBufferSeconds, c.MaxLivePracticePerDay })
+                .Select(c => new { c.TranscriptBufferSeconds, c.MaxLivePracticePerDay, c.ExamInputMode })
                 .FirstOrDefaultAsync(cancellationToken);
 
             if (courseInfo is not null)
@@ -88,22 +91,13 @@ public sealed class GetPracticeRuntimeConfigQueryHandler(
                 courseExists = true;
                 courseBuffer = courseInfo.TranscriptBufferSeconds;
                 courseLiveMaxOverride = courseInfo.MaxLivePracticePerDay;
+                courseExamInputMode = courseInfo.ExamInputMode;
             }
         }
 
-        int bufferSeconds;
-        if (configs.TryGetValue("TranscriptBufferSeconds", out var rawBuffer) && int.TryParse(rawBuffer, out var parsedBuffer))
-        {
-            bufferSeconds = Math.Clamp(parsedBuffer, 10, 300);
-        }
-        else if (courseBuffer is > 0)
-        {
-            bufferSeconds = Math.Clamp(courseBuffer.Value, 10, 300);
-        }
-        else
-        {
-            bufferSeconds = 60;
-        }
+        configs.TryGetValue("TranscriptBufferSeconds", out var rawBuffer);
+        var bufferSeconds = CourseLearningPolicyHelper.ResolveTranscriptBufferSeconds(courseBuffer, rawBuffer);
+        var examInputMode = CourseLearningPolicyHelper.NormalizeExamInputMode(courseExamInputMode);
 
         var liveSettings = LivePracticeConfigHelper.ParseSettings(configs, courseLiveMaxOverride);
         int? remainingToday = null;
@@ -131,7 +125,8 @@ public sealed class GetPracticeRuntimeConfigQueryHandler(
             LiveRemainingSessionsTodayForCourse: remainingToday,
             LiveMaxDurationSeconds: liveSettings.MaxDurationSeconds,
             LiveIdleTimeoutSeconds: liveSettings.IdleTimeoutSeconds,
-            LiveMaxOffTopicStrikes: liveSettings.MaxOffTopicStrikes));
+            LiveMaxOffTopicStrikes: liveSettings.MaxOffTopicStrikes,
+            ExamInputMode: examInputMode));
     }
 
     private static int ReadInt(

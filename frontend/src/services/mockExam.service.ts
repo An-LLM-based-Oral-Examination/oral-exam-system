@@ -1,4 +1,5 @@
 import apiClient from './api.client'
+import { normalizeExamInputMode } from '@/lib/examInputMode'
 import type {
   MockExamActiveFollowUp,
   MockExamCriterionScore,
@@ -201,6 +202,7 @@ function normalizeStart(value: unknown): StartMockExamResponse {
     hasFollowUp: requireBoolean(record, 'hasFollowUp', 'Ca thi thử thiếu tùy chọn câu hỏi phụ.'),
     durationMinutes: requireInteger(record, 'durationMinutes', 'Ca thi thử thiếu thời lượng.'),
     transcriptBufferSeconds: rawBuffer !== null && rawBuffer > 0 ? rawBuffer : 60,
+    examInputMode: normalizeExamInputMode(field(record, 'examInputMode')),
     maxFollowUps: rawMaxFollowUps !== null && rawMaxFollowUps >= 0 ? rawMaxFollowUps : 0,
     startedAt: requireDateString(record, 'startedAt', 'Ca thi thử thiếu thời điểm bắt đầu.'),
     expiresAt: requireDateString(record, 'expiresAt', 'Ca thi thử thiếu thời điểm hết giờ.'),
@@ -342,6 +344,7 @@ function normalizeScorecard(value: unknown): MockExamScorecard {
     courseName: requireString(record, 'courseName', 'Bảng điểm thiếu tên môn.'),
     cloCode: readOptionalString(record, 'cloCode'),
     transcriptBufferSeconds: readOptionalInteger(record, 'transcriptBufferSeconds') ?? undefined,
+    examInputMode: normalizeExamInputMode(field(record, 'examInputMode')),
     maxFollowUps: readOptionalInteger(record, 'maxFollowUps') ?? undefined,
     totalScore: requireDecimal(record, 'totalScore', 'Bảng điểm thiếu điểm tổng.'),
     classification,

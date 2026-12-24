@@ -971,7 +971,7 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
 
         // 3. Khảo thí mở khóa thiết bị BYOD & thí sinh đổi sang Device B sau khi Slot 1A quá hạn 66s -> Fast-Forward sang Slot 1B!
         var unlockRes = await new UnlockExamTicketDeviceCommandHandler(fx.Db, clock)
-            .Handle(new UnlockExamTicketDeviceCommand(fx.Officer.Id, fx.Ticket.Id, "Máy laptop sinh viên bị sập nguồn cần chuyển sang máy dự phòng."), default);
+            .Handle(new UnlockExamTicketDeviceCommand(fx.Officer.Id, fx.Ticket.Id, "Máy laptop sinh viên bị sập nguồn cần chuyển sang máy dự phòng.", ReconciliationConfirmed: true), default);
         unlockRes.IsSuccess.Should().BeTrue(unlockRes.Error);
 
         var rebindTime = fx.StartUtc.AddSeconds(70); // Slot 1A hết hạn tại +60s (> +65s grace) -> tua sang Slot 1B!

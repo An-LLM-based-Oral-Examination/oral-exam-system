@@ -4,7 +4,6 @@ import { courseQuestionTypeService } from '@/services/courseQuestionType.service
 import { officialBlueprintService } from '@/services/officialBlueprint.service'
 import { questionService } from '@/services/question.service'
 import { examPreparationService } from '@/services/examPreparation.service'
-import { kioskExamService } from '@/services/kioskExam.service'
 import { officialExamService } from '@/services/officialExam.service'
 import {
   QUESTION_ARCHETYPE_CODES,
@@ -483,332 +482,9 @@ describe('MF-04 v4.1 Wave 1 Foundation: Archetypes, Services, Writing Draft Stor
     })
   })
 
-  describe('kioskExamService & officialExamService v4.1 runtime, evidence & scorecard', () => {
-    it('calls completeSlot, consumeAudioPlay, saveWritingDraft, refreshMediaUrls and TEXT_WRITING submitQuestionAnswer', async () => {
-      const headers = { deviceId: 'BYOD-01', kioskSessionToken: 'tok-1' }
-      const signal = new AbortController().signal
-
-      const post = vi
-        .spyOn(apiClient, 'post')
-        .mockResolvedValueOnce({
-          data: {
-            ticketId: 't-1',
-            completedSlot: {
-              slotStateId: 'ss-1',
-              sectionStateId: 'secst-1',
-              slotId: 'slot-1',
-              sectionId: 'sec-1',
-              slotOrderInSection: 1,
-              status: 'COMPLETED',
-              allocatedSeconds: 180,
-              carryOverSeconds: 0,
-              startedAt: '2026-12-02T06:00:00Z',
-              deadlineUtc: '2026-12-02T06:03:00Z',
-              completedAt: '2026-12-02T06:02:25Z',
-              completionReason: 'MANUAL_NEXT',
-              unusedSecondsCarriedOut: 35,
-              remainingSeconds: 0,
-              audioPlayCount: 1,
-              maxAudioPlays: 2,
-              remainingAudioPlays: 1,
-              lastAudioPlayedAt: '2026-12-02T06:00:20Z',
-            },
-            nextSlot: {
-              slotStateId: 'ss-2',
-              sectionStateId: 'secst-1',
-              slotId: 'slot-2',
-              sectionId: 'sec-1',
-              slotOrderInSection: 2,
-              status: 'IN_PROGRESS',
-              allocatedSeconds: 180,
-              carryOverSeconds: 35,
-              startedAt: '2026-12-02T06:02:25Z',
-              deadlineUtc: '2026-12-02T06:06:00Z',
-              completedAt: null,
-              completionReason: null,
-              unusedSecondsCarriedOut: 0,
-              remainingSeconds: 215,
-              audioPlayCount: 0,
-              maxAudioPlays: null,
-              remainingAudioPlays: null,
-              lastAudioPlayedAt: null,
-            },
-            unusedSecondsCarriedOver: 35,
-            activeSlotId: 'slot-2',
-            activeSectionId: 'sec-1',
-            allSlotsInSectionFinished: false,
-            serverUtcNow: '2026-12-02T06:02:25Z',
-            sectionStates: [],
-            slotStates: [],
-          },
-        } as never)
-        .mockResolvedValueOnce({
-          data: {
-            ticketId: 't-1',
-            slotId: 'slot-1',
-            audioPlayCount: 2,
-            maxAudioPlays: 2,
-            remainingAudioPlays: 0,
-            lastAudioPlayedAt: '2026-12-02T06:02:11Z',
-          },
-        } as never)
-        .mockResolvedValueOnce({
-          data: {
-            ticketId: 't-1',
-            serverUtcNow: '2026-12-02T06:05:00Z',
-            mediaPreCache: [
-              {
-                questionId: 'q-1',
-                questionItemId: null,
-                mediaKind: 'STIMULUS_AUDIO',
-                objectKey: 'exam-media/questions/c1/a.mp3',
-                downloadUrl: 'https://r2.private/media-1',
-                expiresAt: '2026-12-02T06:10:00Z',
-              },
-            ],
-          },
-        } as never)
-        .mockResolvedValueOnce({
-          data: {
-            objectKey: 'official-exams/s/t/01_SE170001_Q01_I02_F0.webm',
-            fileName: '01_SE170001_Q01_I02_F0.webm',
-            uploadUrl: 'https://r2.private/put-1',
-            expiresAt: '2026-12-02T06:10:00Z',
-            requiredHeaders: { 'Content-Type': 'audio/webm' },
-          },
-        } as never)
-
-      const put = vi
-        .spyOn(apiClient, 'put')
-        .mockResolvedValueOnce({
-          data: {
-            submissionId: 'sub-draft-1',
-            ticketId: 't-1',
-            questionId: 'q-writing',
-            questionItemId: null,
-            draftVersion: 4,
-            wordCount: 248,
-            savedAt: '2026-12-02T06:12:00Z',
-            idempotentReplay: false,
-          },
-        } as never)
-        .mockResolvedValueOnce({
-          data: {
-            submissionId: 'sub-draft-1',
-            ticketId: 't-1',
-            questionId: 'q-writing',
-            questionItemId: null,
-            followUpIndex: 0,
-            audioObjectKey: null,
-            audioHashSha256: null,
-            writtenAnswerText: 'Essay final content.',
-            status: 'RECORDED',
-            canRequestFollowUp: false,
-          },
-        } as never)
-
-      const slotDone = await kioskExamService.completeSlot(
-        't-1',
-        'slot-1',
-        { reason: 'MANUAL_NEXT', confirmUnanswered: false },
-        headers,
-        signal,
-      )
-      expect(slotDone.unusedSecondsCarriedOver).toBe(35)
-      expect(slotDone.activeSlotId).toBe('slot-2')
-      expect(post).toHaveBeenNthCalledWith(
-        1,
-        '/official-exams/tickets/t-1/slots/slot-1/complete',
-        { reason: 'MANUAL_NEXT', confirmUnanswered: false },
-        expect.objectContaining({ timeout: 60_000, signal }),
-      )
-
-      const audioPlay = await kioskExamService.consumeAudioPlay(
-        't-1',
-        'slot-1',
-        { clientAttemptId: 'attempt-1' },
-        headers,
-        signal,
-      )
-      expect(audioPlay.remainingAudioPlays).toBe(0)
-      expect(post).toHaveBeenNthCalledWith(
-        2,
-        '/official-exams/tickets/t-1/slots/slot-1/consume-audio-play',
-        { clientAttemptId: 'attempt-1' },
-        expect.objectContaining({ timeout: 30_000, signal }),
-      )
-
-      const media = await kioskExamService.refreshMediaUrls('t-1', headers, signal)
-      expect(media.mediaPreCache).toHaveLength(1)
-      expect(media.mediaPreCache[0].mediaKind).toBe('STIMULUS_AUDIO')
-
-      const auth = await kioskExamService.createQuestionAudioUploadAuthorization(
-        't-1',
-        'q-1',
-        { followUpIndex: 0, questionItemId: 'item-2' },
-        headers,
-        signal,
-      )
-      expect(auth.fileName).toBe('01_SE170001_Q01_I02_F0.webm')
-
-      const draft = await kioskExamService.saveWritingDraft(
-        't-1',
-        'q-writing',
-        {
-          questionItemId: null,
-          writtenAnswerText: 'In modern software engineering...',
-          draftVersion: 4,
-          timeSpentSeconds: 620,
-          contentHash: computeWritingContentHash('In modern software engineering...'),
-        },
-        headers,
-        signal,
-      )
-      expect(draft.wordCount).toBe(248)
-      expect(put).toHaveBeenNthCalledWith(
-        1,
-        '/official-exams/tickets/t-1/questions/q-writing/writing-draft',
-        expect.objectContaining({ draftVersion: 4 }),
-        expect.objectContaining({ timeout: 30_000, signal }),
-      )
-
-      const submittedText = await kioskExamService.submitQuestionAnswer(
-        't-1',
-        'q-writing',
-        {
-          followUpIndex: 0,
-          questionItemId: null,
-          audioObjectKey: null,
-          audioHashSha256: null,
-          writtenAnswerText: 'Essay final content.',
-          draftVersion: 5,
-          timeSpentSeconds: 700,
-        },
-        headers,
-        signal,
-      )
-      expect(submittedText.writtenAnswerText).toBe('Essay final content.')
-      expect(submittedText.audioHashSha256).toBe('')
-    })
-
-    it('normalizes v4.1 workstation question, mediaPreCache, slotStates, audit evidence sub-items and scorecard', async () => {
+  describe('officialExamService v4.1 evidence, scorecard & submittedQuestionItemIds', () => {
+    it('normalizes v4.1 audit evidence sub-items and scorecard', async () => {
       vi.spyOn(apiClient, 'get')
-        .mockResolvedValueOnce({
-          data: {
-            id: 't-1',
-            shiftId: 'shift-1',
-            shiftName: 'Ca 1',
-            roomLab: 'Lab 301',
-            startTime: '2026-12-02T06:00:00Z',
-            endTime: '2026-12-02T07:00:00Z',
-            shiftStatus: 'in_progress',
-            sessionTitle: 'PEN401 FE',
-            studentId: 'stu-1',
-            seatNumber: 1,
-            status: 'IN_PROGRESS',
-            serverNowUtc: '2026-12-02T06:01:00Z',
-            activeSlotId: 'slot-1',
-            activeSlotDeadlineUtc: '2026-12-02T06:06:00Z',
-            activeSlotRemainingSeconds: 300,
-            sections: [
-              {
-                sectionId: 'sec-1',
-                orderIndex: 1,
-                title: 'Listening & Speaking',
-                description: null,
-                durationMinutes: 15,
-                hasStrictSlotTimers: true,
-                allowSlotCarryOver: true,
-                questionIds: ['q-1'],
-                slotIds: ['slot-1'],
-              },
-            ],
-            slotStates: [
-              {
-                slotStateId: 'st-1',
-                sectionStateId: 'secst-1',
-                slotId: 'slot-1',
-                sectionId: 'sec-1',
-                slotOrderInSection: 1,
-                status: 'IN_PROGRESS',
-                allocatedSeconds: 300,
-                carryOverSeconds: 0,
-                startedAt: '2026-12-02T06:01:00Z',
-                deadlineUtc: '2026-12-02T06:06:00Z',
-                completedAt: null,
-                completionReason: null,
-                unusedSecondsCarriedOut: 0,
-                remainingSeconds: 300,
-                audioPlayCount: 1,
-                maxAudioPlays: 2,
-                remainingAudioPlays: 1,
-                lastAudioPlayedAt: '2026-12-02T06:01:10Z',
-              },
-            ],
-            mediaPreCache: [
-              {
-                questionId: 'q-1',
-                questionItemId: null,
-                mediaKind: 'STIMULUS_AUDIO',
-                objectKey: 'exam-media/questions/c1/clip.mp3',
-                downloadUrl: 'https://r2.private/clip',
-                expiresAt: '2026-12-02T06:06:00Z',
-              },
-            ],
-            questions: [
-              {
-                questionId: 'q-1',
-                orderIndex: 1,
-                title: 'Listening Part 2',
-                content: 'Listen to the audio and answer.',
-                bloomLevel: 'Understand',
-                difficulty: 'medium',
-                structureSlotId: 'slot-1',
-                sectionId: 'sec-1',
-                archetypeCode: 'STIMULUS_MULTI_ORAL',
-                gradingMode: 'TRANSCRIPT_RUBRIC',
-                durationSeconds: 300,
-                prepSeconds: 20,
-                minSubItems: 1,
-                maxSubItems: 5,
-                maxAudioPlays: 2,
-                allowNotepad: true,
-                keepStimulusVisible: true,
-                audioObjectKey: 'exam-media/questions/c1/clip.mp3',
-                audioPresignedUrl: 'https://r2.private/clip',
-                audioPresignedExpiresAt: '2026-12-02T06:06:00Z',
-                items: [
-                  {
-                    id: 'item-2',
-                    orderIndex: 2,
-                    promptText: 'Sub-question 2',
-                    internalWeight: 2,
-                    promptTtsAudioKey: null,
-                    promptTtsPresignedUrl: null,
-                    promptTtsPresignedExpiresAt: null,
-                  },
-                  {
-                    id: 'item-1',
-                    orderIndex: 1,
-                    promptText: 'Sub-question 1',
-                    internalWeight: 1,
-                    promptTtsAudioKey: null,
-                    promptTtsPresignedUrl: null,
-                    promptTtsPresignedExpiresAt: null,
-                  },
-                ],
-                savedWritingDraft: {
-                  submissionId: 'sub-1',
-                  questionId: 'q-1',
-                  questionItemId: null,
-                  writtenAnswerText: 'Saved text',
-                  draftVersion: 2,
-                  savedAt: '2026-12-02T06:01:00Z',
-                },
-              },
-            ],
-          },
-        } as never)
         .mockResolvedValueOnce({
           data: [
             {
@@ -886,19 +562,6 @@ describe('MF-04 v4.1 Wave 1 Foundation: Archetypes, Services, Writing Draft Stor
           },
         } as never)
 
-      const ticket = await kioskExamService.getCurrentTicket()
-      expect(ticket.activeSlotId).toBe('slot-1')
-      expect(ticket.activeSlotRemainingSeconds).toBe(300)
-      expect(ticket.sections?.[0]).toMatchObject({
-        hasStrictSlotTimers: true,
-        allowSlotCarryOver: true,
-        slotIds: ['slot-1'],
-      })
-      expect(ticket.slotStates?.[0].remainingAudioPlays).toBe(1)
-      expect(ticket.mediaPreCache?.[0].downloadUrl).toBe('https://r2.private/clip')
-      expect(ticket.questions[0].items?.map((item) => item.id)).toEqual(['item-1', 'item-2'])
-      expect(ticket.questions[0].savedWritingDraft?.draftVersion).toBe(2)
-
       const evidence = await officialExamService.getAuditEvidence('shift-1')
       expect(evidence[0].mainSubmissions?.map((s) => s.submissionId)).toEqual([
         'sub-item-1',
@@ -926,7 +589,7 @@ describe('MF-04 v4.1 Wave 1 Foundation: Archetypes, Services, Writing Draft Stor
       })
     })
 
-    it('Red-Team: preserves submittedQuestionItemIds across kioskExamService.getCurrentTicket, kioskExamService.getTicketState and officialExamService.getCurrentTicket (camelCase, PascalCase, null & duplicates)', async () => {
+    it('Red-Team: preserves submittedQuestionItemIds in officialExamService.getCurrentTicket (PascalCase & duplicates)', async () => {
       const baseTicketPayload = {
         id: 't-sub-1',
         shiftId: 'shift-1',
@@ -943,44 +606,12 @@ describe('MF-04 v4.1 Wave 1 Foundation: Archetypes, Services, Writing Draft Stor
         questions: [],
       }
 
-      vi.spyOn(apiClient, 'get')
-        .mockResolvedValueOnce({
-          data: {
-            ...baseTicketPayload,
-            submittedQuestionItemIds: ['item-1', 'item-2'],
-          },
-        } as never)
-        .mockResolvedValueOnce({
-          data: {
-            ticketId: 't-sub-1',
-            shiftId: 'shift-1',
-            status: 'IN_PROGRESS',
-            SubmittedQuestionItemIds: [' item-1 ', 'item-2', 'item-1', '', '   ', null, 42],
-          },
-        } as never)
-        .mockResolvedValueOnce({
-          data: {
-            ticketId: 't-sub-1',
-            shiftId: 'shift-1',
-            status: 'IN_PROGRESS',
-            submittedQuestionItemIds: null,
-          },
-        } as never)
-        .mockResolvedValueOnce({
-          data: {
-            ...baseTicketPayload,
-            SubmittedQuestionItemIds: ['item-2', ' item-3 ', 'item-2'],
-          },
-        } as never)
-
-      const kioskTicket = await kioskExamService.getCurrentTicket()
-      expect(kioskTicket.submittedQuestionItemIds).toEqual(['item-1', 'item-2'])
-
-      const pascalState = await kioskExamService.getTicketState('t-sub-1')
-      expect(pascalState.submittedQuestionItemIds).toEqual(['item-1', 'item-2'])
-
-      const nullState = await kioskExamService.getTicketState('t-sub-1')
-      expect(nullState.submittedQuestionItemIds).toBeUndefined()
+      vi.spyOn(apiClient, 'get').mockResolvedValueOnce({
+        data: {
+          ...baseTicketPayload,
+          SubmittedQuestionItemIds: ['item-2', ' item-3 ', 'item-2'],
+        },
+      } as never)
 
       const workstationTicket = await officialExamService.getCurrentTicket()
       expect(workstationTicket.submittedQuestionItemIds).toEqual(['item-2', 'item-3'])
@@ -1619,117 +1250,7 @@ describe('MF-04 v4.1 Wave 1 Foundation: Archetypes, Services, Writing Draft Stor
       const uploadedNoMime = await questionService.uploadQuestionAudio(audioFileNoMime, 'course-1')
       expect(uploadedNoMime.contentType).toBe('application/octet-stream')
 
-      // 3. kioskExamService preserves Section logical order (NEVER UUID localeCompare!) + mediaKind + isFinalized
-      const getSpy = vi.spyOn(apiClient, 'get').mockResolvedValueOnce({
-        data: {
-          id: 't-order-1',
-          shiftId: 'shift-1',
-          shiftName: 'Ca 1',
-          roomLab: 'Lab 1',
-          startTime: '2026-12-02T06:00:00Z',
-          endTime: '2026-12-02T07:00:00Z',
-          shiftStatus: 'in_progress',
-          sessionTitle: 'PEN401 FE',
-          studentId: 'stu-1',
-          seatNumber: 1,
-          status: 'IN_PROGRESS',
-          serverNowUtc: '2026-12-02T06:01:00Z',
-          sections: [
-            {
-              sectionId: 'ffff-sec-1',
-              orderIndex: 1,
-              title: 'Phần 1',
-              durationMinutes: 10,
-              questionIds: ['q-1'],
-            },
-            {
-              sectionId: '0000-sec-2',
-              orderIndex: 2,
-              title: 'Phần 2',
-              durationMinutes: 10,
-              questionIds: ['q-2'],
-            },
-          ],
-          slotStates: [
-            {
-              slotStateId: 'st-2',
-              sectionStateId: 'ss-2',
-              slotId: 'slot-s2-1',
-              sectionId: '0000-sec-2',
-              slotOrderInSection: 1,
-              status: 'NOT_STARTED',
-            },
-            {
-              slotStateId: 'st-1b',
-              sectionStateId: 'ss-1',
-              slotId: 'slot-s1-2',
-              sectionId: 'ffff-sec-1',
-              slotOrderInSection: 2,
-              status: 'NOT_STARTED',
-            },
-            {
-              slotStateId: 'st-1a',
-              sectionStateId: 'ss-1',
-              slotId: 'slot-s1-1',
-              sectionId: 'ffff-sec-1',
-              slotOrderInSection: 1,
-              status: 'IN_PROGRESS',
-            },
-          ],
-          mediaPreCache: [
-            {
-              questionId: 'q-1',
-              questionItemId: 'item-1',
-              mediaKind: 'item_tts_audio',
-              objectKey: 'exam-media/questions/c1/tts.mp3',
-              downloadUrl: 'https://r2.private/tts',
-              expiresAt: '2026-12-02T06:06:00Z',
-            },
-            {
-              questionId: 'q-2',
-              questionItemId: null,
-              mediaKind: 'UNKNOWN_KIND',
-              objectKey: 'exam-media/questions/c1/stim.mp3',
-              downloadUrl: 'https://r2.private/stim',
-              expiresAt: '2026-12-02T06:06:00Z',
-            },
-          ],
-          questions: [
-            {
-              questionId: 'q-1',
-              orderIndex: 1,
-              title: 'Essay',
-              content: 'Write',
-              bloomLevel: 'Apply',
-              difficulty: 'medium',
-              archetypeCode: 'TEXT_WRITING',
-              savedWritingDraft: {
-                submissionId: 'sub-w1',
-                questionId: 'q-1',
-                questionItemId: null,
-                writtenAnswerText: 'Final essay',
-                draftVersion: 3,
-                savedAt: '2026-12-02T06:05:00Z',
-                isFinalized: true,
-              },
-            },
-          ],
-        },
-      } as never)
-
-      const orderedTicket = await kioskExamService.getCurrentTicket()
-      expect(orderedTicket.slotStates?.map((s) => s.slotId)).toEqual([
-        'slot-s1-1',
-        'slot-s1-2',
-        'slot-s2-1',
-      ])
-      expect(orderedTicket.mediaPreCache?.map((m) => m.mediaKind)).toEqual([
-        'ITEM_TTS_AUDIO',
-        'STIMULUS_AUDIO',
-      ])
-      expect(orderedTicket.questions[0].savedWritingDraft?.isFinalized).toBe(true)
-
-      // 4. examPreparationService.createPaper normalizes questions & trims whitespace audioObjectKey
+      // 3. examPreparationService.createPaper normalizes questions & trims whitespace audioObjectKey
       postSpy.mockResolvedValueOnce({
         data: {
           id: 'paper-1',
@@ -1762,8 +1283,8 @@ describe('MF-04 v4.1 Wave 1 Foundation: Archetypes, Services, Writing Draft Stor
       expect(createdPaper.questions[0].hasAudio).toBeUndefined()
       expect(createdPaper.questions[0].items?.map((i) => i.id)).toEqual(['i1', 'i2'])
 
-      // 5. officialExamService preserves scorecard submissionId & ExamSetQuestion v4.1 fields
-      getSpy
+      // 4. officialExamService preserves scorecard submissionId & ExamSetQuestion v4.1 fields
+      vi.spyOn(apiClient, 'get')
         .mockResolvedValueOnce({
           data: {
             ticketId: 't-grade-1',
@@ -1876,119 +1397,31 @@ describe('MF-04 v4.1 Wave 1 Foundation: Archetypes, Services, Writing Draft Stor
         ),
       ).toBe(2.5)
 
-      // 2. isFinalized / isSubmitted normalization on KioskWritingDraftStateDto + effectiveMaxPoints on audit evidence
-      const baseTicket = {
-        id: 't-sync-1',
-        shiftId: 'shift-1',
-        shiftName: 'Ca 1',
-        roomLab: 'Lab 201',
-        startTime: '2026-12-02T06:00:00Z',
-        endTime: '2026-12-02T07:00:00Z',
-        shiftStatus: 'in_progress',
-        sessionTitle: 'PEN401 FE',
-        studentId: 'stu-1',
-        seatNumber: 1,
-        status: 'IN_PROGRESS',
-        serverNowUtc: '2026-12-02T06:05:00Z',
-      }
-      vi.spyOn(apiClient, 'get')
-        .mockResolvedValueOnce({
-          data: {
-            ...baseTicket,
-            questions: [
+      // 2. effectiveMaxPoints on audit evidence
+      vi.spyOn(apiClient, 'get').mockResolvedValueOnce({
+        data: [
+          {
+            ticketId: 't-sync-1',
+            studentCode: 'SE180001',
+            fullName: 'Nguyễn Văn A',
+            seatNumber: 1,
+            status: 'AI_GRADED',
+            isLocked: false,
+            mainSubmissions: [
               {
-                questionId: 'q-w1',
+                submissionId: 'sub-ev-1',
+                examQuestionId: 'q-1',
                 orderIndex: 1,
-                title: 'Writing 1',
-                content: 'Essay 1',
-                bloomLevel: 'Apply',
-                difficulty: 'medium',
-                archetypeCode: 'TEXT_WRITING',
-                savedWritingDraft: {
-                  submissionId: 'sub-1',
-                  questionId: 'q-w1',
-                  questionItemId: null,
-                  writtenAnswerText: 'Submitted essay',
-                  draftVersion: 4,
-                  savedAt: '2026-12-02T06:04:00Z',
-                  isSubmitted: true,
-                },
-              },
-              {
-                questionId: 'q-w2',
-                orderIndex: 2,
-                title: 'Writing 2',
-                content: 'Essay 2',
-                bloomLevel: 'Apply',
-                difficulty: 'medium',
-                archetypeCode: 'TEXT_WRITING',
-                savedWritingDraft: {
-                  submissionId: 'sub-2',
-                  questionId: 'q-w2',
-                  questionItemId: null,
-                  writtenAnswerText: 'Draft essay',
-                  draftVersion: 1,
-                  savedAt: '2026-12-02T06:03:00Z',
-                },
-              },
-              {
-                questionId: 'q-w3',
-                orderIndex: 3,
-                title: 'Writing 3',
-                content: 'Essay 3',
-                bloomLevel: 'Apply',
-                difficulty: 'medium',
-                archetypeCode: 'TEXT_WRITING',
-                savedWritingDraft: {
-                  submissionId: 'sub-3',
-                  questionId: 'q-w3',
-                  questionItemId: null,
-                  writtenAnswerText: 'Explicit false finalized',
-                  draftVersion: 2,
-                  savedAt: '2026-12-02T06:04:30Z',
-                  isFinalized: false,
-                  isSubmitted: true,
-                },
+                questionItemId: 'item-1',
+                maxPoints: 6,
+                effectiveMaxPoints: 2.25,
+                aiScore: 8,
+                finalScore: 8,
               },
             ],
           },
-        } as never)
-        .mockResolvedValueOnce({
-          data: [
-            {
-              ticketId: 't-sync-1',
-              studentCode: 'SE180001',
-              fullName: 'Nguyễn Văn A',
-              seatNumber: 1,
-              status: 'AI_GRADED',
-              isLocked: false,
-              mainSubmissions: [
-                {
-                  submissionId: 'sub-ev-1',
-                  examQuestionId: 'q-1',
-                  orderIndex: 1,
-                  questionItemId: 'item-1',
-                  maxPoints: 6,
-                  effectiveMaxPoints: 2.25,
-                  aiScore: 8,
-                  finalScore: 8,
-                },
-              ],
-            },
-          ],
-        } as never)
-
-      const syncedTicket = await kioskExamService.getCurrentTicket()
-      expect(syncedTicket.questions[0].savedWritingDraft).toMatchObject({
-        isFinalized: true,
-        isSubmitted: true,
-      })
-      expect(syncedTicket.questions[1].savedWritingDraft?.isFinalized).toBe(false)
-      expect(syncedTicket.questions[1].savedWritingDraft?.isSubmitted).toBeUndefined()
-      expect(syncedTicket.questions[2].savedWritingDraft).toMatchObject({
-        isFinalized: false,
-        isSubmitted: true,
-      })
+        ],
+      } as never)
 
       const auditItems = await officialExamService.getAuditEvidence('shift-1')
       expect(auditItems[0].mainSubmissions?.[0].effectiveMaxPoints).toBe(2.25)

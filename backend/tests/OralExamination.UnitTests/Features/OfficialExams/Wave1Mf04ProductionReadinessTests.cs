@@ -554,7 +554,7 @@ public sealed class Wave1Mf04ProductionReadinessTests
         (await RecoveryGate.BlocksTransfer(db, s.Ticket.Id, default)).Should().BeFalse();
 
         var allowed = await unlockHandler.Handle(
-            new UnlockExamTicketDeviceCommand(s.Officer.Id, s.Ticket.Id, "Máy cũ hỏng nguồn, đã duyệt sự cố để đổi máy dự phòng"),
+            new UnlockExamTicketDeviceCommand(s.Officer.Id, s.Ticket.Id, "Máy cũ hỏng nguồn, đã duyệt sự cố để đổi máy dự phòng", ReconciliationConfirmed: true),
             default);
         allowed.IsSuccess.Should().BeTrue(allowed.Error);
         s.Ticket.DeviceId.Should().BeNull();
@@ -914,10 +914,10 @@ public sealed class Wave1Mf04ProductionReadinessTests
     }
 
     // -------------------------------------------------------------------------
-    // [P1-9b] RefreshTicketMediaUrls allows checked-in SCHEDULED Lobby tickets
+    // [D5] RefreshTicketMediaUrls rejects SCHEDULED tickets / scheduled shifts and allows active IN_PROGRESS tickets
     // -------------------------------------------------------------------------
-    [Fact(DisplayName = "P1-9b: RefreshTicketMediaUrls cho phép vé SCHEDULED đã gắn thiết bị + session token tại Lobby làm mới URL media")]
-    public async Task P1_9b_RefreshTicketMediaUrls_AllowsCheckedInScheduledLobbyTicket()
+    [Fact(DisplayName = "D5 (updated P1-9b): RefreshTicketMediaUrls chặn vé SCHEDULED hoặc ca scheduled và chỉ cấp URL khi vé IN_PROGRESS + ca in_progress đã công bố")]
+    public async Task P1_9b_RefreshTicketMediaUrls_RejectsScheduledTicketOrShift_AndAllowsInProgressTicket()
     {
         await using var db = CreateDb();
         var now = DateTime.UtcNow;
@@ -933,13 +933,25 @@ public sealed class Wave1Mf04ProductionReadinessTests
             .ReturnsAsync(new StoragePresignedDownloadResult("https://r2.test/refreshed-audio", s.Question.AudioObjectKey!, now.AddMinutes(5)));
 
         var handler = new RefreshTicketMediaUrlsCommandHandler(db, storage.Object, new FixedTimeProvider(now));
-        var res = await handler.Handle(
+
+        // 1. SCHEDULED ticket at Lobby -> MUST be rejected (no media URL leakage before start)
+        var scheduledTicketRes = await handler.Handle(
             new RefreshTicketMediaUrlsCommand(s.Student.Id, s.Ticket.Id, s.DeviceId, s.SessionToken),
             default);
-        res.IsSuccess.Should().BeTrue(res.Error);
-        res.Value.MediaPreCache.Should().ContainSingle(m => m.DownloadUrl == "https://r2.test/refreshed-audio");
+        scheduledTicketRes.IsSuccess.Should().BeFalse();
+        scheduledTicketRes.Error.Should().Be(OfficialExamErrors.TicketNotInProgress);
 
-        // Unpublished shift is still denied
+        // 2. IN_PROGRESS ticket while shift is still scheduled -> MUST be rejected with ShiftNotOpen
+        s.Ticket.Status = ExamTicketStatus.InProgress;
+        await db.SaveChangesAsync();
+        var scheduledShiftRes = await handler.Handle(
+            new RefreshTicketMediaUrlsCommand(s.Student.Id, s.Ticket.Id, s.DeviceId, s.SessionToken),
+            default);
+        scheduledShiftRes.IsSuccess.Should().BeFalse();
+        scheduledShiftRes.Error.Should().Be(OfficialExamErrors.ShiftNotOpen);
+
+        // 3. Unpublished in_progress shift -> MUST still be rejected with ShiftNotOpen
+        s.Shift.Status = ExamShiftWindow.InProgress;
         s.Shift.IsExamPublished = false;
         await db.SaveChangesAsync();
         var unpubRes = await handler.Handle(
@@ -947,6 +959,15 @@ public sealed class Wave1Mf04ProductionReadinessTests
             default);
         unpubRes.IsSuccess.Should().BeFalse();
         unpubRes.Error.Should().Be(OfficialExamErrors.ShiftNotOpen);
+
+        // 4. IN_PROGRESS ticket + published in_progress shift within window -> SUCCEEDS
+        s.Shift.IsExamPublished = true;
+        await db.SaveChangesAsync();
+        var activeRes = await handler.Handle(
+            new RefreshTicketMediaUrlsCommand(s.Student.Id, s.Ticket.Id, s.DeviceId, s.SessionToken),
+            default);
+        activeRes.IsSuccess.Should().BeTrue(activeRes.Error);
+        activeRes.Value.MediaPreCache.Should().ContainSingle(m => m.DownloadUrl == "https://r2.test/refreshed-audio");
     }
 
     // -------------------------------------------------------------------------
@@ -982,32 +1003,60 @@ public sealed class Wave1Mf04ProductionReadinessTests
     }
 
     // -------------------------------------------------------------------------
-    // [P1-12] AttachSessionEvidence clamps detected < LastSyncAt gracefully
+    // [B1] AttachSessionEvidence clamps rollback <= 45s gracefully and flags > 45s rollback with INVALID_CAPTURE_TIME + FORWARD reset
     // -------------------------------------------------------------------------
-    [Fact(DisplayName = "P1-12: AttachSessionEvidence kẹp detected < LastSyncAt về LastSyncAt thay vì loại bằng chứng với INVALID_CAPTURE_TIME")]
-    public async Task P1_12_AttachSessionEvidence_ClampsBeforeLastSyncAtGracefully()
+    [Fact(DisplayName = "B1 (updated P1-12): AttachSessionEvidence kẹp lùi <= 45s về LastSyncAt và gắn INVALID_CAPTURE_TIME + reset DetectedAt khi FORWARD nếu lùi > 45s")]
+    public async Task P1_12_AttachSessionEvidence_Enforces45sRollbackThreshold_AndResetsOnForward()
     {
         await using var db = CreateDb();
         var start = new DateTime(2026, 12, 22, 9, 0, 0, DateTimeKind.Utc);
         var end = start.AddMinutes(30);
-        var s = await SeedRichScenarioAsync(db, start, end, resumeState: "HOLD");
-        s.Ticket.LastSyncAt = start.AddMinutes(5);
+
+        // Case A: Rollback 60s (> 45s) -> logs INVALID_CAPTURE_TIME, preserves capture evidence, and FORWARD resets DetectedAt to forward time
+        var sOver = await SeedRichScenarioAsync(db, start, end, resumeState: "HOLD");
+        sOver.Ticket.LastSyncAt = start.AddMinutes(5);
         await db.SaveChangesAsync();
 
-        var clock = new FixedTimeProvider(new DateTimeOffset(start.AddMinutes(7), TimeSpan.Zero));
-        var handler = new RecoveryHandler(db, clock);
-        var incId = Guid.NewGuid();
-
-        var res = await handler.Handle(
-            new RecoveryRequest(s.Student.Id, s.Ticket.Id,
-                new SyncReport(0, new IncidentReport(incId, "SESSION_INTERRUPTED", new DateTimeOffset(start.AddMinutes(4), TimeSpan.Zero), s.Question.Id, s.Item.Id, "cap-rec-1")),
-                DeviceId: s.DeviceId, SessionToken: s.SessionToken),
+        var reportTime = start.AddMinutes(7);
+        var handlerOver = new RecoveryHandler(db, new FixedTimeProvider(new DateTimeOffset(reportTime, TimeSpan.Zero)));
+        var overId = Guid.NewGuid();
+        var overRes = await handlerOver.Handle(
+            new RecoveryRequest(sOver.Student.Id, sOver.Ticket.Id,
+                new SyncReport(0, new IncidentReport(overId, "SESSION_INTERRUPTED", new DateTimeOffset(start.AddMinutes(4), TimeSpan.Zero), sOver.Question.Id, sOver.Item.Id, "cap-rec-over")),
+                DeviceId: sOver.DeviceId, SessionToken: sOver.SessionToken),
             default);
-        res.IsSuccess.Should().BeTrue(res.Error);
+        overRes.IsSuccess.Should().BeTrue(overRes.Error);
 
-        var inc = await db.ExamRecoveryIncidents.AsNoTracking().SingleAsync(i => i.Id == incId);
-        inc.DetectedAt.Should().Be(start.AddMinutes(5));
-        (await db.AuditLogs.AnyAsync(a => a.EntityId == incId && a.Action == "INVALID_CAPTURE_TIME")).Should().BeFalse();
+        var incOver = await db.ExamRecoveryIncidents.AsNoTracking().SingleAsync(i => i.Id == overId);
+        incOver.CaptureId.Should().Be("cap-rec-over");
+        incOver.DetectedAt.Should().Be(reportTime);
+        (await db.AuditLogs.AnyAsync(a => a.EntityId == overId && a.Action == "INVALID_CAPTURE_TIME")).Should().BeTrue();
+
+        var forwardTime = start.AddMinutes(8);
+        var forwardHandler = new RecoveryHandler(db, new FixedTimeProvider(new DateTimeOffset(forwardTime, TimeSpan.Zero)));
+        var fwdRes = await forwardHandler.Handle(
+            new RecoveryRequest(sOver.Proctor.Id, overId, Decision: new("FORWARD", "Giám thị chuyển yêu cầu")),
+            default);
+        fwdRes.IsSuccess.Should().BeTrue(fwdRes.Error);
+        (await db.ExamRecoveryIncidents.AsNoTracking().SingleAsync(i => i.Id == overId))
+            .DetectedAt.Should().Be(forwardTime);
+
+        // Case B: Rollback 30s (<= 45s) -> clamps gracefully to LastSyncAt without INVALID_CAPTURE_TIME
+        var sWithin = await SeedRichScenarioAsync(db, start, end, resumeState: "HOLD");
+        sWithin.Ticket.LastSyncAt = start.AddMinutes(5);
+        await db.SaveChangesAsync();
+
+        var withinId = Guid.NewGuid();
+        var withinRes = await handlerOver.Handle(
+            new RecoveryRequest(sWithin.Student.Id, sWithin.Ticket.Id,
+                new SyncReport(0, new IncidentReport(withinId, "SESSION_INTERRUPTED", new DateTimeOffset(start.AddMinutes(5).AddSeconds(-30), TimeSpan.Zero), sWithin.Question.Id, sWithin.Item.Id, "cap-rec-within")),
+                DeviceId: sWithin.DeviceId, SessionToken: sWithin.SessionToken),
+            default);
+        withinRes.IsSuccess.Should().BeTrue(withinRes.Error);
+
+        var incWithin = await db.ExamRecoveryIncidents.AsNoTracking().SingleAsync(i => i.Id == withinId);
+        incWithin.DetectedAt.Should().Be(start.AddMinutes(5));
+        (await db.AuditLogs.AnyAsync(a => a.EntityId == withinId && a.Action == "INVALID_CAPTURE_TIME")).Should().BeFalse();
     }
 
     // -------------------------------------------------------------------------

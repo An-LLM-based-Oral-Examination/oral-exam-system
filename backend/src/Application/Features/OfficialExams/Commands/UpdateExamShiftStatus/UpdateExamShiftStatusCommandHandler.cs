@@ -49,8 +49,46 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
             return Result<ExamShiftResponse>.Failure("BAD_REQUEST: Trạng thái ca thi yêu cầu không hợp lệ.");
         }
 
-        return await context.ExecuteShiftMutationAsync(request.ShiftId, true, async ct =>
+        var trimmedReason = string.IsNullOrWhiteSpace(request.Reason) ? null : request.Reason.Trim();
+        if (trimmedReason is { Length: > 500 })
         {
+            return Result<ExamShiftResponse>.Failure("VALIDATION: Lý do cập nhật trạng thái ca thi không được vượt quá 500 ký tự.");
+        }
+
+        if (targetStatus == ExamShiftWindow.Cancelled)
+        {
+            var cancelSessionId = await context.RealExamSessionShifts
+                .AsNoTracking()
+                .Where(s => s.Id == request.ShiftId)
+                .Select(s => (Guid?)s.SessionId)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (cancelSessionId.HasValue && cancelSessionId.Value != Guid.Empty)
+            {
+                return await context.ExecuteOfficialSessionAllocationAsync(
+                    cancelSessionId.Value,
+                    sessionCt => context.ExecuteShiftMutationAsync(
+                        request.ShiftId,
+                        true,
+                        ct => UpdateShiftStatusLockedAsync(request, targetStatus, trimmedReason, ct),
+                        sessionCt),
+                    cancellationToken);
+            }
+        }
+
+        return await context.ExecuteShiftMutationAsync(
+            request.ShiftId,
+            true,
+            ct => UpdateShiftStatusLockedAsync(request, targetStatus, trimmedReason, ct),
+            cancellationToken);
+    }
+
+    private async Task<Result<ExamShiftResponse>> UpdateShiftStatusLockedAsync(
+        UpdateExamShiftStatusCommand request,
+        string targetStatus,
+        string? trimmedReason,
+        CancellationToken ct)
+    {
             var shift = await context.RealExamSessionShifts
                 .Include(s => s.ProctorUser)
                 .Include(s => s.ExaminerUser)
@@ -246,20 +284,59 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
                 shift.Status = ExamShiftWindow.Cancelled;
                 shift.IsExamPublished = false;
                 shift.PublishedAt = null;
+
+                int? previousRequiredSetCount = null;
+                int? updatedRequiredSetCount = null;
+                if (shift.SessionId != Guid.Empty)
+                {
+                    var trackedSession = await context.OfficialExamSessions
+                        .FirstOrDefaultAsync(s => s.Id == shift.SessionId, ct);
+                    if (trackedSession is not null
+                        && trackedSession.RequiredSetCount is int requiredCount
+                        && trackedSession.ExamDistributionMode == ExamDistributionModes.SharedPerShift)
+                    {
+                        var hasActiveHandover = trackedSession.HandedOverAt.HasValue
+                            || await context.OfficialExamSessionSets.AsNoTracking()
+                                .AnyAsync(x => x.SessionId == shift.SessionId && x.RevokedAt == null, ct);
+                        if (!hasActiveHandover)
+                        {
+                            var remainingRooms = await ExamPaperRules.ActiveRooms(context, [shift.SessionId])
+                                .Where(r => r.ShiftId != shift.Id)
+                                .ToListAsync(ct);
+                            var remainingSlots = remainingRooms
+                                .GroupBy(r => (r.OriginalStart, r.OriginalEnd))
+                                .Count();
+                            if (remainingSlots >= 1 && requiredCount > remainingSlots)
+                            {
+                                previousRequiredSetCount = requiredCount;
+                                trackedSession.RequiredSetCount = remainingSlots;
+                                updatedRequiredSetCount = remainingSlots;
+                            }
+                        }
+                    }
+                }
+
                 context.AuditLogs.Add(new AuditLog
                 {
                     UserId = request.ActorUserId,
                     Action = "OFFICIAL_EXAM_SHIFT_STATUS_UPDATED",
                     EntityName = nameof(RealExamSessionShift),
                     EntityId = shift.Id,
-                    OldValues = JsonSerializer.Serialize(new { status = oldStatus, isExamPublished = oldIsExamPublished }),
+                    OldValues = JsonSerializer.Serialize(new
+                    {
+                        status = oldStatus,
+                        isExamPublished = oldIsExamPublished,
+                        previousRequiredSetCount
+                    }),
                     NewValues = JsonSerializer.Serialize(new
                     {
                         status = shift.Status,
                         isExamPublished = shift.IsExamPublished,
                         publishedAt = shift.PublishedAt,
+                        reason = trimmedReason,
                         revokedTicketCount = scheduledTickets.Count,
-                        revokedTicketIds = scheduledTickets.Select(t => t.Id).ToArray()
+                        revokedTicketIds = scheduledTickets.Select(t => t.Id).ToArray(),
+                        updatedRequiredSetCount
                     }),
                     CreatedAt = DateTime.UtcNow
                 });
@@ -296,7 +373,6 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
             await context.SaveChangesAsync(ct);
 
             return Result<ExamShiftResponse>.Success(await BuildShiftResponseAsync(shift, ct));
-        }, cancellationToken);
     }
 
     private async Task<ExamShiftResponse> BuildShiftResponseAsync(RealExamSessionShift shift, CancellationToken ct)

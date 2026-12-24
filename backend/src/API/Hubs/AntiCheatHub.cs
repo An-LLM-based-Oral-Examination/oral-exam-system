@@ -27,12 +27,16 @@ public class AntiCheatHub(IApplicationDbContext context) : Hub<IAntiCheatClient>
     [Authorize(Roles = UserRole.ExaminationOfficer)]
     public async Task JoinIncidentInbox()
     {
-        var subject = Context.User?.FindFirstValue("sub") ?? Context.User?.FindFirstValue(ClaimTypes.NameIdentifier);
-        if (!Guid.TryParse(subject, out var id) || !await context.Users.AnyAsync(u =>
-            u.Id == id && u.IsActive && u.Role == UserRole.ExaminationOfficer, Context.ConnectionAborted))
-            throw new HubException("FORBIDDEN");
-        await Groups.AddToGroupAsync(Context.ConnectionId, OfficerInbox);
+        var ct = Context?.ConnectionAborted ?? default;
+        await ValidateActiveActorAsync(
+            user => user?.IsInRole(UserRole.ExaminationOfficer) == true,
+            "FORBIDDEN: Bạn không có quyền theo dõi hộp thư sự cố khảo thí.",
+            UserRole.ExaminationOfficer,
+            ct);
+
+        await Groups.AddToGroupAsync(Context!.ConnectionId, OfficerInbox, ct);
     }
+
     /// <summary>
     /// Cho phép Giám thị, Giám khảo, Trưởng bộ môn phụ trách môn hoặc Cán bộ khảo thí đang hoạt động tham gia nhóm theo dõi ca thi realtime.
     /// </summary>
@@ -43,6 +47,45 @@ public class AntiCheatHub(IApplicationDbContext context) : Hub<IAntiCheatClient>
             throw new HubException("BAD_REQUEST: Mã ca thi không hợp lệ.");
         }
 
+        var ct = Context?.ConnectionAborted ?? default;
+        var actorId = await ValidateActiveActorAsync(
+            user => user?.IsInRole(UserRole.ExaminationOfficer) == true
+                || user?.IsInRole(UserRole.DepartmentHead) == true
+                || user?.IsInRole(UserRole.Proctor) == true
+                || user?.IsInRole(UserRole.Lecturer) == true,
+            "FORBIDDEN: Bạn không có quyền theo dõi vi phạm an ninh phòng thi.",
+            requiredRole: null,
+            ct);
+
+        var shift = await context.RealExamSessionShifts
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.Id == parsedShiftId, ct);
+
+        if (shift is null)
+        {
+            throw new HubException("NOT_FOUND: Ca thi không tồn tại.");
+        }
+
+        var canMonitor = await OfficialExamAuthorization.CanMonitorShiftAntiCheatAsync(
+            context,
+            actorId,
+            shift,
+            ct);
+
+        if (!canMonitor)
+        {
+            throw new HubException("FORBIDDEN: Bạn không phụ trách ca thi phòng Lab này.");
+        }
+
+        await Groups.AddToGroupAsync(Context!.ConnectionId, ShiftGroup(parsedShiftId), ct);
+    }
+
+    private async Task<Guid> ValidateActiveActorAsync(
+        Func<ClaimsPrincipal?, bool> hasAllowedRoleClaim,
+        string forbiddenRoleMessage,
+        string? requiredRole,
+        System.Threading.CancellationToken ct)
+    {
         var userIdValue = Context?.User?.FindFirstValue(ClaimTypes.NameIdentifier)
             ?? Context?.User?.FindFirstValue("sub");
         if (!Guid.TryParse(userIdValue, out var userId) || userId == Guid.Empty)
@@ -50,21 +93,14 @@ public class AntiCheatHub(IApplicationDbContext context) : Hub<IAntiCheatClient>
             throw new HubException("UNAUTHORIZED: Không xác định được danh tính người dùng.");
         }
 
-        var hasAllowedRoleClaim = Context?.User?.IsInRole(UserRole.ExaminationOfficer) == true
-            || Context?.User?.IsInRole(UserRole.DepartmentHead) == true
-            || Context?.User?.IsInRole(UserRole.Proctor) == true
-            || Context?.User?.IsInRole(UserRole.Lecturer) == true;
-
-        if (!hasAllowedRoleClaim)
+        if (!hasAllowedRoleClaim(Context?.User))
         {
-            throw new HubException("FORBIDDEN: Bạn không có quyền theo dõi vi phạm an ninh phòng thi.");
+            throw new HubException(forbiddenRoleMessage);
         }
-
-        var ct = Context?.ConnectionAborted ?? default;
 
         var tokenAuthVersionRaw = Context?.User?.FindFirstValue("auth_version");
         int? tokenAuthVersion = null;
-        if (!string.IsNullOrWhiteSpace(tokenAuthVersionRaw))
+        if (tokenAuthVersionRaw is not null)
         {
             if (!int.TryParse(tokenAuthVersionRaw, out var parsedVer))
             {
@@ -83,32 +119,13 @@ public class AntiCheatHub(IApplicationDbContext context) : Hub<IAntiCheatClient>
             || !actor.IsActive
             || actor.MustChangePassword
             || Context?.User?.IsInRole(actor.Role) != true
+            || (requiredRole is not null && !string.Equals(actor.Role, requiredRole, StringComparison.Ordinal))
             || (tokenAuthVersion.HasValue && actor.AuthVersion != tokenAuthVersion.Value))
         {
             throw new HubException("FORBIDDEN: Tài khoản đã bị khóa, chưa đổi mật khẩu hoặc thay đổi quyền truy cập.");
         }
 
-        var shift = await context.RealExamSessionShifts
-            .AsNoTracking()
-            .FirstOrDefaultAsync(s => s.Id == parsedShiftId, ct);
-
-        if (shift is null)
-        {
-            throw new HubException("NOT_FOUND: Ca thi không tồn tại.");
-        }
-
-        var canMonitor = await OfficialExamAuthorization.CanMonitorShiftAntiCheatAsync(
-            context,
-            actor.Id,
-            shift,
-            ct);
-
-        if (!canMonitor)
-        {
-            throw new HubException("FORBIDDEN: Bạn không phụ trách ca thi phòng Lab này.");
-        }
-
-        await Groups.AddToGroupAsync(Context!.ConnectionId, ShiftGroup(parsedShiftId), ct);
+        return actor.Id;
     }
 
     /// <summary>

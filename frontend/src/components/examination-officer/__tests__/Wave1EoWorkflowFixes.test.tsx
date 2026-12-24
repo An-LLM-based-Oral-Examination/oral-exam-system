@@ -220,15 +220,15 @@ describe('Wave 1 EO workflow fixes', () => {
       </MemoryRouter>,
     )
 
-    expect(await screen.findByText(/Ca 1 Chưa Mở/)).toBeInTheDocument()
-    const deleteButtons = screen.getAllByRole('button', { name: /Xóa ca/i })
-    // Only the scheduled unpublished shift has Xóa ca (NOT the cancelled shift!)
+    expect(await screen.findByText(/Phòng Lab 101 · Ca 1 Chưa Mở/)).toBeInTheDocument()
+    const deleteButtons = screen.getAllByRole('button', { name: /Xóa phòng/i })
+    // Only the scheduled unpublished room has Xóa phòng (NOT the cancelled room!)
     expect(deleteButtons).toHaveLength(1)
 
     fireEvent.click(deleteButtons[0])
     const confirmDialog = await screen.findByRole('alertdialog')
     expect(confirmDialog).toHaveTextContent(/thu hồi toàn bộ ghế chưa sử dụng/i)
-    fireEvent.click(within(confirmDialog).getByRole('button', { name: /Thu hồi ghế & Xóa ca/i }))
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: /Thu hồi ghế & Xóa phòng/i }))
 
     await waitFor(() =>
       expect(officialExamService.deleteShift).toHaveBeenCalledWith('shift-with-tickets', {
@@ -302,6 +302,7 @@ describe('Wave 1 EO workflow fixes', () => {
     await waitFor(() =>
       expect(officialExamService.deleteSession).toHaveBeenCalledWith('session-empty', {
         clearUnallocatedCandidates: true,
+        forceCleanDraftSession: true,
       }),
     )
     unmount()
@@ -342,18 +343,21 @@ describe('Wave 1 EO workflow fixes', () => {
       </MemoryRouter>,
     )
 
-    expect(await screen.findByText(/Ca Quá Giờ/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Xóa ca/i })).toBeDisabled()
-    const cancelBtn = screen.getByRole('button', { name: /Hủy ca/i })
+    expect(await screen.findByText(/Phòng 101 · Ca Quá Giờ/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Xóa phòng$/i })).not.toBeInTheDocument()
+    const cancelBtn = screen.getByRole('button', { name: /Hủy phòng lưu vết/i })
     expect(cancelBtn).toBeEnabled()
     fireEvent.click(cancelBtn)
-    const cancelDialog = await screen.findByRole('alertdialog')
-    fireEvent.click(within(cancelDialog).getByRole('button', { name: /Xác nhận hủy ca/i }))
+    const cancelDialog = await screen.findByRole('dialog', { name: /Hủy phòng/i })
+    const reasonField = within(cancelDialog).getByLabelText(/Lý do hủy phòng/i)
+    fireEvent.change(reasonField, { target: { value: 'Quá giờ bắt đầu nên hủy lưu vết' } })
+    fireEvent.click(within(cancelDialog).getByRole('button', { name: /Xác nhận hủy phòng lưu vết/i }))
 
     await waitFor(() =>
       expect(officialExamService.updateShiftStatus).toHaveBeenCalledWith(
         'shift-past-start',
         'cancelled',
+        'Quá giờ bắt đầu nên hủy lưu vết',
       ),
     )
 

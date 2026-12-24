@@ -9,4 +9,5 @@ public sealed record GetMyWorkstationTicketQuery(
     string? RemoteIpAddress,
     DateTime AtUtc,
     string? DeviceId = null,
-    string? KioskSessionToken = null) : IRequest<Result<StudentWorkstationTicketResponse>>;
+    string? KioskSessionToken = null,
+    string? KioskVersion = null) : IRequest<Result<StudentWorkstationTicketResponse>>;

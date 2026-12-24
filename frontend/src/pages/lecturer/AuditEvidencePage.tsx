@@ -1085,7 +1085,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
   return (
     <div className={cn(ds.page, embedded && 'space-y-3')}>
       {embedded ? (
-        <BackLink to={ROUTE_PATHS.lecturer.audit}>Về danh sách ca thi</BackLink>
+        <BackLink to={normalizedRole === 'DepartmentHead' ? ROUTE_PATHS.departmentHead.audit : ROUTE_PATHS.lecturer.audit}>Về danh sách ca thi</BackLink>
       ) : (
       <section className={ds.section}>
         <SectionHeader icon={Fingerprint} title="Chọn ca thi hậu kiểm"

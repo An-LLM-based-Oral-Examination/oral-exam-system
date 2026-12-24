@@ -76,16 +76,22 @@ public sealed class CompleteTicketSectionCommandHandler(
             return Result<CompleteTicketSectionResponse>.Failure(OfficialExamErrors.Forbidden);
         }
 
-        var isSealedOfflineReplay = string.Equals(ticket.ResumeState, "SEALED_SYNC", StringComparison.Ordinal)
+        var isSyncOnlyOrSealed = ticket.ResumeState is ("SEALED_SYNC" or "SYNC_ONLY");
+        var isOfflineManualReplay = isSyncOnlyOrSealed
+            && string.Equals(normalizedReason, SectionCompletionReason.ManualNext, StringComparison.Ordinal)
             && request.OfflineCompletedAtUtc.HasValue;
+        var isOfflineTimeoutReplay = isSyncOnlyOrSealed
+            && string.Equals(normalizedReason, SectionCompletionReason.SectionTimeout, StringComparison.Ordinal)
+            && !request.OfflineCompletedAtUtc.HasValue;
+        var isSealedOfflineReplay = isOfflineManualReplay || isOfflineTimeoutReplay;
         var deviceError = OfficialExamDeviceGuard.ValidateBoundDeviceAndSession(
             ticket,
             request.DeviceId,
             request.KioskSessionToken,
             requireSessionToken: true,
             requireBoundDevice: true,
-            requiresExamAccess: true,
-            allowSealedDelivery: request.OfflineCompletedAtUtc.HasValue);
+            requiresExamAccess: !isSealedOfflineReplay,
+            allowSealedDelivery: isSealedOfflineReplay);
         if (deviceError is not null)
         {
             return Result<CompleteTicketSectionResponse>.Failure(deviceError);
@@ -148,7 +154,7 @@ public sealed class CompleteTicketSectionCommandHandler(
                     .AnyAsync(
                         i => i.TicketId == ticket.Id
                             && i.Kind == "SYNC_TIMEOUT"
-                            && i.Status == "LATE_ALLOWED",
+                            && (i.Status == "LATE_ALLOWED" || i.ConsumedAt != null),
                         cancellationToken);
                 if (!hasLateApproval)
                 {

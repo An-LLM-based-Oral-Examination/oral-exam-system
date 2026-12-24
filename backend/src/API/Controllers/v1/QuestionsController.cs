@@ -103,17 +103,18 @@ public class QuestionsController : ControllerBase
         var result = await _sender.Send(command);
         if (!result.IsSuccess)
         {
-            if (result.Error.StartsWith("PAYLOAD_TOO_LARGE:", StringComparison.OrdinalIgnoreCase))
+            var error = result.Error ?? string.Empty;
+            if (error.StartsWith("PAYLOAD_TOO_LARGE:", StringComparison.OrdinalIgnoreCase))
             {
-                return QuestionProblem(413, result.Error);
+                return QuestionProblem(413, error);
             }
 
-            if (result.Error.StartsWith("UNSUPPORTED_MEDIA_TYPE:", StringComparison.OrdinalIgnoreCase))
+            if (error.StartsWith("UNSUPPORTED_MEDIA_TYPE:", StringComparison.OrdinalIgnoreCase))
             {
-                return QuestionProblem(415, result.Error);
+                return QuestionProblem(415, error);
             }
 
-            return QuestionProblem(400, result.Error);
+            return MapQuestionError(error, StatusCodes.Status400BadRequest);
         }
 
         return Ok(result.Value);
@@ -199,37 +200,28 @@ public class QuestionsController : ControllerBase
         var result = await _sender.Send(command, cancellationToken);
         if (!result.IsSuccess)
         {
-            if (result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase))
+            var error = result.Error ?? string.Empty;
+            if (error.StartsWith("VALIDATION:", StringComparison.OrdinalIgnoreCase))
             {
-                return QuestionProblem(StatusCodes.Status403Forbidden, result.Error);
+                return QuestionProblem(StatusCodes.Status422UnprocessableEntity, error);
             }
 
-            if (result.Error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase))
+            if (error.StartsWith("PAYLOAD_TOO_LARGE:", StringComparison.OrdinalIgnoreCase))
             {
-                return QuestionProblem(StatusCodes.Status404NotFound, result.Error);
+                return QuestionProblem(StatusCodes.Status413PayloadTooLarge, error);
             }
 
-            if (result.Error.StartsWith("VALIDATION:", StringComparison.OrdinalIgnoreCase))
+            if (error.StartsWith("UNSUPPORTED_AUDIO_MEDIA_TYPE:", StringComparison.OrdinalIgnoreCase))
             {
-                return QuestionProblem(StatusCodes.Status422UnprocessableEntity, result.Error);
+                return QuestionProblem(StatusCodes.Status415UnsupportedMediaType, error);
             }
 
-            if (result.Error.StartsWith("PAYLOAD_TOO_LARGE:", StringComparison.OrdinalIgnoreCase))
+            if (error.StartsWith("STORAGE_UNAVAILABLE:", StringComparison.OrdinalIgnoreCase))
             {
-                return QuestionProblem(StatusCodes.Status413PayloadTooLarge, result.Error);
+                return QuestionProblem(StatusCodes.Status503ServiceUnavailable, error);
             }
 
-            if (result.Error.StartsWith("UNSUPPORTED_AUDIO_MEDIA_TYPE:", StringComparison.OrdinalIgnoreCase))
-            {
-                return QuestionProblem(StatusCodes.Status415UnsupportedMediaType, result.Error);
-            }
-
-            if (result.Error.StartsWith("STORAGE_UNAVAILABLE:", StringComparison.OrdinalIgnoreCase))
-            {
-                return QuestionProblem(StatusCodes.Status503ServiceUnavailable, result.Error);
-            }
-
-            return QuestionProblem(StatusCodes.Status400BadRequest, result.Error);
+            return MapQuestionError(error, StatusCodes.Status400BadRequest);
         }
 
         return Ok(result.Value);
@@ -263,22 +255,13 @@ public class QuestionsController : ControllerBase
         var result = await _sender.Send(new GetQuestionAudioPreviewUrlQuery(id, itemId, currentUserId, role), cancellationToken);
         if (!result.IsSuccess)
         {
-            if (result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase))
+            var error = result.Error ?? string.Empty;
+            if (error.StartsWith("STORAGE_UNAVAILABLE:", StringComparison.OrdinalIgnoreCase))
             {
-                return QuestionProblem(StatusCodes.Status403Forbidden, result.Error);
+                return QuestionProblem(StatusCodes.Status503ServiceUnavailable, error);
             }
 
-            if (result.Error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase))
-            {
-                return QuestionProblem(StatusCodes.Status404NotFound, result.Error);
-            }
-
-            if (result.Error.StartsWith("STORAGE_UNAVAILABLE:", StringComparison.OrdinalIgnoreCase))
-            {
-                return QuestionProblem(StatusCodes.Status503ServiceUnavailable, result.Error);
-            }
-
-            return QuestionProblem(StatusCodes.Status400BadRequest, result.Error);
+            return MapQuestionError(error, StatusCodes.Status400BadRequest);
         }
 
         return Ok(result.Value);
@@ -311,12 +294,7 @@ public class QuestionsController : ControllerBase
         var result = await _sender.Send(command);
         if (!result.IsSuccess)
         {
-            if (result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase))
-            {
-                return QuestionProblem(403, result.Error);
-            }
-
-            return QuestionProblem(400, result.Error);
+            return MapQuestionError(result.Error, StatusCodes.Status400BadRequest);
         }
 
         return Ok(result.Value);
@@ -364,12 +342,7 @@ public class QuestionsController : ControllerBase
         var result = await _sender.Send(command);
         if (!result.IsSuccess)
         {
-            if (result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase))
-            {
-                return QuestionProblem(403, result.Error);
-            }
-
-            return QuestionProblem(422, result.Error);
+            return MapQuestionError(result.Error, StatusCodes.Status422UnprocessableEntity);
         }
 
         return CreatedAtAction(nameof(GetQuestionById), new { id = result.Value }, new { questionId = result.Value });
@@ -416,12 +389,7 @@ public class QuestionsController : ControllerBase
         var result = await _sender.Send(command);
         if (!result.IsSuccess)
         {
-            if (result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase))
-            {
-                return QuestionProblem(403, result.Error);
-            }
-
-            return QuestionProblem(422, result.Error);
+            return MapQuestionError(result.Error, StatusCodes.Status422UnprocessableEntity);
         }
 
         return CreatedAtAction(nameof(GetQuestionById), new { id = result.Value }, new { questionId = result.Value });
@@ -468,12 +436,7 @@ public class QuestionsController : ControllerBase
         var result = await _sender.Send(command);
         if (!result.IsSuccess)
         {
-            if (result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase))
-            {
-                return QuestionProblem(403, result.Error);
-            }
-
-            return QuestionProblem(422, result.Error);
+            return MapQuestionError(result.Error, StatusCodes.Status422UnprocessableEntity);
         }
 
         return CreatedAtAction(nameof(GetQuestionById), new { id = result.Value }, new { questionId = result.Value });
@@ -499,23 +462,14 @@ public class QuestionsController : ControllerBase
         var result = await _sender.Send(command);
         if (!result.IsSuccess)
         {
-            if (result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase))
+            var error = result.Error ?? string.Empty;
+            if (error.StartsWith("INVARIANT:", StringComparison.OrdinalIgnoreCase) ||
+                error.StartsWith("VALIDATION:", StringComparison.OrdinalIgnoreCase))
             {
-                return QuestionProblem(403, result.Error);
+                return QuestionProblem(StatusCodes.Status422UnprocessableEntity, error);
             }
 
-            if (result.Error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase))
-            {
-                return QuestionProblem(404, result.Error);
-            }
-
-            if (result.Error.StartsWith("INVARIANT:", StringComparison.OrdinalIgnoreCase) ||
-                result.Error.StartsWith("VALIDATION:", StringComparison.OrdinalIgnoreCase))
-            {
-                return QuestionProblem(422, result.Error);
-            }
-
-            return QuestionProblem(400, result.Error);
+            return MapQuestionError(error, StatusCodes.Status400BadRequest);
         }
 
         return StatusCode(StatusCodes.Status201Created, result.Value);
@@ -542,17 +496,7 @@ public class QuestionsController : ControllerBase
         var result = await _sender.Send(command);
         if (!result.IsSuccess)
         {
-            if (result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase))
-            {
-                return QuestionProblem(403, result.Error);
-            }
-
-            if (result.Error.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase))
-            {
-                return QuestionProblem(409, result.Error);
-            }
-
-            return QuestionProblem(422, result.Error);
+            return MapQuestionError(result.Error, StatusCodes.Status422UnprocessableEntity);
         }
 
         return Ok(result.Value);
@@ -623,9 +567,7 @@ public class QuestionsController : ControllerBase
         var result = await _sender.Send(query with { ActorId = GetCurrentUserId(), ActorRole = role, ApprovedBy = null });
         if (!result.IsSuccess)
         {
-            if (result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase))
-                return QuestionProblem(403, result.Error);
-            return QuestionProblem(400, result.Error);
+            return MapQuestionError(result.Error, StatusCodes.Status400BadRequest);
         }
 
         return Ok(result.Value);
@@ -657,11 +599,7 @@ public class QuestionsController : ControllerBase
         var result = await _sender.Send(query);
         if (!result.IsSuccess)
         {
-            if (result.Error.StartsWith("FORBIDDEN:", StringComparison.Ordinal))
-            {
-                return QuestionProblem(403, result.Error);
-            }
-            return QuestionProblem(400, result.Error);
+            return MapQuestionError(result.Error, StatusCodes.Status400BadRequest);
         }
 
         return Ok(result.Value);
@@ -678,12 +616,7 @@ public class QuestionsController : ControllerBase
         var result = await _sender.Send(new GetQuestionByIdQuery(id, GetCurrentUserId(), role));
         if (!result.IsSuccess)
         {
-            if (result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase))
-            {
-                return QuestionProblem(StatusCodes.Status403Forbidden, result.Error);
-            }
-
-            return QuestionProblem(StatusCodes.Status404NotFound, result.Error);
+            return MapQuestionError(result.Error, StatusCodes.Status404NotFound);
         }
 
         return Ok(result.Value);
@@ -728,9 +661,20 @@ public class QuestionsController : ControllerBase
     }
 
     private IActionResult MutationProblem(string error) =>
-        QuestionProblem(error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) ? 403 :
-            error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) ? 404 :
-            error.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) ? 409 : 422, error);
+        MapQuestionError(error, StatusCodes.Status422UnprocessableEntity);
+
+    private IActionResult MapQuestionError(string? error, int defaultStatus)
+    {
+        var normalizedError = error ?? string.Empty;
+        var status = normalizedError.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase)
+            ? StatusCodes.Status403Forbidden
+            : normalizedError.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase)
+                ? StatusCodes.Status404NotFound
+                : normalizedError.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase)
+                    ? StatusCodes.Status409Conflict
+                    : defaultStatus;
+        return QuestionProblem(status, normalizedError);
+    }
 
     private IActionResult QuestionProblem(int status, string detail)
     {

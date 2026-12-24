@@ -1,10 +1,12 @@
 import type {
   BatchPracticeAnswer,
+  ExamInputMode,
   PracticeAnswerDetail,
   PracticeDifficulty,
   PracticeQuestion,
   PracticeSessionConfig,
 } from '@/types/practice.types'
+import { normalizeExamInputMode } from '@/lib/examInputMode'
 import { safeJsonParse } from '@/utils/json.utils'
 
 const STORAGE_PREFIX = 'mf01_practice_session:'
@@ -23,6 +25,7 @@ export interface StoredPracticeRuntime {
   sessionId: string
   studentId: string
   transcriptBufferSeconds: number
+  examInputMode?: ExamInputMode
   config: PracticeSessionConfig
   questions: PracticeQuestion[]
   drafts: BatchPracticeAnswer[]
@@ -116,7 +119,23 @@ function getSafeSessionStorage(): Storage | null {
 
 export function savePracticeRuntime(runtime: StoredPracticeRuntime) {
   try {
-    getSafeSessionStorage()?.setItem(storageKey(runtime.sessionId), JSON.stringify(runtime))
+    const normalizedExamInputMode = normalizeExamInputMode(
+      runtime.examInputMode ?? runtime.config.examInputMode,
+    )
+    const normalizedRuntime: StoredPracticeRuntime = {
+      ...runtime,
+      examInputMode: normalizedExamInputMode,
+      config: {
+        ...runtime.config,
+        examInputMode: normalizedExamInputMode,
+      },
+      draftAnswerMode:
+        normalizedExamInputMode === 'VoiceOnly' ? 'voice' : (runtime.draftAnswerMode ?? 'voice'),
+    }
+    getSafeSessionStorage()?.setItem(
+      storageKey(normalizedRuntime.sessionId),
+      JSON.stringify(normalizedRuntime),
+    )
   } catch {
     // Bỏ qua QuotaExceededError / SecurityError để không làm văng phiên luyện tập.
   }
@@ -128,13 +147,21 @@ export function loadPracticeRuntime(sessionId: string): StoredPracticeRuntime | 
     if (!rawValue) return null
     const value = safeJsonParse<unknown>(rawValue, null)
     if (!isStoredRuntime(value)) return null
+    const examInputMode = normalizeExamInputMode(
+      value.examInputMode ?? value.config.examInputMode,
+    )
     return {
       ...value,
+      examInputMode,
+      config: {
+        ...value.config,
+        examInputMode,
+      },
       pendingSubmission: value.pendingSubmission ?? null,
       submittedAnswerIdsByQuestion: value.submittedAnswerIdsByQuestion ?? {},
       draftAnswerText: value.draftAnswerText ?? '',
       voiceBaselineTranscript: value.voiceBaselineTranscript ?? value.draftAnswerText ?? '',
-      draftAnswerMode: value.draftAnswerMode ?? 'voice',
+      draftAnswerMode: examInputMode === 'VoiceOnly' ? 'voice' : (value.draftAnswerMode ?? 'voice'),
       showBuffer: value.showBuffer ?? false,
       bufferDeadlineTimestamp: value.bufferDeadlineTimestamp ?? null,
     }

@@ -34,4 +34,6 @@ public static class OfficialExamRules
     public const string FollowUpStatusSkippedNoFollowUp = "SKIPPED_NO_FOLLOWUP";
     public const int KioskMediaPreCacheUrlLifetimeMinutes = 5;
     public const int MaxWrittenAnswerLength = 50_000;
+    public const int MaxRecoveryCompensatedSeconds = 600;
+    public const int MaxRecoveryDetectedRollbackSeconds = 45;
 }

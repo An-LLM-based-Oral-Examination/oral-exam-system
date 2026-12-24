@@ -1140,12 +1140,20 @@ describe('EO Shift Staff & Time UX Helpers', () => {
   })
 
   it('computes balanced default required exam sets across single-shift, multi-shift, cancelled shifts, and 0-student boundaries', () => {
-    // 73 students -> multi-shift packs up to 24 per room -> suggests 24 sets
+    // 73 students -> 4 rooms (<= 5 rooms/shift = single shift) balanced 19+18+18+18 -> suggests 19 sets
     expect(
       computeDefaultRequiredExamSets({
         eligibleStudentCount: 73,
         maxStudentsPerRoom: 24,
         recommendedRoomCount: 4,
+      }),
+    ).toBe(19)
+    // 121 students -> 6 rooms (> 5 rooms/shift = multi-shift) packs up to 24 per room -> suggests 24 sets
+    expect(
+      computeDefaultRequiredExamSets({
+        eligibleStudentCount: 121,
+        maxStudentsPerRoom: 24,
+        recommendedRoomCount: 6,
       }),
     ).toBe(24)
     // 27 students -> 2 rooms balanced -> 14 + 13 -> suggests 14 sets

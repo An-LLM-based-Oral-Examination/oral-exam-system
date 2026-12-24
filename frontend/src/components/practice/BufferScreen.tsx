@@ -7,7 +7,7 @@ import { toast } from '@/components/common/toastStore'
 import { lockBodyScroll } from '@/design/bodyScrollLock'
 import { cn } from '@/lib/utils'
 import { checkTranscriptRevision, isWhisperSilenceHallucination } from '@/lib/transcriptGuards'
-import { Clock, CheckCircle, Edit3, AlertTriangle, RotateCcw } from 'lucide-react'
+import { Clock, CheckCircle, Edit3, AlertTriangle, LockKeyhole, RotateCcw } from 'lucide-react'
 
 interface BufferScreenProps {
   initialTranscript: string
@@ -18,6 +18,7 @@ interface BufferScreenProps {
   onCancel?: (currentTranscript: string) => void
   onReRecord?: () => void
   isSubmitting?: boolean
+  isVoiceOnly?: boolean
   errorMessage?: string
   warningMessage?: string
 }
@@ -48,6 +49,7 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
   onCancel,
   onReRecord,
   isSubmitting = false,
+  isVoiceOnly = false,
   errorMessage,
   warningMessage,
 }) => {
@@ -141,9 +143,18 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
   const handleConfirm = useCallback(
     (fromDeadline = false) => {
       if (hasSubmittedRef.current || isSubmittingRef.current) return
-      const finalText = transcriptRef.current.trim()
       const baseline = baselineTranscriptRef.current.trim()
       const isBaselineInaudible = isTranscriptInaudibleOrEmpty(baseline)
+      const finalText = isVoiceOnly ? baseline : transcriptRef.current.trim()
+
+      if (isVoiceOnly && isBaselineInaudible) {
+        if (fromDeadline) {
+          handleReRecord()
+          return
+        }
+        setValidationMessage('Chưa có bản ghi âm giọng nói hợp lệ. Vui lòng bấm Thu âm lại.')
+        return
+      }
 
       if (finalText.length < 10) {
         if (fromDeadline) {
@@ -156,12 +167,16 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
           handleReRecord()
           return
         }
-        setValidationMessage('Câu trả lời cần ít nhất 10 ký tự trước khi nộp.')
+        setValidationMessage(
+          isVoiceOnly
+            ? 'Bản ghi âm quá ngắn (cần ít nhất 10 ký tự). Vui lòng bấm Thu âm lại.'
+            : 'Câu trả lời cần ít nhất 10 ký tự trước khi nộp.',
+        )
         return
       }
 
       // Voice-First Gate: chỉ áp dụng khi bản ghi âm ban đầu là giọng nói hợp lệ (không phải âm thanh im lặng/rỗng)
-      if (!isBaselineInaudible && baseline.length >= 10) {
+      if (!isVoiceOnly && !isBaselineInaudible && baseline.length >= 10) {
         const revision = checkTranscriptRevision(baseline, finalText)
         if (!revision.isAllowed) {
           if (fromDeadline) {
@@ -182,7 +197,7 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
       setValidationMessage('')
       onConfirmSubmitRef.current(finalText)
     },
-    [handleReRecord],
+    [handleReRecord, isVoiceOnly],
   )
 
   useEffect(() => {
@@ -229,7 +244,11 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
           <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="flex min-w-0 items-start gap-3">
               <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#1C4D8D] text-white shadow-[0_8px_20px_rgba(36,94,234,0.24)] sm:size-11">
-                <Edit3 className="size-5" aria-hidden="true" />
+                {isVoiceOnly ? (
+                  <LockKeyhole className="size-5" aria-hidden="true" />
+                ) : (
+                  <Edit3 className="size-5" aria-hidden="true" />
+                )}
               </span>
               <div className="min-w-0">
                 <p className="text-xs font-bold tracking-[0.1em] text-[#1C4D8D] uppercase">
@@ -239,21 +258,22 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
                   id="buffer-screen-title"
                   className="mt-1 text-lg leading-tight font-bold text-[#0F2854] sm:text-xl"
                 >
-                  Hiệu đính bản trả lời
+                  {isVoiceOnly ? 'Rà soát bản trả lời' : 'Hiệu đính bản trả lời'}
                 </CardTitle>
                 <p
                   id="buffer-screen-description"
                   className="mt-1.5 max-w-xl text-xs leading-relaxed text-[#1E3A5F]"
                 >
-                  Kiểm tra nội dung lần cuối trước khi hệ thống tự động nộp câu trả lời khi hết thời
-                  gian.
+                  {isVoiceOnly
+                    ? 'Kiểm tra văn bản bóc băng trước khi hệ thống tự động nộp khi hết thời gian hoặc bấm Thu âm lại nếu cần.'
+                    : 'Kiểm tra nội dung lần cuối trước khi hệ thống tự động nộp câu trả lời khi hết thời gian.'}
                 </p>
               </div>
             </div>
 
             <div
               role="timer"
-              aria-label={`Còn ${minutes} phút ${seconds} giây để hiệu đính`}
+              aria-label={`Còn ${minutes} phút ${seconds} giây để ${isVoiceOnly ? 'rà soát' : 'hiệu đính'}`}
               className={`flex min-h-11 shrink-0 items-center justify-center gap-2 self-start rounded-xl border px-3.5 font-mono text-sm font-black tabular-nums shadow-sm sm:min-w-28 ${
                 timeLeft <= 10
                   ? 'border-rose-200 bg-rose-50 text-rose-700'
@@ -293,6 +313,19 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
         </CardHeader>
 
         <CardContent className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-white p-4 sm:p-6">
+          {isVoiceOnly && (
+            <div
+              role="status"
+              className="flex items-start gap-2.5 rounded-xl border border-[#9EB7D2] bg-[#E7F3FB] p-3.5 text-sm leading-relaxed text-[#0F2854] shadow-xs"
+            >
+              <LockKeyhole className="mt-0.5 size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+              <p className="flex-1 text-xs font-semibold leading-relaxed text-[#0F2854]">
+                Chế độ chỉ thu giọng nói (VoiceOnly) — văn bản bóc băng chỉ để xem, không thể chỉnh
+                sửa thủ công. Hãy ghi âm lại nếu cần điều chỉnh.
+              </p>
+            </div>
+          )}
+
           {isInitialInaudible && (
             <div
               role="alert"
@@ -304,7 +337,17 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
                   {INAUDIBLE_TRANSCRIPT_BANNER}
                 </p>
                 <p className="mt-1 text-xs text-amber-800">
-                  Bạn có thể nhập câu trả lời trực tiếp bên dưới hoặc bấm nút <strong>Thu âm lại</strong> để ghi âm lại câu trả lời.
+                  {isVoiceOnly ? (
+                    <>
+                      Môn học chỉ cho phép trả lời bằng giọng nói — hãy bấm nút{' '}
+                      <strong>Thu âm lại</strong> để ghi âm lại câu trả lời.
+                    </>
+                  ) : (
+                    <>
+                      Bạn có thể nhập câu trả lời trực tiếp bên dưới hoặc bấm nút{' '}
+                      <strong>Thu âm lại</strong> để ghi âm lại câu trả lời.
+                    </>
+                  )}
                 </p>
               </div>
             </div>
@@ -331,7 +374,9 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
                 Bản trả lời của bạn
               </label>
               <p className="mt-1 text-sm leading-relaxed text-[#1E3A5F]">
-                Bạn có thể sửa lỗi phiên âm hoặc lỗi nhập liệu trước khi xác nhận nộp.
+                {isVoiceOnly
+                  ? 'Văn bản bóc băng từ giọng nói chỉ để xem (không thể chỉnh sửa thủ công).'
+                  : 'Bạn có thể sửa lỗi phiên âm hoặc lỗi nhập liệu trước khi xác nhận nộp.'}
               </p>
             </div>
             <span className="shrink-0 text-sm font-semibold text-[#1E3A5F]" aria-live="polite">
@@ -341,13 +386,18 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
 
           <div
             className={cn(
-              'rounded-2xl border border-[#7290B0] bg-[#4988C4]/16 p-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] focus-within:border-[#7fa4ff] focus-within:ring-3 focus-within:ring-[#1C4D8D]/10',
+              'rounded-2xl border border-[#7290B0] bg-[#4988C4]/16 p-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.8)]',
+              !isVoiceOnly &&
+                'focus-within:border-[#7fa4ff] focus-within:ring-3 focus-within:ring-[#1C4D8D]/10',
+              isVoiceOnly && 'border-[#9EB7D2] bg-[#E7F3FB]/50',
               validationMessage && cn(fieldInvalidClass, 'focus-within:border-[#c2415b] focus-within:ring-[#c2415b]/25'),
             )}
           >
             <textarea
               ref={transcriptElementRef}
               id="practice-transcript-editor"
+              readOnly={isVoiceOnly}
+              aria-readonly={isVoiceOnly ? 'true' : undefined}
               aria-invalid={validationMessage ? true : undefined}
               aria-describedby={
                 validationMessage
@@ -355,11 +405,15 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
                   : 'practice-transcript-help'
               }
               className={cn(
-                'min-h-44 w-full resize-y rounded-xl border-0 bg-white p-3.5 text-sm leading-6 text-[#0F2854] shadow-sm outline-none placeholder:text-[#27476E] disabled:cursor-wait disabled:bg-[#f6f8fb] sm:min-h-56 sm:p-4',
+                'min-h-44 w-full resize-y rounded-xl border-0 p-3.5 text-sm leading-6 shadow-sm outline-none placeholder:text-[#27476E] disabled:cursor-wait disabled:bg-[#f6f8fb] sm:min-h-56 sm:p-4',
+                isVoiceOnly
+                  ? 'cursor-default bg-[#f4f7fb] text-[#1E3A5F]'
+                  : 'bg-white text-[#0F2854]',
                 validationMessage && 'ring-1 ring-[#c2415b]',
               )}
               value={transcript}
               onChange={(event) => {
+                if (isVoiceOnly) return
                 setTranscript(event.target.value)
                 transcriptRef.current = event.target.value
                 onTranscriptChange?.(event.target.value)
@@ -371,9 +425,11 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
               onCut={(event) => event.preventDefault()}
               onDrop={(event) => event.preventDefault()}
               placeholder={
-                isInitialInaudible
-                  ? 'Nhập nội dung câu trả lời của bạn tại đây hoặc bấm Thu âm lại...'
-                  : 'Nội dung câu trả lời…'
+                isVoiceOnly
+                  ? 'Văn bản bóc băng từ giọng nói sẽ hiển thị tại đây (chỉ xem)…'
+                  : isInitialInaudible
+                    ? 'Nhập nội dung câu trả lời của bạn tại đây hoặc bấm Thu âm lại...'
+                    : 'Nội dung câu trả lời…'
               }
               disabled={isSubmitting}
             />
@@ -385,8 +441,9 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
           >
             <CheckCircle className="mt-0.5 size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
             <span>
-              Hãy chú ý tên công nghệ, từ viết tắt và thuật ngữ tiếng Anh. Hệ thống chỉ lưu nội dung
-              văn bản cuối cùng trong phiên luyện tập.
+              {isVoiceOnly
+                ? 'Hệ thống chỉ ghi nhận văn bản bóc băng trực tiếp từ giọng nói của bạn. Bấm Thu âm lại nếu bản nhận diện chưa chính xác.'
+                : 'Hãy chú ý tên công nghệ, từ viết tắt và thuật ngữ tiếng Anh. Hệ thống chỉ lưu nội dung văn bản cuối cùng trong phiên luyện tập.'}
             </span>
           </div>
 
@@ -432,7 +489,7 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
             size="md"
             onClick={() => handleConfirm(false)}
             isLoading={isSubmitting}
-            disabled={transcript.trim().length < 10}
+            disabled={transcript.trim().length < 10 || (isVoiceOnly && isInitialInaudible)}
             className="h-10 w-full rounded-xl bg-[#1C4D8D] px-5 text-sm font-bold text-white shadow-[0_10px_24px_rgba(36,94,234,0.22)] hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] focus:ring-[#1C4D8D] disabled:shadow-none sm:w-auto motion-reduce:transform-none"
           >
             <CheckCircle className="size-4" aria-hidden="true" />

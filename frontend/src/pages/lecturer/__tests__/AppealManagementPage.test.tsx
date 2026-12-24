@@ -1562,4 +1562,65 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     expect(await screen.findByText('Điểm phải nằm trong khoảng 0 – 10.')).toBeInTheDocument()
     expect(screen.queryByText(/0 – null/i)).not.toBeInTheDocument()
   })
+
+  it('disables initialAuditorUserId alongside initialExaminerUserId in single-assign lecturer dropdown', async () => {
+    mocks.role = 'ExaminationOfficer'
+    mocks.userId = 'eo-1'
+    mocks.list.mockResolvedValue([
+      {
+        ...submittedAppeal,
+        id: 'appeal-auditor-guard',
+        initialExaminerUserId: 'lecturer-initial',
+        initialAuditorUserId: 'lecturer-auditor',
+      },
+    ])
+    mocks.getAllocationProposal.mockResolvedValue({
+      ...sampleProposal,
+      lecturerSummaries: [
+        { lecturerId: 'lecturer-initial', lecturerName: 'Giám Khảo Đầu', email: 'gk@fpt.edu.vn', assignedCount: 0, existingActiveCount: 0, remainingQuota: 24 },
+        { lecturerId: 'lecturer-auditor', lecturerName: 'Giảng Viên Hậu Kiểm Đầu', email: 'hk@fpt.edu.vn', assignedCount: 0, existingActiveCount: 0, remainingQuota: 24 },
+        { lecturerId: 'lecturer-clean', lecturerName: 'Giảng Viên Độc Lập', email: 'dl@fpt.edu.vn', assignedCount: 0, existingActiveCount: 0, remainingQuota: 24 },
+      ],
+      items: [
+        {
+          appealId: 'appeal-auditor-guard',
+          ticketId: 'ticket-1',
+          studentCode: 'SE170001',
+          studentName: 'Nguyen Van A',
+          sessionId: 'session-1',
+          sessionTitle: 'PRN231 · FE',
+          initialExaminerUserId: 'lecturer-initial',
+          initialExaminerName: 'Giám Khảo Đầu',
+          proposedLecturerId: 'lecturer-clean',
+          proposedLecturerName: 'Giảng Viên Độc Lập',
+          originalScore: 6.5,
+          reason: 'Xin chấm lại.',
+        },
+      ],
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/appeals']}>
+        <Routes>
+          <Route path="/examination-officer/appeals" element={<AppealManagementPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    const select = (await screen.findByLabelText('Chọn giảng viên chấm lại độc lập')) as HTMLSelectElement
+    await waitFor(() => {
+      const auditorOption = within(select).getByRole('option', {
+        name: /Giảng Viên Hậu Kiểm Đầu.*Giảng viên hậu kiểm đầu/i,
+      }) as HTMLOptionElement
+      expect(auditorOption.disabled).toBe(true)
+    })
+    const examinerOption = within(select).getByRole('option', {
+      name: /Giám Khảo Đầu.*Giám khảo đầu/i,
+    }) as HTMLOptionElement
+    const cleanOption = within(select).getByRole('option', {
+      name: /Giảng Viên Độc Lập/i,
+    }) as HTMLOptionElement
+    expect(examinerOption.disabled).toBe(true)
+    expect(cleanOption.disabled).toBe(false)
+  })
 })

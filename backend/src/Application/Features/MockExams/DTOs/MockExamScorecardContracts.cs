@@ -59,5 +59,6 @@ public record MockExamScorecardDto(
     string? CloCode = null,
     bool IsGradingPending = false,
     int TranscriptBufferSeconds = 60,
-    int MaxFollowUps = 0
+    int MaxFollowUps = 0,
+    string ExamInputMode = "VoiceWithTranscriptEdit"
 );

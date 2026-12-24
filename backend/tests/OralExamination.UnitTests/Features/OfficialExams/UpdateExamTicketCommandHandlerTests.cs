@@ -165,7 +165,7 @@ public sealed class UpdateExamTicketCommandHandlerTests
 
         var handler = new UpdateExamTicketCommandHandler(db, Clock());
 
-        // Move room1 -> room2 with auto seat (null): seat #1 taken -> #2; setA conflicts -> resolved to setB
+        // Move room1 -> room2 with auto seat (null): seat #1 taken -> #2; setA conflicts in room2 -> clears draft paper cleanly (Wave 2 spec)
         var transferToRoom2 = await handler.Handle(
             new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, movingTicket.Id, room2.Id, null),
             CancellationToken.None);
@@ -173,18 +173,41 @@ public sealed class UpdateExamTicketCommandHandlerTests
         transferToRoom2.IsSuccess.Should().BeTrue(transferToRoom2.Error);
         transferToRoom2.Value.ShiftId.Should().Be(room2.Id);
         transferToRoom2.Value.SeatNumber.Should().Be(2);
-        transferToRoom2.Value.ExamSetId.Should().Be(setB.Id);
-        transferToRoom2.Value.ExamSetCode.Should().Be("DE-02");
+        transferToRoom2.Value.SessionSetId.Should().BeNull();
+        transferToRoom2.Value.ExamSetId.Should().BeNull();
+        transferToRoom2.Value.ExamSetCode.Should().BeNull();
+        transferToRoom2.Value.ExamCode.Should().BeNull();
 
-        // A shortage must leave the original room, seat and assigned paper intact.
+        // Non-conflicting paper in same slot is preserved; moving to room3 where setB also conflicts clears draft paper cleanly
+        movingTicket.SessionSetId = sessionSetB.Id;
+        movingTicket.SessionSet = sessionSetB;
+        await db.SaveChangesAsync();
+
+        var transferBackToRoom1 = await handler.Handle(
+            new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, movingTicket.Id, room1.Id, 3),
+            CancellationToken.None);
+
+        transferBackToRoom1.IsSuccess.Should().BeTrue(transferBackToRoom1.Error);
+        transferBackToRoom1.Value.ShiftId.Should().Be(room1.Id);
+        transferBackToRoom1.Value.SeatNumber.Should().Be(3);
+        transferBackToRoom1.Value.SessionSetId.Should().Be(sessionSetB.Id);
+        transferBackToRoom1.Value.ExamSetId.Should().Be(setB.Id);
+        transferBackToRoom1.Value.ExamSetCode.Should().Be("DE-02");
+
         var transferToRoom3 = await handler.Handle(
             new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, movingTicket.Id, room3.Id, 4),
             CancellationToken.None);
 
-        transferToRoom3.IsSuccess.Should().BeFalse();
-        movingTicket.ShiftId.Should().Be(room2.Id);
-        movingTicket.SeatNumber.Should().Be(2);
-        movingTicket.SessionSetId.Should().Be(sessionSetB.Id);
+        transferToRoom3.IsSuccess.Should().BeTrue(transferToRoom3.Error);
+        transferToRoom3.Value.ShiftId.Should().Be(room3.Id);
+        transferToRoom3.Value.SeatNumber.Should().Be(4);
+        transferToRoom3.Value.SessionSetId.Should().BeNull();
+        transferToRoom3.Value.ExamSetId.Should().BeNull();
+        transferToRoom3.Value.ExamCode.Should().BeNull();
+        movingTicket.ShiftId.Should().Be(room3.Id);
+        movingTicket.SeatNumber.Should().Be(4);
+        movingTicket.SessionSetId.Should().BeNull();
+        movingTicket.ExamCode.Should().BeNull();
     }
 
     [Fact]

@@ -1,4 +1,6 @@
 import { useWorkspaceNavigation } from '@/components/layout/WorkspaceNavigation'
+import { useAuth } from '@/hooks/useAuth'
+import { canonicalRole } from '@/routes/routeAccess'
 import { officialExamService } from '@/services/officialExam.service'
 import type { OfficialExamSession } from '@/types/officialExam.types'
 import { useEffect, useState } from 'react'
@@ -11,9 +13,12 @@ import { AuditEvidencePage } from './AuditEvidencePage'
 const ignoreCount = () => undefined
 
 export function LecturerExamReviewPage() {
+  const { user } = useAuth()
+  const isDepartmentHead = canonicalRole(user?.role) === 'DepartmentHead'
+  const auditBasePath = isDepartmentHead ? ROUTE_PATHS.departmentHead.audit : ROUTE_PATHS.lecturer.audit
   const location = useLocation()
   const navigation = useWorkspaceNavigation()
-  const active = location.pathname.startsWith(ROUTE_PATHS.lecturer.appeals) ? 'appeals' : 'audit'
+  const active = !isDepartmentHead && location.pathname.startsWith(ROUTE_PATHS.lecturer.appeals) ? 'appeals' : 'audit'
   const { shiftId } = useParams<{ shiftId: string }>()
   const [sessions, setSessions] = useState<OfficialExamSession[]>([])
   useEffect(() => {
@@ -30,13 +35,15 @@ export function LecturerExamReviewPage() {
   const legacyShiftId = new URLSearchParams(location.search).get('shiftId')
   if (shiftId) return <AuditEvidencePage key={shiftId} detailShiftId={shiftId} />
   if (active === 'audit' && legacyShiftId) {
-    return <Navigate replace to={`${ROUTE_PATHS.lecturer.audit}/${encodeURIComponent(legacyShiftId)}`} />
+    return <Navigate replace to={`${auditBasePath}/${encodeURIComponent(legacyShiftId)}`} />
   }
 
   return (
     <div className="space-y-4">
       <AuditShiftList sessions={sessions} active={active === 'audit'} onWorkCount={navigation?.setAudit ?? ignoreCount} />
-      <AppealManagementPage sessions={sessions} workspaceActive={active === 'appeals'} onWorkCount={navigation?.setAppeals} />
+      {!isDepartmentHead && (
+        <AppealManagementPage sessions={sessions} workspaceActive={active === 'appeals'} onWorkCount={navigation?.setAppeals} />
+      )}
     </div>
   )
 }

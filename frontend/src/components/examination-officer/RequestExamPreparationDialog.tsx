@@ -9,7 +9,7 @@ import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
 import { toast } from '@/components/common/toastStore'
 import { examPreparationService } from '@/services/examPreparation.service'
-import { extractMf04ErrorCode, preparationError } from '@/lib/examPreparation'
+import { preparationError } from '@/lib/examPreparation'
 import { MIN_REQUIRED_EXAM_SETS } from './eoFormatters'
 
 interface RequestExamPreparationDialogProps {
@@ -27,50 +27,6 @@ interface RequestExamPreparationDialogProps {
   onGoToCreateShifts?: () => void
   onClose: () => void
   onRequested: () => Promise<void> | void
-}
-
-function isShiftsRequiredError(error: unknown): boolean {
-  if (extractMf04ErrorCode(error) === 'SHIFTS_REQUIRED_BEFORE_PREPARATION') {
-    return true
-  }
-  if (typeof error === 'object' && error !== null) {
-    const rec = error as Record<string, unknown>
-    const response =
-      typeof rec.response === 'object' && rec.response !== null
-        ? (rec.response as Record<string, unknown>)
-        : undefined
-    const data =
-      response && typeof response.data === 'object' && response.data !== null
-        ? (response.data as Record<string, unknown>)
-        : rec
-    const extensions =
-      typeof data.extensions === 'object' && data.extensions !== null
-        ? (data.extensions as Record<string, unknown>)
-        : undefined
-    const status =
-      typeof response?.status === 'number'
-        ? response.status
-        : typeof rec.status === 'number'
-          ? rec.status
-          : undefined
-    const haystack = [
-      data.detail,
-      data.type,
-      data.errorCode,
-      data.code,
-      extensions?.errorCode,
-      extensions?.code,
-    ]
-      .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
-      .join(' ')
-    return (
-      status === 422 &&
-      /SHIFTS_REQUIRED_BEFORE_PREPARATION|shifts-required-before-preparation|chưa có ca thi/i.test(
-        haystack,
-      )
-    )
-  }
-  return false
 }
 
 function buildDefaultDeadlineLocal(examDate?: string): string {
@@ -152,7 +108,6 @@ function RequestExamPreparationDialogContent({
   const [deadlineError, setDeadlineError] = useState('')
   const [notesError, setNotesError] = useState('')
   const [apiError, setApiError] = useState('')
-  const [shiftsRequiredError, setShiftsRequiredError] = useState(false)
   const [busy, setBusy] = useState(false)
   const pendingRef = useRef(false)
 
@@ -225,7 +180,6 @@ function RequestExamPreparationDialogContent({
     pendingRef.current = true
     setBusy(true)
     setApiError('')
-    setShiftsRequiredError(false)
     try {
       if (existing) {
         await examPreparationService.updateCount(existing, parsedCount)
@@ -241,15 +195,7 @@ function RequestExamPreparationDialogContent({
       await Promise.resolve(onRequested())
       onClose()
     } catch (requestError) {
-      if (isShiftsRequiredError(requestError)) {
-        const message =
-          'Chưa thể gửi yêu cầu chuẩn bị đề vì đợt thi chưa có ca thi nào. Vui lòng quay lại Bước 2 để tạo ít nhất 1 ca thi trước.'
-        setShiftsRequiredError(true)
-        setApiError(message)
-      } else {
-        const message = preparationError(requestError)
-        setApiError(message)
-      }
+      setApiError(preparationError(requestError))
     } finally {
       pendingRef.current = false
       setBusy(false)
@@ -343,18 +289,6 @@ function RequestExamPreparationDialogContent({
             className="space-y-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700"
           >
             <p>{apiError}</p>
-            {shiftsRequiredError && onGoToCreateShifts ? (
-              <button
-                type="button"
-                className={cn(eoUi.btnOutline, 'h-8 px-3 text-xs')}
-                onClick={() => {
-                  onClose()
-                  onGoToCreateShifts()
-                }}
-              >
-                Chuyển về Bước 2 · Tạo Ca thi
-              </button>
-            ) : null}
           </div>
         ) : null}
 

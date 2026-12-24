@@ -910,7 +910,7 @@ public sealed class OfficialExamFourStepSchedulingTests
         surplusAlloc.Value.ShiftGroups[1].Rooms.Select(r => r.TotalAfter).Should().Equal(0, 0);
     }
 
-    [Fact(DisplayName = "BE-NEW-01: UpdateExamShift chặn dời ca hoặc giảm sức chứa làm trần MaxAllowedSets tụt xuống dưới RequiredSetCount")]
+    [Fact(DisplayName = "BE-NEW-01 (Wave 2): UpdateExamShift tự động hạ RequiredSetCount trước bàn giao cho SHARED_PER_SHIFT và cho phép giữ bộ đề dư trong kho sau bàn giao/UNIQUE_PER_STUDENT")]
     public async Task UpdateExamShift_EnforcesMaxAllowedSetsCeiling_ForSharedPerShiftAndUniquePerStudent()
     {
         await using var context = CreateContext();
@@ -925,7 +925,7 @@ public sealed class OfficialExamFourStepSchedulingTests
         var end2 = start2.AddHours(1);
         var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = DateOnly.FromDateTime(start1.AddDays(-30)), EndDate = DateOnly.FromDateTime(start1.AddDays(30)), IsActive = true };
 
-        // 1. SHARED_PER_SHIFT: 2 ca khác giờ -> RequiredSetCount = 2. Gộp ca 2 về cùng giờ ca 1 -> còn 1 slot < 2 -> phải chặn 422 UNPROCESSABLE
+        // 1. SHARED_PER_SHIFT chưa bàn giao: 2 ca khác giờ -> RequiredSetCount = 2. Gộp ca 2 về cùng giờ ca 1 -> còn 1 slot -> thành công và tự hạ RequiredSetCount xuống 1
         var entCourse = new Course { Id = Guid.NewGuid(), Code = "ENT104", Name = "English 1", SemesterId = semester.Id, IsActive = true };
         var entSession = new OfficialExamSession
         {
@@ -941,7 +941,7 @@ public sealed class OfficialExamFourStepSchedulingTests
         var entShift1 = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = entSession.Id, ShiftName = "Ca 1", RoomLab = "LAB-101", MaxSeats = 24, OriginalStartTime = start1, OriginalEndTime = end1, StartTime = start1, EndTime = end1, ProctorUserId = p1.Id, ExaminerUserId = e1.Id, Status = ExamShiftWindow.Scheduled };
         var entShift2 = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = entSession.Id, ShiftName = "Ca 2", RoomLab = "LAB-102", MaxSeats = 24, OriginalStartTime = start2, OriginalEndTime = end2, StartTime = start2, EndTime = end2, ProctorUserId = p2.Id, ExaminerUserId = e2.Id, Status = ExamShiftWindow.Scheduled };
 
-        // 2. UNIQUE_PER_STUDENT: 1 ca gồm 2 phòng [24, 24], 10 thí sinh, RequiredSetCount = 20. Thu hẹp cả 2 phòng xuống 15 -> MaxAllowedSets = 15 < 20 -> chặn 422 UNPROCESSABLE
+        // 2. UNIQUE_PER_STUDENT: 1 ca gồm 2 phòng [15, 24], 10 thí sinh, RequiredSetCount = 20. Thu hẹp phòng 2 xuống 15 -> MaxAllowedSets = 15 < 20 -> Wave 2 cho phép (bộ đề dư ở lại kho)
         var seCourse = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "Architecture", SemesterId = semester.Id, IsActive = true };
         var seSession = new OfficialExamSession
         {
@@ -975,17 +975,16 @@ public sealed class OfficialExamFourStepSchedulingTests
             new UpdateExamShiftCommand(officer.Id, UserRole.ExaminationOfficer, entShift2.Id, entShift2.ShiftName, entShift2.RoomLab,
                 start1, end1, p2.Id, e2.Id, MaxSeats: 24),
             CancellationToken.None);
-        mergeShared.IsSuccess.Should().BeFalse();
-        mergeShared.Error.Should().StartWith("UNPROCESSABLE:");
-        mergeShared.Error.Should().Contain("SHARED_PER_SHIFT");
+        mergeShared.IsSuccess.Should().BeTrue(mergeShared.Error);
+        entSession.RequiredSetCount.Should().Be(1);
 
         var shrinkUnique = await updateHandler.Handle(
             new UpdateExamShiftCommand(officer.Id, UserRole.ExaminationOfficer, seShift2.Id, seShift2.ShiftName, seShift2.RoomLab,
                 seDayStart, seDayEnd, p2.Id, e2.Id, MaxSeats: 15),
             CancellationToken.None);
-        shrinkUnique.IsSuccess.Should().BeFalse();
-        shrinkUnique.Error.Should().StartWith("UNPROCESSABLE:");
-        shrinkUnique.Error.Should().Contain("15");
+        shrinkUnique.IsSuccess.Should().BeTrue(shrinkUnique.Error);
+        seShift2.MaxSeats.Should().Be(15);
+        seSession.RequiredSetCount.Should().Be(20);
     }
 
     [Fact(DisplayName = "Phase2 P2-B14, B15, C02, C03: GetExamPreparation nhất quán, UpdateExamShift nới EndTime khi có đề, DeleteExamShift và HandOver kiểm định sức chứa")]
@@ -1084,7 +1083,7 @@ public sealed class OfficialExamFourStepSchedulingTests
         moveStartRes.IsSuccess.Should().BeFalse();
         moveStartRes.Error.Should().StartWith("CONFLICT:");
 
-        // 3. P2-C02: DeleteExamShift chặn xóa shift2 khi RequiredSetCount vượt trần MaxAllowedSets của các ca còn lại (30 > 24 với 10 ứng viên)
+        // 3. P2-C02 (Wave 2): DeleteExamShift cho phép xóa shift2 dù RequiredSetCount (30) vượt trần MaxAllowedSets của các ca còn lại (24 với 10 ứng viên) — bộ đề dư ở lại kho an toàn
         session.RequiredSetCount = 30;
         var extraCandidates = await context.OfficialExamCandidates.Where(c => c.SessionId == session.Id && c.StudentId != s1.Id).Skip(9).ToListAsync();
         context.OfficialExamCandidates.RemoveRange(extraCandidates);
@@ -1092,10 +1091,26 @@ public sealed class OfficialExamFourStepSchedulingTests
 
         var delRes = await new DeleteExamShiftCommandHandler(context)
             .Handle(new DeleteExamShiftCommand(officer.Id, UserRole.ExaminationOfficer, shift2.Id), CancellationToken.None);
-        delRes.IsSuccess.Should().BeFalse();
-        delRes.Error.Should().StartWith("UNPROCESSABLE:");
+        delRes.IsSuccess.Should().BeTrue(delRes.Error);
+        (await context.RealExamSessionShifts.AnyAsync(s => s.Id == shift2.Id)).Should().BeFalse();
 
-        // Bổ sung lại 18 ứng viên (tổng 28) để kiểm chứng P2-C03 HandOver
+        // Khôi phục ca 2 và bổ sung lại 18 ứng viên (tổng 28) để kiểm chứng P2-C03 HandOver
+        context.RealExamSessionShifts.Add(new RealExamSessionShift
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            ShiftName = "Ca 2",
+            RoomLab = "LAB-102",
+            MaxSeats = 24,
+            OriginalStartTime = start2,
+            OriginalEndTime = end2,
+            StartTime = start2,
+            EndTime = end2,
+            ProctorUserId = p2.Id,
+            ExaminerUserId = e2.Id,
+            Status = ExamShiftWindow.Scheduled,
+            IsExamPublished = false
+        });
         for (var i = 0; i < 18; i++)
         {
             context.OfficialExamCandidates.Add(new OfficialExamCandidate { Id = Guid.NewGuid(), SessionId = session.Id, StudentId = Guid.NewGuid(), ImportedBy = officer.Id });

@@ -293,9 +293,20 @@ public sealed class PadesPdfSigningAndCertificateLookupTests
         newVerify.IsSuccess.Should().BeTrue();
         newVerify.Value.StudentScores.Single().FinalScore.Should().Be(9.5m);
 
-        // Old pre-appeal hash is now invalid
+        // Old pre-appeal hash is legitimately SUPERSEDED (not tampered) and points to the new post-appeal hash
         var oldVerify = await verifyHandler.Handle(new VerifyGradeCertificateQuery(publishedShift.CertificateHash!), CancellationToken.None);
-        oldVerify.IsSuccess.Should().BeFalse();
+        oldVerify.IsSuccess.Should().BeTrue(oldVerify.Error);
+        oldVerify.Value.Status.Should().Be("SUPERSEDED");
+        oldVerify.Value.IsTampered.Should().BeFalse();
+        oldVerify.Value.IsValid.Should().BeFalse();
+        oldVerify.Value.CertificateHash.Should().Be(publishedShift.CertificateHash);
+        oldVerify.Value.SupersededByCertificateHash.Should().Be(afterAppealShift.CertificateHash);
+        oldVerify.Value.SupersededAtUtc.Should().NotBeNull();
+        (await context.AuditLogs.AsNoTracking().AnyAsync(a =>
+            a.Action == "OFFICIAL_SHIFT_CERTIFICATE_SUPERSEDED"
+            && a.EntityName == nameof(RealExamSessionShift)
+            && a.EntityId == shift.Id
+            && a.OldValues == publishedShift.CertificateHash)).Should().BeTrue();
 
         // 4. Direct DB tamper (bypassing lock interceptor on separate context or raw SQL simulation) -> live re-hash catches TAMPERED!
         await using var tamperDb = new OralExamDbContext(new DbContextOptionsBuilder<OralExamDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);

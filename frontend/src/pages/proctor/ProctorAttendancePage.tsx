@@ -1002,7 +1002,7 @@ export function ProctorAttendancePage() {
           seats={monitor.seats}
           onBlock={setSync}
           onMutated={() => void loadAttendanceFor(shiftId, { force: true })}
-          officer={userRole === 'ExaminationOfficer'}
+          officer={normalizedRole === 'ExaminationOfficer'}
           live={monitor.shiftStatus.toLowerCase() === 'in_progress'}
         />
       )}

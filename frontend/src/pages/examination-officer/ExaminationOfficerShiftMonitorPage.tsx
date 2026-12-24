@@ -995,6 +995,12 @@ export function ExaminationOfficerShiftMonitorPage() {
                                   seatNumber: selectedSeat.seatNumber,
                                   deviceId: selectedSeat.deviceId,
                                   deviceUnlockCount: selectedSeat.deviceUnlockCount,
+                                  hasStartedExam: Boolean(selectedSeat.examStartedAt),
+                                  examStartedAt: selectedSeat.examStartedAt ?? null,
+                                  ticketStatus: selectedSeat.status ?? null,
+                                  resumeState:
+                                    deliverySnapshot?.tickets?.get(selectedSeat.ticketId!)
+                                      ?.resumeState ?? null,
                                 })
                               }
                               className={cn(eoUi.btnOutline, 'w-full justify-start text-xs')}

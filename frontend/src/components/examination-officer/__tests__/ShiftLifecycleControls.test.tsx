@@ -730,7 +730,7 @@ describe('MF-04 Shift Lifecycle Controls (Staff Reassign, Unsuspend, Overview, A
       </MemoryRouter>,
     )
 
-    expect(await screen.findByRole('button', { name: 'Cập nhật ca' })).toBeDisabled()
+    expect(await screen.findByRole('button', { name: 'Sửa phòng / Sĩ số' })).toBeDisabled()
     const reassignBtn = screen.getByRole('button', { name: /Đổi Giám thị \/ Giám khảo/i })
     expect(reassignBtn).toBeEnabled()
 
@@ -861,7 +861,7 @@ describe('MF-04 Shift Lifecycle Controls (Staff Reassign, Unsuspend, Overview, A
       </MemoryRouter>,
     )
 
-    expect(await screen.findByRole('button', { name: 'Cập nhật ca' })).toBeEnabled()
+    expect(await screen.findByRole('button', { name: 'Sửa phòng / Sĩ số' })).toBeEnabled()
     const step2ReassignBtn = screen.getByRole('button', { name: /Đổi Giám thị \/ Giám khảo/i })
     expect(step2ReassignBtn).toBeEnabled()
     fireEvent.click(step2ReassignBtn)
@@ -1008,7 +1008,7 @@ describe('MF-04 Shift Lifecycle Controls (Staff Reassign, Unsuspend, Overview, A
     )
 
     expect(await screen.findByText(/Ca Hủy/)).toBeInTheDocument()
-    expect(screen.getByText(/Ca Đã Công Bố/)).toBeInTheDocument()
+    expect(screen.getAllByText(/Ca Đã Công Bố/).length).toBeGreaterThan(0)
     expect(screen.queryByRole('button', { name: /Đổi Giám thị \/ Giám khảo/i })).not.toBeInTheDocument()
   })
 })

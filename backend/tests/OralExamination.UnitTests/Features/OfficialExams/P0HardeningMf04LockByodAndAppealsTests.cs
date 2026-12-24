@@ -370,7 +370,7 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
 
         // Even after EO unlocks device (DeviceId == null, DeviceUnlockCount == 1), Proctor still cannot revert to absent/SCHEDULED
         var unlock = await new UnlockExamTicketDeviceCommandHandler(context).Handle(
-            new UnlockExamTicketDeviceCommand(officer.Id, ticket1.Id, "Mở khóa máy để đổi sang máy dự phòng."),
+            new UnlockExamTicketDeviceCommand(officer.Id, ticket1.Id, "Mở khóa máy để đổi sang máy dự phòng.", ReconciliationConfirmed: true),
             CancellationToken.None);
         unlock.IsSuccess.Should().BeTrue();
 

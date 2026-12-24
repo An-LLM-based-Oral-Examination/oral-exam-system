@@ -4,7 +4,9 @@ import type { FormEvent } from 'react'
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowRight,
   CheckCircle2,
+  History,
   LoaderCircle,
   LockKeyhole,
   Search,
@@ -34,6 +36,7 @@ function formatCertificateStatusLabel(status: string | null | undefined, isTampe
   if (isTampered) return 'Bị thay đổi'
   const normalized = (status ?? '').trim().toUpperCase()
   if (normalized === 'VALID') return 'Hợp lệ'
+  if (normalized === 'SUPERSEDED') return 'Đã thay thế'
   if (normalized === 'TAMPERED') return 'Bị thay đổi'
   return 'Đã xác thực'
 }
@@ -146,6 +149,14 @@ export function GradeVerificationPage() {
 
   const returnHref = currentUser ? getRoleHomePath(currentUser.role) : '/login'
   const returnLabel = currentUser ? 'Quay lại cổng làm việc' : 'Đăng nhập hệ thống'
+  const normalizedResultStatus = (result?.status ?? '').trim().toUpperCase()
+  const isResultTampered = Boolean(
+    result && (result.isTampered || normalizedResultStatus === 'TAMPERED'),
+  )
+  const isResultSuperseded = Boolean(
+    result && !isResultTampered && normalizedResultStatus === 'SUPERSEDED',
+  )
+  const latestCertificateHash = result?.supersededByCertificateHash?.trim() || null
 
   return (
     <div className="min-h-screen bg-[#EFF4F9] px-4 py-8 text-[#0F2854]">
@@ -228,30 +239,84 @@ export function GradeVerificationPage() {
         {result ? (
           <section className="space-y-5">
             <div
-              className={`flex flex-wrap items-center justify-between gap-4 rounded-2xl border px-6 py-5 ${
-                result.isTampered
+              className={`rounded-2xl border px-6 py-5 ${
+                isResultTampered
                   ? 'border-[#f3c2c8] bg-[#fdecec] text-[#a43d4b]'
-                  : 'border-[#b7e4cf] bg-[#effaf6] text-[#176f58]'
+                  : isResultSuperseded
+                    ? 'border-[#F1CE87] bg-[#FFF8E7] text-[#0F2854]'
+                    : 'border-[#b7e4cf] bg-[#effaf6] text-[#176f58]'
               }`}
             >
-              <div className="flex items-center gap-3">
-                {result.isTampered ? (
-                  <AlertTriangle className="size-7 shrink-0" aria-hidden="true" />
-                ) : (
-                  <CheckCircle2 className="size-7 shrink-0" aria-hidden="true" />
-                )}
-                <div>
-                  <p className="text-xs font-bold tracking-wider uppercase">
-                    {result.isTampered ? 'Cảnh báo dữ liệu bị thay đổi' : 'Chứng thư hợp lệ & toàn vẹn 100%'}
-                  </p>
-                  <h2 className="text-lg font-extrabold">
-                    {result.courseCode} · {result.courseName} ({result.semesterCode})
-                  </h2>
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  {isResultTampered ? (
+                    <AlertTriangle className="size-7 shrink-0" aria-hidden="true" />
+                  ) : isResultSuperseded ? (
+                    <History className="size-7 shrink-0 text-[#885008]" aria-hidden="true" />
+                  ) : (
+                    <CheckCircle2 className="size-7 shrink-0" aria-hidden="true" />
+                  )}
+                  <div>
+                    <p
+                      className={`text-xs font-bold tracking-wider uppercase ${
+                        isResultSuperseded ? 'text-[#885008]' : ''
+                      }`}
+                    >
+                      {isResultTampered
+                        ? 'Cảnh báo dữ liệu bị thay đổi'
+                        : isResultSuperseded
+                          ? 'Chứng thư cũ — Đã cập nhật sau phúc khảo'
+                          : 'Chứng thư hợp lệ & toàn vẹn 100%'}
+                    </p>
+                    <h2 className="text-lg font-extrabold">
+                      {result.courseCode} · {result.courseName} ({result.semesterCode})
+                    </h2>
+                  </div>
                 </div>
+                <span
+                  className={
+                    isResultTampered
+                      ? ds.dangerChip
+                      : isResultSuperseded
+                        ? ds.warningChip
+                        : ds.successChip
+                  }
+                >
+                  {formatCertificateStatusLabel(result.status, isResultTampered)}
+                </span>
               </div>
-              <span className={result.isTampered ? ds.dangerChip : ds.successChip}>
-                {formatCertificateStatusLabel(result.status, result.isTampered)}
-              </span>
+
+              {isResultSuperseded ? (
+                <div
+                  role="status"
+                  className="mt-4 flex flex-col gap-3 rounded-xl border border-[#9EB7D2] bg-[#F4F9FD] px-4 py-3.5 text-sm text-[#1E3A5F] sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <p className="leading-relaxed">
+                      Biên bản bản in gốc này được phát hành hợp lệ cho ca thi trước khi có quyết
+                      định chấp thuận phúc khảo và cập nhật bảng điểm mới. Vui lòng đối chiếu chứng
+                      thư mới nhất để xem kết quả hiện hành.
+                    </p>
+                    {result.supersededAtUtc ? (
+                      <p className="text-xs font-medium text-[#1E3A5F]">
+                        Cập nhật thay thế lúc:{' '}
+                        <strong className="tabular-nums text-[#0F2854]">
+                          {formatDateTime(result.supersededAtUtc)}
+                        </strong>
+                      </p>
+                    ) : null}
+                  </div>
+                  {latestCertificateHash ? (
+                    <Link
+                      to={`/verify/grades/${encodeURIComponent(latestCertificateHash)}`}
+                      className={`${ds.primaryButton} shrink-0 whitespace-nowrap`}
+                    >
+                      Xem chứng thư mới nhất
+                      <ArrowRight className="size-4" aria-hidden="true" />
+                    </Link>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
 
             <div className="grid gap-4 rounded-2xl border border-[#9EB7D2] bg-white p-6 shadow-xs sm:grid-cols-2">

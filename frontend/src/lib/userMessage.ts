@@ -43,6 +43,8 @@ export const RECOVERY_AND_LOCK_ERROR_MESSAGES: Readonly<Record<string, string>> 
   INVALID_QUESTION: 'Câu hỏi không thuộc bộ đề của vé thi này.',
   INVALID_ITEM: 'Ý câu hỏi không hợp lệ hoặc không thuộc câu hỏi đã chọn.',
   INVALID_COUNT: 'Số lượng câu hỏi đang chờ đồng bộ không hợp lệ.',
+  VOICE_ONLY_MODE:
+    'Môn học áp dụng chế độ chỉ thu giọng nói (VoiceOnly) — không cho phép chỉnh sửa hoặc nhập văn bản thủ công. Vui lòng ghi âm lại.',
 }
 
 export const NETWORK_ERROR_TOAST =

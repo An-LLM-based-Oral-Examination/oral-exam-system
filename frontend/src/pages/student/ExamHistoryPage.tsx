@@ -112,6 +112,66 @@ function buildScorecardRowKey(
   return `${question.questionId}-${question.questionItemId ?? 'main'}-${idx}`
 }
 
+function matchesAppealToScorecardRow(
+  item: Appeal,
+  row: StudentOfficialExamQuestionScorecard,
+  submissionId: string | null,
+): boolean {
+  if (submissionId && item.submissionId) {
+    return item.submissionId === submissionId
+  }
+  if (item.targetQuestionId) {
+    return (
+      item.targetQuestionId === row.questionId &&
+      (item.targetItemId ?? null) === (row.questionItemId ?? null)
+    )
+  }
+  return false
+}
+
+function resolveScorecardAppealScopeState(
+  scorecard: readonly StudentOfficialExamQuestionScorecard[],
+  nonCancelledTicketAppeals: readonly Appeal[],
+  requestedScope: string,
+) {
+  const hasWholeTicketAppeal = nonCancelledTicketAppeals.some(
+    (item) => !item.submissionId && !item.targetQuestionId && !item.targetItemId,
+  )
+  const hasPriorScopedAppeal = nonCancelledTicketAppeals.length > 0 && !hasWholeTicketAppeal
+
+  const scopedRows = scorecard.map((q, idx) => {
+    const submissionId = readOptionalScorecardSubmissionId(q)
+    const isAlreadyResolved = nonCancelledTicketAppeals.some((item) => {
+      const status = item.status.trim().toUpperCase()
+      if (status !== 'APPROVED' && status !== 'REJECTED') return false
+      return matchesAppealToScorecardRow(item, q, submissionId)
+    })
+    return {
+      value: submissionId ? `sub:${submissionId}` : `q:${idx}`,
+      disabled: isAlreadyResolved,
+    }
+  })
+
+  const availableValues: Array<{ value: string; disabled: boolean }> = hasWholeTicketAppeal
+    ? []
+    : hasPriorScopedAppeal
+      ? scopedRows
+      : [{ value: 'whole', disabled: false }, ...scopedRows]
+
+  const effectiveAppealScope = availableValues.some(
+    (option) => !option.disabled && option.value === requestedScope,
+  )
+    ? requestedScope
+    : (availableValues.find((option) => !option.disabled)?.value ?? '')
+
+  return {
+    hasWholeTicketAppeal,
+    hasPriorScopedAppeal,
+    scopedRows,
+    effectiveAppealScope,
+  }
+}
+
 const officialWarningChip = cn(ds.infoChip, 'border-[#ead39a] bg-[#fff7e2] text-[#80540c]')
 const officialAppealRepliedChip = cn(ds.infoChip, 'border-[#d4c4f5] bg-[#f3edff] text-[#5d3ba6]')
 
@@ -287,7 +347,7 @@ export function OfficialExamScorecardView({
   appealReasonError: string
   onChangeAppealReason: (next: string) => void
   onAcknowledge?: () => void
-  onCreateAppeal: () => void
+  onCreateAppeal: (scope?: string) => void
   busy: boolean
 }) {
   const [appealOpen, setAppealOpen] = useState(focusAppeal)
@@ -459,15 +519,23 @@ export function OfficialExamScorecardView({
   const hasNoAnswers = Boolean(ticket.hasNoAnswers || grade.hasNoAnswers)
   const suspensionReason = grade.suspensionReason?.trim() || ticket.suspensionReason?.trim() || null
 
-  const hasWholeTicketAppeal = nonCancelledTicketAppeals.some(
-    (item) => !item.submissionId && !item.targetQuestionId,
+  const {
+    hasPriorScopedAppeal,
+    scopedRows,
+    effectiveAppealScope,
+  } = useMemo(
+    () =>
+      resolveScorecardAppealScopeState(
+        grade.detailedScorecard,
+        nonCancelledTicketAppeals,
+        appealScope,
+      ),
+    [appealScope, grade.detailedScorecard, nonCancelledTicketAppeals],
   )
-  const hasPriorScopedAppeal = nonCancelledTicketAppeals.length > 0 && !hasWholeTicketAppeal
 
   const scopedAppealOptions = useMemo(
     () =>
       grade.detailedScorecard.map((q, idx) => {
-        const submissionId = readOptionalScorecardSubmissionId(q)
         const parentNumber = questionNumberById.get(q.questionId) ?? idx + 1
         const prefix = isSubItemScorecardRow(q)
           ? `Câu ${parentNumber} · Ý ${q.questionItemOrderIndex}`
@@ -478,28 +546,16 @@ export function OfficialExamScorecardView({
           resolved && resolved.maxPoints != null && resolved.weightedScore != null
             ? `${resolved.weightedScore.toFixed(2)}/${resolved.maxPoints.toFixed(2)} đ`
             : `${q.score.toFixed(1)}/10`
-        const isAlreadyResolved = nonCancelledTicketAppeals.some((item) => {
-          const status = item.status.trim().toUpperCase()
-          if (status !== 'APPROVED' && status !== 'REJECTED') return false
-          if (submissionId && item.submissionId) {
-            return item.submissionId === submissionId
-          }
-          if (!submissionId && !item.submissionId && item.targetQuestionId) {
-            return (
-              item.targetQuestionId === q.questionId &&
-              (item.targetItemId ?? null) === (q.questionItemId ?? null)
-            )
-          }
-          return false
-        })
+        const rowState = scopedRows[idx]
+        const isAlreadyResolved = Boolean(rowState?.disabled)
         return {
-          value: submissionId ? `sub:${submissionId}` : `q:${idx}`,
+          value: rowState?.value ?? `q:${idx}`,
           label: title ? `${prefix}: ${title}` : prefix,
           description: isAlreadyResolved ? `Điểm: ${scoreText} · Đã phúc khảo` : `Điểm: ${scoreText}`,
           disabled: isAlreadyResolved,
         }
       }),
-    [grade.detailedScorecard, nonCancelledTicketAppeals, questionNumberById, resolvedScorecardWeights],
+    [grade.detailedScorecard, questionNumberById, resolvedScorecardWeights, scopedRows],
   )
 
   const remainingScopedOptions = scopedAppealOptions.filter((option) => !option.disabled)
@@ -519,11 +575,9 @@ export function OfficialExamScorecardView({
     ? scopedAppealOptions
     : [{ value: 'whole', label: 'Toàn bộ bài thi', disabled: false }, ...scopedAppealOptions]
 
-  const effectiveAppealScope = appealDropdownOptions.some(
-    (option) => !option.disabled && option.value === appealScope,
-  )
-    ? appealScope
-    : (appealDropdownOptions.find((option) => !option.disabled)?.value ?? appealScope)
+  const resolvedSubmissionScope = grade.internalAppeal.wholeTicketOnly
+    ? 'whole'
+    : effectiveAppealScope
 
   const handleOpenAppealDialog = () => {
     if (hasPriorScopedAppeal && remainingScopedOptions.length > 0 && onChangeAppealScope) {
@@ -875,7 +929,12 @@ export function OfficialExamScorecardView({
         footer={(
           <DialogFooter className="flex-row flex-wrap items-center justify-end bg-white">
             {showCreateAppealForm && (
-              <button type="button" className={ds.primaryButton} disabled={busy || !canAppeal} onClick={onCreateAppeal}>
+              <button
+                type="button"
+                className={ds.primaryButton}
+                disabled={busy || !canAppeal || !resolvedSubmissionScope}
+                onClick={() => onCreateAppeal(resolvedSubmissionScope)}
+              >
                 Gửi đơn phúc khảo
               </button>
             )}
@@ -1358,7 +1417,7 @@ export function StudentOfficialExamsPage() {
     }
   }
 
-  const createOfficialAppeal = async (ticketId: string) => {
+  const createOfficialAppeal = async (ticketId: string, requestedScope?: string) => {
     if (actionBusyRef.current) return
     const trimmedReason = appealReason.trim()
     if (trimmedReason.length < 10) {
@@ -1367,7 +1426,23 @@ export function StudentOfficialExamsPage() {
     }
     let resolvedSubmissionId: string | null = null
     const grade = officialGrades[ticketId]
-    const scope = grade?.internalAppeal.wholeTicketOnly ? 'whole' : appealScope
+    const nonCancelledTicketAppeals = appeals.filter(
+      (item) => item.ticketId === ticketId && item.status.trim().toUpperCase() !== 'CANCELLED',
+    )
+    const scopeState = resolveScorecardAppealScopeState(
+      grade?.detailedScorecard ?? [],
+      nonCancelledTicketAppeals,
+      requestedScope ?? appealScope,
+    )
+    const scope = grade?.internalAppeal.wholeTicketOnly
+      ? scopeState.hasWholeTicketAppeal
+        ? ''
+        : 'whole'
+      : scopeState.effectiveAppealScope
+    if (!scope || (scopeState.hasPriorScopedAppeal && scope === 'whole')) {
+      setAppealReasonError('Tất cả các câu hỏi đủ điều kiện đều đã được phúc khảo.')
+      return
+    }
     let target: { targetQuestionId: string; targetItemId: string | null } | undefined
     if (scope.startsWith('sub:')) {
       resolvedSubmissionId = scope.slice(4)
@@ -1582,7 +1657,7 @@ export function StudentOfficialExamsPage() {
                 setAppealReason(next)
                 setAppealReasonError('')
               }}
-              onCreateAppeal={() => void createOfficialAppeal(activeModal.id)}
+              onCreateAppeal={(scope) => void createOfficialAppeal(activeModal.id, scope)}
               busy={actionBusy}
               footerActions={resultFooterActions}
             />

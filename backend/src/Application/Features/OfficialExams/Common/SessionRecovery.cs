@@ -1,3 +1,4 @@
+using OralExamination.Application.Common.Interfaces;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Models;
@@ -36,6 +37,14 @@ public sealed partial class RecoveryHandler
             var lastSyncUtc = TicketSectionClockHelper.AsUtc(ticket.LastSyncAt.Value);
             if (detected < lastSyncUtc)
             {
+                if ((lastSyncUtc - detected).TotalSeconds > OfficialExamRules.MaxRecoveryDetectedRollbackSeconds)
+                {
+                    AuditSession(item.Id, ticket.StudentId,
+                        new RecoveryDecision(InvalidCaptureTime,
+                            $"Thời điểm phát hiện sự cố lùi quá {OfficialExamRules.MaxRecoveryDetectedRollbackSeconds} giây so với lần đồng bộ gần nhất. Tính từ lúc giám thị chuyển yêu cầu."), now);
+                    return;
+                }
+
                 detected = lastSyncUtc <= now ? lastSyncUtc : now;
             }
         }
@@ -125,6 +134,8 @@ public sealed partial class RecoveryHandler
                 item.ResolvedBy = actor;
                 item.Reason = string.IsNullOrWhiteSpace(action.Reason) ? null : action.Reason.Trim();
                 break;
+            case "FORWARD" when !officer && ticket.Shift.ProctorUserId == actor && item.Status == "FORWARDED":
+                return Result<object>.Success(item.Id);
             default: return Fail("FORBIDDEN");
         }
         AuditSession(item.Id, actor, action, now);
@@ -153,6 +164,50 @@ public sealed partial class RecoveryHandler
         // Approval alone does not restore access. Compensate until the device resumes.
         var rawSeconds = Math.Max(0, (int)(now - detectedAt).TotalSeconds);
 
+        var maxByNextShift = await SecondsBeforeNextShiftAsync(db, ticket, deadline.Value, ct);
+        var priorRecoverySeconds = incidents
+            .Where(i => i.Id != item.Id && i.Kind == "SESSION_INTERRUPTED" && i.CompensationSeconds > 0)
+            .Sum(i => i.CompensationSeconds);
+        var remainingRecoveryCap = Math.Max(0, OfficialExamRules.MaxRecoveryCompensatedSeconds - priorRecoverySeconds);
+        var seconds = Math.Min(rawSeconds, Math.Min(maxByNextShift, remainingRecoveryCap));
+
+        var newTicketDeadline = deadline.Value.AddSeconds(seconds);
+        ticket.CompensatedSeconds += seconds;
+        ticket.ExamDeadlineUtc = newTicketDeadline;
+        foreach (var section in ticket.SectionStates.Where(x =>
+            x.Status == TicketSectionStatus.InProgress
+            && x.DeadlineUtc.HasValue
+            && TicketSectionClockHelper.AsUtc(x.DeadlineUtc.Value) > detectedAt))
+        {
+            var shiftedSectionDeadline = TicketSectionClockHelper.AsUtc(section.DeadlineUtc!.Value).AddSeconds(seconds);
+            section.DeadlineUtc = TicketSectionClockHelper.MinUtc(shiftedSectionDeadline, newTicketDeadline);
+        }
+
+        foreach (var slot in ticket.SlotStates.Where(x =>
+            x.Status == TicketSlotStatus.InProgress
+            && x.DeadlineUtc.HasValue
+            && TicketSectionClockHelper.AsUtc(x.DeadlineUtc.Value) > detectedAt))
+        {
+            var activeSectionDeadline = ticket.SectionStates.FirstOrDefault(s => s.Id == slot.SectionStateId)?.DeadlineUtc
+                ?? ticket.SectionStates.FirstOrDefault(s => s.Status == TicketSectionStatus.InProgress)?.DeadlineUtc;
+            var slotCeiling = activeSectionDeadline.HasValue
+                ? TicketSectionClockHelper.MinUtc(activeSectionDeadline.Value, newTicketDeadline)
+                : newTicketDeadline;
+            var shiftedSlotDeadline = TicketSectionClockHelper.AsUtc(slot.DeadlineUtc!.Value).AddSeconds(seconds);
+            slot.DeadlineUtc = TicketSectionClockHelper.MinUtc(shiftedSlotDeadline, slotCeiling);
+        }
+
+        item.CompensationSeconds = seconds;
+        item.ConsumedAt = now;
+        item.Status = "RESUMED";
+        ticket.ResumeState = newTicketDeadline <= now ? "SEALED_SYNC" : "ACTIVE";
+        AuditSession(item.Id, ticket.StudentId, new RecoveryDecision("RESUME", $"Bù {seconds} giây"), now);
+        return null;
+    }
+
+    internal static async Task<int> SecondsBeforeNextShiftAsync(IApplicationDbContext db,
+        StudentExamTicket ticket, DateTime deadline, CancellationToken ct)
+    {
         DateTime? nextShiftStartUtc = null;
         if (ticket.Shift.EndTime != default)
         {
@@ -191,41 +246,8 @@ public sealed partial class RecoveryHandler
         }
 
         var maxByNextShift = nextShiftStartUtc.HasValue
-            ? Math.Max(0, (int)Math.Floor((nextShiftStartUtc.Value - ExamShiftWindow.SubmissionGracePeriod - deadline.Value).TotalSeconds))
+            ? Math.Max(0, (int)Math.Floor((nextShiftStartUtc.Value - ExamShiftWindow.SubmissionGracePeriod - deadline).TotalSeconds))
             : int.MaxValue;
-        var seconds = Math.Min(rawSeconds, maxByNextShift);
-
-        var newTicketDeadline = deadline.Value.AddSeconds(seconds);
-        ticket.CompensatedSeconds += seconds;
-        ticket.ExamDeadlineUtc = newTicketDeadline;
-        foreach (var section in ticket.SectionStates.Where(x =>
-            x.Status == TicketSectionStatus.InProgress
-            && x.DeadlineUtc.HasValue
-            && TicketSectionClockHelper.AsUtc(x.DeadlineUtc.Value) > detectedAt))
-        {
-            var shiftedSectionDeadline = TicketSectionClockHelper.AsUtc(section.DeadlineUtc!.Value).AddSeconds(seconds);
-            section.DeadlineUtc = TicketSectionClockHelper.MinUtc(shiftedSectionDeadline, newTicketDeadline);
-        }
-
-        foreach (var slot in ticket.SlotStates.Where(x =>
-            x.Status == TicketSlotStatus.InProgress
-            && x.DeadlineUtc.HasValue
-            && TicketSectionClockHelper.AsUtc(x.DeadlineUtc.Value) > detectedAt))
-        {
-            var activeSectionDeadline = ticket.SectionStates.FirstOrDefault(s => s.Id == slot.SectionStateId)?.DeadlineUtc
-                ?? ticket.SectionStates.FirstOrDefault(s => s.Status == TicketSectionStatus.InProgress)?.DeadlineUtc;
-            var slotCeiling = activeSectionDeadline.HasValue
-                ? TicketSectionClockHelper.MinUtc(activeSectionDeadline.Value, newTicketDeadline)
-                : newTicketDeadline;
-            var shiftedSlotDeadline = TicketSectionClockHelper.AsUtc(slot.DeadlineUtc!.Value).AddSeconds(seconds);
-            slot.DeadlineUtc = TicketSectionClockHelper.MinUtc(shiftedSlotDeadline, slotCeiling);
-        }
-
-        item.CompensationSeconds = seconds;
-        item.ConsumedAt = now;
-        item.Status = "RESUMED";
-        ticket.ResumeState = newTicketDeadline <= now ? "SEALED_SYNC" : "ACTIVE";
-        AuditSession(item.Id, ticket.StudentId, new RecoveryDecision("RESUME", $"Bù {seconds} giây"), now);
-        return null;
+        return maxByNextShift;
     }
 }

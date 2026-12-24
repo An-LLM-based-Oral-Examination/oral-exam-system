@@ -8,4 +8,5 @@ public sealed record DeleteOfficialExamSessionCommand(
     Guid ActorUserId,
     string? ActorRole,
     Guid SessionId,
-    bool ClearUnallocatedCandidates = false) : IRequest<Result>;
+    bool ClearUnallocatedCandidates = false,
+    bool ForceCleanDraftSession = false) : IRequest<Result>;

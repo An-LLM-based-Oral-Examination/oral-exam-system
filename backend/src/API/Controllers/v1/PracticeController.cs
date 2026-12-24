@@ -423,6 +423,17 @@ public class PracticeController : ControllerBase
         if (!result.IsSuccess)
         {
             var cleanDetail = ApiErrorMessageSanitizer.CleanDetail(result.Error);
+            if (result.Error.StartsWith("VOICE_ONLY_MODE:", StringComparison.OrdinalIgnoreCase))
+            {
+                return UnprocessableEntity(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
+                {
+                    Status = StatusCodes.Status422UnprocessableEntity,
+                    Title = "Unprocessable Entity",
+                    Detail = cleanDetail,
+                    Type = "https://oralexam.fpt.edu.vn/errors/voice-only-mode"
+                }, result.Error));
+            }
+
             if (result.Error.StartsWith("SESSION_TIMEOUT_410:", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.StartsWith("GONE:", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("không có tương tác trong hơn", StringComparison.OrdinalIgnoreCase) ||
@@ -505,6 +516,17 @@ public class PracticeController : ControllerBase
         if (!result.IsSuccess)
         {
             var cleanDetail = ApiErrorMessageSanitizer.CleanDetail(result.Error);
+            if (result.Error.StartsWith("VOICE_ONLY_MODE:", StringComparison.OrdinalIgnoreCase))
+            {
+                return UnprocessableEntity(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
+                {
+                    Status = StatusCodes.Status422UnprocessableEntity,
+                    Title = "Unprocessable Entity",
+                    Detail = cleanDetail,
+                    Type = "https://oralexam.fpt.edu.vn/errors/voice-only-mode"
+                }, result.Error));
+            }
+
             if (result.Error.StartsWith("SESSION_TIMEOUT_410:", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.StartsWith("GONE:", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("không có tương tác trong hơn", StringComparison.OrdinalIgnoreCase) ||

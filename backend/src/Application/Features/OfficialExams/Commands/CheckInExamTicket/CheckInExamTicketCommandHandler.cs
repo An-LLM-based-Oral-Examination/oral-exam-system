@@ -230,7 +230,7 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                                     nowUtc,
                                     ct)
                                 : EmptyClockOutcome();
-                            shouldExposeMedia = ticket.ResumeState is null && CanExposeMediaForShift(ticket, resumedSync, nowUtc);
+                            shouldExposeMedia = ticket.ResumeState is null or "ACTIVE" && CanExposeMediaForShift(ticket, resumedSync, nowUtc);
                             var resumed = AssignExamTicketCommandHandler.ToResponse(ticket, resolvedExamSetId, resolvedExamSetCode);
                             return Result<ExamTicketResponse>.Success(
                                 EnrichClockResponse(ticket, resumed, rawSessionToken, resumedSync, nowUtc));
@@ -239,6 +239,12 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                         if (IsMissingRequiredCheckInPhotoBeforeStart(ticket))
                         {
                             return Result<ExamTicketResponse>.Failure(CheckInPhotoRequiredError);
+                        }
+
+                        if (await OfficialExamDeviceBindingPolicy.IsRevokedPreviousDevicePendingRebindAsync(
+                                _context, ticket, normalizedDeviceId, request.SealedRetry, ct))
+                        {
+                            return Result<ExamTicketResponse>.Failure(OfficialExamErrors.DeviceMismatch);
                         }
 
                         var deviceTaken = await OfficialExamDeviceBindingPolicy.HasConflictingBindingAsync(
@@ -307,7 +313,7 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                                 nowUtc,
                                 ct)
                             : EmptyClockOutcome();
-                        shouldExposeMedia = ticket.ResumeState is null && CanExposeMediaForShift(ticket, reboundSync, nowUtc);
+                        shouldExposeMedia = ticket.ResumeState is null or "ACTIVE" && CanExposeMediaForShift(ticket, reboundSync, nowUtc);
                         var rebound = AssignExamTicketCommandHandler.ToResponse(ticket, resolvedExamSetId, resolvedExamSetCode);
                         return Result<ExamTicketResponse>.Success(
                             EnrichClockResponse(ticket, rebound, rawSessionToken, reboundSync, nowUtc));
@@ -326,6 +332,13 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
 
                     if (!string.IsNullOrWhiteSpace(ticket.DeviceId)
                         && !string.Equals(ticket.DeviceId, normalizedDeviceId, StringComparison.Ordinal))
+                    {
+                        return Result<ExamTicketResponse>.Failure(OfficialExamErrors.DeviceMismatch);
+                    }
+
+                    if (string.IsNullOrWhiteSpace(ticket.DeviceId)
+                        && await OfficialExamDeviceBindingPolicy.IsRevokedPreviousDevicePendingRebindAsync(
+                            _context, ticket, normalizedDeviceId, request.SealedRetry, ct))
                     {
                         return Result<ExamTicketResponse>.Failure(OfficialExamErrors.DeviceMismatch);
                     }
@@ -385,7 +398,7 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                     // Pre-check chỉ gắn thiết bị và cấp phiên Kiosk. Vé vẫn SCHEDULED cho tới khi
                     // Giám thị xác nhận điểm danh; đồng hồ chỉ khởi chạy khi sinh viên bấm Bắt đầu.
                     var initialSync = EmptyClockOutcome();
-                    shouldExposeMedia = ticket.ResumeState is null && CanExposeMediaForShift(ticket, initialSync, nowUtc);
+                    shouldExposeMedia = ticket.ResumeState is null or "ACTIVE" && CanExposeMediaForShift(ticket, initialSync, nowUtc);
 
                     var response = AssignExamTicketCommandHandler.ToResponse(ticket, resolvedExamSetId, resolvedExamSetCode);
                     return Result<ExamTicketResponse>.Success(

@@ -359,27 +359,21 @@ public sealed class UpdateExamTicketCommandHandler : IRequestHandler<UpdateExamT
         Guid? resolvedExamSetId = ticket.SessionSet?.ExamSetId;
         string? resolvedExamSetCode = ticket.SessionSet?.ExamSet?.SetCode;
 
-        if (isRoomChange)
-        {
-            var shortage = await ExamSetAllocationPlan.CheckDemandAsync(_context, session.Id,
-                session.ExamDistributionMode, session.RequiredSetCount,
-                new Dictionary<Guid, int> { [sourceShift.Id] = -1, [targetShift.Id] = 1 }, cancellationToken);
-            if (shortage != null) return Result<ExamTicketResponse>.Failure(shortage);
-        }
-
         if (isRoomChange && ticket.SessionSetId.HasValue)
         {
-            var plan = await ExamSetAllocationPlan.LoadAsync(_context, targetShift.SessionId, cancellationToken);
-            if (!plan.IsValid)
-                return Result<ExamTicketResponse>.Failure(ExamSetAllocationPlan.InvalidDistribution);
-
-            var replacement = plan.Reserve(targetShift.Id, 1, preferredSet: ticket.SessionSetId).SingleOrDefault();
-            if (replacement is null)
-                return Result<ExamTicketResponse>.Failure($"UNPROCESSABLE: {OfficialExamErrors.NoAvailableExamSet}");
-
-            resolvedSessionSetId = replacement.Id;
-            resolvedExamSetId = replacement.ExamSetId;
-            resolvedExamSetCode = replacement.ExamSet.SetCode;
+            var hasPaperConflict = await HasDraftPaperConflictInTargetAsync(
+                session,
+                sourceShift,
+                targetShift,
+                ticket,
+                cancellationToken);
+            if (hasPaperConflict)
+            {
+                resolvedSessionSetId = null;
+                resolvedExamSetId = null;
+                resolvedExamSetCode = null;
+                ticket.SessionSet = null;
+            }
         }
 
         ticket.ShiftId = targetShift.Id;
@@ -450,5 +444,94 @@ public sealed class UpdateExamTicketCommandHandler : IRequestHandler<UpdateExamT
                 resolvedExamSetId,
                 resolvedExamSetCode,
                 targetShift.CheckInPhotoPolicy));
+    }
+
+    private async Task<bool> HasDraftPaperConflictInTargetAsync(
+        OfficialExamSession session,
+        RealExamSessionShift sourceShift,
+        RealExamSessionShift targetShift,
+        StudentExamTicket movingTicket,
+        CancellationToken cancellationToken)
+    {
+        if (!movingTicket.SessionSetId.HasValue)
+        {
+            return false;
+        }
+
+        var sessionSetMeta = await _context.OfficialExamSessionSets
+            .AsNoTracking()
+            .Where(item => item.Id == movingTicket.SessionSetId.Value)
+            .Select(item => new { item.Id, item.SessionId, item.ExamSetId, item.RevokedAt })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (sessionSetMeta is null || sessionSetMeta.SessionId != session.Id || sessionSetMeta.RevokedAt.HasValue)
+        {
+            return true;
+        }
+
+        var sourceSlot = (
+            Start: OfficialExamSchedulingHelper.NormalizeUtc(sourceShift.OriginalStartTime ?? sourceShift.StartTime),
+            End: OfficialExamSchedulingHelper.NormalizeUtc(sourceShift.OriginalEndTime ?? sourceShift.EndTime));
+        var targetSlot = (
+            Start: OfficialExamSchedulingHelper.NormalizeUtc(targetShift.OriginalStartTime ?? targetShift.StartTime),
+            End: OfficialExamSchedulingHelper.NormalizeUtc(targetShift.OriginalEndTime ?? targetShift.EndTime));
+
+        var mode = session.ExamDistributionMode;
+        if (sourceSlot != targetSlot && mode != ExamDistributionModes.Legacy)
+        {
+            return true;
+        }
+
+        var otherAssignedTickets = await (
+            from otherTicket in _context.StudentExamTickets.AsNoTracking()
+            join shift in _context.RealExamSessionShifts.AsNoTracking() on otherTicket.ShiftId equals shift.Id
+            join sessionSet in _context.OfficialExamSessionSets.AsNoTracking() on otherTicket.SessionSetId equals sessionSet.Id
+            where shift.SessionId == session.Id
+                  && otherTicket.Id != movingTicket.Id
+                  && otherTicket.SessionSetId != null
+            select new
+            {
+                otherTicket.ShiftId,
+                otherTicket.SessionSetId,
+                sessionSet.ExamSetId,
+                SlotStart = shift.OriginalStartTime ?? shift.StartTime,
+                SlotEnd = shift.OriginalEndTime ?? shift.EndTime
+            })
+            .ToListAsync(cancellationToken);
+
+        if (mode == ExamDistributionModes.Legacy)
+        {
+            return otherAssignedTickets.Any(other =>
+                other.ShiftId == targetShift.Id
+                && (other.SessionSetId == sessionSetMeta.Id || other.ExamSetId == sessionSetMeta.ExamSetId));
+        }
+
+        foreach (var other in otherAssignedTickets)
+        {
+            var otherSlot = (
+                Start: OfficialExamSchedulingHelper.NormalizeUtc(other.SlotStart),
+                End: OfficialExamSchedulingHelper.NormalizeUtc(other.SlotEnd));
+
+            if (otherSlot == targetSlot)
+            {
+                if (mode == ExamDistributionModes.SharedPerShift && other.ExamSetId != sessionSetMeta.ExamSetId)
+                {
+                    return true;
+                }
+
+                if (mode != ExamDistributionModes.SharedPerShift
+                    && other.ShiftId == targetShift.Id
+                    && other.ExamSetId == sessionSetMeta.ExamSetId)
+                {
+                    return true;
+                }
+            }
+            else if (other.ExamSetId == sessionSetMeta.ExamSetId)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

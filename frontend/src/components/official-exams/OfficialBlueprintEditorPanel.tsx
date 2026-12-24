@@ -3150,7 +3150,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                         )}>
                           <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
                           {section.hasStrictSlotTimers
-                            ? 'Khi lưu, các câu trong phần này sẽ dùng chung thời gian thay vì tính giờ riêng từng câu.'
+                            ? 'Các lượt thi mới dùng chung thời gian của phần. Khi lưu, hệ thống sẽ bỏ cấu hình tính giờ riêng từng câu.'
                             : 'Các câu dùng chung thời gian của phần. Sinh viên có thể chuyển câu và trả lời ngay.'}
                         </p>
                       </div>

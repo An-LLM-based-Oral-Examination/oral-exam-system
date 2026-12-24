@@ -14,6 +14,8 @@ interface PronunciationAssessmentCardProps {
   maxWordPoints?: number | null
   missingEndingScorePercent?: number | null
   fullCreditAccuracyThreshold?: number | null
+  /** Chế độ đọc từ đơn (Part 1): ẩn các chỉ số câu dài như Fluency, WPM và số khoảng lặng. */
+  singleWordMode?: boolean
 }
 
 function formatScaledPointBadge(points: number, useTwoDecimals: boolean): string {
@@ -152,6 +154,7 @@ export function PronunciationAssessmentCard({
   maxWordPoints,
   missingEndingScorePercent,
   fullCreditAccuracyThreshold,
+  singleWordMode = false,
 }: PronunciationAssessmentCardProps) {
   const isScripted = assessment.assessmentMode?.toUpperCase() === 'SCRIPTED'
   const fullThreshold =
@@ -162,8 +165,10 @@ export function PronunciationAssessmentCard({
   const canSeek = typeof onSeekToMs === 'function'
   const metrics: Array<{ key: string; label: string; value: number }> = [
     { key: 'accuracy', label: 'Độ chính xác (Accuracy)', value: assessment.accuracyScore },
-    { key: 'fluency', label: 'Độ trôi chảy (Fluency)', value: assessment.fluencyScore },
   ]
+  if (!singleWordMode) {
+    metrics.push({ key: 'fluency', label: 'Độ trôi chảy (Fluency)', value: assessment.fluencyScore })
+  }
   if (typeof assessment.prosodyScore === 'number' && Number.isFinite(assessment.prosodyScore)) {
     metrics.push({ key: 'prosody', label: 'Ngữ điệu (Prosody)', value: assessment.prosodyScore })
   }
@@ -218,16 +223,18 @@ export function PronunciationAssessmentCard({
           >
             Tổng phát âm: {assessment.pronunciationScore.toFixed(1)}/100
           </span>
-          {typeof assessment.speechRateWpm === 'number' && (
+          {!singleWordMode && typeof assessment.speechRateWpm === 'number' && (
             <span className="inline-flex items-center gap-1 rounded-full border border-[#CBD8E6] bg-white px-2 py-0.5 font-medium text-[#1E3A5F]">
               <Gauge className="size-3 text-[#4988C4]" />
               {Math.round(assessment.speechRateWpm)} WPM
             </span>
           )}
-          <span className="inline-flex items-center gap-1 rounded-full border border-[#CBD8E6] bg-white px-2 py-0.5 font-medium text-[#1E3A5F]">
-            <PauseCircle className="size-3 text-[#4988C4]" />
-            {assessment.pauseCount} khoảng lặng
-          </span>
+          {!singleWordMode && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-[#CBD8E6] bg-white px-2 py-0.5 font-medium text-[#1E3A5F]">
+              <PauseCircle className="size-3 text-[#4988C4]" />
+              {assessment.pauseCount} khoảng lặng
+            </span>
+          )}
           {(assessment.mispronouncedWordCount > 0 || assessment.omissionCount > 0) && (
             <span className="inline-flex items-center gap-1 rounded-full border border-[#E5A3A3] bg-[#FDECEC] px-2 py-0.5 font-semibold text-[#9F2424]">
               <AlertTriangle className="size-3" />
@@ -241,7 +248,13 @@ export function PronunciationAssessmentCard({
       <div
         className={cn(
           'mt-3 grid gap-2.5',
-          metrics.length >= 4 ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3',
+          metrics.length >= 4
+            ? 'sm:grid-cols-2 lg:grid-cols-4'
+            : metrics.length === 2
+              ? 'sm:grid-cols-2'
+              : metrics.length === 1
+                ? 'sm:grid-cols-1'
+                : 'sm:grid-cols-3',
         )}
       >
         {metrics.map((metric) => {

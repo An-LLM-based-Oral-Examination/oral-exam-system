@@ -176,11 +176,14 @@ test.describe('Area 2 — Academic Foundation, RBAC & Notifications (WAVE-01)', 
     const offeringsDialog = page.getByRole('dialog', { name: 'Danh mục môn mở trong học kỳ (FA26)' })
     await expect(offeringsDialog).toBeVisible()
     await offeringsDialog.getByRole('button', { name: 'Lưu danh mục môn mở' }).click()
+    await expect(offeringsDialog).toBeHidden()
 
     if (!isLiveApiMode()) {
-      expect(
-        apiMocks.getRequests('/api/v1/semesters/*/course-offerings').some((r) => r.method === 'PUT'),
-      ).toBe(true)
+      await expect
+        .poll(() =>
+          apiMocks.getRequests('/api/v1/semesters/*/course-offerings').some((r) => r.method === 'PUT'),
+        )
+        .toBe(true)
     }
   })
 

@@ -120,6 +120,8 @@ public sealed class SaveWritingDraftCommandHandler(
             ? await OfflineDelivery.Check(context, ticket, request.QuestionId, request.QuestionItemId,
                 RecoveryGate.WritingHash(string.Empty), request.Seal, nowUtc, cancellationToken)
             : null;
+        if (ticket.ResumeState == "SYNC_ONLY" && emptyApproval == null)
+            return Result<SaveWritingDraftResponse>.Failure("CONFLICT: SESSION_SYNC_ONLY");
         if (ticket.ResumeState == "SEALED_SYNC" && emptyApproval == null)
             return Result<SaveWritingDraftResponse>.Failure(OfficialExamErrors.SectionLocked);
         if (shiftWindowError is not null && emptyApproval == null)

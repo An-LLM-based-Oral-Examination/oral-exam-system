@@ -11,4 +11,5 @@ public sealed record UpdateExamShiftCommand(Guid ActorUserId, string? ActorRole,
     bool? AllowMultipleDisplays = null,
     bool? EnforceUniqueDevice = null,
     bool? EnableKeyboardLockdown = null,
-    bool? EnableFocusMonitoring = null) : IRequest<Result>;
+    bool? EnableFocusMonitoring = null,
+    bool EvictOverflowToWaitingList = false) : IRequest<Result>;

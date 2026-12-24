@@ -8,7 +8,6 @@ import { LegacyRoleRouteLayout } from '@/routes/LegacyRoleRouteLayout'
 import apiClient from '@/services/api.client'
 import { rotateSessionEpoch } from '@/services/authSessionState'
 import { examPreparationService } from '@/services/examPreparation.service'
-import { kioskExamService } from '@/services/kioskExam.service'
 import { normalizeAntiCheatLog, officialExamService } from '@/services/officialExam.service'
 import { questionService } from '@/services/question.service'
 import type { StoredMockExamSession } from '@/types/mockExam.types'
@@ -524,33 +523,6 @@ describe('Production Hardening Contract Suite (audit-contract)', () => {
 
     it('sets extended timeout >= 60s on heavy MF-04 & upload endpoints', async () => {
       const postSpy = vi.spyOn(apiClient, 'post').mockImplementation(async (url) => {
-        if (url.includes('/complete')) {
-          return {
-            data: {
-              ticketId: 't1',
-              completedSection: {
-                sectionStateId: 'ss1',
-                sectionId: 's1',
-                sectionOrderIndex: 1,
-                status: 'COMPLETED',
-                allocatedSeconds: 300,
-                carryOverSeconds: 0,
-                startedAt: null,
-                deadlineUtc: null,
-                completedAt: '2026-11-20T08:10:00Z',
-                completionReason: 'MANUAL_NEXT',
-                unusedSecondsCarriedOut: 10,
-                remainingSeconds: 0,
-              },
-              nextSection: null,
-              unusedSecondsCarriedOver: 10,
-              activeSectionId: null,
-              allSectionsFinished: true,
-              serverUtcNow: '2026-11-20T08:10:00Z',
-              sectionStates: [],
-            },
-          } as never
-        }
         if (url.includes('/auto-allocate-students')) {
           return {
             data: {
@@ -570,10 +542,6 @@ describe('Production Hardening Contract Suite (audit-contract)', () => {
         headers: { 'content-type': 'application/pdf' },
       } as never)
 
-      await kioskExamService.completeSection('t1', 's1', {
-        reason: 'MANUAL_NEXT',
-        confirmUnanswered: false,
-      })
       await officialExamService.autoAllocateStudents('sess-1', {
         assignHandedOverExamSets: true,
         dryRun: true,
@@ -586,11 +554,6 @@ describe('Production Hardening Contract Suite (audit-contract)', () => {
       await examPreparationService.getBankCurationCandidates('course-1')
       await questionService.uploadQuestionImage(new File(['png'], 'diagram.png', { type: 'image/png' }))
 
-      expect(postSpy).toHaveBeenCalledWith(
-        '/official-exams/tickets/t1/sections/s1/complete',
-        expect.any(Object),
-        expect.objectContaining({ timeout: 60_000 }),
-      )
       expect(postSpy).toHaveBeenCalledWith(
         '/official-exams/sessions/sess-1/auto-allocate-students',
         expect.any(Object),

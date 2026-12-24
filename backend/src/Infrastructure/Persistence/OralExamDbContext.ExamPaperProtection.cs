@@ -82,10 +82,39 @@ public partial class OralExamDbContext
                         ticket.DeviceLockedAt
                     })
                     .ToDictionaryAsync(ticket => ticket.Id, ct);
+                var sameShiftIds = changedExamCodeTickets
+                    .Select(entry => entry.Entity.ShiftId)
+                    .Where(id => id != Guid.Empty)
+                    .Distinct()
+                    .ToList();
+                var unpublishedScheduledShiftIds = sameShiftIds.Count == 0
+                    ? new HashSet<Guid>()
+                    : (await RealExamSessionShifts.AsNoTracking()
+                        .Where(sh => sameShiftIds.Contains(sh.Id)
+                            && !sh.IsExamPublished
+                            && sh.PublishedAt == null
+                            && sh.Status.ToLower() == "scheduled")
+                        .Select(sh => sh.Id)
+                        .ToListAsync(ct))
+                        .ToHashSet();
+                foreach (var trackedShift in ChangeTracker.Entries<RealExamSessionShift>())
+                {
+                    if (trackedShift.State != EntityState.Deleted
+                        && (trackedShift.Entity.IsExamPublished
+                            || trackedShift.Entity.PublishedAt.HasValue
+                            || !string.Equals(trackedShift.Entity.Status, "scheduled", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        unpublishedScheduledShiftIds.Remove(trackedShift.Entity.Id);
+                    }
+                }
+
                 if (changedExamCodeTickets.Any(entry =>
                     persistedCodes.TryGetValue(entry.Entity.Id, out var persisted)
                     && !string.Equals(persisted.ExamCode, entry.Entity.ExamCode, StringComparison.Ordinal)
-                    && (persisted.ShiftId == entry.Entity.ShiftId
+                    && ((persisted.ShiftId == entry.Entity.ShiftId
+                            && !(entry.Entity.ExamCode is null
+                                && entry.Entity.SessionSetId is null
+                                && unpublishedScheduledShiftIds.Contains(entry.Entity.ShiftId)))
                         || persisted.Status != ExamTicketStatus.Scheduled
                         || entry.Entity.Status != ExamTicketStatus.Scheduled
                         || persisted.IsLocked
@@ -715,6 +744,28 @@ public partial class OralExamDbContext
                 if (originalIsSample) continue;
 
                 var modifiedProps = entry.Properties.Where(p => p.IsModified).Select(p => p.Metadata.Name).ToList();
+                var isDraftSessionForceCleanup = ChangeTracker.Entries<OfficialExamSession>()
+                    .Any(e => e.State == EntityState.Deleted);
+                var isRestoringHandedOverToOfficialOnCleanup = isDraftSessionForceCleanup
+                    && entry.State == EntityState.Modified
+                    && string.Equals(originalStatus, ExamSetStatus.HandedOver, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(entry.CurrentValues.GetValue<string>(nameof(ExamSet.Status)), ExamSetStatus.Official, StringComparison.Ordinal)
+                    && modifiedProps.All(p => p is nameof(ExamSet.Status) or nameof(ExamSet.AssignmentId))
+                    && (!entry.Property(nameof(ExamSet.AssignmentId)).IsModified
+                        || (!entry.CurrentValues.GetValue<Guid?>(nameof(ExamSet.AssignmentId)).HasValue
+                            && originalAssignmentId.HasValue
+                            && deletedAssignmentIds.Contains(originalAssignmentId.Value)));
+                if (isRestoringHandedOverToOfficialOnCleanup) continue;
+
+                var isDetachingForDeletedDraftSessionAssignment = isDraftSessionForceCleanup
+                    && originalAssignmentId.HasValue
+                    && entry.State == EntityState.Modified
+                    && modifiedProps.Count == 1
+                    && modifiedProps[0] == nameof(ExamSet.AssignmentId)
+                    && !entry.CurrentValues.GetValue<Guid?>(nameof(ExamSet.AssignmentId)).HasValue
+                    && deletedAssignmentIds.Contains(originalAssignmentId.Value);
+                if (isDetachingForDeletedDraftSessionAssignment) continue;
+
                 var isDetachingArchivedForAssignmentDelete = originalAssignmentId.HasValue
                     && entry.State == EntityState.Modified
                     && !originalIsActive

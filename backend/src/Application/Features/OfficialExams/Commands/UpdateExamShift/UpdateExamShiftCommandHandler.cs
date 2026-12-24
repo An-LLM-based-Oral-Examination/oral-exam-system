@@ -49,7 +49,7 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
             var sessionInfo = await context.OfficialExamSessions
                 .AsNoTracking()
                 .Where(s => s.Id == shift.SessionId)
-                .Select(s => new { s.SemesterId, s.CourseId, s.ExamStructureId, s.RequiredSetCount, s.ExamDistributionMode })
+                .Select(s => new { s.SemesterId, s.CourseId, s.ExamStructureId, s.RequiredSetCount, s.HandedOverAt, s.ExamDistributionMode })
                 .FirstOrDefaultAsync(ct);
             if (sessionInfo is not null)
             {
@@ -113,9 +113,64 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
                     HighestSeat = group.Max(ticket => ticket.SeatNumber)
                 })
                 .FirstOrDefaultAsync(ct);
+            var oldMaxSeats = shift.MaxSeats;
+            var effectiveAssignedCount = existingAllocation?.Count ?? 0;
+            var hasPapers = existingAllocation?.HasPapers == true;
+            var evictedTicketIds = Array.Empty<Guid>();
+            var compactedTicketIds = Array.Empty<Guid>();
+
             if (existingAllocation is not null &&
                 (existingAllocation.Count > maxSeats || existingAllocation.HighestSeat > maxSeats))
-                return Result.Failure(ShiftMutationErrors.CapacityBelowAllocation);
+            {
+                if (!request.EvictOverflowToWaitingList)
+                    return Result.Failure(ShiftMutationErrors.CapacityBelowAllocation);
+
+                var shiftTickets = await context.StudentExamTickets
+                    .Where(ticket => ticket.ShiftId == shift.Id)
+                    .OrderByDescending(ticket => ticket.SeatNumber)
+                    .ThenByDescending(ticket => ticket.Id)
+                    .ToListAsync(ct);
+
+                var overflowCount = Math.Max(0, shiftTickets.Count - maxSeats);
+                var evictedTickets = overflowCount > 0 ? shiftTickets.Take(overflowCount).ToList() : [];
+                var survivingTickets = shiftTickets.Skip(overflowCount).OrderBy(ticket => ticket.SeatNumber).ToList();
+
+                if (evictedTickets.Count > 0)
+                {
+                    context.StudentExamTickets.RemoveRange(evictedTickets);
+                    evictedTicketIds = evictedTickets.Select(ticket => ticket.Id).ToArray();
+                }
+
+                var occupiedValidSeats = survivingTickets
+                    .Where(ticket => ticket.SeatNumber <= maxSeats)
+                    .Select(ticket => ticket.SeatNumber)
+                    .ToHashSet();
+                var displacedSurviving = survivingTickets
+                    .Where(ticket => ticket.SeatNumber > maxSeats)
+                    .ToList();
+                if (displacedSurviving.Count > 0)
+                {
+                    var freeSeats = new List<int>(maxSeats);
+                    for (var candidateSeat = OfficialExamRules.MinSeat; candidateSeat <= maxSeats; candidateSeat++)
+                    {
+                        if (!occupiedValidSeats.Contains(candidateSeat))
+                        {
+                            freeSeats.Add(candidateSeat);
+                        }
+                    }
+
+                    for (var idx = 0; idx < displacedSurviving.Count; idx++)
+                    {
+                        displacedSurviving[idx].SeatNumber = freeSeats[idx];
+                    }
+
+                    compactedTicketIds = displacedSurviving.Select(ticket => ticket.Id).ToArray();
+                }
+
+                effectiveAssignedCount = survivingTickets.Count;
+                hasPapers = survivingTickets.Any(ticket => ticket.SessionSetId.HasValue);
+            }
+
             var oldPolicy = new
             {
                 shift.CheckInPhotoPolicy,
@@ -127,7 +182,6 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
             };
             var oldStartUtc = existingStartUtc;
             var capacityChanged = maxSeats != shift.MaxSeats;
-            var hasPapers = existingAllocation?.HasPapers == true;
             var isExtendingEndOnlyWithPapers = hasPapers
                 && scheduleChanged
                 && string.Equals(shift.Status, ExamShiftWindow.Scheduled, StringComparison.OrdinalIgnoreCase)
@@ -148,18 +202,20 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
                         ? rooms[index] with
                         {
                             MaxSeats = maxSeats,
+                            Assigned = effectiveAssignedCount,
                             StartTime = effectiveStartTime,
                             EndTime = effectiveEndTime
                         }
                         : rooms[index] with
                         {
                             MaxSeats = maxSeats,
+                            Assigned = effectiveAssignedCount,
                             StartTime = effectiveStartTime,
                             EndTime = effectiveEndTime,
                             OriginalStart = effectiveStartTime,
                             OriginalEnd = effectiveEndTime
                         })
-                    : rooms[index] with { MaxSeats = maxSeats };
+                    : rooms[index] with { MaxSeats = maxSeats, Assigned = effectiveAssignedCount };
                 var candidateCount = sessionInfo.ExamDistributionMode == ExamDistributionModes.UniquePerStudent
                     ? await context.OfficialExamCandidates.AsNoTracking()
                         .CountAsync(c => c.SessionId == shift.SessionId, ct)
@@ -168,17 +224,27 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
                 var minimum = sessionInfo.ExamDistributionMode == ExamDistributionModes.SharedPerShift
                     ? demand.Minimum
                     : (candidateCount > 0 ? Math.Max(demand.Minimum, demand.Suggested) : demand.Minimum);
-                if (minimum > required)
-                    return Result.Failure(scheduleChanged
-                        ? $"UNPROCESSABLE: Lịch thi mới cần ít nhất {minimum} bộ đề, vượt yêu cầu {required} bộ đề."
-                        : $"UNPROCESSABLE: Sức chứa phòng mới cần ít nhất {minimum} bộ đề, vượt yêu cầu {required} bộ đề.");
+                if (!scheduleChanged && minimum > required)
+                    return Result.Failure(
+                        $"UNPROCESSABLE: Sức chứa phòng mới cần ít nhất {minimum} bộ đề, vượt yêu cầu {required} bộ đề.");
 
                 var maxAllowed = ExamPaperRules.MaxAllowedSets(sessionInfo.ExamDistributionMode, rooms, candidateCount);
                 if (maxAllowed.HasValue && required > maxAllowed.Value)
                 {
-                    return Result.Failure(sessionInfo.ExamDistributionMode == ExamDistributionModes.SharedPerShift
-                        ? $"UNPROCESSABLE: Lịch thi mới làm số ca thi (SHARED_PER_SHIFT) giảm xuống {maxAllowed.Value}, thấp hơn số bộ đề đã yêu cầu ({required})."
-                        : $"UNPROCESSABLE: Trần sức chứa ca/phòng mới ({maxAllowed.Value} bộ đề) thấp hơn số bộ đề đã yêu cầu ({required}).");
+                    var hasActiveHandover = sessionInfo.HandedOverAt.HasValue
+                        || await context.OfficialExamSessionSets.AsNoTracking()
+                            .AnyAsync(x => x.SessionId == shift.SessionId && x.RevokedAt == null, ct);
+                    if (sessionInfo.ExamDistributionMode == ExamDistributionModes.SharedPerShift
+                        && !hasActiveHandover
+                        && maxAllowed.Value >= 1)
+                    {
+                        var trackedSession = await context.OfficialExamSessions
+                            .FirstOrDefaultAsync(s => s.Id == shift.SessionId, ct);
+                        if (trackedSession is not null)
+                        {
+                            trackedSession.RequiredSetCount = maxAllowed.Value;
+                        }
+                    }
                 }
             }
 
@@ -245,6 +311,31 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
                         shift.EnableKeyboardLockdown,
                         shift.EnableFocusMonitoring,
                         shift.PolicyVersion
+                    }),
+                    CreatedAt = DateTime.UtcNow
+                });
+            }
+            if (evictedTicketIds.Length > 0 || compactedTicketIds.Length > 0)
+            {
+                context.AuditLogs.Add(new OralExamination.Domain.Entities.AuditLog
+                {
+                    UserId = request.ActorUserId,
+                    Action = "UPDATE_OFFICIAL_EXAM_SHIFT_CAPACITY_EVICTED",
+                    EntityName = nameof(OralExamination.Domain.Entities.RealExamSessionShift),
+                    EntityId = shift.Id,
+                    OldValues = JsonSerializer.Serialize(new
+                    {
+                        MaxSeats = oldMaxSeats,
+                        AssignedBefore = existingAllocation?.Count ?? 0
+                    }),
+                    NewValues = JsonSerializer.Serialize(new
+                    {
+                        MaxSeats = maxSeats,
+                        AssignedAfter = effectiveAssignedCount,
+                        evictedTicketCount = evictedTicketIds.Length,
+                        evictedTicketIds,
+                        compactedTicketCount = compactedTicketIds.Length,
+                        compactedTicketIds
                     }),
                     CreatedAt = DateTime.UtcNow
                 });

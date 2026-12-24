@@ -309,7 +309,9 @@ public sealed class DependencyResilienceTests
         var geminiError = await Assert.ThrowsAsync<HttpRequestException>(() => geminiOp);
         Assert.Equal(HttpStatusCode.RequestTimeout, geminiError.StatusCode);
 
-        // Whisper attempt timeout in production must survive 19s and trip at 20s.
+        // Whisper has a shorter per-attempt limit than the total retry budget.
+        Assert.Equal(12, config.GetValue<int>("Resilience:Whisper:AttemptTimeoutSeconds"));
+        Assert.Equal(50, config.GetValue<int>("Resilience:Whisper:TotalTimeoutSeconds"));
         var whisperStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var whisperOp = resilience.ExecuteAsync(ExternalDependency.Whisper, async ct =>
         {
@@ -318,13 +320,13 @@ public sealed class DependencyResilienceTests
             return 1;
         }, retry: false);
         await whisperStarted.Task;
-        clock.Advance(TimeSpan.FromSeconds(19));
+        clock.Advance(TimeSpan.FromSeconds(11));
         Assert.False(whisperOp.IsCompleted);
-        clock.Advance(TimeSpan.FromSeconds(2));
-        var whisperError = await Assert.ThrowsAsync<HttpRequestException>(() => whisperOp);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var whisperError = await Assert.ThrowsAsync<HttpRequestException>(() => whisperOp.WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.Equal(HttpStatusCode.RequestTimeout, whisperError.StatusCode);
 
-        // CloudflareAi and R2 attempt timeouts in production must also survive 19s and trip at 20s.
+        // CloudflareAi and R2 attempt timeouts in production must survive 19s and trip at 20s.
         foreach (var dep in new[] { ExternalDependency.CloudflareAi, ExternalDependency.R2 })
         {
             var depStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

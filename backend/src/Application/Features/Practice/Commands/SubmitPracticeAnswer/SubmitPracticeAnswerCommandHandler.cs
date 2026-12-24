@@ -1,4 +1,5 @@
 using MediatR;
+using OralExamination.Application.Common.Helpers;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.Practice.Common;
@@ -99,6 +100,20 @@ public sealed class SubmitPracticeAnswerCommandHandler : IRequestHandler<SubmitP
         if (targetQuestion.ApprovalStatus != ApprovalStatus.Approved)
         {
             return Result<(Guid AnswerId, GradingTask Task)>.Failure("VALIDATION: Câu hỏi chưa được phê duyệt để luyện tập.");
+        }
+
+        var courseExamInputMode = await _context.Courses
+            .AsNoTracking()
+            .Where(c => c.Id == session.CourseId)
+            .Select(c => (string?)c.ExamInputMode)
+            .FirstOrDefaultAsync(cancellationToken) ?? session.Course?.ExamInputMode;
+
+        if (CourseLearningPolicyHelper.IsVoiceOnly(courseExamInputMode) &&
+            !string.IsNullOrWhiteSpace(request.AnswerText) &&
+            !TranscriptHelper.IsVerifiedServerTranscript(request.AnswerText, request.StudentId))
+        {
+            return Result<(Guid AnswerId, GradingTask Task)>.Failure(
+                "VOICE_ONLY_MODE: Môn học này cấu hình chỉ thu giọng nói (VoiceOnly), không cho phép nhập hoặc chỉnh sửa văn bản thủ công.");
         }
 
         // 2. Validate Duplicate / Follow-Up Boundary

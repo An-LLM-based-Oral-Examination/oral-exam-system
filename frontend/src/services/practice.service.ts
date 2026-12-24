@@ -1,4 +1,5 @@
 import apiClient from './api.client'
+import { normalizeExamInputMode } from '@/lib/examInputMode'
 import type {
   AbortLivePracticeSessionRequest,
   AbortLivePracticeSessionResponse,
@@ -91,11 +92,20 @@ function rethrowApiError(error: unknown, fallbackDetail: string): never {
     const status = typeof rawStatus === 'number' && Number.isFinite(rawStatus) ? rawStatus : 500
     const rawTitle = error.title ?? error.Title
     const rawDetail = error.error ?? error.detail ?? error.Detail ?? error.message ?? error.Message
+    const rawCode = error.code ?? error.Code
+    const rawErrorCode = error.errorCode ?? error.ErrorCode
+    const code = typeof rawCode === 'string' && rawCode.trim() ? rawCode.trim() : undefined
+    const errorCode =
+      typeof rawErrorCode === 'string' && rawErrorCode.trim() ? rawErrorCode.trim() : undefined
+    const rawExtensions = error.extensions ?? error.Extensions
 
     throw {
       status,
       title: typeof rawTitle === 'string' && rawTitle.trim() ? rawTitle : 'Không thể xử lý yêu cầu',
       detail: typeof rawDetail === 'string' && rawDetail.trim() ? rawDetail : fallbackDetail,
+      ...(code ? { code } : {}),
+      ...(errorCode ? { errorCode } : {}),
+      ...(isRecord(rawExtensions) ? { extensions: rawExtensions } : {}),
     }
   }
 
@@ -427,6 +437,7 @@ function normalizeStartSession(payload: unknown): StartPracticeSessionResponse {
   return {
     sessionId: requireGuid(candidate, 'sessionId', 'Phiên luyện tập thiếu sessionId hợp lệ.'),
     transcriptBufferSeconds,
+    examInputMode: normalizeExamInputMode(field(candidate, 'examInputMode')),
     questions: rawQuestions.map(normalizeQuestion),
   }
 }
@@ -522,6 +533,7 @@ function normalizeSessionDetail(payload: unknown): PracticeSessionDetail {
     status: status as PracticeSessionStatus,
     totalScore: nullableNumber(candidate, 'totalScore', 'Điểm phiên luyện tập không hợp lệ.'),
     transcriptBufferSeconds,
+    examInputMode: normalizeExamInputMode(field(candidate, 'examInputMode')),
     startedAt: requireDateString(candidate, 'startedAt', 'Thời gian bắt đầu phiên không hợp lệ.'),
     endedAt: nullableDateString(candidate, 'endedAt', 'Thời gian kết thúc phiên không hợp lệ.'),
     questions: rawQuestions.map(normalizeQuestion),
@@ -793,6 +805,7 @@ function normalizeRuntimeConfig(value: unknown): PracticeRuntimeConfigDto {
       'transcriptBufferSeconds',
       'Thiếu transcriptBufferSeconds.',
     ),
+    examInputMode: normalizeExamInputMode(field(record, 'examInputMode')),
     courseId: typeof rawCourseId === 'string' && rawCourseId.trim() ? rawCourseId : null,
     ...(liveEnabled !== undefined ? { liveEnabled } : {}),
     ...(liveMaxSessionsPerCoursePerDay !== undefined ? { liveMaxSessionsPerCoursePerDay } : {}),

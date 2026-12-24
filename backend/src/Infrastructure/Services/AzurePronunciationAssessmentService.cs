@@ -316,7 +316,7 @@ public sealed class AzurePronunciationAssessmentService : IPronunciationAssessme
                         "Dịch vụ chấm phát âm Azure quá thời gian phản hồi.");
                 }
 
-                if ((authFailed || retryWithSecondaryKey) && string.Equals(activeKey, primaryKey, StringComparison.Ordinal))
+                if (authFailed && string.Equals(activeKey, primaryKey, StringComparison.Ordinal))
                 {
                     MarkPrimaryKeyAuthCooldown();
                 }

@@ -12,6 +12,7 @@ export const ROUTE_PATHS = {
     dashboard: '/department-head/dashboard',
     questionReview: '/department-head/question-review',
     questionBank: '/department-head/question-bank',
+    audit: '/department-head/audit',
     appeals: '/department-head/appeals',
     aiCalibration: '/department-head/ai-calibration',
   },

@@ -856,7 +856,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                     transcriptTamperReason,
                     pronunciationServiceErrorReason,
                     oversizedAudioMarkerReason,
-                    !reading.ContentScore.HasValue && pronunciationExplicitNoSpeech
+                    pronunciationExplicitNoSpeech
                         ? PronunciationAssessmentStatuses.NoSpeechMarker
                         : null),
                 detailSpecs: [],
@@ -1691,7 +1691,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                         trackedSubmission.TimestampsWhisper = timestampsWhisper;
                     }
 
-                    trackedSubmission.RequiresPronunciationReview |= requiresPronunciationReview;
+                    trackedSubmission.RequiresPronunciationReview = requiresPronunciationReview;
                     if (skippedAnswer)
                     {
                         trackedSubmission.RecordingCount = 0;

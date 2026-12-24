@@ -161,6 +161,11 @@ public static class ExamShiftWindow
             return "CONFLICT: Ca thi chưa mở sang trạng thái đang diễn ra (in_progress), không thể thực hiện thao tác làm bài.";
         }
 
+        if (shift.StartTime != default && AsUtc(utcNow) < AsUtc(shift.StartTime) && ticket?.ExamStartedAt is null)
+        {
+            return OfficialExamErrors.ShiftNotOpen;
+        }
+
         var end = ticket is null ? shift.EndTime : EndFor(ticket, shift);
         if (end != default && AsUtc(utcNow) > AsUtc(end).Add(SubmissionGracePeriod))
         {

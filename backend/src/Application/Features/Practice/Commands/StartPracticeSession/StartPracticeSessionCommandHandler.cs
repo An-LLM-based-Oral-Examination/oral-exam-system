@@ -1,5 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common.Helpers;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.AcademicHierarchy;
@@ -51,10 +52,8 @@ public sealed class StartPracticeSessionCommandHandler : IRequestHandler<StartPr
             .Where(c => configKeys.Contains(c.Key))
             .ToDictionaryAsync(c => c.Key, c => c.Value, cancellationToken);
 
-        int bufferSeconds = (systemConfigs.TryGetValue("TranscriptBufferSeconds", out var bufferVal) && int.TryParse(bufferVal, out var parsedBuffer))
-            ? parsedBuffer
-            : (course.TranscriptBufferSeconds > 0 ? course.TranscriptBufferSeconds : 60);
-        bufferSeconds = Math.Clamp(bufferSeconds, 10, 300);
+        systemConfigs.TryGetValue("TranscriptBufferSeconds", out var bufferVal);
+        int bufferSeconds = CourseLearningPolicyHelper.ResolveTranscriptBufferSeconds(course.TranscriptBufferSeconds, bufferVal);
 
         // Chuẩn hóa danh sách độ khó
         List<string> normalizedDifficulties;
@@ -186,7 +185,8 @@ public sealed class StartPracticeSessionCommandHandler : IRequestHandler<StartPr
         var response = new StartPracticeSessionResponse(
             session.Id,
             bufferSeconds,
-            selectedQuestions
+            selectedQuestions,
+            CourseLearningPolicyHelper.NormalizeExamInputMode(course.ExamInputMode)
         );
 
         return Result<StartPracticeSessionResponse>.Success(response);
@@ -295,7 +295,8 @@ public sealed class StartPracticeSessionCommandHandler : IRequestHandler<StartPr
         var response = new StartPracticeSessionResponse(
             session.Id,
             bufferSeconds,
-            selectedQuestions
+            selectedQuestions,
+            CourseLearningPolicyHelper.NormalizeExamInputMode(course.ExamInputMode)
         );
 
         return Result<StartPracticeSessionResponse>.Success(response);
@@ -393,7 +394,8 @@ public sealed class StartPracticeSessionCommandHandler : IRequestHandler<StartPr
         var response = new StartPracticeSessionResponse(
             session.Id,
             bufferSeconds,
-            selectedQuestions
+            selectedQuestions,
+            CourseLearningPolicyHelper.NormalizeExamInputMode(course.ExamInputMode)
         );
 
         return Result<StartPracticeSessionResponse>.Success(response);

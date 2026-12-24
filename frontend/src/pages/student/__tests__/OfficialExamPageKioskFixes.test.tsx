@@ -1,8 +1,5 @@
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
-import { StimulusMultiOralCard, type StimulusTurnRuntimeState } from '@/components/kiosk/StimulusMultiOralCard'
+import { describe, expect, it } from 'vitest'
 import { normalizeWorkstationTicket } from '@/services/officialExam.service'
-import type { WorkstationExamQuestion } from '@/types/kiosk.types'
 
 const BASE_NOW = '2026-12-10T08:00:00.000Z'
 const EXAM_DEADLINE = '2026-12-10T08:15:00.000Z'
@@ -100,111 +97,6 @@ describe('Web kiosk contracts', () => {
           expect(err).toMatchObject({ status: 502, detail: 'Câu hỏi thi thật thiếu nội dung.' })
         }
       }
-    })
-  })
-
-  describe('Fix #2: Disables other record buttons while recording a turn and never cancels active recording', () => {
-    it('disables other sub-item record buttons inside StimulusMultiOralCard when recording one sub-item', () => {
-      const question: WorkstationExamQuestion = {
-        questionId: 'q-stim',
-        orderIndex: 1,
-        title: 'Listening Passage',
-        content: 'Listen to the conversation.',
-        bloomLevel: 'Understand',
-        difficulty: 'medium',
-        imageUrl: null,
-        imageDescription: null,
-        archetypeCode: 'STIMULUS_MULTI_ORAL',
-        keepStimulusVisible: false,
-        items: [
-          {
-            id: 'item-1',
-            orderIndex: 1,
-            promptText: 'First question?',
-            internalWeight: 1,
-            promptTtsAudioKey: null,
-            promptTtsPresignedUrl: null,
-            promptTtsPresignedExpiresAt: null,
-          },
-          {
-            id: 'item-2',
-            orderIndex: 2,
-            promptText: 'Second question?',
-            internalWeight: 1,
-            promptTtsAudioKey: null,
-            promptTtsPresignedUrl: null,
-            promptTtsPresignedExpiresAt: null,
-          },
-        ],
-      }
-      const getTurnState = (itemId: string | null): StimulusTurnRuntimeState => {
-        const key = itemId ? `q-stim::${itemId}::0` : 'q-stim::0'
-        return {
-          turnKey: key,
-          storageKey: key,
-          isSaved: false,
-          isRecording: itemId === 'item-1',
-          isTranscribing: false,
-          isSubmitting: false,
-          hasLocalAudio: false,
-          isSttFailed: false,
-          isDraftMissingAudio: false,
-          baselineTranscript: '',
-          answerText: '',
-          bufferRemainingSeconds: 60,
-          revisionError: null,
-          editPercent: 0,
-        }
-      }
-
-      render(
-        <StimulusMultiOralCard
-          question={question}
-          displayNumber={1}
-          difficultyLabel="Trung bình"
-          imageUrl={null}
-          slotState={null}
-          cachedAudioUrl={null}
-          isVoiceOnly
-          transcriptBufferSeconds={60}
-          isExamSessionActive
-          isSubmitted={false}
-          isTurnLocked={false}
-          isInGraceWindow={false}
-          busy={false}
-          completingScope={false}
-          isAnyTurnBusy={false}
-          submittingTurnKey={null}
-          transcribingTurnKey={null}
-          retryingFollowUpKey={null}
-          recordingTurnKey="q-stim::item-1::0"
-          isConsumingAudioPlay={false}
-          isRefreshingMedia={false}
-          notepadValue=""
-          onChangeNotepad={vi.fn()}
-          onConsumeAndAuthorizeAudioPlay={vi.fn(async () => true)}
-          onRefreshMediaUrls={vi.fn(async () => undefined)}
-          getTurnState={getTurnState}
-          onToggleTurnVoice={vi.fn()}
-          onRetrySttTurn={vi.fn()}
-          onSubmitTurnAnswer={vi.fn()}
-          onChangeTranscript={vi.fn()}
-          formatDuration={() => '00:00'}
-        />,
-      )
-
-      expect(screen.getByRole('button', { name: 'Dừng & Bóc băng Ý 1' })).toBeEnabled()
-      const item2Btn = screen.getByRole('button', { name: 'Thu âm trả lời Ý 2' })
-      expect(item2Btn).toBeDisabled()
-      expect(item2Btn).toHaveAttribute(
-        'title',
-        'Đang ghi âm ở câu khác — vui lòng dừng và lưu câu hiện tại trước',
-      )
-      // Fix #11 prep-timer cleanup: no leftover "sau giai đoạn đọc chuẩn bị"
-      expect(
-        screen.getByText('Ngữ liệu bài đọc đã được ẩn khi bắt đầu trả lời theo cấu hình đề thi.'),
-      ).toBeInTheDocument()
-      expect(screen.queryByText(/đọc chuẩn bị/i)).not.toBeInTheDocument()
     })
   })
 })

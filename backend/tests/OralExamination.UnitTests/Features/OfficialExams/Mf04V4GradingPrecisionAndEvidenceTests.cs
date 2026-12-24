@@ -484,12 +484,19 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
         evWriting.WrittenAnswerText.Should().Be("This is the student written essay response.");
         evWriting.AudioR2Url.Should().BeNull("bài nộp TEXT_WRITING không được lộ/rơi về ticket master audio");
 
-        // 2. Appeal Evidence (GV Phúc khảo) cũng có đủ 9 trường
+        // 2. Appeal Evidence: GV Phúc khảo chỉ thấy đúng phạm vi đơn (subItem1) với đủ 9 trường; EO thấy toàn bộ vé (gồm subItem2)
         var appealResult = await new GetAppealEvidenceQueryHandler(context).Handle(new GetAppealEvidenceQuery(appeal.Id, appealLecturer.Id), CancellationToken.None);
         appealResult.IsSuccess.Should().BeTrue(appealResult.Error);
-        var appealItem2 = appealResult.Value.MainSubmissions!.Single(m => m.SubmissionId == subItem2.Id);
-        appealItem2.QuestionItemExpectedAnswer.Should().Be("SECRET_EXPECTED_ITEM_2");
-        appealItem2.QuestionItemScoringNotes.Should().Be("SECRET_SCORING_NOTES_2");
+        appealResult.Value.MainSubmissions.Should().ContainSingle(m => m.SubmissionId == subItem1.Id);
+        var appealItem1 = appealResult.Value.MainSubmissions!.Single();
+        appealItem1.QuestionItemExpectedAnswer.Should().Be("SECRET_EXPECTED_ITEM_1");
+        appealItem1.QuestionItemScoringNotes.Should().Be("SECRET_SCORING_NOTES_1");
+
+        var eoAppealResult = await new GetAppealEvidenceQueryHandler(context).Handle(new GetAppealEvidenceQuery(appeal.Id, officer.Id), CancellationToken.None);
+        eoAppealResult.IsSuccess.Should().BeTrue(eoAppealResult.Error);
+        var eoAppealItem2 = eoAppealResult.Value.MainSubmissions!.Single(m => m.SubmissionId == subItem2.Id);
+        eoAppealItem2.QuestionItemExpectedAnswer.Should().Be("SECRET_EXPECTED_ITEM_2");
+        eoAppealItem2.QuestionItemScoringNotes.Should().Be("SECRET_SCORING_NOTES_2");
 
         // 3. Student Grade: đủ 7 trường an toàn, TUYỆT ĐỐI KHÔNG lộ ExpectedAnswer / ScoringNotes
         typeof(StudentOfficialExamQuestionScorecardDto).GetProperties()

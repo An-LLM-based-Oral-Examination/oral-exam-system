@@ -126,7 +126,8 @@ public sealed record StudentOfficialExamQuestionScorecardDto(
     string? QuestionItemPrompt = null,
     decimal? QuestionItemWeight = null,
     string? WrittenAnswerText = null,
-    Guid? SubmissionId = null);
+    Guid? SubmissionId = null,
+    decimal? EffectiveMaxPoints = null);
 
 public sealed record StudentInternalAppealInfoDto(
     bool CanAppeal,

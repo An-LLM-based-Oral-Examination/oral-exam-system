@@ -9,14 +9,18 @@ export interface VerifiedStudentScoreSummary {
   isLocked: boolean
 }
 
+export type GradeCertificateVerificationStatus = 'VALID' | 'TAMPERED' | 'SUPERSEDED'
+
 export interface GradeCertificateVerification {
-  status: string
+  status: GradeCertificateVerificationStatus | string
   university: string
   digitalSignatureIssuer: string
   certificateHash: string
   certificateThumbprint: string | null
   certificateSignedAt: string | null
   isTampered: boolean
+  supersededByCertificateHash?: string | null
+  supersededAtUtc?: string | null
   shiftId: string
   shiftName: string
   roomLab: string
@@ -139,8 +143,18 @@ export async function verifyGradeCertificate(
     }
   })
 
+  const supersededByCertificateHash =
+    typeof payload.supersededByCertificateHash === 'string' &&
+    payload.supersededByCertificateHash.trim()
+      ? payload.supersededByCertificateHash.trim()
+      : null
+  const supersededAtUtc =
+    typeof payload.supersededAtUtc === 'string' && payload.supersededAtUtc.trim()
+      ? payload.supersededAtUtc.trim()
+      : null
+
   return {
-    status: typeof payload.status === 'string' ? payload.status : 'VALID',
+    status: typeof payload.status === 'string' && payload.status.trim() ? payload.status.trim() : 'VALID',
     university: typeof payload.university === 'string' ? payload.university : '',
     digitalSignatureIssuer:
       typeof payload.digitalSignatureIssuer === 'string' ? payload.digitalSignatureIssuer : '',
@@ -150,6 +164,8 @@ export async function verifyGradeCertificate(
     certificateSignedAt:
       typeof payload.certificateSignedAt === 'string' ? payload.certificateSignedAt : null,
     isTampered: payload.isTampered === true,
+    supersededByCertificateHash,
+    supersededAtUtc,
     shiftId: typeof payload.shiftId === 'string' ? payload.shiftId : '',
     shiftName: typeof payload.shiftName === 'string' ? payload.shiftName : '',
     roomLab: typeof payload.roomLab === 'string' ? payload.roomLab : '',

@@ -10,4 +10,5 @@ public sealed record UnlockExamTicketDeviceCommand(
     Guid TicketId,
     string Reason,
     bool ReconciliationConfirmed = false,
-    string? ReconciliationNote = null) : IRequest<Result<UnlockExamTicketDeviceResponse>>;
+    string? ReconciliationNote = null,
+    bool? RequireDeviceChange = null) : IRequest<Result<UnlockExamTicketDeviceResponse>>;

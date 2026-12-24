@@ -7,4 +7,5 @@ public sealed record UpdateExamShiftRequest(string? ShiftName, string? RoomLab, 
     bool? AllowMultipleDisplays = null,
     bool? EnforceUniqueDevice = null,
     bool? EnableKeyboardLockdown = null,
-    bool? EnableFocusMonitoring = null);
+    bool? EnableFocusMonitoring = null,
+    bool EvictOverflowToWaitingList = false);

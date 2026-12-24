@@ -156,16 +156,16 @@ public sealed class CreateAppealCommandHandler : IRequestHandler<CreateAppealCom
             return Result<AppealResponseDto>.Failure("CONFLICT: Đơn phúc khảo cho phạm vi bài thi này đã có quyết định xử lý trước đó nên không thể nộp lại.");
         }
 
-        // 3. Chặn xung đột chéo giữa đơn toàn vé và đơn theo câu hoặc ý đã được duyệt.
-        // để tránh duyệt đơn theo câu ghi đè phá hỏng điểm toàn vé đã phê duyệt (hoặc ngược lại).
-        var hasConflictingApprovedScope = existingTicketAppeals.Any(a =>
-            a.Status == AppealStatus.Approved &&
+        // 3. Chặn xung đột chéo giữa đơn toàn vé và đơn theo câu hoặc ý đã có quyết định cuối (APPROVED / REJECTED)
+        // để tránh phúc khảo lặp lại sau khi toàn bài đã xử lý hoặc tạo đơn toàn bài đè lên đơn theo câu đã có quyết định.
+        var hasConflictingResolvedScope = existingTicketAppeals.Any(a =>
+            (a.Status == AppealStatus.Approved || a.Status == AppealStatus.Rejected) &&
             scoped != (a.SubmissionId.HasValue || a.TargetQuestionId.HasValue));
 
-        if (hasConflictingApprovedScope)
+        if (hasConflictingResolvedScope)
         {
             return Result<AppealResponseDto>.Failure(
-                "CONFLICT: Vé thi đã có đơn phúc khảo khác phạm vi (toàn vé / từng câu) được phê duyệt trước đó nên không thể tạo thêm đơn gây xung đột điểm.");
+                "CONFLICT: Vé thi đã có đơn phúc khảo khác phạm vi (toàn vé / từng câu) đã có quyết định xử lý trước đó nên không thể tạo thêm đơn gây xung đột điểm.");
         }
 
         // Xác định OriginalScore đồng bộ 100% với Student Portal (kèm follow-up của câu/ý tương ứng)

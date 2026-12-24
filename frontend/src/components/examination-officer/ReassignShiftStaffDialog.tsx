@@ -10,7 +10,11 @@ import { eoUi } from './eoUi'
 import { toast } from '@/components/common/toastStore'
 import { userMessage } from '@/lib/userMessage'
 import { formatEoTimeRange, formatRoomLabLabel } from './eoFormatters'
-import { collectBusyScheduleForWindow, resolveShiftStaffPools } from './shiftStaffHelpers'
+import {
+  collectBusyScheduleForWindow,
+  resolveShiftStaffPools,
+  type BusyScheduleSourceShift,
+} from './shiftStaffHelpers'
 
 const MAX_REASSIGN_REASON_LENGTH = 500
 
@@ -32,7 +36,7 @@ export interface ReassignShiftStaffTarget {
 export interface ReassignShiftStaffDialogProps {
   open: boolean
   target: ReassignShiftStaffTarget | null
-  existingShifts?: readonly (ExamShift & { courseCode?: string | null })[]
+  existingShifts?: readonly BusyScheduleSourceShift[]
   initialProctors?: ShiftStaffCandidate[]
   initialExaminers?: ShiftStaffCandidate[]
   onClose: () => void
@@ -203,9 +207,9 @@ function ReassignShiftStaffDialogContent({
 }: Omit<ReassignShiftStaffDialogProps, 'target'> & { target: ReassignShiftStaffTarget }) {
   const [proctors, setProctors] = useState<ShiftStaffCandidate[]>(initialProctors ?? [])
   const [examiners, setExaminers] = useState<ShiftStaffCandidate[]>(initialExaminers ?? [])
-  const [loadedShifts, setLoadedShifts] = useState<
-    readonly (ExamShift & { courseCode?: string | null })[]
-  >(existingShifts ?? [])
+  const [loadedShifts, setLoadedShifts] = useState<readonly BusyScheduleSourceShift[]>(
+    existingShifts ?? [],
+  )
   const [loadingPools, setLoadingPools] = useState(true)
   const [proctorUserId, setProctorUserId] = useState(target.proctorUserId ?? '')
   const [examinerUserId, setExaminerUserId] = useState(target.examinerUserId ?? '')
@@ -219,7 +223,7 @@ function ReassignShiftStaffDialogContent({
     const loadContext = async () => {
       setLoadingPools(true)
       try {
-        const shiftsPromise: Promise<ExamShift[]> =
+        const shiftsPromise: Promise<BusyScheduleSourceShift[]> =
           existingShifts && existingShifts.length > 0
             ? Promise.resolve([...existingShifts])
             : typeof officialExamService.getShifts === 'function'
@@ -235,7 +239,7 @@ function ReassignShiftStaffDialogContent({
         const pools = await resolveShiftStaffPools(
           target.courseId ?? '',
           target.semesterId ?? '',
-          shiftsList,
+          shiftsList as ExamShift[],
         )
         if (!active) return
         if (pools.proctors.length > 0 || !initialProctors?.length) {

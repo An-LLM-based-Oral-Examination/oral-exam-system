@@ -622,6 +622,7 @@ export function createApiMocksController(
           maxPracticeFollowUpQuestions: 2,
           sessionInactivityTimeoutMinutes: 5,
           transcriptBufferSeconds: 60,
+          examInputMode: 'VoiceWithTranscriptEdit',
           courseId: requestedCourseId && requestedCourseId.trim() ? requestedCourseId : null,
         })
       }
@@ -657,6 +658,9 @@ export function createApiMocksController(
         return jsonFulfill(route, 200, [])
       }
       if (path === '/api/v1/official-exams/shifts' && method === 'GET') {
+        return jsonFulfill(route, 200, [])
+      }
+      if (path === '/api/v1/official-exams/busy-schedules' && method === 'GET') {
         return jsonFulfill(route, 200, [])
       }
       if (path === '/api/v1/official-exams/shift-staff' && method === 'GET') {

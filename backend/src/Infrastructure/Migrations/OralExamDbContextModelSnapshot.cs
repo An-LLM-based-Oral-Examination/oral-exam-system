@@ -1747,7 +1747,7 @@ namespace OralExamination.Infrastructure.Migrations
                         {
                             t.HasCheckConstraint("ck_exam_question_submissions_draft_version", "draft_version >= 0");
 
-                            t.HasCheckConstraint("ck_exam_question_submissions_follow_up_compensated_seconds", "follow_up_compensated_seconds >= 0 AND follow_up_compensated_seconds <= 15");
+                            t.HasCheckConstraint("ck_exam_question_submissions_follow_up_compensated_seconds", "follow_up_compensated_seconds >= 0 AND follow_up_compensated_seconds <= 27");
 
                             t.HasCheckConstraint("ck_exam_question_submissions_follow_up_consistency", "(is_follow_up = false AND parent_submission_id IS NULL AND follow_up_index = 0 AND follow_up_prompt IS NULL) OR (is_follow_up = true AND parent_submission_id IS NOT NULL AND follow_up_index >= 1 AND follow_up_index <= 5 AND follow_up_prompt IS NOT NULL AND btrim(follow_up_prompt) <> '')");
 

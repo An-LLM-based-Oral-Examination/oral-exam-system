@@ -25,6 +25,7 @@ import { examPreparationService } from '@/services/examPreparation.service'
 import type { SemesterCourseOffering, SemesterOption } from '@/types/class.types'
 import type { ExamPreparation } from '@/types/examPreparation.types'
 import type {
+  BusyScheduleShift,
   CandidateImportPreviewResponse,
   CreateOfficialExamSessionRequest,
   ExamAttemptType,
@@ -71,7 +72,10 @@ import {
   getDefaultShiftWindow,
   getLocalTodayDate,
   INITIAL_CREATE_SHIFT_FORM,
+  isShiftWindowInsideSemester,
   resolveShiftStaffPools,
+  suggestNextShiftGroupName,
+  suggestNextShiftWindowFromExisting,
   toUtcIso,
   type CreateShiftFormState,
   type CreatedShiftNotice,
@@ -255,6 +259,11 @@ export function ExaminationOfficerExamManagementPage() {
     offerings: SemesterCourseOffering[]
     eligibleCourses: SemesterEligibleExamCourse[]
   } | null>(null)
+  const [busySchedulesState, setBusySchedulesState] = useState<{
+    semesterId: string
+    items: BusyScheduleShift[]
+  } | null>(null)
+  const busySchedulesEpochRef = useRef(0)
   const lecturerRequestVersion = useRef(0)
   const offeringsEpochRef = useRef(0)
   const modalOfferingsEpochRef = useRef(0)
@@ -380,6 +389,105 @@ export function ExaminationOfficerExamManagementPage() {
       ? selectedAttemptSession.activeShiftCount
       : 0
   }, [activeShiftsBySessionId, selectedAttemptSession])
+
+  const effectiveBusySchedules = useMemo(
+    () =>
+      isCreateShiftOpen &&
+      shiftForm.semesterId &&
+      busySchedulesState?.semesterId === shiftForm.semesterId
+        ? busySchedulesState.items
+        : [],
+    [busySchedulesState, isCreateShiftOpen, shiftForm.semesterId],
+  )
+
+  useEffect(() => {
+    if (
+      !isCreateShiftOpen ||
+      !shiftForm.semesterId ||
+      typeof officialExamService.getBusySchedules !== 'function'
+    ) {
+      return
+    }
+    const targetSemesterId = shiftForm.semesterId
+    const epoch = ++busySchedulesEpochRef.current
+    const controller = new AbortController()
+    void Promise.resolve(
+      officialExamService.getBusySchedules({ semesterId: targetSemesterId }, controller.signal),
+    )
+      .then((items) => {
+        if (epoch !== busySchedulesEpochRef.current || controller.signal.aborted) return
+        setBusySchedulesState({
+          semesterId: targetSemesterId,
+          items: Array.isArray(items) ? items : [],
+        })
+      })
+      .catch(() => {
+        if (epoch !== busySchedulesEpochRef.current || controller.signal.aborted) return
+        setBusySchedulesState({ semesterId: targetSemesterId, items: [] })
+      })
+    return () => {
+      controller.abort()
+    }
+  }, [isCreateShiftOpen, shiftForm.semesterId])
+
+  const buildInitialFormForAttempt = useCallback(
+    (
+      semester: SemesterOption | undefined,
+      courseId: string,
+      attemptType: ExamAttemptType,
+      preferredDurationMinutes?: number | null,
+    ): CreateShiftFormState => {
+      const baseForm = withDefaultRoomNames(createInitialShiftForm(semester))
+      const matchingSession =
+        courseId
+          ? sessions.find(
+              (session) =>
+                session.courseId === courseId &&
+                (!semester?.id || !session.semesterId || session.semesterId === semester.id) &&
+                (session.examAttemptType ?? 'FE') === attemptType &&
+                session.status.trim().toLowerCase() === 'scheduled',
+            ) ?? null
+          : null
+      const existingSessionShifts = matchingSession
+        ? activeShiftsBySessionId.get(matchingSession.id) ?? []
+        : []
+      if (existingSessionShifts.length === 0) {
+        return {
+          ...baseForm,
+          semesterId: semester?.id ?? '',
+          courseId,
+          examAttemptType: attemptType,
+          sessionId: matchingSession?.id ?? '',
+        }
+      }
+      const nextShiftName = suggestNextShiftGroupName(existingSessionShifts)
+      const durationMinutes =
+        preferredDurationMinutes ?? matchingSession?.blueprintDurationMinutes ?? 60
+      const nextWindow = suggestNextShiftWindowFromExisting(
+        existingSessionShifts,
+        durationMinutes,
+        semester,
+      )
+      return {
+        ...baseForm,
+        semesterId: semester?.id ?? '',
+        courseId,
+        examAttemptType: attemptType,
+        sessionId: matchingSession?.id ?? '',
+        shifts: baseForm.shifts.map((shift, idx) =>
+          idx === 0
+            ? {
+                ...shift,
+                shiftName: nextShiftName,
+                startTime: nextWindow.startTime,
+                endTime: nextWindow.endTime,
+              }
+            : shift,
+        ),
+      }
+    },
+    [activeShiftsBySessionId, sessions],
+  )
 
   const selectedAttemptPreparation = useMemo(() => {
     const matching = selectedCourseSessions.filter(
@@ -1028,11 +1136,7 @@ export function ExaminationOfficerExamManagementPage() {
     void cleanupOrphanInlineSession()
     const nextSemester = semesters.find((item) => item.id === semesterId)
     const lockedId = selectedCourseWorkspaceId || ''
-    setShiftForm({
-      ...withDefaultRoomNames(createInitialShiftForm(nextSemester)),
-      semesterId,
-      courseId: lockedId,
-    })
+    setShiftForm(buildInitialFormForAttempt(nextSemester, lockedId, shiftForm.examAttemptType))
     setModalOfferingsError('')
     setError('')
     resetCandidateImport()
@@ -1073,22 +1177,30 @@ export function ExaminationOfficerExamManagementPage() {
   const handleCourseChange = useCallback(
     (courseId: string) => {
       const chosenOffering = activeModalOfferings.find((item) => item.courseId === courseId)
+      const chosenEligible = activeModalEligibleCourses.find((item) => item.courseId === courseId)
       const activeSem = semesters.find((item) => item.id === shiftForm.semesterId)
-      const freshForm = withDefaultRoomNames(createInitialShiftForm(activeSem))
       void cleanupOrphanInlineSession()
       resetCandidateImport()
       resetCreationProgress()
-      setShiftForm((current) => ({
-        ...freshForm,
-        semesterId: current.semesterId,
-        courseId,
-        examAttemptType: current.examAttemptType,
-        sessionId: '',
-      }))
+      setShiftForm((current) => {
+        const nextForm = buildInitialFormForAttempt(
+          activeSem,
+          courseId,
+          current.examAttemptType,
+          chosenEligible?.activeExamStructureDurationMinutes,
+        )
+        return {
+          ...nextForm,
+          semesterId: current.semesterId,
+          examBlock: current.examBlock,
+        }
+      })
       void loadCourseLecturers(courseId, shiftForm.semesterId, chosenOffering?.academicProgramId)
     },
     [
+      activeModalEligibleCourses,
       activeModalOfferings,
+      buildInitialFormForAttempt,
       cleanupOrphanInlineSession,
       loadCourseLecturers,
       resetCandidateImport,
@@ -1101,16 +1213,37 @@ export function ExaminationOfficerExamManagementPage() {
   const handleShiftFormFieldChange = useCallback(
     <K extends keyof CreateShiftFormState>(key: K, value: CreateShiftFormState[K]) => {
       if (key === 'examAttemptType' && value !== shiftForm.examAttemptType) {
+        const nextAttempt = value as ExamAttemptType
         void cleanupOrphanInlineSession()
         resetCandidateImport()
         resetCreationProgress()
+        setShiftForm((current) => {
+          const activeSem = semesters.find((item) => item.id === current.semesterId)
+          const rebuilt = buildInitialFormForAttempt(
+            activeSem,
+            current.courseId,
+            nextAttempt,
+            selectedEligibleCourse?.activeExamStructureDurationMinutes,
+          )
+          return {
+            ...current,
+            examAttemptType: nextAttempt,
+            sessionId: rebuilt.sessionId,
+            activeShiftId: rebuilt.activeShiftId,
+            shifts: rebuilt.shifts,
+          }
+        })
+        return
       }
       setShiftForm((current) => ({ ...current, [key]: value }))
     },
     [
+      buildInitialFormForAttempt,
       cleanupOrphanInlineSession,
       resetCandidateImport,
       resetCreationProgress,
+      selectedEligibleCourse?.activeExamStructureDurationMinutes,
+      semesters,
       shiftForm.examAttemptType,
     ],
   )
@@ -1184,13 +1317,19 @@ export function ExaminationOfficerExamManagementPage() {
     )
 
     const nextSemester = semesters.find((item) => item.id === preferredSemesterId)
-    const nextForm = withDefaultRoomNames(createInitialShiftForm(nextSemester))
+    const nextAttempt: ExamAttemptType = targetAttemptType ?? 'FE'
+    const eligibleMatch = (
+      preferredSemesterId === semesterFilter ? eligibleCourses : activeModalEligibleCourses
+    ).find((item) => item.courseId === lockedId)
+    const nextForm = buildInitialFormForAttempt(
+      nextSemester,
+      lockedId,
+      nextAttempt,
+      eligibleMatch?.activeExamStructureDurationMinutes,
+    )
     setShiftForm({
       ...nextForm,
       semesterId: preferredSemesterId,
-      courseId: lockedId,
-      examAttemptType: targetAttemptType ?? nextForm.examAttemptType,
-      sessionId: '',
     })
     resetCandidateImport()
 
@@ -1284,6 +1423,18 @@ export function ExaminationOfficerExamManagementPage() {
           promoteProvisionalSession(provisional)
         }
         return provisional
+      }
+
+      const existingScheduledSession = sessions.find(
+        (session) =>
+          session.courseId === selectedCourse.courseId &&
+          (!session.semesterId || session.semesterId === selectedSemester.id) &&
+          (session.examAttemptType ?? 'FE') === shiftForm.examAttemptType &&
+          session.status.trim().toLowerCase() === 'scheduled',
+      )
+      if (existingScheduledSession) {
+        sessionCreatedInFlowRef.current = false
+        return existingScheduledSession
       }
 
       const structures = await officialExamService.getExamStructures({
@@ -1557,10 +1708,17 @@ export function ExaminationOfficerExamManagementPage() {
         failAtShift(group.id, `${prefix}Giờ kết thúc phải sau giờ bắt đầu.`)
         return
       }
-      if (!isDateInsideSemester(group.startTime, selectedSemester)) {
+      const semesterCheck = isShiftWindowInsideSemester(
+        group.startTime,
+        group.endTime,
+        selectedSemester,
+      )
+      if (!semesterCheck.valid) {
         failAtShift(
           group.id,
-          `${prefix}Ngày bắt đầu ca phải nằm trong thời gian của học kỳ đã chọn.`,
+          semesterCheck.reason === 'end'
+            ? `${prefix}Ngày kết thúc ca phải nằm trong thời gian của học kỳ đã chọn.`
+            : `${prefix}Ngày bắt đầu ca phải nằm trong thời gian của học kỳ đã chọn.`,
         )
         return
       }
@@ -1732,6 +1890,9 @@ export function ExaminationOfficerExamManagementPage() {
     setBusy(true)
     setError('')
     let currentProcessingGroupId: string | null = null
+    let currentProcessingGroupLabel = ''
+    const succeededShiftLabels: string[] = []
+    let resolvedSessionId: string | null = null
     let createdAnyRoomInThisAttempt = false
     try {
       const session = candidateSessionId
@@ -1741,6 +1902,7 @@ export function ExaminationOfficerExamManagementPage() {
             : null) ??
           (await resolveSession(validatedShifts[0].startTimeLocal))
         : await resolveSession(validatedShifts[0].startTimeLocal)
+      resolvedSessionId = session.id
       promoteProvisionalSession(session)
 
       let shouldAutoAllocateManualCandidates = false
@@ -1798,6 +1960,7 @@ export function ExaminationOfficerExamManagementPage() {
 
       for (const shiftItem of validatedShifts) {
         currentProcessingGroupId = shiftItem.groupId
+        currentProcessingGroupLabel = shiftItem.shiftName
 
         // Bỏ qua các phòng đã tạo thành công ở lần bấm trước để tuyệt đối không tạo lặp khi retry
         const pendingRooms = shiftItem.rooms.filter((room) => {
@@ -1810,6 +1973,7 @@ export function ExaminationOfficerExamManagementPage() {
         })
 
         if (pendingRooms.length === 0) {
+          succeededShiftLabels.push(shiftItem.shiftName)
           continue
         }
 
@@ -1910,6 +2074,7 @@ export function ExaminationOfficerExamManagementPage() {
             }
           }
         }
+        succeededShiftLabels.push(shiftItem.shiftName)
       }
 
       let allocatedCount = 0
@@ -2027,6 +2192,9 @@ export function ExaminationOfficerExamManagementPage() {
       if (currentProcessingGroupId) {
         setShiftForm((current) => ({ ...current, activeShiftId: currentProcessingGroupId! }))
       }
+      if (resolvedSessionId && createdAnyRoomInThisAttempt) {
+        setCandidateSessionId(resolvedSessionId)
+      }
       if (createdAnyRoomInThisAttempt) {
         void Promise.all([officialExamService.getSessions(), officialExamService.getShifts()])
           .then(([sessionResult, shiftResult]) => {
@@ -2037,8 +2205,16 @@ export function ExaminationOfficerExamManagementPage() {
             // Bỏ qua lỗi refresh phụ sau lỗi chính.
           })
       }
-      const message = userMessage(submitError, 'Không tạo được ca thi.')
-      setError(message)
+      const baseMessage = userMessage(submitError, 'Không tạo được ca thi.')
+      if (validatedShifts.length > 1 && succeededShiftLabels.length > 0) {
+        setError(
+          `Đã tạo thành công ${succeededShiftLabels.join(', ')}. Lỗi tại ${currentProcessingGroupLabel || 'ca tiếp theo'}: ${baseMessage} (Các phòng đã tạo được giữ nguyên — bạn có thể chỉnh lại và bấm thử lại mà không bị tạo trùng).`,
+        )
+      } else if (validatedShifts.length > 1 && currentProcessingGroupLabel) {
+        setError(`Lỗi tại ${currentProcessingGroupLabel}: ${baseMessage}`)
+      } else {
+        setError(baseMessage)
+      }
     } finally {
       submitShiftPendingRef.current = false
       setBusy(false)
@@ -2703,6 +2879,7 @@ export function ExaminationOfficerExamManagementPage() {
         existingAttemptActiveShiftCount={selectedAttemptActiveShiftCount}
         existingPreparation={selectedAttemptPreparation}
         existingShifts={shifts}
+        busySchedules={effectiveBusySchedules}
         proctorOptions={proctorOptions}
         examinerOptions={examinerOptions}
         shiftForm={shiftForm}

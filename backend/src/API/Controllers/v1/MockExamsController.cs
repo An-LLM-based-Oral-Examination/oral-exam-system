@@ -372,6 +372,17 @@ public class MockExamsController : ControllerBase
             if (!result.IsSuccess)
             {
                 var cleanDetail = ApiErrorMessageSanitizer.CleanDetail(result.Error);
+                if (result.Error?.StartsWith("VOICE_ONLY_MODE:", StringComparison.OrdinalIgnoreCase) == true)
+                {
+                    return UnprocessableEntity(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
+                    {
+                        Type = "https://oralexam.fpt.edu.vn/errors/voice-only-mode",
+                        Title = "Unprocessable Entity",
+                        Status = StatusCodes.Status422UnprocessableEntity,
+                        Detail = cleanDetail
+                    }, result.Error));
+                }
+
                 if (result.Error?.Contains("không tồn tại") == true)
                 {
                     return NotFound(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
