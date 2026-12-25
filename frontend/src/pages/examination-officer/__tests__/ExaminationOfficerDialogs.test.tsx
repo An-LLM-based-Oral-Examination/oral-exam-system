@@ -250,11 +250,11 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     render(<ExaminationOfficerDlqPage />)
 
     const tabsNav = await screen.findByRole(
-      'group',
+      'tablist',
       { name: 'Lọc trạng thái bài chấm' },
       { timeout: 3000 },
     )
-    const tabs = within(tabsNav).getAllByRole('button')
+    const tabs = within(tabsNav).getAllByRole('tab')
     expect(tabs.map((tab) => tab.textContent?.replace(/\d+/g, '').trim())).toEqual([
       'Chờ xử lý',
       'Đã xử lý',
@@ -266,13 +266,13 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
       expect(deadLetterQueueService.listForExaminationOfficer).toHaveBeenCalledWith(),
     )
 
-    const abandonedBtn = within(tabsNav).getByRole('button', { name: /Cần can thiệp/ })
+    const abandonedBtn = within(tabsNav).getByRole('tab', { name: /Cần can thiệp/ })
     fireEvent.click(abandonedBtn)
-    expect(abandonedBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(abandonedBtn).toHaveAttribute('aria-selected', 'true')
 
-    const allBtn = within(tabsNav).getByRole('button', { name: /Tất cả/ })
+    const allBtn = within(tabsNav).getByRole('tab', { name: /Tất cả/ })
     fireEvent.click(allBtn)
-    expect(allBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(allBtn).toHaveAttribute('aria-selected', 'true')
   })
 
   it('wires CandidateRosterImportPanel and lets EO submit RequestExamPreparation from ExaminationOfficerExamDetailPage', async () => {

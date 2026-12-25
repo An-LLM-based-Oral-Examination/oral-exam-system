@@ -3,6 +3,7 @@ import { ArrowLeft, Check, FileText, LoaderCircle, RefreshCw, Search, Sparkles, 
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { EmptyState } from '@/components/common/EmptyState'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
+import { StatusTabs } from '@/components/common/StatusTabs'
 import { toast } from '@/components/common/toastStore'
 import { eoUi } from '@/components/examination-officer/eoUi'
 import { appealsService } from '@/services/appeals.service'
@@ -29,6 +30,14 @@ type AppealFilter = 'ALL' | 'UNASSIGNED' | 'ASSIGNED' | 'LEGACY' | 'DONE' | 'CAN
 
 const APPEAL_TABLE_COLUMNS =
   'text-left xl:gap-x-3 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1.15fr)_minmax(0,0.55fr)_minmax(0,0.9fr)_minmax(0,1.5fr)]'
+const APPEAL_STATUS_TAB_DOT_CLASSES = {
+  ALL: 'bg-[#1C4D8D]',
+  UNASSIGNED: 'bg-amber-500',
+  ASSIGNED: 'bg-violet-600',
+  LEGACY: 'bg-orange-500',
+  DONE: 'bg-emerald-600',
+  CANCELLED: 'bg-rose-600',
+} as const
 
 interface CourseAppealData {
   appeals: Appeal[]
@@ -685,6 +694,23 @@ export function ExaminationOfficerCourseAppealsPage() {
     : undefined
 
   const displaySession = data.sessions.find((session) => session.semesterId === semesterId) ?? data.sessions[0]
+  const appealStatusTabs = ([
+    ['ALL', 'Tất cả', data.appeals.length],
+    ['UNASSIGNED', 'Chờ phân công', waitingAssignmentCount],
+    ['ASSIGNED', 'Đang chấm lại', assignedCount],
+    ...(waitingUpdateCount > 0 || filter === 'LEGACY'
+      ? ([['LEGACY', 'Đơn cũ chờ cập nhật', waitingUpdateCount]] as const)
+      : []),
+    ['DONE', 'Đã hoàn tất', completedCount],
+    ...(cancelledCount > 0 || filter === 'CANCELLED'
+      ? ([['CANCELLED', 'Đã hủy', cancelledCount]] as const)
+      : []),
+  ] as const).map(([value, label, count]) => ({
+    value,
+    label,
+    count,
+    dotClass: APPEAL_STATUS_TAB_DOT_CLASSES[value],
+  }))
   const pageTitle = courseGroup
     ? `${courseGroup.courseCode} · ${courseGroup.courseName}`
     : displaySession
@@ -795,26 +821,15 @@ export function ExaminationOfficerCourseAppealsPage() {
             <label className="relative min-w-0 flex-1 lg:max-w-sm">
               <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#314D70]" aria-hidden="true" />
               <span className="sr-only">Tìm tên sinh viên hoặc mã sinh viên</span>
-              <input className={cn(eoUi.inputField, 'pl-9')} value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tìm tên sinh viên..." />
+              <input className={cn(eoUi.inputField, 'pl-9')} value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tìm theo tên sinh viên hoặc MSSV..." />
             </label>
-            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Lọc trạng thái đơn">
-              {([
-                ['ALL', 'Tất cả', data.appeals.length],
-                ['UNASSIGNED', 'Chờ phân công', waitingAssignmentCount],
-                ['ASSIGNED', 'Đang chấm lại', assignedCount],
-                ...(waitingUpdateCount > 0 || filter === 'LEGACY'
-                  ? ([['LEGACY', 'Đơn cũ chờ cập nhật', waitingUpdateCount]] as const)
-                  : []),
-                ['DONE', 'Đã hoàn tất', completedCount],
-                ...(cancelledCount > 0 || filter === 'CANCELLED'
-                  ? ([['CANCELLED', 'Đã hủy', cancelledCount]] as const)
-                  : []),
-              ] as const).map(([value, label, count]) => (
-                <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)} className={cn('min-h-9 rounded-full border px-3 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]', filter === value ? 'border-[#1C4D8D] bg-[#E4F2FC] text-[#0F2854]' : 'border-[#7EAAD6] bg-white text-[#2B476B] hover:border-[#1C4D8D] hover:bg-[#F3F8FD]')}>
-                  {label} <span className="ml-1 tabular-nums">{count}</span>
-                </button>
-              ))}
-            </div>
+            <StatusTabs
+              label="Lọc trạng thái đơn"
+              value={filter}
+              options={appealStatusTabs}
+              onChange={setFilter}
+              variant="tabs"
+            />
           </section>
 
           {refreshing ? <p role="status" className="sr-only">Đang làm mới dữ liệu…</p> : null}

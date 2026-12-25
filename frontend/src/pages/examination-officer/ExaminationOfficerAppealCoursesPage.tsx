@@ -3,6 +3,7 @@ import { ArrowRight, BookOpenCheck, ChevronDown, ChevronUp, RefreshCw, Search, T
 import { Link } from 'react-router-dom'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ExamCardsSkeleton } from '@/components/examination-officer/PortalVipPrimitives'
+import { StatusTabs } from '@/components/common/StatusTabs'
 import { eoUi } from '@/components/examination-officer/eoUi'
 import { stripVietnameseDiacritics } from '@/components/examination-officer/eoMotion'
 import { appealsService } from '@/services/appeals.service'
@@ -13,11 +14,20 @@ import type { SemesterOption } from '@/types/class.types'
 import type { OfficialExamSession } from '@/types/officialExam.types'
 import { FilterDropMenu, type FilterDropMenuOption } from '@/components/common/FilterDropMenu'
 import { pickCurrentSemester, sortSemestersNewestFirst } from '@/lib/semester'
+import { courseCodeTone } from '@/lib/courseCodeTone'
 import { userMessage } from '@/lib/userMessage'
 import { cn } from '@/lib/utils'
 import { groupAppealsByCourse, isCancelledAppeal, normalizeAppealStatus } from './eoAppealHelpers'
 
 type CourseStatusFilter = 'ALL' | 'ASSIGNMENT' | 'IN_GRADING' | 'LEGACY' | 'DONE'
+
+const COURSE_STATUS_TAB_DOT_CLASSES: Record<CourseStatusFilter, string> = {
+  ALL: 'bg-[#1C4D8D]',
+  ASSIGNMENT: 'bg-amber-500',
+  IN_GRADING: 'bg-violet-600',
+  LEGACY: 'bg-orange-500',
+  DONE: 'bg-emerald-600',
+}
 
 const APPEAL_STATUS_LABELS: Record<string, string> = {
   SUBMITTED_TO_EXAM_OFFICE: 'Chờ phân công',
@@ -82,41 +92,55 @@ function CourseCard({ group }: { group: ReturnType<typeof groupAppealsByCourse>[
   return (
     <Link
       to={`/examination-officer/appeals/courses/${encodeURIComponent(group.courseId)}?semesterId=${encodeURIComponent(group.semesterId)}`}
-      className={cn(eoUi.subCardInteractive, 'group flex min-h-48 flex-col p-4 sm:p-5')}
+      className={cn(eoUi.softCard, eoUi.softCardShadow, eoUi.softCardHover, 'group min-h-48')}
     >
-      <div>
-        <div className="flex items-start justify-between gap-3">
-          <span className={eoUi.pillBrand}>
-            {group.courseCode} · {group.semesterCode}
-          </span>
-          <span className={cn(badge.className, 'shrink-0')}>{badge.label}</span>
+      <div className={eoUi.softCardAccentWrap} aria-hidden="true">
+        <div className={eoUi.softCardAccentGlow} />
+        <div className={eoUi.softCardAccentLine} />
+      </div>
+      <div className="relative z-10 flex flex-1 flex-col p-4 sm:p-5">
+        <div className="flex flex-wrap items-start gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <span
+              className={cn(
+                'inline-flex items-center rounded-lg px-2.5 py-1 text-xs font-bold',
+                courseCodeTone(group.courseCode),
+              )}
+            >
+              {group.courseCode}
+            </span>
+            <span className={cn(eoUi.pillNeutral, 'py-1')}>{group.semesterCode}</span>
+          </div>
+          <span className={cn(badge.className, 'ml-auto shrink-0')}>{badge.label}</span>
         </div>
         <h3 className="mt-3 line-clamp-2 min-h-[2.75rem] text-base leading-snug font-bold text-[#0F2854]">
           {group.courseName}
         </h3>
-      </div>
-      <div className="mt-auto pt-3">
-        <p className="text-xs font-medium text-[#314D70]">
-          {counts.activeCount === 0
-            ? `${counts.cancelledCount} đơn đã hủy`
-            : `Đã hoàn tất ${counts.completed} / ${counts.activeCount} đơn`}
-        </p>
-        {counts.activeCount > 0 ? <div
-          className="mt-2 overflow-hidden rounded-full progress-track"
-          role="progressbar"
-          aria-label={`Tiến độ hoàn tất phúc khảo ${group.courseCode}`}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={progress}
-        >
-          <div
-            className="h-full rounded-full progress-fill transition-[width] duration-300 motion-reduce:transition-none"
-            style={{ width: `${progress}%` }}
-          />
-        </div> : null}
-        <div className="mt-4 flex items-center justify-between border-t border-[#D6E4F2] pt-3 text-sm font-semibold text-[#1C4D8D]">
-          <span>{counts.waitingAssignment > 0 ? 'Phân công chấm lại' : 'Xem danh sách đơn'}</span>
-          <ArrowRight className={cn('size-4', eoUi.arrowGlide)} aria-hidden="true" />
+        <div className="mt-auto pt-3">
+          <p className="text-xs font-medium text-[#314D70]">
+            {counts.activeCount === 0
+              ? `${counts.cancelledCount} đơn đã hủy`
+              : `Đã hoàn tất ${counts.completed} / ${counts.activeCount} đơn`}
+          </p>
+          {counts.activeCount > 0 ? (
+            <div
+              className="mt-2 overflow-hidden rounded-full progress-track"
+              role="progressbar"
+              aria-label={`Tiến độ hoàn tất phúc khảo ${group.courseCode}`}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={progress}
+            >
+              <div
+                className="h-full rounded-full progress-fill transition-[width] duration-300 motion-reduce:transition-none"
+                style={{ width: `${progress}%` }}
+              />
+            </div>
+          ) : null}
+          <div className="mt-4 flex items-center justify-between border-t border-[#D6E4F2] pt-3 text-sm font-semibold text-[#1C4D8D]">
+            <span>{counts.waitingAssignment > 0 ? 'Phân công chấm lại' : 'Xem danh sách đơn'}</span>
+            <ArrowRight className={cn('size-4', eoUi.arrowGlide)} aria-hidden="true" />
+          </div>
         </div>
       </div>
     </Link>
@@ -403,35 +427,48 @@ export function ExaminationOfficerAppealCoursesPage() {
             buttonClassName={eoUi.filterButton}
           />
         </div>
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Lọc trạng thái phúc khảo">
-          {[
-            { value: 'ALL' as const, label: 'Tất cả', count: statusCounts.all },
-            { value: 'ASSIGNMENT' as const, label: 'Chờ phân công', count: statusCounts.assignment },
-            { value: 'IN_GRADING' as const, label: 'Đang chấm lại', count: statusCounts.inGrading },
+        <StatusTabs
+          label="Lọc trạng thái phúc khảo"
+          value={statusFilter}
+          onChange={setStatusFilter}
+          variant="tabs"
+          options={[
+            {
+              value: 'ALL',
+              label: 'Tất cả',
+              count: statusCounts.all,
+              dotClass: COURSE_STATUS_TAB_DOT_CLASSES.ALL,
+            },
+            {
+              value: 'ASSIGNMENT',
+              label: 'Chờ phân công',
+              count: statusCounts.assignment,
+              dotClass: COURSE_STATUS_TAB_DOT_CLASSES.ASSIGNMENT,
+            },
+            {
+              value: 'IN_GRADING',
+              label: 'Đang chấm lại',
+              count: statusCounts.inGrading,
+              dotClass: COURSE_STATUS_TAB_DOT_CLASSES.IN_GRADING,
+            },
             ...(statusCounts.legacy > 0 || statusFilter === 'LEGACY'
-              ? [{ value: 'LEGACY' as const, label: 'Đơn cũ chờ cập nhật', count: statusCounts.legacy }]
+              ? [
+                  {
+                    value: 'LEGACY' as const,
+                    label: 'Đơn cũ chờ cập nhật',
+                    count: statusCounts.legacy,
+                    dotClass: COURSE_STATUS_TAB_DOT_CLASSES.LEGACY,
+                  },
+                ]
               : []),
-            { value: 'DONE' as const, label: 'Đã hoàn tất', count: statusCounts.done },
-          ].map(({ value, label, count }) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={statusFilter === value}
-              onClick={() => setStatusFilter(value)}
-              className={cn(
-                'min-h-9 rounded-full border px-3 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]',
-                statusFilter === value
-                  ? 'border-[#1C4D8D] bg-[#E4F2FC] text-[#0F2854]'
-                  : 'border-[#7EAAD6] bg-white text-[#2B476B] hover:border-[#1C4D8D] hover:bg-[#F3F8FD]',
-              )}
-            >
-              <span>{label}</span>
-              <span aria-hidden="true" className="rounded-full bg-[#EAF2FA] px-1.5 py-0.5 text-[11px] text-[#154580]">
-                {count}
-              </span>
-            </button>
-          ))}
-        </div>
+            {
+              value: 'DONE',
+              label: 'Đã hoàn tất',
+              count: statusCounts.done,
+              dotClass: COURSE_STATUS_TAB_DOT_CLASSES.DONE,
+            },
+          ]}
+        />
         <p className="text-xs text-[#526D8F]">Số đếm là số môn; một môn có thể xuất hiện ở nhiều trạng thái.</p>
         {otherSemesterPendingGroups > 0 ? (
           <p role="status" className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-[#526D8F]">

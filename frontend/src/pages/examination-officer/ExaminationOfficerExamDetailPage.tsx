@@ -331,6 +331,12 @@ export function ExaminationOfficerExamDetailPage() {
 function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string }) {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
+  const getExamListUrl = () => {
+    const listSearchParams = new URLSearchParams(searchParams)
+    listSearchParams.delete('step')
+    const query = listSearchParams.toString()
+    return `/examination-officer/exams${query ? `?${query}` : ''}`
+  }
   const hasExplicitStepParamOnMountRef = useRef(searchParams.has('step'))
   const userChangedStepRef = useRef(false)
   const hasAutoSelectedStepRef = useRef(false)
@@ -954,11 +960,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
           ? `Đã xóa đợt thi và dọn ${currentImportedCandidates} thí sinh chưa xếp phòng.`
           : 'Đã xóa đợt thi.',
       )
-      navigate(
-        session.courseId
-          ? `/examination-officer/exams?course=${encodeURIComponent(session.courseId)}`
-          : '/examination-officer/exams',
-      )
+      navigate(getExamListUrl())
     } catch (deleteError) {
       setError(userMessage(deleteError, 'Không thể xóa đợt thi.'))
       setConfirmDeleteSession(false)
@@ -1654,11 +1656,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
           <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#0F2854] bg-[linear-gradient(118deg,#0F2854_0%,#163E74_58%,#1C4D8D_100%)] px-4 py-3.5 text-white sm:px-5 sm:py-4">
             <div className="flex min-w-0 items-center gap-3">
               <Link
-                to={
-                  session?.courseId
-                    ? `/examination-officer/exams?course=${encodeURIComponent(session.courseId)}`
-                    : '/examination-officer/exams'
-                }
+                to={getExamListUrl()}
                 className={cn(eoUi.bannerBtnOutline, 'size-9 shrink-0 p-0')}
                 aria-label="Quay lại danh sách kỳ thi"
               >
@@ -1805,7 +1803,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                     }
                   }}
                   className={cn(
-                    'relative z-10 flex min-h-[48px] min-w-[168px] shrink-0 items-center rounded-xl border-[1.5px] px-3.5 py-2.5 text-left text-xs font-medium transition-[border-color,background-color,color,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none motion-reduce:transition-none lg:min-w-0 lg:shrink',
+                    'relative z-10 flex min-h-14 min-w-[168px] shrink-0 items-center rounded-xl border-[1.5px] px-3.5 py-2.5 text-left text-xs font-medium transition-[border-color,background-color,color,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none motion-reduce:transition-none lg:min-w-0 lg:shrink',
                     isSelected
                       ? 'border-[#1C4D8D] bg-[#E3F1FD] text-[#0F2854] shadow-[0_2px_8px_rgba(15,40,84,0.1)] ring-2 ring-[#2463C9]/22 group-data-[gliding-ready=true]/glide:border-transparent group-data-[gliding-ready=true]/glide:shadow-none group-data-[gliding-ready=true]/glide:ring-0'
                       : stepItem.done
@@ -1831,7 +1829,25 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                         {stepItem.id}
                       </span>
                     )}
-                    <span className="min-w-0 font-semibold leading-snug">{stepItem.title}</span>
+                    <span className="min-w-0">
+                      <span className="block font-semibold leading-snug">{stepItem.title}</span>
+                      <span
+                        className={cn(
+                          'mt-0.5 block text-[10px] font-medium',
+                          stepItem.done
+                            ? 'text-emerald-700'
+                            : isSelected
+                              ? 'text-[#1C4D8D]'
+                              : 'text-[#607894]',
+                        )}
+                      >
+                        {stepItem.done
+                          ? 'Đạt điều kiện'
+                          : isSelected
+                            ? 'Đang thực hiện'
+                            : 'Chưa hoàn tất'}
+                      </span>
+                    </span>
                   </span>
                 </button>
               )

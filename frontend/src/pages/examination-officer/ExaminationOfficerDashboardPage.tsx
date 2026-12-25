@@ -20,6 +20,8 @@ import type { OfficialExamSession, ExamShift } from '@/types/officialExam.types'
 import type { Appeal } from '@/types/appeal.types'
 import type { DeadLetterQueueTask } from '@/types/deadLetterQueue.types'
 import { eoUi } from '@/components/examination-officer/eoUi'
+import { coloredCardTones } from '@/design/coloredCardTones'
+import { BannerFact, PageBanner } from '@/design/ui'
 import {
   AnimatedNumber,
   TableRowsSkeleton,
@@ -46,17 +48,17 @@ interface MetricCardProps {
 }
 
 const METRIC_ICON_TONES: Record<NonNullable<MetricCardProps['iconTone']>, string> = {
-  brand: 'bg-[#E7F3FB] text-[#1C4D8D]',
-  emerald: 'bg-[#e8f8f1] text-[#14765e]',
-  amber: 'bg-[#FFF5DE] text-[#885008]',
-  rose: 'bg-[#fdecec] text-[#b8344b]',
+  brand: 'bg-[#1C4D8D] text-white',
+  emerald: 'bg-[#16836a] text-white',
+  amber: 'bg-[#c26a12] text-white',
+  rose: 'bg-[#c2415b] text-white',
 }
 
 const METRIC_SURFACE_TONES: Record<NonNullable<MetricCardProps['iconTone']>, string> = {
-  brand: '',
-  emerald: 'border-emerald-500 bg-emerald-50/80',
-  amber: 'border-amber-500 bg-amber-50/85',
-  rose: 'border-rose-500 bg-rose-50/85',
+  brand: coloredCardTones.blue,
+  emerald: coloredCardTones.green,
+  amber: coloredCardTones.amber,
+  rose: coloredCardTones.rose,
 }
 
 function MetricCard({
@@ -75,12 +77,24 @@ function MetricCard({
       className={cn(
         eoUi.statCard,
         METRIC_SURFACE_TONES[iconTone],
-        'flex-row items-center justify-between gap-3 px-4 py-3.5',
+        'relative isolate flex-row items-center gap-4 overflow-hidden rounded-[22px] px-4 py-4',
       )}
     >
-      <div className="min-w-0 flex-1">
+      <span className={eoUi.softCardAccentWrap} aria-hidden="true">
+        <span className={eoUi.softCardAccentGlow} />
+        <span className={eoUi.softCardAccentLine} />
+      </span>
+      <span
+        className={cn(
+          'relative z-10 grid size-12 shrink-0 place-items-center rounded-2xl',
+          METRIC_ICON_TONES[iconTone],
+        )}
+      >
+        <Icon className="size-5" strokeWidth={2} aria-hidden="true" />
+      </span>
+      <div className="relative z-10 min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
-          <span className="truncate text-xs font-bold tracking-[0.02em] text-[#153661] uppercase">
+          <span className="truncate text-[11px] font-bold tracking-[0.06em] text-[#1E3A5F] uppercase">
             {label}
           </span>
           {signal ? (
@@ -95,26 +109,18 @@ function MetricCard({
             />
           ) : null}
         </div>
-        <div className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+        <div className="mt-0.5">
           <strong
             className={cn(
-              'text-[28px] leading-none font-extrabold tracking-[-0.03em] text-[#0F2854] tabular-nums',
+              'block text-[1.65rem] leading-none font-black tracking-[-0.04em] text-[#0F2854] tabular-nums',
               valueClassName,
             )}
           >
             {typeof value === 'number' ? <AnimatedNumber value={value} /> : value}
           </strong>
-          <span className="truncate text-xs font-semibold text-[#1E3A5F]">{helper}</span>
+          <span className="mt-1 block truncate text-xs font-semibold text-[#1E3A5F]">{helper}</span>
         </div>
       </div>
-      <span
-        className={cn(
-          'grid size-10 shrink-0 place-items-center rounded-xl',
-          METRIC_ICON_TONES[iconTone],
-        )}
-      >
-        <Icon className="size-4.5" strokeWidth={2} aria-hidden="true" />
-      </span>
     </Link>
   )
 }
@@ -357,42 +363,42 @@ export function ExaminationOfficerDashboardPage() {
 
   return (
     <div className={eoUi.page}>
-      <header className={eoUi.pageHeader}>
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className={eoUi.pageTitle}>
-              Xin chào, {user?.fullName ?? 'Cán bộ Khảo thí'}
-            </h2>
+      <PageBanner
+        compact
+        icon={ScanSearch}
+        eyebrow="Tổng quan Khảo thí"
+        title={
+          <>
+            Xin chào, <span className="text-[#BDE8F5]">{user?.fullName ?? 'Cán bộ Khảo thí'}</span>
+          </>
+        }
+        description="Điều phối đợt thi, giám sát phòng thi, công bố điểm và phân công phúc khảo."
+        extras={
+          <>
             {!isLoading && todayShifts.length > 0 ? (
-              <span className={eoUi.bannerPill}>
-                <span aria-hidden="true" className="eo-live-ring size-1.5 rounded-full bg-emerald-300 text-emerald-300" />
+              <BannerFact icon={CalendarDays} tone="green">
                 {todayShifts.length} ca hôm nay
-              </span>
+              </BannerFact>
             ) : null}
             {!isLoading && totalUrgentActions > 0 ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-[#FEF3C7] px-2.5 py-0.5 text-xs font-bold text-[#78350F] shadow-2xs tabular-nums">
+              <BannerFact icon={AlertTriangle} tone="amber">
                 {totalUrgentActions} việc cần xử lý ngay
-              </span>
+              </BannerFact>
             ) : null}
-          </div>
-          <p className={eoUi.pageSubtitle}>
-            Điều phối đợt thi, giám sát phòng thi, công bố điểm và phân công phúc khảo.
-          </p>
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void loadDashboard()}
-            disabled={isRefreshing}
-            className={eoUi.bannerBtnOutline}
-          >
-            <RefreshCw className={cn('size-4', isRefreshing && 'animate-spin')} /> Làm mới
-          </button>
-          <Link to="/examination-officer/exams" className={cn(eoUi.bannerBtnPrimary, 'group')}>
-            Tổ chức kỳ thi <ArrowRight className={cn('size-4', eoUi.arrowGlide)} />
-          </Link>
-        </div>
-      </header>
+            <button
+              type="button"
+              onClick={() => void loadDashboard()}
+              disabled={isRefreshing}
+              className={eoUi.bannerBtnOutline}
+            >
+              <RefreshCw className={cn('size-4', isRefreshing && 'animate-spin')} /> Làm mới
+            </button>
+            <Link to="/examination-officer/exams" className={cn(eoUi.bannerBtnPrimary, 'group')}>
+              Tổ chức kỳ thi <ArrowRight className={cn('size-4', eoUi.arrowGlide)} />
+            </Link>
+          </>
+        }
+      />
 
       {error ? (
         <div

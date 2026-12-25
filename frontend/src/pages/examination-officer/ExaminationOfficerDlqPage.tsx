@@ -7,6 +7,7 @@ import { DialogFooter, FormDialog } from '@/design/overlays'
 import { cn } from '@/lib/utils'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ListPagination } from '@/components/common/ListPagination'
+import { StatusTabs } from '@/components/common/StatusTabs'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
 import { toast } from '@/components/common/toastStore'
@@ -439,62 +440,22 @@ export function ExaminationOfficerDlqPage() {
               />
             </label>
           </div>
-          <div
-            role="group"
-            aria-label="Lọc trạng thái bài chấm"
-            className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[#B8D0E8] bg-[#EAF3FB] p-1"
-          >
-            {(
-              [
-                {
-                  value: 'pending',
-                  label: 'Chờ xử lý',
-                  count: statusCounts.pending,
-                },
-                {
-                  value: 'resolved',
-                  label: 'Đã xử lý',
-                  count: statusCounts.resolved,
-                },
-                {
-                  value: 'abandoned',
-                  label: 'Cần can thiệp',
-                  count: statusCounts.abandoned,
-                },
-                { value: 'all', label: 'Tất cả', count: statusCounts.all },
-              ] as const
-            ).map((option) => {
-              const isSelected = status === option.value
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  aria-pressed={isSelected}
-                  onClick={() => {
-                    if (isAnyTaskBusy || option.value === status) return
-                    setStatus(option.value)
-                    setPageNumber(1)
-                  }}
-                  className={cn(
-                    'inline-flex min-h-9 items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors',
-                    isSelected
-                      ? 'border-[#1E4F8A] bg-[#1E4F8A] text-white shadow-sm'
-                      : 'border-transparent bg-transparent text-[#314D70] hover:border-[#C7D9EA] hover:bg-[#F8FBFE]',
-                  )}
-                >
-                  <span>{option.label}</span>
-                  <span
-                    className={cn(
-                      'min-w-5 rounded-full px-1.5 py-0.5 text-center text-[11px] tabular-nums',
-                      isSelected ? 'bg-white/20 text-white' : 'bg-white text-[#365678]',
-                    )}
-                  >
-                    {option.count}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
+          <StatusTabs
+            label="Lọc trạng thái bài chấm"
+            value={status}
+            options={[
+              { value: 'pending', label: 'Chờ xử lý', count: statusCounts.pending, dotClass: 'bg-amber-500' },
+              { value: 'resolved', label: 'Đã xử lý', count: statusCounts.resolved, dotClass: 'bg-emerald-600' },
+              { value: 'abandoned', label: 'Cần can thiệp', count: statusCounts.abandoned, dotClass: 'bg-rose-600' },
+              { value: 'all', label: 'Tất cả', count: statusCounts.all, dotClass: 'bg-[#1C4D8D]' },
+            ]}
+            onChange={(nextStatus) => {
+              if (isAnyTaskBusy || nextStatus === status) return
+              setStatus(nextStatus)
+              setPageNumber(1)
+            }}
+            variant="tabs"
+          />
         </div>
         {loading ? (
           <TableRowsSkeleton rows={5} label="Đang tải danh sách bài chấm…" />
@@ -542,16 +503,18 @@ export function ExaminationOfficerDlqPage() {
                       {pagedTasks.map((group) => {
                         const { task, context } = group
                         const taskStatus = getTaskStatus(task.status)
+                        const studentSummary = context.studentName
+                          ? `${context.studentName}${context.studentCode ? ` · ${context.studentCode}` : ''}`
+                          : context.studentCode
+                            ? `MSSV: ${context.studentCode}`
+                            : ''
                         const hasContext = Boolean(
                           context.studentName ||
                           context.studentCode ||
                           context.courseCode ||
                           context.courseName ||
                           context.shiftName ||
-                          context.roomLab ||
-                          context.ticketId ||
-                          context.submissionId ||
-                          context.jobId,
+                          context.roomLab,
                         )
                         const canTakeAction = taskStatus === 'pending' || taskStatus === 'abandoned'
                         const isHistoryExpanded = expandedGroupKey === group.key
@@ -568,10 +531,9 @@ export function ExaminationOfficerDlqPage() {
                                 </p>
                                 {hasContext ? (
                                   <div className="mt-1.5 grid gap-1 text-[11px] font-medium">
-                                    {context.studentName || context.studentCode ? (
+                                    {studentSummary ? (
                                       <p className="truncate font-semibold text-[#193B64]">
-                                        {context.studentName ?? 'Sinh viên'}
-                                        {context.studentCode ? ` · ${context.studentCode}` : ''}
+                                        {studentSummary}
                                       </p>
                                     ) : null}
                                     {context.courseCode || context.courseName ? (
@@ -588,37 +550,6 @@ export function ExaminationOfficerDlqPage() {
                                           .join(' · ')}
                                       </p>
                                     ) : null}
-                                    <div className="flex flex-wrap gap-1">
-                                      {context.studentCode && !context.studentName ? (
-                                        <span className="rounded-full border border-[#4988C4]/30 bg-[#EEF6FD] px-2 py-0.5 font-mono font-semibold text-[#0F2854]">
-                                          MSSV: {context.studentCode}
-                                        </span>
-                                      ) : null}
-                                      {context.ticketId ? (
-                                        <span
-                                          className="rounded-full border border-[#4988C4]/22 bg-white px-2 py-0.5 font-mono text-[#314C70]"
-                                          title={context.ticketId}
-                                        >
-                                          Vé: {formatShortId(context.ticketId)}
-                                        </span>
-                                      ) : null}
-                                      {context.submissionId ? (
-                                        <span
-                                          className="rounded-full border border-[#4988C4]/22 bg-white px-2 py-0.5 font-mono text-[#314C70]"
-                                          title={context.submissionId}
-                                        >
-                                          Bài nộp: {formatShortId(context.submissionId)}
-                                        </span>
-                                      ) : null}
-                                      {context.jobId ? (
-                                        <span
-                                          className="rounded-full border border-[#4988C4]/22 bg-white px-2 py-0.5 font-mono text-[#314C70]"
-                                          title={context.jobId}
-                                        >
-                                          Job: {formatShortId(context.jobId)}
-                                        </span>
-                                      ) : null}
-                                    </div>
                                   </div>
                                 ) : null}
                               </td>

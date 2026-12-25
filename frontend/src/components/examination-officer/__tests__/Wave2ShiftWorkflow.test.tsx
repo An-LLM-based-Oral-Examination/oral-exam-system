@@ -502,7 +502,7 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
       </MemoryRouter>,
     )
 
-    const openBtn = await screen.findByRole('button', { name: /Thiết lập đợt thi mới/i })
+    const openBtn = await screen.findByRole('button', { name: 'Tạo đợt thi' })
     fireEvent.click(openBtn)
 
     // Advance from Step 1 -> Step 2 (both FE and RE exist, so openCreateShift defaults to FE)
@@ -1100,7 +1100,7 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
       await screen.findByText(/2 câu chờ tải lên/i),
     ).toBeInTheDocument()
     expect(
-      await screen.findByText(/1 tác vụ chấm điểm lỗi \(DLQ · OFFICIAL_EXAM\)/i),
+      await screen.findByText('1 bài chấm gặp lỗi'),
     ).toBeInTheDocument()
   })
 
