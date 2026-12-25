@@ -103,7 +103,7 @@ public class SixRolesRbacTests
             course.Id,
             null,
             "Kỳ Thi Vấn Đáp PRN231 - FA26",
-            DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
+            semester.StartDate.AddDays(7),
             false,
             2,
             "VoiceOnly",
