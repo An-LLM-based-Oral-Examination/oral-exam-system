@@ -1,3 +1,4 @@
+import { deliveryLabels } from '@/lib/examRecoveryRules'
 import { RecoveryCause } from '../official-exams/RecoveryCause'
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
@@ -30,14 +31,14 @@ import { ApproveIncidentsDialog } from './ApproveIncidentsDialog'
 
 const labels = {
   pending: 'Chờ xử lý',
-  waiting: 'Chờ vào lại',
+  waiting: 'Chờ vào lại / gửi bài',
   done: 'Đã xử lý',
   denied: 'Từ chối',
   history: 'Lịch sử',
 }
 const emptyStates = {
   pending: ['Không có sự cố chờ xử lý', 'Các yêu cầu mới từ phòng thi sẽ xuất hiện tại đây.'],
-  waiting: ['Không có yêu cầu chờ vào lại', 'Hiện chưa có thí sinh đang chờ vào lại phòng thi.'],
+  waiting: ['Không còn yêu cầu đang chờ', 'Chưa có sinh viên chờ vào lại hoặc chờ gửi bài.'],
   done: ['Chưa có sự cố đã xử lý', 'Các yêu cầu đã được xử lý sẽ xuất hiện tại đây.'],
   denied: ['Chưa có yêu cầu bị từ chối', 'Các yêu cầu bị từ chối sẽ xuất hiện tại đây.'],
   history: ['Chưa có lịch sử sự cố', 'Lịch sử xử lý sự cố sẽ xuất hiện tại đây.'],
@@ -45,7 +46,7 @@ const emptyStates = {
 const kinds: Record<string, string> = {
   SESSION_INTERRUPTED: 'Gián đoạn thi',
   DISCIPLINE: 'Đề nghị đình chỉ',
-  SYNC_TIMEOUT: 'Quá hạn đồng bộ',
+  ...deliveryLabels,
   STORAGE_ERROR: 'Lỗi lưu bài',
   VERSION_CONFLICT: 'Xung đột bản nháp',
 }
@@ -449,7 +450,15 @@ export function IncidentCenter() {
                         }[row.bucket]
                       }
                     >
-                      {isArchivedRecording(row.kind) ? 'Đã lưu trữ' : labels[row.bucket]}
+                      {isArchivedRecording(row.kind)
+                        ? 'Đã lưu trữ'
+                        : row.status === 'LATE_ALLOWED'
+                          ? 'Chờ gửi bài'
+                          : row.status === 'UPLOAD_REJECTED'
+                            ? 'Cần duyệt lại'
+                            : row.bucket === 'waiting'
+                              ? 'Chờ vào lại'
+                              : labels[row.bucket]}
                     </span>
                   </td>
                   <td className="px-4 py-3">
