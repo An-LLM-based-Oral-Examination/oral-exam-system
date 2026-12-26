@@ -1,5 +1,10 @@
+import { deliveryLabels } from '@/lib/examRecoveryRules'
 import type { RoomReview } from '@/services/incidentCenter.service'
 const decisions: Record<string, string> = {
+  LATE_ALLOWED: 'Đã cho phép gửi bài, đang chờ máy thi',
+  RESOLVED: 'Đã xử lý',
+  REJECTED: 'Đã từ chối',
+  UPLOAD_REJECTED: 'Chờ Khảo thí xem xét lại',
   GRANTED: 'Đã đình chỉ',
   DISMISSED: 'Không đình chỉ',
   APPROVED: 'Đã cho thi tiếp',
@@ -14,7 +19,11 @@ export function RoomReviews({ items }: { items: RoomReview[] }) {
       {items.map((item) => (
         <div key={item.id} className="rounded-lg border border-slate-200 p-2 text-xs text-blue-950">
           <div className="flex flex-wrap justify-between gap-1">
-            <strong>{item.kind === 'DISCIPLINE' ? 'Đề nghị đình chỉ' : 'Gián đoạn thi'}</strong>
+            <strong>
+              {item.kind === 'DISCIPLINE'
+                ? 'Đề nghị đình chỉ'
+                : (deliveryLabels[item.kind] ?? 'Gián đoạn thi')}
+            </strong>
             <time dateTime={item.queuedAt}>
               {new Date(item.queuedAt).toLocaleTimeString('vi-VN')}
             </time>
