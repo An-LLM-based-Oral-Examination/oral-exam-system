@@ -488,9 +488,9 @@ function mapBlueprintToSections(
               gradingMode: resolvedGradingMode,
               useAudioStimulus: meta.supportsAudioStimulus && slot.maxAudioPlays != null,
               maxReRecordings:
-                archetype === 'TEXT_WRITING' || archetype === 'AI_ROLEPLAY'
+                archetype === 'TEXT_WRITING'
                   ? '0'
-                  : String(slot.maxReRecordings ?? 1),
+                  : String(slot.maxReRecordings ?? (archetype === 'AI_ROLEPLAY' ? 0 : 1)),
               allowRecordingPlayback:
                 archetype === 'TEXT_WRITING' ? false : (slot.allowRecordingPlayback ?? true),
               maxAudioPlays: slot.maxAudioPlays != null ? String(slot.maxAudioPlays) : '2',
@@ -1438,7 +1438,7 @@ export function OfficialBlueprintEditorPanel({
               next.maxReRecordings = '0'
               next.allowRecordingPlayback = false
             } else if (archetype === 'AI_ROLEPLAY') {
-              next.maxReRecordings = '0'
+              if (prevArchetype !== 'AI_ROLEPLAY') next.maxReRecordings = '0'
               if (prevArchetype === 'TEXT_WRITING') {
                 next.allowRecordingPlayback = true
               }
@@ -1632,7 +1632,7 @@ export function OfficialBlueprintEditorPanel({
       }
     }
 
-    const fixedRecording = archetype === 'TEXT_WRITING' || archetype === 'AI_ROLEPLAY'
+    const fixedRecording = archetype === 'TEXT_WRITING'
     const maxReRecordings = fixedRecording ? 0 : Number(slot.maxReRecordings)
     if (
       !fixedRecording &&
@@ -4411,7 +4411,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                                               )}
                                             >
                                               Số lần ghi âm lại mỗi{' '}
-                                              {archetype === 'ORAL_CLOZE_READ_ALOUD' ? 'từ' : 'câu'}
+                                              {archetype === 'ORAL_CLOZE_READ_ALOUD' ? 'từ' : archetype === 'AI_ROLEPLAY' ? 'lượt hội thoại' : 'câu'}
                                             </label>
                                             <input
                                               id={`slot-re-recordings-${slot.localId}`}
@@ -4435,12 +4435,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                                               min={0}
                                               step={1}
                                               max={2}
-                                              disabled={archetype === 'AI_ROLEPLAY'}
-                                              value={
-                                                archetype === 'AI_ROLEPLAY'
-                                                  ? '0'
-                                                  : slot.maxReRecordings
-                                              }
+                                              value={slot.maxReRecordings}
                                               onChange={(event) =>
                                                 updateSlot(
                                                   section.localId,
@@ -4451,6 +4446,11 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                                               }
                                             />
                                           </div>{' '}
+                                          {archetype === 'AI_ROLEPLAY' && (
+                                            <p className="text-xs text-slate-600">
+                                              Mỗi lượt hội thoại được ghi tối đa {Number(slot.maxReRecordings || 0) + 1} lần, kể cả câu hỏi tiếp theo.
+                                            </p>
+                                          )}
                                           {renderFieldError(`slot-re-recordings-${slot.localId}`)}
                                         </div>
 

@@ -67,7 +67,7 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
 
         var normalizedGroupName = request.ShiftGroupName.Trim();
         var seenRooms = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var seenStaffIdsInBatch = new HashSet<Guid>();
+        var seenProctorIdsInBatch = new HashSet<Guid>();
 
         foreach (var room in request.Rooms)
         {
@@ -119,16 +119,10 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
                     "UNPROCESSABLE: Giám thị coi thi và Giảng viên chấm thi trong cùng một phòng không được trùng một người.");
             }
 
-            if (room.ProctorUserId.HasValue && !seenStaffIdsInBatch.Add(room.ProctorUserId.Value))
+            if (room.ProctorUserId.HasValue && !seenProctorIdsInBatch.Add(room.ProctorUserId.Value))
             {
                 return Result<BatchOpenExamShiftsResponse>.Failure(
-                    "CONFLICT: Một cán bộ không thể coi thi hoặc chấm thi đồng thời ở nhiều phòng trong cùng một ca.");
-            }
-
-            if (room.ExaminerUserId.HasValue && !seenStaffIdsInBatch.Add(room.ExaminerUserId.Value))
-            {
-                return Result<BatchOpenExamShiftsResponse>.Failure(
-                    "CONFLICT: Một cán bộ không thể coi thi hoặc chấm thi đồng thời ở nhiều phòng trong cùng một ca.");
+                    "CONFLICT: Một Giám thị không thể coi thi đồng thời ở nhiều phòng trong cùng một ca.");
             }
         }
 
@@ -238,23 +232,25 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
             }
         }
 
-        var overlappingShifts = await context.RealExamSessionShifts
-            .AsNoTracking()
+        var turnaroundBuffer = TimeSpan.FromMinutes(OfficialExamRules.MinShiftTurnaroundMinutes);
+        var bufferedStartUtc = startTimeUtc - turnaroundBuffer;
+        var bufferedEndUtc = endTimeUtc + turnaroundBuffer;
+        var nearbyShifts = await OfficialExamSchedulingHelper.LoadNearbyShiftsAsync(
+            context,
+            bufferedStartUtc,
+            bufferedEndUtc,
+            excludeShiftIds: null,
+            cancellationToken);
+
+        var overlappingShifts = nearbyShifts
+            .Where(existing => existing.StartTime < endTimeUtc && startTimeUtc < existing.EffectiveOccupiedEndUtc)
+            .ToList();
+        var turnaroundShifts = nearbyShifts
             .Where(existing =>
-                existing.Status.ToLower() != "cancelled"
-                && existing.StartTime < endTimeUtc
-                && startTimeUtc < existing.EndTime)
-            .Select(existing => new
-            {
-                existing.Id,
-                existing.ShiftName,
-                existing.RoomLab,
-                existing.StartTime,
-                existing.EndTime,
-                existing.ProctorUserId,
-                existing.ExaminerUserId
-            })
-            .ToListAsync(cancellationToken);
+                !(existing.StartTime < endTimeUtc && startTimeUtc < existing.EffectiveOccupiedEndUtc)
+                && existing.StartTime < bufferedEndUtc
+                && bufferedStartUtc < existing.EffectiveOccupiedEndUtc)
+            .ToList();
 
         foreach (var room in request.Rooms!)
         {
@@ -263,7 +259,7 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
                 string.Equals(item.RoomLab.Trim(), trimmedLab, StringComparison.OrdinalIgnoreCase));
             if (roomConflict is not null)
             {
-                var window = OfficialExamSchedulingHelper.FormatVietnamTimeRange(roomConflict.StartTime, roomConflict.EndTime);
+                var window = OfficialExamSchedulingHelper.FormatVietnamTimeRange(roomConflict.StartTime, roomConflict.EffectiveOccupiedEndUtc);
                 return Result<BatchOpenExamShiftsResponse>.Failure(
                     $"CONFLICT: Phòng thi '{trimmedLab}' đã có ca '{roomConflict.ShiftName}' ({window}). Vui lòng chọn phòng khác hoặc đổi khung giờ.");
             }
@@ -271,24 +267,33 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
             if (room.ProctorUserId.HasValue)
             {
                 var proctorConflict = overlappingShifts.FirstOrDefault(item =>
-                    item.ProctorUserId == room.ProctorUserId.Value || item.ExaminerUserId == room.ProctorUserId.Value);
+                    item.ProctorUserId == room.ProctorUserId.Value);
                 if (proctorConflict is not null)
                 {
-                    var window = OfficialExamSchedulingHelper.FormatVietnamTimeRange(proctorConflict.StartTime, proctorConflict.EndTime);
+                    var window = OfficialExamSchedulingHelper.FormatVietnamTimeRange(proctorConflict.StartTime, proctorConflict.EffectiveOccupiedEndUtc);
                     return Result<BatchOpenExamShiftsResponse>.Failure(
-                        $"CONFLICT: Giám thị '{referencedUsers[room.ProctorUserId.Value].FullName}' đang coi/chấm ca '{proctorConflict.ShiftName}' tại {proctorConflict.RoomLab} ({window}). Vui lòng chọn Giám thị khác hoặc đổi khung giờ.");
+                        $"CONFLICT: Giám thị '{referencedUsers[room.ProctorUserId.Value].FullName}' đang coi ca '{proctorConflict.ShiftName}' tại {proctorConflict.RoomLab} ({window}). Vui lòng chọn Giám thị khác hoặc đổi khung giờ.");
                 }
             }
 
-            if (room.ExaminerUserId.HasValue)
+            var roomTurnaroundConflict = turnaroundShifts.FirstOrDefault(item =>
+                string.Equals(item.RoomLab.Trim(), trimmedLab, StringComparison.OrdinalIgnoreCase));
+            if (roomTurnaroundConflict is not null)
             {
-                var examinerConflict = overlappingShifts.FirstOrDefault(item =>
-                    item.ExaminerUserId == room.ExaminerUserId.Value || item.ProctorUserId == room.ExaminerUserId.Value);
-                if (examinerConflict is not null)
+                var window = OfficialExamSchedulingHelper.FormatVietnamTimeRange(roomTurnaroundConflict.StartTime, roomTurnaroundConflict.EffectiveOccupiedEndUtc);
+                return Result<BatchOpenExamShiftsResponse>.Failure(
+                    $"CONFLICT: Phòng thi '{trimmedLab}' cần cách ca '{roomTurnaroundConflict.ShiftName}' ({window}) tối thiểu {OfficialExamRules.MinShiftTurnaroundMinutes} phút để chuyển ca và điểm danh.");
+            }
+
+            if (room.ProctorUserId.HasValue)
+            {
+                var proctorTurnaroundConflict = turnaroundShifts.FirstOrDefault(item =>
+                    item.ProctorUserId == room.ProctorUserId.Value);
+                if (proctorTurnaroundConflict is not null)
                 {
-                    var window = OfficialExamSchedulingHelper.FormatVietnamTimeRange(examinerConflict.StartTime, examinerConflict.EndTime);
+                    var window = OfficialExamSchedulingHelper.FormatVietnamTimeRange(proctorTurnaroundConflict.StartTime, proctorTurnaroundConflict.EffectiveOccupiedEndUtc);
                     return Result<BatchOpenExamShiftsResponse>.Failure(
-                        $"CONFLICT: Giám khảo '{referencedUsers[room.ExaminerUserId.Value].FullName}' đang chấm/coi ca '{examinerConflict.ShiftName}' tại {examinerConflict.RoomLab} ({window}). Vui lòng chọn Giám khảo khác hoặc đổi khung giờ.");
+                        $"CONFLICT: Giám thị '{referencedUsers[room.ProctorUserId.Value].FullName}' cần cách ca '{proctorTurnaroundConflict.ShiftName}' tại {proctorTurnaroundConflict.RoomLab} ({window}) tối thiểu {OfficialExamRules.MinShiftTurnaroundMinutes} phút để chuyển ca.");
                 }
             }
         }

@@ -421,14 +421,20 @@ public sealed class Mf04PrepSetupAuditRegressionTests
 
         var handler = new DeleteExamShiftCommandHandler(db);
 
+        // Past-start / within 15m cutoff shifts cannot be hard-deleted (must cancel with mandatory audit reason instead)
         var blocked = await handler.Handle(
-            new DeleteExamShiftCommand(officer.Id, UserRole.ExaminationOfficer, shift.Id, RevokeUnusedTickets: true, AllowPastStartIfUnopened: false),
+            new DeleteExamShiftCommand(officer.Id, UserRole.ExaminationOfficer, shift.Id, RevokeUnusedTickets: true),
             default);
         blocked.IsSuccess.Should().BeFalse();
         blocked.Error.Should().Be(ShiftMutationErrors.AlreadyStarted);
 
+        // Future shift > 15m away with RevokeUnusedTickets=true succeeds cleanly
+        shift.StartTime = DateTime.UtcNow.AddHours(2);
+        shift.EndTime = DateTime.UtcNow.AddHours(3);
+        await db.SaveChangesAsync();
+
         var allowed = await handler.Handle(
-            new DeleteExamShiftCommand(officer.Id, UserRole.ExaminationOfficer, shift.Id, RevokeUnusedTickets: true, AllowPastStartIfUnopened: true),
+            new DeleteExamShiftCommand(officer.Id, UserRole.ExaminationOfficer, shift.Id, RevokeUnusedTickets: true),
             default);
         allowed.IsSuccess.Should().BeTrue(allowed.Error);
         (await db.RealExamSessionShifts.CountAsync()).Should().Be(0);

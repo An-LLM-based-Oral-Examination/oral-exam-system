@@ -6,16 +6,22 @@ import { RequestExamPreparationDialog } from '../RequestExamPreparationDialog'
 import { computeDefaultRequiredExamSets, computeMaxAllowedExamSets } from '../eoFormatters'
 import { examPreparationService } from '@/services/examPreparation.service'
 import {
+  collectBusyScheduleForWindow,
   createInitialShiftForm,
   createShiftRoomRow,
+  DEFAULT_SUGGESTED_SHIFT_GAP_MINUTES,
   findShiftGapConflicts,
   formatShiftTimeSummaryVi,
   getDefaultShiftWindow,
   getLocalTodayDate,
+  isWithinTurnaroundGap,
+  mergeBusyScheduleSources,
   MIN_SHIFT_GAP_MINUTES,
+  pickRoundRobinExaminer,
   resolveShiftStaffPools,
   shiftEndPreservingDuration,
   suggestNextShiftTimes,
+  toVietnamDateYmd,
 } from '../shiftStaffHelpers'
 import { officialExamService } from '@/services/officialExam.service'
 
@@ -273,7 +279,7 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     expect(startChangedWarning.closest('[role="status"]')).toHaveClass('border-rose-200')
   })
 
-  it('SingleShiftDialog blocks duplicate examiner across parallel rooms in the same shift', () => {
+  it('SingleShiftDialog allows shared examiner across parallel rooms while blocking duplicate proctor', () => {
     const baseForm = createInitialShiftForm({ startDate: '2026-09-01', endDate: '2026-12-31' })
     baseForm.semesterId = 'sem-1'
     baseForm.courseId = 'course-1'
@@ -295,46 +301,24 @@ describe('EO Shift Staff & Time UX Helpers', () => {
       }),
     ]
 
-    render(
-      <CreateSingleShiftDialog
-        open
-        busy={false}
-        isLoading={false}
-        isLoadingOfferings={false}
-        isLoadingLecturers={false}
-        semesters={[
-          {
-            id: 'sem-1',
-            code: 'FA26',
-            name: 'Fall 2026',
-            startDate: '2026-09-01',
-            endDate: '2026-12-31',
-            isActive: true,
-          },
-        ]}
-        offerings={[
-          {
-            courseOfferingId: 'off-1',
-            courseId: 'course-1',
-            courseCode: 'SWD392',
-            courseName: 'Software Architecture',
-            description: null,
-            credits: 3,
-            academicProgramId: null,
-            academicProgramCode: null,
-            isCourseActive: true,
-            isSelected: true,
-          },
-        ]}
-        selectedSemester={{
+    const commonProps = {
+      open: true,
+      busy: false,
+      isLoading: false,
+      isLoadingOfferings: false,
+      isLoadingLecturers: false,
+      semesters: [
+        {
           id: 'sem-1',
           code: 'FA26',
           name: 'Fall 2026',
           startDate: '2026-09-01',
           endDate: '2026-12-31',
           isActive: true,
-        }}
-        selectedCourse={{
+        },
+      ],
+      offerings: [
+        {
           courseOfferingId: 'off-1',
           courseId: 'course-1',
           courseCode: 'SWD392',
@@ -345,34 +329,81 @@ describe('EO Shift Staff & Time UX Helpers', () => {
           academicProgramCode: null,
           isCourseActive: true,
           isSelected: true,
-        }}
-        selectedCourseSessions={[]}
-        proctorOptions={[
-          { userId: 'p1', fullName: 'Giám thị 1' },
-          { userId: 'p2', fullName: 'Giám thị 2' },
-        ]}
-        examinerOptions={[
-          { userId: 'e1', fullName: 'Giám khảo 1' },
-          { userId: 'e2', fullName: 'Giám khảo 2' },
-        ]}
-        shiftForm={baseForm}
-        error=""
-        offeringsError=""
-        lecturersError=""
-        onClose={vi.fn()}
-        onSubmit={vi.fn()}
-        onSemesterChange={vi.fn()}
-        onCourseChange={vi.fn()}
-        onChangeField={vi.fn()}
-      />,
-    )
+        },
+      ],
+      selectedSemester: {
+        id: 'sem-1',
+        code: 'FA26',
+        name: 'Fall 2026',
+        startDate: '2026-09-01',
+        endDate: '2026-12-31',
+        isActive: true,
+      },
+      selectedCourse: {
+        courseOfferingId: 'off-1',
+        courseId: 'course-1',
+        courseCode: 'SWD392',
+        courseName: 'Software Architecture',
+        description: null,
+        credits: 3,
+        academicProgramId: null,
+        academicProgramCode: null,
+        isCourseActive: true,
+        isSelected: true,
+      },
+      selectedCourseSessions: [],
+      proctorOptions: [
+        { userId: 'p1', fullName: 'Giám thị 1' },
+        { userId: 'p2', fullName: 'Giám thị 2' },
+      ],
+      examinerOptions: [
+        { userId: 'e1', fullName: 'Giám khảo 1' },
+        { userId: 'e2', fullName: 'Giám khảo 2' },
+      ],
+      error: '',
+      offeringsError: '',
+      lecturersError: '',
+      onClose: vi.fn(),
+      onSubmit: vi.fn(),
+      onSemesterChange: vi.fn(),
+      onCourseChange: vi.fn(),
+      onChangeField: vi.fn(),
+    }
+
+    const { rerender } = render(<CreateSingleShiftDialog {...commonProps} shiftForm={baseForm} />)
 
     fireEvent.click(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i }))
 
     expect(
-      screen.getByText(/Một Giám khảo không thể chấm đồng thời 2 phòng trong cùng khung giờ/i),
-    ).toBeInTheDocument()
-    expect(screen.getAllByText('Giám khảo trùng phòng khác')).toHaveLength(2)
+      screen.queryByText(/Một Giám khảo không thể chấm đồng thời 2 phòng trong cùng khung giờ/i),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText('Giám khảo trùng phòng khác')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Tiếp tục: Xem lại/i })).toBeEnabled()
+
+    const duplicateProctorForm = {
+      ...baseForm,
+      shifts: [
+        {
+          ...baseForm.shifts[0],
+          rooms: [
+            createShiftRoomRow({
+              roomLab: 'A1',
+              maxSeats: '24',
+              proctorUserId: 'p1',
+              examinerUserId: 'e1',
+            }),
+            createShiftRoomRow({
+              roomLab: 'A2',
+              maxSeats: '24',
+              proctorUserId: 'p1',
+              examinerUserId: 'e2',
+            }),
+          ],
+        },
+      ],
+    }
+
+    rerender(<CreateSingleShiftDialog {...commonProps} shiftForm={duplicateProctorForm} />)
     expect(screen.getByRole('button', { name: /Tiếp tục: Xem lại/i })).toBeDisabled()
   })
 
@@ -1714,9 +1745,14 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     expect(screen.queryByRole('button', { name: /Yêu cầu TBM làm đề/i })).not.toBeInTheDocument()
   })
 
-  it('keeps 15-minute default gap and blocks manual shift gaps shorter than MIN_SHIFT_GAP_MINUTES', () => {
+  it('suggests 30-minute default gap and blocks manual shift gaps shorter than MIN_SHIFT_GAP_MINUTES (15m)', () => {
+    expect(DEFAULT_SUGGESTED_SHIFT_GAP_MINUTES).toBe(30)
     expect(MIN_SHIFT_GAP_MINUTES).toBe(15)
     expect(suggestNextShiftTimes('2026-11-20T08:00', '2026-11-20T09:00')).toEqual({
+      startTime: '2026-11-20T09:30',
+      endTime: '2026-11-20T10:30',
+    })
+    expect(suggestNextShiftTimes('2026-11-20T08:00', '2026-11-20T09:00', 15)).toEqual({
       startTime: '2026-11-20T09:15',
       endTime: '2026-11-20T10:15',
     })
@@ -1751,5 +1787,144 @@ describe('EO Shift Staff & Time UX Helpers', () => {
         { id: 's2', shiftName: 'Ca 2', startTime: '2026-11-20T09:30', endTime: '2026-11-20T10:30' },
       ]),
     ).toHaveLength(0)
+  })
+
+  it('enforces 15-minute turnaround gap for Room and Proctor without blocking offline Examiner', () => {
+    expect(
+      isWithinTurnaroundGap(
+        '2026-11-20T09:10',
+        '2026-11-20T10:10',
+        '2026-11-20T08:00',
+        '2026-11-20T09:00',
+      ),
+    ).toBe(true)
+    expect(
+      isWithinTurnaroundGap(
+        '2026-11-20T09:15',
+        '2026-11-20T10:15',
+        '2026-11-20T08:00',
+        '2026-11-20T09:00',
+      ),
+    ).toBe(false)
+    expect(
+      isWithinTurnaroundGap(
+        '2026-11-20T08:30',
+        '2026-11-20T09:30',
+        '2026-11-20T08:00',
+        '2026-11-20T09:00',
+      ),
+    ).toBe(false)
+
+    const existing = [
+      {
+        id: 'shift-ca1',
+        status: 'scheduled',
+        shiftName: 'Ca 1',
+        roomLab: 'Phòng 101',
+        startTime: '2026-11-20T08:00',
+        endTime: '2026-11-20T09:00',
+        proctorUserId: 'proc-1',
+        examinerUserId: 'exam-1',
+        courseCode: 'ENT101',
+      },
+    ]
+
+    const tight = collectBusyScheduleForWindow(existing, '2026-11-20T09:10', '2026-11-20T10:10')
+    expect(tight.busyRoomKeys.has('phòng 101')).toBe(true)
+    expect(tight.busyRoomLabels.get('phòng 101')).toContain('cách < 15p')
+    expect(tight.busyProctorIds.has('proc-1')).toBe(true)
+    expect(tight.busyProctorLabels.get('proc-1')).toContain('cách < 15p')
+    expect(tight.busyStaffIds.has('exam-1')).toBe(false)
+    expect(tight.busyProctorIds.has('exam-1')).toBe(false)
+
+    const exact15m = collectBusyScheduleForWindow(existing, '2026-11-20T09:15', '2026-11-20T10:15')
+    expect(exact15m.busyRoomKeys.size).toBe(0)
+    expect(exact15m.busyProctorIds.size).toBe(0)
+    expect(exact15m.busyStaffIds.size).toBe(0)
+
+    const directOverlap = collectBusyScheduleForWindow(
+      existing,
+      '2026-11-20T08:30',
+      '2026-11-20T09:30',
+    )
+    expect(directOverlap.busyRoomKeys.has('phòng 101')).toBe(true)
+    expect(directOverlap.busyProctorIds.has('proc-1')).toBe(true)
+    // Offline Examiner is NOT marked physically busy even on direct overlap, only counted in examinerLoadByUserId for round-robin balancing
+    expect(directOverlap.busyStaffIds.has('exam-1')).toBe(false)
+    expect(directOverlap.busyProctorIds.has('exam-1')).toBe(false)
+    expect(directOverlap.examinerLoadByUserId.get('exam-1')).toBe(1)
+
+    // P1 #8: Vietnam UTC+7 date extraction handles UTC ISO strings crossing midnight
+    expect(toVietnamDateYmd('2026-12-31T18:00:00.000Z')).toBe('2027-01-01')
+    expect(toVietnamDateYmd('2026-12-31')).toBe('2026-12-31')
+
+    // Round-robin examiner picker balances across 3 rooms with 2 lecturers and skips same-room proctor
+    const loads = new Map<string, number>()
+    const pool = [
+      { userId: 'gv-1', fullName: 'GV 1' },
+      { userId: 'gv-2', fullName: 'GV 2' },
+    ]
+    const first = pickRoundRobinExaminer(pool, loads, 'proc-1')
+    expect(first?.userId).toBe('gv-1')
+    loads.set('gv-1', 1)
+    const second = pickRoundRobinExaminer(pool, loads, 'proc-2')
+    expect(second?.userId).toBe('gv-2')
+    loads.set('gv-2', 1)
+    const third = pickRoundRobinExaminer(pool, loads, 'gv-1')
+    expect(third?.userId).toBe('gv-2')
+
+    // Red-Team P1 #5: mergeBusyScheduleSources preserves compensated endTime (+2m grace) from both local extendedEndTime and /busy-schedules
+    const mergedCompensated = mergeBusyScheduleSources(
+      [
+        {
+          id: 'shift-comp-1',
+          sessionId: 'sess-1',
+          shiftName: 'Ca 1',
+          roomLab: 'Phòng 101',
+          startTime: '2026-11-20T01:00:00.000Z',
+          endTime: '2026-11-20T02:00:00.000Z',
+          extendedEndTime: '2026-11-20T02:20:00.000Z',
+          proctorUserId: 'proc-1',
+          examinerUserId: 'exam-1',
+          proctorName: 'GT 1',
+          examinerName: 'GK 1',
+          status: 'in_progress',
+        },
+        {
+          id: 'shift-comp-2',
+          sessionId: 'sess-1',
+          shiftName: 'Ca 2',
+          roomLab: 'Phòng 102',
+          startTime: '2026-11-20T01:00:00.000Z',
+          endTime: '2026-11-20T02:00:00.000Z',
+          extendedEndTime: null,
+          proctorUserId: 'proc-2',
+          examinerUserId: 'exam-1',
+          proctorName: 'GT 2',
+          examinerName: 'GK 1',
+          status: 'in_progress',
+        },
+      ],
+      [
+        {
+          shiftId: 'shift-comp-2',
+          sessionId: 'sess-1',
+          courseId: 'course-1',
+          courseCode: 'ENT101',
+          shiftName: 'Ca 2',
+          roomLab: 'Phòng 102',
+          startTime: '2026-11-20T01:00:00.000Z',
+          endTime: '2026-11-20T02:18:00.000Z',
+          proctorUserId: 'proc-2',
+          examinerUserId: 'exam-1',
+        },
+      ],
+    )
+    expect(mergedCompensated.find((s) => s.id === 'shift-comp-1')?.endTime).toBe(
+      '2026-11-20T02:22:00.000Z',
+    )
+    expect(mergedCompensated.find((s) => s.id === 'shift-comp-2')?.endTime).toBe(
+      '2026-11-20T02:18:00.000Z',
+    )
   })
 })

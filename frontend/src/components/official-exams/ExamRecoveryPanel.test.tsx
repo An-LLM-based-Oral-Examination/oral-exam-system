@@ -244,12 +244,16 @@ describe('Đối soát bài nộp', () => {
     await screen.findByText('Xác minh của Giám thị')
     expect(screen.getByText(/^Thiết bị tắt/)).toBeInTheDocument()
     fireEvent.click(screen.getByText(label))
-    expect(screen.getByText('Ghi chú (không bắt buộc)')).toBeInTheDocument()
+    expect(screen.getByText('Chưa xác định nguyên nhân')).toBeInTheDocument()
+    if (action === 'DENY_RESUME') {
+      expect(screen.getByText('Xác nhận')).toBeDisabled()
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Vi phạm' } })
+    } else expect(screen.getByText('Ghi chú (không bắt buộc)')).toBeInTheDocument()
     expect(screen.getByText('Xác nhận')).toBeEnabled()
     fireEvent.click(screen.getByText('Xác nhận'))
     expect(apiClient.post).toHaveBeenCalledWith('/official-exams/recovery/incident/decision', {
       action,
-      reason: '',
+      reason: action === 'DENY_RESUME' ? 'Vi phạm' : '',
     })
     await screen.findByText(label)
   })
@@ -387,6 +391,8 @@ describe('Đối soát bài nộp', () => {
     )
     fireEvent.click(await screen.findByText('Thao tác khác'))
     fireEvent.click(screen.getByText('Thu hồi quyền thi tiếp'))
+    expect(screen.getByText('Xác nhận thu hồi')).toBeDisabled()
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Kiểm tra lại biên bản' } })
     expect(screen.getByText('Xác nhận thu hồi')).toBeEnabled()
     fireEvent.click(screen.getByText('Làm mới'))
     await screen.findByText('Đã vào lại')

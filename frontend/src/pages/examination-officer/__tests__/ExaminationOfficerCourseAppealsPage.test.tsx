@@ -457,12 +457,12 @@ describe('ExaminationOfficerCourseAppealsPage', () => {
 
     await screen.findByText('Student student-fa')
     fireEvent.change(screen.getByLabelText('Tìm tên sinh viên hoặc mã sinh viên'), { target: { value: 'no-match' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Đang chấm lại 0' }))
+    fireEvent.click(screen.getByRole('tab', { name: /Đang chấm lại\s*0/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Chuyển học kỳ' }))
 
     expect(await screen.findByText('Student student-sp')).toBeInTheDocument()
     expect(screen.getByLabelText('Tìm tên sinh viên hoặc mã sinh viên')).toHaveValue('')
-    expect(screen.getByRole('button', { name: 'Tất cả 1' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('tab', { name: /Tất cả\s*1/ })).toHaveAttribute('aria-selected', 'true')
   })
 
   it('scrolls and highlights each new appeal deep link within the same course and semester', async () => {

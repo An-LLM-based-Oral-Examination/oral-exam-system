@@ -7,5 +7,4 @@ public sealed record DeleteExamShiftCommand(
     Guid ActorUserId,
     string? ActorRole,
     Guid ShiftId,
-    bool RevokeUnusedTickets = false,
-    bool AllowPastStartIfUnopened = false) : IRequest<Result>;
+    bool RevokeUnusedTickets = false) : IRequest<Result>;

@@ -1,6 +1,6 @@
 # Backend — Oral Examination API
 
-Backend API cho hệ thống luyện tập và đánh giá vấn đáp (FA26SE166), xây dựng bằng `.NET 8` theo Clean Architecture 4 tầng, sử dụng PostgreSQL 16 qua EF Core 8 (`53` bảng / `53 DbSet<>`, `9` migrations), phân quyền 6 vai trò (`admin`, `department_head`, `examination_officer`, `lecturer`, `proctor`, `student`), `34` REST controllers dưới `/api/v1` (chuẩn lỗi RFC 7807 `ProblemDetails`), `3` SignalR hubs và `5` background workers.
+Backend API cho hệ thống luyện tập và đánh giá vấn đáp (FA26SE166), xây dựng bằng `.NET 8` theo Clean Architecture 4 tầng, sử dụng PostgreSQL 16 qua EF Core 8 (`57` bảng 3NF — `56` file entity / `56 DbSet<>` + `RecordingTake`, `30` migrations), phân quyền 6 vai trò (`admin`, `department_head`, `examination_officer`, `lecturer`, `proctor`, `student`), `37` REST controllers dưới `/api/v1` (chuẩn lỗi RFC 7807 `ProblemDetails`), `3` SignalR hubs và `8` background workers.
 
 ## Các nhóm API chính
 
@@ -11,14 +11,14 @@ Backend API cho hệ thống luyện tập và đánh giá vấn đáp (FA26SE16
 | Luyện tập & Phỏng vấn trực tiếp | Yêu cầu đã ghi danh lớp đang hoạt động. Hỗ trợ chế độ hỏi đáp từng câu (chống lặp 3 câu liên tiếp, câu hỏi phụ khi điểm trong khoảng 4.0–8.0), bộ câu hỏi tăng dần (3–10 câu), timeout 5 phút và chế độ phỏng vấn trực tiếp Gemini Live (`/api/v1/practice/live-sessions/*` cấp ephemeral token, hoàn lượt nếu hủy sớm <= 15 giây chưa có lượt trả lời). |
 | Thi thử | Bốc đề từ kho câu hỏi luyện tập theo cấu trúc đề của môn, kiểm soát hạn mức ngày theo múi giờ GMT+7, đồng hồ phía server hỗ trợ tạm dừng và tiếp tục. |
 | Ngân hàng câu hỏi & Bộ đề | Tách riêng kho `practice_questions` và `exam_questions` + `exam_question_items`. Mỗi câu hỏi gắn rubric có tổng trọng số bằng 10.0, câu trả lời mẫu >= 50 ký tự, hỗ trợ ảnh <= 5 MB và audio ngữ liệu private <= 25 MB trên R2 (lưu object key, nghe trước qua presigned URL 5 phút). Trưởng bộ môn quản lý loại câu hỏi, khung đề 2 tầng (Phần → Slot), duyệt câu hỏi và ngân hàng bộ đề đa học kỳ. |
-| Kỳ thi chính thức, Hậu kiểm & Phúc khảo | Nhập danh sách thí sinh (`FE`/`RE`), tạo ca thi và chia phòng ngẫu nhiên cân bằng, runtime Kiosk hỗ trợ đồng hồ 2 tầng (Phần cứng không cộng dồn, Slot linh hoạt trong Phần, ân hạn 5 giây), tự động lưu bài viết có kiểm soát phiên bản, khóa điểm một chiều khi công bố, xuất Excel và PDF ký số. Quy trình phúc khảo do phòng khảo thí điều phối (phân công tối đa 24 bài/giảng viên, khác giám khảo ban đầu). |
-| Giám thị | Chỉ điểm danh thí sinh theo số ghế và ghi nhận vi phạm phòng thi vào `exam_anti_cheat_logs` kèm đồng bộ qua `/hubs/anti-cheat`. |
+| Kỳ thi chính thức, Hậu kiểm & Phúc khảo | Nhập danh sách thí sinh (`FE`/`RE`), tạo ca thi và chia phòng ngẫu nhiên cân bằng theo `ExamDistributionModes` (`SHARED_PER_SHIFT` cho `ENT*/PEN*`, `UNIQUE_PER_STUDENT` cho `SE`), runtime Kiosk hỗ trợ đồng hồ 2 tầng (Phần cứng không cộng dồn, Slot linh hoạt trong Phần, ân hạn 5 giây), chọn/chốt lượt ghi âm (`recording_takes`), tự động lưu bài viết có kiểm soát phiên bản, phục hồi phiên V2 (`exam_recovery_incidents`), chấm phát âm Azure Speech PA1 (`pronunciation_assessments`), khóa điểm một chiều khi công bố, xác thực chứng thư QR (`/verification/grades/{certificateHash}`), xuất Excel và PDF ký số. Phúc khảo 3 bước do phòng khảo thí điều phối, giảng viên độc lập chấm lại và chốt điểm trực tiếp (`<= 12` SV/môn/kỳ & `<= 24` đơn toàn hệ thống, khác giám khảo ban đầu). |
+| Giám thị | Điểm danh thí sinh theo số ghế (`1..max_seats`), ghi nhận vi phạm phòng thi vào `exam_anti_cheat_logs` kèm đồng bộ `/hubs/anti-cheat`, báo cáo sự cố gián đoạn phòng thi (cá nhân hoặc nhóm `>= 2` sinh viên) và chuyển tiếp (`FORWARD`) lên Khảo thí. |
 | Kiểm tra trong lớp | Chỉ giảng viên phụ trách lớp được tạo và điều khiển ca. Mã OTP 6 ký tự xoay vòng mỗi 5 phút kèm thời gian ân hạn, tự bốc câu chống trùng, chấm nền song song qua `/hubs/in-class-shift`, sinh viên chỉ xem điểm sau khi giảng viên chốt sổ. |
 | Hàng đợi chấm lỗi, Thông báo & Hiệu chuẩn AI | Worker tự quét hàng đợi lỗi mỗi 5 phút (`admin` xử lý luồng luyện tập/thi thử/kiểm tra lớp, `examination_officer` xử lý luồng thi chính thức); cung cấp thông báo trong ứng dụng, nhật ký kiểm toán và thống kê hiệu chuẩn điểm AI. |
 
 - REST prefix: `/api/v1` (mọi lỗi trả về theo định dạng RFC 7807 `ProblemDetails`).
 - SignalR hubs (`3`): `/hubs/practice`, `/hubs/in-class-shift`, `/hubs/anti-cheat`.
-- Background workers (`5`): `GradingQueueWorker`, `InClassShiftAutoCloseWorker`, `OfficialExamDlqReplayWorker`, `OfficialExamGradingDispatcher`, `OfficialExamGradingWorker`.
+- Background workers (`8`): `GradingQueueWorker`, `InClassShiftAutoCloseWorker`, `OfficialExamDlqReplayWorker`, `OfficialExamGradingDispatcher`, `OfficialExamGradingWorker`, `OfficialExamShiftAutoCloseWorker`, `OfficialExamShiftAutoStartWorker`, `RecordingCleanupWorker`.
 
 ## Cấu trúc thư mục
 
@@ -28,10 +28,10 @@ backend/
 ├── Dockerfile
 ├── scripts/               # Script chạy integration test với PostgreSQL 16
 ├── src/
-│   ├── Domain/            # 52 file entity (53 bảng 3NF), enums và interfaces
+│   ├── Domain/            # 56 file entity (57 bảng 3NF), enums và interfaces
 │   ├── Application/       # CQRS (MediatR), DTOs, FluentValidation và options
-│   ├── Infrastructure/    # OralExamDbContext (53 DbSet<>), 9 EF migrations, interceptor, Gemini, Whisper, R2, ký số PDF
-│   └── API/               # 34 v1 Controllers, 3 SignalR Hubs, 5 Workers, middleware, Program.cs
+│   ├── Infrastructure/    # OralExamDbContext (56 DbSet<> + RecordingTake), 30 EF migrations, interceptor, Gemini, Whisper, Azure PA1, R2, ký số PDF
+│   └── API/               # 37 v1 Controllers, 3 SignalR Hubs, 8 Workers, middleware, Program.cs
 └── tests/
     ├── OralExamination.UnitTests/         # Unit tests và Architecture tests
     └── OralExamination.IntegrationTests/  # Integration tests với PostgreSQL 16 (Testcontainers)

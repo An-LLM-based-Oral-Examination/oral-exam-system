@@ -8,6 +8,7 @@ import type { ExamShift, OfficialExamSession } from '@/types/officialExam.types'
 import { cn } from '@/lib/utils'
 import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { pickCurrentSemester, sortSemestersNewestFirst } from '@/lib/semester'
+import { courseCodeTone } from '@/lib/courseCodeTone'
 import { EmptyState } from '@/components/common/EmptyState'
 import { FilterDropMenu, type FilterDropMenuOption } from '@/components/common/FilterDropMenu'
 import { ListPagination } from '@/components/common/ListPagination'
@@ -411,7 +412,7 @@ export function ExaminationOfficerGradeSelectorPage() {
             ) : null}
           </div>
           <StatusTabs
-            variant="pills"
+            variant="tabs"
             label="Lọc trạng thái công bố điểm"
             value={statusFilter}
             onChange={(nextStatus) => {
@@ -470,6 +471,7 @@ export function ExaminationOfficerGradeSelectorPage() {
                 value: 'ALL',
                 label: 'Tất cả',
                 count: tabCounts.all,
+                dotClass: 'bg-[#1C4D8D]',
               },
             ]}
           />
@@ -516,7 +518,9 @@ export function ExaminationOfficerGradeSelectorPage() {
           ) : null}
           {pagedShifts.map((shift) => {
             const pubBadge = getPublicationBadge(shift)
-            const sessionTitle = sessionsById.get(shift.sessionId)?.title
+            const session = sessionsById.get(shift.sessionId)
+            const sessionTitle = session?.title
+            const courseCode = session?.courseCode?.trim()
             const category = getGradeCategory(shift)
             const isReady = category === 'ready_to_publish'
             const assignedCount = shift.assignedTicketsCount ?? 0
@@ -528,15 +532,31 @@ export function ExaminationOfficerGradeSelectorPage() {
                   navigate(`/examination-officer/grades/${shift.id}`)
                 }}
                 className={cn(
-                  eoUi.subCardInteractive,
+                  eoUi.softCard,
+                  eoUi.softCardShadow,
+                  eoUi.softCardHover,
                   isReady && eoUi.focusReady,
-                  'group flex min-w-0 cursor-pointer flex-col justify-between overflow-hidden',
+                  'group min-w-0 cursor-pointer',
                 )}
               >
-                <div className="min-w-0 space-y-2.5 px-4 pt-4 pb-3">
+                <div className={eoUi.softCardAccentWrap} aria-hidden="true">
+                  <div className={eoUi.softCardAccentGlow} />
+                  <div className={eoUi.softCardAccentLine} />
+                </div>
+                <div className="relative z-10 flex min-w-0 flex-1 flex-col p-4">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <h3 className="truncate text-[15px] font-bold text-[#0F2854]">
+                      {courseCode ? (
+                        <span
+                          className={cn(
+                            'inline-flex max-w-full items-center truncate rounded-lg px-2.5 py-1 text-xs font-bold',
+                            courseCodeTone(courseCode),
+                          )}
+                        >
+                          {courseCode}
+                        </span>
+                      ) : null}
+                      <h3 className="mt-2 truncate text-[15px] font-bold text-[#0F2854]">
                         {shift.shiftName || shift.id}
                       </h3>
                       {sessionTitle ? (
@@ -547,38 +567,38 @@ export function ExaminationOfficerGradeSelectorPage() {
                     </div>
                     <span className={`${pubBadge.className} shrink-0`}>{pubBadge.label}</span>
                   </div>
-                  <p className="text-xs text-[#416084] tabular-nums">
+                  <p className="mt-3 text-xs text-[#416084] tabular-nums">
                     <strong className="font-semibold text-[#0F2854]">
                       {formatRoomLabLabel(shift.roomLab)}
                     </strong>{' '}
                     · {formatEoTimeRange(shift.startTime, shift.endTime)}
                   </p>
-                  <div className="flex items-center gap-1.5 text-xs font-medium text-[#416084]">
+                  <div className="mt-2 flex items-center gap-1.5 text-xs font-medium text-[#416084]">
                     <Users className="size-3.5 shrink-0 text-[#0E6B84]" aria-hidden="true" />
                     <span className="tabular-nums">{assignedCount} thí sinh đã xếp</span>
                   </div>
-                </div>
-                <div className="border-t-[1.5px] border-[#8AB4DC] bg-[#ECF4FD] px-4 py-2.5">
-                  <Link
-                    to={`/examination-officer/grades/${shift.id}`}
-                    className={cn(
-                      isReady ? eoUi.btnPrimary : eoUi.btnOutline,
-                      'h-8.5 w-full justify-between text-xs',
-                    )}
-                  >
-                    <span>
-                      {category === 'published'
-                        ? 'Xem bảng điểm & xuất file'
-                        : isReady
-                          ? 'Mở công bố điểm'
-                          : category === 'post_review'
-                            ? 'Xem tiến độ hậu kiểm'
-                            : category === 'in_progress'
-                              ? 'Xem tiến độ thi'
-                              : 'Xem chi tiết'}
-                    </span>
-                    <ArrowRight className={cn('size-4', eoUi.arrowGlide)} />
-                  </Link>
+                  <div className="mt-auto pt-3">
+                    <Link
+                      to={`/examination-officer/grades/${shift.id}`}
+                      className={cn(
+                        isReady ? eoUi.btnPrimary : eoUi.btnOutline,
+                        'flex h-9 w-full items-center justify-between text-xs shadow-none enabled:hover:translate-y-0 enabled:hover:shadow-none [&:any-link]:hover:translate-y-0 [&:any-link]:hover:shadow-none',
+                      )}
+                    >
+                      <span>
+                        {category === 'published'
+                          ? 'Xem bảng điểm & xuất file'
+                          : isReady
+                            ? 'Mở công bố điểm'
+                            : category === 'post_review'
+                              ? 'Xem tiến độ hậu kiểm'
+                              : category === 'in_progress'
+                                ? 'Xem tiến độ thi'
+                                : 'Xem chi tiết'}
+                      </span>
+                      <ArrowRight className={cn('size-4', eoUi.arrowGlide)} />
+                    </Link>
+                  </div>
                 </div>
               </article>
             )

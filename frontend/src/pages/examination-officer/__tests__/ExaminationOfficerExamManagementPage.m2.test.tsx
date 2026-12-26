@@ -179,10 +179,9 @@ describe('ExaminationOfficerExamManagementPage M4-8 >24 seats (up to 40)', () =>
       </MemoryRouter>,
     )
 
-    fireEvent.click(await screen.findByRole('button', { name: /Xem môn thi/i }))
-    const setupButtons = await screen.findAllByRole('button', {
-      name: /Thiết lập đợt thi (đầu tiên|mới)/i,
-    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Lọc theo môn học' }))
+    fireEvent.click(await screen.findByRole('option', { name: /PRN231/ }))
+    const setupButtons = await screen.findAllByRole('button', { name: 'Thiết lập đợt thi đầu tiên' })
     fireEvent.click(setupButtons[setupButtons.length - 1])
     const dialog = await screen.findByRole('dialog', {
       name: /Thiết lập đợt thi và ca\/phòng|Thêm ca\/phòng vào đợt thi/,

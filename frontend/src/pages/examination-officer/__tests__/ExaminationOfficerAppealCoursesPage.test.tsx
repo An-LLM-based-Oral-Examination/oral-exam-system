@@ -147,7 +147,7 @@ describe('ExaminationOfficerAppealCoursesPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Lọc theo học kỳ' }))
     fireEvent.click(await screen.findByRole('option', { name: 'Tất cả học kỳ' }))
-    fireEvent.click(within(screen.getByRole('group', { name: 'Lọc trạng thái phúc khảo' })).getByRole('button', { name: /Chờ phân công/ }))
+    fireEvent.click(within(screen.getByRole('tablist', { name: 'Lọc trạng thái phúc khảo' })).getByRole('tab', { name: /Chờ phân công/ }))
     expect(screen.getAllByRole('link', { name: /SWD392/ })).toHaveLength(1)
     expect(screen.getByRole('link', { name: /SWD392.*FA26/ })).toBeInTheDocument()
   })
@@ -178,7 +178,7 @@ describe('ExaminationOfficerAppealCoursesPage', () => {
 
     fireEvent.change(screen.getByLabelText('Tìm mã môn hoặc tên môn'), { target: { value: 'Do an' } })
     expect(courseCard).toBeInTheDocument()
-    fireEvent.click(within(screen.getByRole('group', { name: 'Lọc trạng thái phúc khảo' })).getByRole('button', { name: 'Đã hoàn tất' }))
+    fireEvent.click(within(screen.getByRole('tablist', { name: 'Lọc trạng thái phúc khảo' })).getByRole('tab', { name: /^Đã hoàn tất\d+$/ }))
     expect(screen.queryByRole('link', { name: /PRN231/ })).not.toBeInTheDocument()
   })
 
@@ -205,12 +205,12 @@ describe('ExaminationOfficerAppealCoursesPage', () => {
     expect(within(swdCard).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '33')
     expect(screen.getByRole('link', { name: /PRN231.*Đã hoàn tất/ })).toBeInTheDocument()
 
-    const filterGroup = screen.getByRole('group', { name: 'Lọc trạng thái phúc khảo' })
-    fireEvent.click(within(filterGroup).getByRole('button', { name: /Đang chấm lại/ }))
+    const statusTabs = screen.getByRole('tablist', { name: 'Lọc trạng thái phúc khảo' })
+    fireEvent.click(within(statusTabs).getByRole('tab', { name: /Đang chấm lại/ }))
     expect(screen.getByRole('link', { name: /SWD392/ })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /PRN231/ })).not.toBeInTheDocument()
 
-    fireEvent.click(within(filterGroup).getByRole('button', { name: 'Đã hoàn tất' }))
+    fireEvent.click(within(statusTabs).getByRole('tab', { name: /^Đã hoàn tất\d+$/ }))
     expect(screen.getByRole('link', { name: /PRN231/ })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /SWD392/ })).not.toBeInTheDocument()
   })

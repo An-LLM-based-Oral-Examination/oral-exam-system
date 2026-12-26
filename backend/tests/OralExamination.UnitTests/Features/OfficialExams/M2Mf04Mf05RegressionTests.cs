@@ -253,7 +253,7 @@ public sealed class M2Mf04Mf05RegressionTests
         await context.SaveChangesAsync();
 
         var cancelResult = await new UpdateExamShiftStatusCommandHandler(context)
-            .Handle(new UpdateExamShiftStatusCommand(officer.Id, officer.Role, cancelledShift.Id, ExamShiftWindow.Cancelled), default);
+            .Handle(new UpdateExamShiftStatusCommand(officer.Id, officer.Role, cancelledShift.Id, ExamShiftWindow.Cancelled, "Hủy ca thu hồi vé"), default);
         cancelResult.IsSuccess.Should().BeTrue();
         (await context.StudentExamTickets.AnyAsync(t => t.ShiftId == cancelledShift.Id)).Should().BeFalse();
 
@@ -285,7 +285,7 @@ public sealed class M2Mf04Mf05RegressionTests
 
         // Hủy newShift rồi test RemoveSessionCandidate & CandidateRosterImport REPLACE không bị chặn bởi ca cancelled
         var cancelNewShift = await new UpdateExamShiftStatusCommandHandler(context)
-            .Handle(new UpdateExamShiftStatusCommand(officer.Id, officer.Role, newShift.Id, ExamShiftWindow.Cancelled), default);
+            .Handle(new UpdateExamShiftStatusCommand(officer.Id, officer.Role, newShift.Id, ExamShiftWindow.Cancelled, "Hủy ca mới để nhập lại DSSV"), default);
         cancelNewShift.IsSuccess.Should().BeTrue();
 
         // 5. CandidateRosterImportPreview (REPLACE) không bị chặn khi toàn bộ ca đều cancelled
@@ -315,7 +315,7 @@ public sealed class M2Mf04Mf05RegressionTests
         await context.SaveChangesAsync();
 
         var result = await new UpdateExamShiftStatusCommandHandler(context)
-            .Handle(new UpdateExamShiftStatusCommand(officer.Id, officer.Role, shift.Id, ExamShiftWindow.Cancelled), default);
+            .Handle(new UpdateExamShiftStatusCommand(officer.Id, officer.Role, shift.Id, ExamShiftWindow.Cancelled, "Hủy ca kiểm tra khóa thiết bị"), default);
 
         result.IsSuccess.Should().BeFalse();
         result.Error.Should().StartWith("CONFLICT:");

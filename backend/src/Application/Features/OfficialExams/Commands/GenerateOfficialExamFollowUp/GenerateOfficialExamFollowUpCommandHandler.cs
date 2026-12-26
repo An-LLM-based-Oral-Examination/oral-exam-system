@@ -1012,7 +1012,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                         ? OfficialExamRules.FollowUpStatusGenerated
                         : OfficialExamRules.FollowUpStatusSkippedSystemError,
                     nowUtc,
-                    effectiveTotalBudgetSeconds,
+                    sectionStillAllowsFollowUp ? effectiveTotalBudgetSeconds : 0,
                     ct);
 
                 if (!sectionStillAllowsFollowUp)
@@ -1056,7 +1056,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 slotConfig.SectionId,
                 slotConfig.StructureSlotId,
                 OfficialExamRules.FollowUpStatusSkippedSystemError,
-                effectiveTotalBudgetSeconds,
+                requestCancellationToken.IsCancellationRequested ? 0 : effectiveTotalBudgetSeconds,
                 _clock,
                 CancellationToken.None);
 
@@ -1218,6 +1218,20 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 job.CompletedAt = job.UpdatedAt = nowUtc;
                 job.LastError = "FOLLOW_UP_UNAVAILABLE: Lecturer review required";
             }
+        }
+
+        if (terminalStatus == OfficialExamRules.FollowUpStatusSkippedSystemError && maxCompensatedSeconds > 0)
+        {
+            // Informational only. This wait is accounted for here, never again at session resume.
+            var student = await context.StudentExamTickets.Where(t => t.Id == ticketId)
+                .Select(t => t.StudentId).SingleAsync(cancellationToken);
+            context.AuditLogs.Add(new AuditLog
+            {
+                EntityName = "ExamSystemFault", EntityId = ticketId, UserId = student,
+                Action = "AI_UNAVAILABLE", CreatedAt = nowUtc
+            });
+            compensatedSeconds = Math.Min(compensatedSeconds,
+                await ExamSystemFault.RemainingSecondsAsync(context, ticketId, cancellationToken));
         }
 
         if (compensatedSeconds > 0)

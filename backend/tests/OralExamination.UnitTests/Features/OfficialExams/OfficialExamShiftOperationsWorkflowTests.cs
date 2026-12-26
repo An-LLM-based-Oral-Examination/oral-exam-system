@@ -221,7 +221,7 @@ public sealed class OfficialExamShiftOperationsWorkflowTests
         wrongRole.IsSuccess.Should().BeFalse();
         wrongRole.Error.Should().StartWith("UNPROCESSABLE:");
 
-        // 4. Overlapping active shift conflict for AlternateExaminer (same roomLab is ignored, staff conflict is caught)
+        // 4. Overlapping active shift: shared Examiner is allowed (offline asynchronous grading), but shared Proctor triggers CONFLICT
         var overlappingShift = new RealExamSessionShift
         {
             Id = Guid.NewGuid(),
@@ -235,6 +235,14 @@ public sealed class OfficialExamShiftOperationsWorkflowTests
             Status = ExamShiftWindow.InProgress
         };
         context.RealExamSessionShifts.Add(overlappingShift);
+        await context.SaveChangesAsync();
+
+        var examinerOnlyOk = await handler.Handle(
+            new ReassignExamShiftStaffCommand(fixture.Officer.Id, UserRole.ExaminationOfficer, fixture.Shift.Id, fixture.Proctor.Id, fixture.AlternateExaminer.Id),
+            CancellationToken.None);
+        examinerOnlyOk.IsSuccess.Should().BeTrue(examinerOnlyOk.Error);
+
+        overlappingShift.ProctorUserId = fixture.AlternateProctor.Id;
         await context.SaveChangesAsync();
 
         var conflict = await handler.Handle(

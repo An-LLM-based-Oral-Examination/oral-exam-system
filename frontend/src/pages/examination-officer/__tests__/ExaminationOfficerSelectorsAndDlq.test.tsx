@@ -247,19 +247,19 @@ describe('EO GradeSelector, MonitorSelector & DLQ UX upgrades', () => {
     render(<ExaminationOfficerDlqPage />)
 
     expect(await screen.findByText('MSSV: SE180001')).toBeInTheDocument()
-    const pendingBtn = screen.getByRole('button', { name: /Chờ xử lý/i })
-    expect(pendingBtn).toHaveAttribute('aria-pressed', 'true')
+    const pendingBtn = screen.getByRole('tab', { name: /Chờ xử lý/i })
+    expect(pendingBtn).toHaveAttribute('aria-selected', 'true')
     expect(pendingBtn).toHaveTextContent('1')
     expect(mockListDlq).toHaveBeenCalledWith()
 
-    const resolvedBtn = screen.getByRole('button', { name: /Đã xử lý/i })
+    const resolvedBtn = screen.getByRole('tab', { name: /Đã xử lý/i })
     fireEvent.click(resolvedBtn)
-    expect(resolvedBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(resolvedBtn).toHaveAttribute('aria-selected', 'true')
     expect(screen.queryByText('MSSV: SE180001')).not.toBeInTheDocument()
 
-    const allBtn = screen.getByRole('button', { name: /Tất cả/i })
+    const allBtn = screen.getByRole('tab', { name: /Tất cả/i })
     fireEvent.click(allBtn)
-    expect(allBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(allBtn).toHaveAttribute('aria-selected', 'true')
     expect(await screen.findByText('MSSV: SE180001')).toBeInTheDocument()
   })
 

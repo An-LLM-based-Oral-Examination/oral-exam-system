@@ -963,16 +963,15 @@ export function ExaminationOfficerGradePublicationPage() {
           <span className="inline-flex min-w-0 flex-1 items-start gap-2">
             <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
             <span>
-              Phát hiện <strong>{unresolvedDlqCount} tác vụ chấm điểm lỗi (DLQ · OFFICIAL_EXAM)</strong>{' '}
-              liên quan đến ca thi này chưa được xử lý — cần chạy lại hoặc xử lý trong hàng đợi DLQ
-              trước khi công bố điểm.
+              Phát hiện <strong>{unresolvedDlqCount} bài chấm gặp lỗi</strong> liên quan đến ca thi này chưa được xử lý.
+              Cần xem nguyên nhân và xử lý trước khi công bố điểm.
             </span>
           </span>
           <Link
             to="/examination-officer/dlq"
             className={cn(eoUi.btnOutline, 'h-8 shrink-0 px-3 text-xs whitespace-nowrap')}
           >
-            Mở hàng đợi DLQ →
+            Xem bài chấm cần xử lý →
           </Link>
         </div>
       ) : null}

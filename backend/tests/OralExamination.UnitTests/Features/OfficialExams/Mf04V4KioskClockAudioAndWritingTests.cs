@@ -149,6 +149,7 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         ticket.LastSyncAt = fx.StartUtc.AddSeconds(10);
         var deadline = fx.StartUtc.AddSeconds(45);
         ticket.ExamDeadlineUtc = ticket.Shift.EndTime = deadline;
+        db.AuditLogs.Add(RecoveryEvidenceFixture.Fault(ticket, clock.GetUtcNow().UtcDateTime));
         await db.SaveChangesAsync();
         var incident = new IncidentReport(Guid.NewGuid(), "SESSION_INTERRUPTED", clock.GetUtcNow());
         var report = new RecoveryRequest(fx.Student.Id, ticket.Id, new SyncReport(0, incident),

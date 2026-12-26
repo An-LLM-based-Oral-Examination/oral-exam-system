@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams.Commands;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Enums;
 
@@ -49,7 +50,6 @@ public sealed class GetOfficialExamBusySchedulesQueryHandler(IApplicationDbConte
             join session in context.OfficialExamSessions.AsNoTracking() on shift.SessionId equals session.Id
             join course in context.Courses.AsNoTracking() on session.CourseId equals course.Id
             where shift.Status.ToLower() != ExamShiftWindow.Cancelled
-                  && shift.Status.ToLower() != ExamShiftWindow.Completed
             select new
             {
                 shift.Id,
@@ -62,6 +62,7 @@ public sealed class GetOfficialExamBusySchedulesQueryHandler(IApplicationDbConte
                 shift.RoomLab,
                 shift.StartTime,
                 shift.EndTime,
+                shift.Status,
                 shift.ProctorUserId,
                 shift.ExaminerUserId
             };
@@ -80,23 +81,54 @@ public sealed class GetOfficialExamBusySchedulesQueryHandler(IApplicationDbConte
             shiftsQuery = shiftsQuery.Where(item => item.SessionId != excludedId);
         }
 
-        var items = await shiftsQuery
+        var rawItems = await shiftsQuery
             .OrderBy(item => item.StartTime)
             .ThenBy(item => item.EndTime)
             .ThenBy(item => item.RoomLab)
             .ThenBy(item => item.Id)
-            .Select(item => new BusyScheduleShiftDto(
-                item.Id,
-                item.SessionId,
-                item.CourseId,
-                item.CourseCode,
-                item.ShiftName,
-                item.RoomLab,
-                item.StartTime,
-                item.EndTime,
-                item.ProctorUserId,
-                item.ExaminerUserId))
             .ToListAsync(cancellationToken);
+
+        var nonCompletedIds = rawItems
+            .Where(item => !string.Equals(item.Status, ExamShiftWindow.Completed, StringComparison.OrdinalIgnoreCase))
+            .Select(item => item.Id)
+            .ToArray();
+
+        var maxCompensatedByShiftId = nonCompletedIds.Length == 0
+            ? new Dictionary<Guid, DateTime>()
+            : (await context.StudentExamTickets
+                .AsNoTracking()
+                .Where(t => nonCompletedIds.Contains(t.ShiftId) && t.CompensatedSeconds > 0 && t.ExamDeadlineUtc != null)
+                .GroupBy(t => t.ShiftId)
+                .Select(g => new { ShiftId = g.Key, MaxDeadline = g.Max(x => x.ExamDeadlineUtc!.Value) })
+                .ToListAsync(cancellationToken))
+                .ToDictionary(x => x.ShiftId, x => OfficialExamSchedulingHelper.NormalizeUtc(x.MaxDeadline));
+
+        var items = rawItems
+            .Select(item =>
+            {
+                var effectiveEndTime = OfficialExamSchedulingHelper.NormalizeUtc(item.EndTime);
+                if (maxCompensatedByShiftId.TryGetValue(item.Id, out var maxDeadline) && maxDeadline > effectiveEndTime)
+                {
+                    var occupiedWithGrace = maxDeadline + ExamShiftWindow.SubmissionGracePeriod;
+                    if (occupiedWithGrace > effectiveEndTime)
+                    {
+                        effectiveEndTime = occupiedWithGrace;
+                    }
+                }
+
+                return new BusyScheduleShiftDto(
+                    item.Id,
+                    item.SessionId,
+                    item.CourseId,
+                    item.CourseCode,
+                    item.ShiftName,
+                    item.RoomLab,
+                    item.StartTime,
+                    effectiveEndTime,
+                    item.ProctorUserId,
+                    item.ExaminerUserId);
+            })
+            .ToList();
 
         return Result<List<BusyScheduleShiftDto>>.Success(items);
     }

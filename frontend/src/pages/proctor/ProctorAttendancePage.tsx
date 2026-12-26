@@ -998,7 +998,7 @@ export function ProctorAttendancePage() {
           shiftId={shiftId}
           shiftEndTimeUtc={monitor.endTime}
           snapshotOnly
-          reloadKey={reload}
+          reloadKey={reload + (antiCheatHub.incidentRevision ?? 0)}
           seats={monitor.seats}
           onBlock={setSync}
           onMutated={() => void loadAttendanceFor(shiftId, { force: true })}

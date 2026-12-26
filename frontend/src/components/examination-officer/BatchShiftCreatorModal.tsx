@@ -22,9 +22,11 @@ import {
 } from '@/lib/shiftCapacity'
 import {
   collectBusyScheduleForWindow,
+  DEFAULT_SUGGESTED_SHIFT_GAP_MINUTES,
   isShiftWindowInsideSemester,
   mergeBusyScheduleSources,
   normalizeRoomKey,
+  pickRoundRobinExaminer,
   suggestNextShiftWindowFromExisting,
   toDateTimeLocalValue,
 } from './shiftStaffHelpers'
@@ -103,22 +105,25 @@ function buildInitialRooms(
   proctors: readonly ShiftStaffCandidate[],
   examiners: readonly ShiftStaffCandidate[],
   busyRoomKeys: ReadonlySet<string>,
-  busyStaffIds: ReadonlySet<string>,
+  busyProctorIds: ReadonlySet<string>,
+  initialExaminerLoads: ReadonlyMap<string, number>,
 ): RoomDraftRow[] {
   const safeCount = Math.max(1, Math.min(50, count))
   const usedRoomKeys = new Set<string>()
-  const usedStaff = new Set<string>()
+  const usedProctors = new Set<string>()
+  const examinerLoads = new Map(initialExaminerLoads)
   return Array.from({ length: safeCount }, (_, index) => {
     const roomLab = suggestBatchRoomLab(usedRoomKeys, busyRoomKeys, index)
-    const pickedProctor = pickBatchStaff(proctors, usedStaff, busyStaffIds, '')
-    if (pickedProctor) usedStaff.add(pickedProctor.userId)
-    const pickedExaminer = pickBatchStaff(
+    const pickedProctor = pickBatchStaff(proctors, usedProctors, busyProctorIds, '')
+    if (pickedProctor) usedProctors.add(pickedProctor.userId)
+    const pickedExaminer = pickRoundRobinExaminer(
       examiners,
-      usedStaff,
-      busyStaffIds,
+      examinerLoads,
       pickedProctor?.userId ?? '',
     )
-    if (pickedExaminer) usedStaff.add(pickedExaminer.userId)
+    if (pickedExaminer) {
+      examinerLoads.set(pickedExaminer.userId, (examinerLoads.get(pickedExaminer.userId) ?? 0) + 1)
+    }
     return {
       roomLab,
       maxSeats: String(DEFAULT_SHIFT_CAPACITY),
@@ -178,7 +183,7 @@ function BatchShiftCreatorModalContent({
   const [shiftGroupName, setShiftGroupName] = useState(() =>
     selectedGroup?.name?.trim()
       ? selectedGroup.name.trim()
-      : getNextShiftGroupName(existingShifts),
+      : getNextShiftGroupName(existingShifts.filter((shift) => shift.sessionId === sessionId)),
   )
   const [startTime, setStartTime] = useState(initialWindow.startTime)
   const [endTime, setEndTime] = useState(initialWindow.endTime)
@@ -205,7 +210,8 @@ function BatchShiftCreatorModalContent({
       proctors,
       examiners,
       initialBusy.busyRoomKeys,
-      initialBusy.busyStaffIds,
+      initialBusy.busyProctorIds,
+      initialBusy.examinerLoadByUserId,
     )
   })
   const [roomCountInput, setRoomCountInput] = useState(() => String(initialRoomCount))
@@ -231,10 +237,16 @@ function BatchShiftCreatorModalContent({
   useEffect(() => {
     if (!open || (proctors.length === 0 && examiners.length === 0)) return
     setRooms((current) => {
-      const usedStaff = new Set<string>()
+      const usedProctors = new Set<string>()
+      const examinerLoads = new Map(busySchedule.examinerLoadByUserId)
       current.forEach((room) => {
-        if (room.proctorUserId) usedStaff.add(room.proctorUserId)
-        if (room.examinerUserId) usedStaff.add(room.examinerUserId)
+        if (room.proctorUserId) usedProctors.add(room.proctorUserId)
+        if (room.examinerUserId) {
+          examinerLoads.set(
+            room.examinerUserId,
+            (examinerLoads.get(room.examinerUserId) ?? 0) + 1,
+          )
+        }
       })
       let changed = false
       const next = current.map((room, index) => {
@@ -243,26 +255,21 @@ function BatchShiftCreatorModalContent({
         if (!nextProctor && !manuallyEditedStaffRef.current.has(`${index}:proctor`)) {
           const picked = pickBatchStaff(
             proctors,
-            usedStaff,
-            busySchedule.busyStaffIds,
+            usedProctors,
+            busySchedule.busyProctorIds,
             nextExaminer,
           )
           if (picked) {
             nextProctor = picked.userId
-            usedStaff.add(picked.userId)
+            usedProctors.add(picked.userId)
             changed = true
           }
         }
         if (!nextExaminer && !manuallyEditedStaffRef.current.has(`${index}:examiner`)) {
-          const picked = pickBatchStaff(
-            examiners,
-            usedStaff,
-            busySchedule.busyStaffIds,
-            nextProctor,
-          )
+          const picked = pickRoundRobinExaminer(examiners, examinerLoads, nextProctor)
           if (picked) {
             nextExaminer = picked.userId
-            usedStaff.add(picked.userId)
+            examinerLoads.set(picked.userId, (examinerLoads.get(picked.userId) ?? 0) + 1)
             changed = true
           }
         }
@@ -272,7 +279,7 @@ function BatchShiftCreatorModalContent({
       })
       return changed ? next : current
     })
-  }, [busySchedule.busyStaffIds, examiners, open, proctors])
+  }, [busySchedule.busyProctorIds, busySchedule.examinerLoadByUserId, examiners, open, proctors])
 
   const applyRoomCount = (nextCount: number, syncInput = true) => {
     const safeCount = Math.max(1, Math.min(50, nextCount))
@@ -282,10 +289,16 @@ function BatchShiftCreatorModalContent({
       const usedRoomKeys = new Set(
         current.map((room) => normalizeRoomKey(room.roomLab)).filter(Boolean),
       )
-      const usedStaff = new Set<string>()
+      const usedProctors = new Set<string>()
+      const examinerLoads = new Map(busySchedule.examinerLoadByUserId)
       current.forEach((room) => {
-        if (room.proctorUserId) usedStaff.add(room.proctorUserId)
-        if (room.examinerUserId) usedStaff.add(room.examinerUserId)
+        if (room.proctorUserId) usedProctors.add(room.proctorUserId)
+        if (room.examinerUserId) {
+          examinerLoads.set(
+            room.examinerUserId,
+            (examinerLoads.get(room.examinerUserId) ?? 0) + 1,
+          )
+        }
       })
       const added = Array.from({ length: safeCount - current.length }, (_, offset) => {
         const roomLab = suggestBatchRoomLab(
@@ -293,15 +306,24 @@ function BatchShiftCreatorModalContent({
           busySchedule.busyRoomKeys,
           current.length + offset,
         )
-        const pickedProctor = pickBatchStaff(proctors, usedStaff, busySchedule.busyStaffIds, '')
-        if (pickedProctor) usedStaff.add(pickedProctor.userId)
-        const pickedExaminer = pickBatchStaff(
+        const pickedProctor = pickBatchStaff(
+          proctors,
+          usedProctors,
+          busySchedule.busyProctorIds,
+          '',
+        )
+        if (pickedProctor) usedProctors.add(pickedProctor.userId)
+        const pickedExaminer = pickRoundRobinExaminer(
           examiners,
-          usedStaff,
-          busySchedule.busyStaffIds,
+          examinerLoads,
           pickedProctor?.userId ?? '',
         )
-        if (pickedExaminer) usedStaff.add(pickedExaminer.userId)
+        if (pickedExaminer) {
+          examinerLoads.set(
+            pickedExaminer.userId,
+            (examinerLoads.get(pickedExaminer.userId) ?? 0) + 1,
+          )
+        }
         return {
           roomLab,
           maxSeats: String(DEFAULT_SHIFT_CAPACITY),
@@ -318,10 +340,16 @@ function BatchShiftCreatorModalContent({
   }
 
   const autoFillStaff = () => {
-    const usedStaff = new Set<string>()
+    const usedProctors = new Set<string>()
+    const examinerLoads = new Map(busySchedule.examinerLoadByUserId)
     rooms.forEach((room) => {
-      if (room.proctorUserId) usedStaff.add(room.proctorUserId)
-      if (room.examinerUserId) usedStaff.add(room.examinerUserId)
+      if (room.proctorUserId) usedProctors.add(room.proctorUserId)
+      if (room.examinerUserId) {
+        examinerLoads.set(
+          room.examinerUserId,
+          (examinerLoads.get(room.examinerUserId) ?? 0) + 1,
+        )
+      }
     })
     const usedRoomKeys = new Set(
       rooms.map((room) => normalizeRoomKey(room.roomLab)).filter(Boolean),
@@ -334,20 +362,25 @@ function BatchShiftCreatorModalContent({
       let nextProctor = room.proctorUserId
       let nextExaminer = room.examinerUserId
       if (!nextProctor) {
-        const picked = pickBatchStaff(proctors, usedStaff, busySchedule.busyStaffIds, nextExaminer)
+        const picked = pickBatchStaff(
+          proctors,
+          usedProctors,
+          busySchedule.busyProctorIds,
+          nextExaminer,
+        )
         if (picked) {
           nextProctor = picked.userId
-          usedStaff.add(picked.userId)
+          usedProctors.add(picked.userId)
           filledSlots += 1
         } else {
           remainingEmptySlots += 1
         }
       }
       if (!nextExaminer) {
-        const picked = pickBatchStaff(examiners, usedStaff, busySchedule.busyStaffIds, nextProctor)
+        const picked = pickRoundRobinExaminer(examiners, examinerLoads, nextProctor)
         if (picked) {
           nextExaminer = picked.userId
-          usedStaff.add(picked.userId)
+          examinerLoads.set(picked.userId, (examinerLoads.get(picked.userId) ?? 0) + 1)
           filledSlots += 1
         } else {
           remainingEmptySlots += 1
@@ -372,7 +405,9 @@ function BatchShiftCreatorModalContent({
           : `Còn ${remainingEmptySlots} vị trí chưa đủ Giám thị/Giám khảo khả dụng không trùng nhau — bạn có thể chọn thủ công.`,
       )
     } else if (filledSlots > 0) {
-      setAutoFillNotice('Đã tự điền đầy đủ Giám thị và Giám khảo không trùng nhau cho tất cả các phòng.')
+      setAutoFillNotice(
+        'Đã tự điền đầy đủ Giám thị không trùng nhau và chia đều Giám khảo cho tất cả các phòng.',
+      )
     } else {
       setAutoFillNotice('Tất cả các phòng đã có đủ Giám thị và Giám khảo.')
     }
@@ -413,7 +448,7 @@ function BatchShiftCreatorModalContent({
         : 'Ngày bắt đầu ca phải nằm trong thời gian của học kỳ đã chọn.'
     }
     const seenRooms = new Set<string>()
-    const seenStaff = new Set<string>()
+    const seenProctors = new Set<string>()
     for (let i = 0; i < rooms.length; i += 1) {
       const room = rooms[i]
       const lab = room.roomLab.trim()
@@ -421,6 +456,10 @@ function BatchShiftCreatorModalContent({
       const normalizedLab = lab.toLowerCase()
       if (seenRooms.has(normalizedLab)) return `Phòng "${lab}" bị trùng trong cùng khung giờ.`
       seenRooms.add(normalizedLab)
+      const busyRoomLabel = busySchedule.busyRoomLabels.get(normalizeRoomKey(lab))
+      if (busyRoomLabel) {
+        return `Phòng "${lab}" đang trùng hoặc chưa đủ 15 phút chuyển ca với ${busyRoomLabel}.`
+      }
 
       const seatCheck = validateShiftCapacityInput(room.maxSeats)
       if (seatCheck.error || seatCheck.value === null) {
@@ -432,14 +471,14 @@ function BatchShiftCreatorModalContent({
       if (room.proctorUserId === room.examinerUserId) {
         return `Phòng "${lab}": Giám thị và Giám khảo không được là cùng một người.`
       }
-      if (seenStaff.has(room.proctorUserId)) {
+      if (seenProctors.has(room.proctorUserId)) {
         return `Phòng "${lab}": Giám thị đã được phân công ở phòng khác trong cùng khung giờ.`
       }
-      seenStaff.add(room.proctorUserId)
-      if (seenStaff.has(room.examinerUserId)) {
-        return `Phòng "${lab}": Giám khảo đã được phân công ở phòng khác trong cùng khung giờ.`
+      const busyProctorLabel = busySchedule.busyProctorLabels.get(room.proctorUserId)
+      if (busyProctorLabel) {
+        return `Phòng "${lab}": Giám thị đang bận hoặc chưa đủ 15 phút chuyển ca (${busyProctorLabel}).`
       }
-      seenStaff.add(room.examinerUserId)
+      seenProctors.add(room.proctorUserId)
     }
     return ''
   }
@@ -761,7 +800,7 @@ function BatchShiftCreatorModalContent({
                 const overflowCount = rooms.length - RECOMMENDED_MAX_ROOMS_PER_SHIFT
                 applyRoomCount(RECOMMENDED_MAX_ROOMS_PER_SHIFT)
                 setAutoFillNotice(
-                  `Đã giữ ${RECOMMENDED_MAX_ROOMS_PER_SHIFT} phòng cho ca này. Sau khi tạo xong, mở lại "+ Tạo Ca / Phòng" để tạo ${overflowCount} phòng còn lại cho ca kế tiếp (tự nối giờ +15 phút).`,
+                  `Đã giữ ${RECOMMENDED_MAX_ROOMS_PER_SHIFT} phòng cho ca này. Sau khi tạo xong, mở lại "+ Tạo Ca / Phòng" để tạo ${overflowCount} phòng còn lại cho ca kế tiếp (tự nối giờ +${DEFAULT_SUGGESTED_SHIFT_GAP_MINUTES} phút).`,
                 )
               }}
               className={cn(eoUi.btnOutline, 'h-8 shrink-0 px-3 text-xs whitespace-nowrap')}
@@ -856,31 +895,19 @@ function BatchShiftCreatorModalContent({
               .filter((_, otherIdx) => otherIdx !== index)
               .map((other) => other.roomLab)
             const proctorBusyLabel = room.proctorUserId
-              ? busySchedule.busyStaffLabels.get(room.proctorUserId)
-              : undefined
-            const examinerBusyLabel = room.examinerUserId
-              ? busySchedule.busyStaffLabels.get(room.examinerUserId)
+              ? busySchedule.busyProctorLabels.get(room.proctorUserId)
               : undefined
             const hasFreeProctorForRoom = proctors.some((candidate) => {
               if (candidate.userId === room.examinerUserId) return false
-              if (busySchedule.busyStaffIds.has(candidate.userId)) return false
+              if (busySchedule.busyProctorIds.has(candidate.userId)) return false
               return !rooms.some(
                 (other, otherIdx) =>
-                  otherIdx !== index &&
-                  (other.proctorUserId === candidate.userId ||
-                    other.examinerUserId === candidate.userId),
+                  otherIdx !== index && other.proctorUserId === candidate.userId,
               )
             })
-            const hasFreeExaminerForRoom = examiners.some((candidate) => {
-              if (candidate.userId === room.proctorUserId) return false
-              if (busySchedule.busyStaffIds.has(candidate.userId)) return false
-              return !rooms.some(
-                (other, otherIdx) =>
-                  otherIdx !== index &&
-                  (other.examinerUserId === candidate.userId ||
-                    other.proctorUserId === candidate.userId),
-              )
-            })
+            const hasFreeExaminerForRoom = examiners.some(
+              (candidate) => candidate.userId !== room.proctorUserId,
+            )
 
             return (
               <div
@@ -939,11 +966,11 @@ function BatchShiftCreatorModalContent({
                       {proctors.map((candidate) => {
                         const takenIdx = rooms.findIndex(
                           (other, otherIdx) =>
-                            otherIdx !== index &&
-                            (other.proctorUserId === candidate.userId ||
-                              other.examinerUserId === candidate.userId),
+                            otherIdx !== index && other.proctorUserId === candidate.userId,
                         )
-                        const isBusyOtherShift = busySchedule.busyStaffIds.has(candidate.userId)
+                        const isDirectBusy = busySchedule.busyStaffIds.has(candidate.userId)
+                        const isTurnaroundBusy =
+                          !isDirectBusy && busySchedule.busyProctorIds.has(candidate.userId)
                         return (
                           <option
                             key={candidate.userId}
@@ -953,7 +980,11 @@ function BatchShiftCreatorModalContent({
                             {candidate.fullName}
                             {candidate.detail ? ` · ${candidate.detail}` : ''}
                             {takenIdx !== -1 ? ` (Đã coi Phòng #${takenIdx + 1})` : ''}
-                            {isBusyOtherShift ? ' (Bận ca khác cùng giờ)' : ''}
+                            {isDirectBusy
+                              ? ' (Bận ca khác cùng giờ)'
+                              : isTurnaroundBusy
+                                ? ' (Cách ca khác < 15p)'
+                                : ''}
                           </option>
                         )
                       })}
@@ -961,7 +992,9 @@ function BatchShiftCreatorModalContent({
                     {proctorBusyLabel ? (
                       <span className="flex items-center gap-1 text-[11px] font-medium text-amber-800">
                         <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
-                        Đang bận ca khác cùng giờ ({proctorBusyLabel})
+                        {busySchedule.busyStaffIds.has(room.proctorUserId)
+                          ? `Đang bận ca khác cùng giờ (${proctorBusyLabel})`
+                          : `Chưa đủ 15 phút chuyển ca (${proctorBusyLabel})`}
                       </span>
                     ) : !room.proctorUserId && proctors.length > 0 && !hasFreeProctorForRoom ? (
                       <span className="flex items-center gap-1 text-[11px] font-medium text-amber-800">
@@ -982,36 +1015,29 @@ function BatchShiftCreatorModalContent({
                     >
                       <option value="">Chọn Giám khảo</option>
                       {examiners.map((candidate) => {
-                        const takenIdx = rooms.findIndex(
+                        const otherExaminerRoomCount = rooms.filter(
                           (other, otherIdx) =>
-                            otherIdx !== index &&
-                            (other.examinerUserId === candidate.userId ||
-                              other.proctorUserId === candidate.userId),
-                        )
-                        const isBusyOtherShift = busySchedule.busyStaffIds.has(candidate.userId)
+                            otherIdx !== index && other.examinerUserId === candidate.userId,
+                        ).length
                         return (
                           <option
                             key={candidate.userId}
                             value={candidate.userId}
-                            disabled={candidate.userId === room.proctorUserId || takenIdx !== -1}
+                            disabled={candidate.userId === room.proctorUserId}
                           >
                             {candidate.fullName}
                             {candidate.detail ? ` · ${candidate.detail}` : ''}
-                            {takenIdx !== -1 ? ` (Đã chấm Phòng #${takenIdx + 1})` : ''}
-                            {isBusyOtherShift ? ' (Bận ca khác cùng giờ)' : ''}
+                            {otherExaminerRoomCount > 0
+                              ? ` (Đang chấm ${otherExaminerRoomCount} phòng khác)`
+                              : ''}
                           </option>
                         )
                       })}
                     </select>
-                    {examinerBusyLabel ? (
+                    {!room.examinerUserId && examiners.length > 0 && !hasFreeExaminerForRoom ? (
                       <span className="flex items-center gap-1 text-[11px] font-medium text-amber-800">
                         <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
-                        Đang bận ca khác cùng giờ ({examinerBusyLabel})
-                      </span>
-                    ) : !room.examinerUserId && examiners.length > 0 && !hasFreeExaminerForRoom ? (
-                      <span className="flex items-center gap-1 text-[11px] font-medium text-amber-800">
-                        <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
-                        Không còn Giám khảo rảnh trong khung giờ này — hãy đổi giờ ca hoặc chọn thủ công.
+                        Không còn Giám khảo khác với Giám thị phòng này — hãy đổi Giám thị hoặc bổ sung giảng viên bộ môn.
                       </span>
                     ) : null}
                   </label>

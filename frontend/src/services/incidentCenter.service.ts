@@ -9,6 +9,8 @@ export interface RoomReview {
   decisionReason: string | null
 }
 export interface IncidentRow extends RoomReview {
+  cause?: 'SYSTEM' | 'PERSONAL' | 'UNKNOWN' | null
+  evidenceCode?: string | null
   shiftId: string
   shiftName: string
   roomLab: string

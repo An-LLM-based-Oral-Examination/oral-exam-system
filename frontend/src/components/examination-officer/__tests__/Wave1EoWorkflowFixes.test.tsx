@@ -347,13 +347,22 @@ describe('Wave 1 EO workflow fixes', () => {
     const cancelBtn = screen.getByRole('button', { name: /Hủy phòng thi/i })
     expect(cancelBtn).toBeEnabled()
     fireEvent.click(cancelBtn)
-    const cancelDialog = await screen.findByRole('alertdialog')
-    fireEvent.click(within(cancelDialog).getByRole('button', { name: /Xác nhận hủy phòng thi/i }))
+    const cancelDialog = await screen.findByRole('dialog')
+    const confirmCancelBtn = within(cancelDialog).getByRole('button', {
+      name: /Xác nhận hủy phòng thi/i,
+    })
+    expect(confirmCancelBtn).toBeDisabled()
+    fireEvent.change(within(cancelDialog).getByLabelText(/Lý do hủy phòng/i), {
+      target: { value: 'Phòng thi đã quá giờ dự kiến, chuyển dồn sang ca khác' },
+    })
+    expect(confirmCancelBtn).toBeEnabled()
+    fireEvent.click(confirmCancelBtn)
 
     await waitFor(() =>
       expect(officialExamService.updateShiftStatus).toHaveBeenCalledWith(
         'shift-past-start',
         'cancelled',
+        'Phòng thi đã quá giờ dự kiến, chuyển dồn sang ca khác',
       ),
     )
 

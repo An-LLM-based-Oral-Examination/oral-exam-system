@@ -84,17 +84,17 @@ const navigationGroups: OfficerNavGroup[] = [
   },
   {
     id: 'exam-delivery',
-    label: 'Tổ chức & Coi thi',
+    label: 'Tổ chức kỳ thi',
     items: [
       { label: 'Kỳ thi chính thức', path: '/examination-officer/exams', icon: CalendarDays },
       { label: 'Giám sát phòng thi', path: '/examination-officer/monitor', icon: ScanSearch },
-      { label: 'Công bố điểm', path: '/examination-officer/grades', icon: FileBarChart2 },
     ],
   },
   {
     id: 'post-exam',
-    label: 'Hậu kỳ & Sự cố',
+    label: 'Kết quả & Hậu kiểm',
     items: [
+      { label: 'Công bố điểm', path: '/examination-officer/grades', icon: FileBarChart2 },
       { label: 'Phúc khảo', path: '/examination-officer/appeals', icon: ClipboardCheck },
       { label: 'Bài chấm cần xử lý', path: '/examination-officer/dlq', icon: AlertTriangle },
     ],
@@ -525,11 +525,11 @@ function OfficerSidebar({
             <X className="size-5" aria-hidden="true" />
           </button>
         </PortalSidebarBrand>
-        <div className="flex-1 overflow-y-auto overscroll-contain px-3 py-5">
+        <div className="flex-1 overflow-y-auto overscroll-contain px-3 py-2 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden md:overflow-hidden">
           <nav
             ref={navRef}
             onPointerLeave={handleContainerPointerLeave}
-            className="group/glide relative space-y-5"
+            className="group/glide relative space-y-1.5"
             aria-label="Các phân hệ Khảo thí"
           >
             <span
@@ -546,22 +546,22 @@ function OfficerSidebar({
             />
             {isOfficer
               ? navigationGroups.map((group, groupIndex) => (
-                  <div key={group.id} className="space-y-1">
+                  <div key={group.id} className="space-y-1.5">
                     {groupIndex > 0 ? (
-                      <div
-                        aria-hidden="true"
-                        className={cn(
-                          'hidden border-t border-[#4988C4]/40',
-                          collapsed && 'md:my-2 md:block',
-                        )}
-                      />
+                      <div aria-hidden="true" className="pt-1.5 pb-2.5">
+                        <div className="border-t border-[#4988C4]/35" />
+                      </div>
                     ) : null}
                     <p
                       className={cn(
-                        'px-2.5 pb-1 text-[11px] font-bold tracking-[0.06em] text-[#1C4D8D] uppercase',
+                        'flex items-center gap-2 px-2.5 pt-1 pb-2 text-[11px] font-bold tracking-[0.06em] text-[#385878] uppercase',
                         collapsed && 'md:hidden',
                       )}
                     >
+                      <span
+                        aria-hidden="true"
+                        className="h-3 w-1 shrink-0 rounded-full bg-[#4988C4]"
+                      />
                       {group.label}
                     </p>
                     {group.items.map(({ label, path, icon: Icon, end }) => (
@@ -574,11 +574,11 @@ function OfficerSidebar({
                         title={collapsed ? label : undefined}
                         className={({ isActive }) =>
                           cn(
-                            'group relative z-10 flex min-h-11 items-center gap-2.5 overflow-hidden rounded-xl px-2.5 text-[13.5px] font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none',
+                            'group relative z-10 flex min-h-11 items-center gap-2.5 overflow-hidden rounded-xl py-1.5 pr-2.5 pl-4 text-[13.5px] font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none',
                             isActive
                               ? 'bg-[#1C4D8D] text-white shadow-[0_8px_16px_rgba(28,77,141,0.22)] group-data-[gliding-ready=true]/glide:bg-transparent group-data-[gliding-ready=true]/glide:shadow-none'
                               : 'text-[#133A6D] hover:bg-white/75 hover:text-[#0F2854] group-data-[gliding-ready=true]/glide:hover:bg-transparent',
-                            collapsed && 'md:justify-center md:px-0',
+                            collapsed && 'md:justify-center md:px-0 md:pl-0',
                           )
                         }
                       >

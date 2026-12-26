@@ -1,3 +1,4 @@
+import { RecoveryCause } from './RecoveryCause'
 import { formatViDateTime } from '@/lib/formatViDateTime'
 import { markViewed } from '@/services/incidentCenter.service'
 import { useEffect, useRef, useState } from 'react'
@@ -284,6 +285,9 @@ function Incident({
           </p>
         </div>
       )}
+      {interrupted && officer && (item.status === 'FORWARDED' || item.status === 'APPROVED') && (
+        <RecoveryCause cause={item.cause} evidenceCode={item.evidenceCode} />
+      )}
       {item.status === 'DENIED' && <p>Vé đã khóa. Sinh viên không thể vào lại.</p>}
       {interrupted && item.status === 'RESUMED' && item.compensationSeconds != null && (
         <p>
@@ -351,7 +355,7 @@ function DecisionForm({
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const optionalNote = choice === 'APPROVE_RESUME' || choice === 'DENY_RESUME'
+  const optionalNote = choice === 'APPROVE_RESUME'
   const missingReason = !optionalNote && !reason.trim()
   async function save() {
     if (!choice || busy || disabled || missingReason || !options.includes(choice)) return

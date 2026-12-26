@@ -151,7 +151,7 @@ public sealed class SaveOfficialBlueprintSlotInput
     public Guid? ContextSourceSlotId { get; set; }
     public int? ContextSourceGlobalOrderIndex { get; set; }
     public string? GradingMode { get; set; }
-    public int MaxReRecordings { get; set; } = 1;
+    public int? MaxReRecordings { get; set; }
     public bool AllowRecordingPlayback { get; set; } = true;
     public int? MaxAudioPlays { get; set; }
     public bool AllowNotepad { get; set; }
@@ -1406,8 +1406,10 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
 
                 var slotArchetypeCode = activeTypesById[slIn.QuestionTypeId].ArchetypeCode;
                 var isTextWritingSlot = string.Equals(slotArchetypeCode, QuestionArchetype.TextWriting, StringComparison.OrdinalIgnoreCase);
-                var isFixedSingleRecordingSlot = isTextWritingSlot
-                    || string.Equals(slotArchetypeCode, QuestionArchetype.AiRoleplay, StringComparison.OrdinalIgnoreCase);
+                var isAiRoleplaySlot = string.Equals(slotArchetypeCode, QuestionArchetype.AiRoleplay, StringComparison.OrdinalIgnoreCase);
+                var resolvedMaxReRecordings = isTextWritingSlot
+                    ? 0
+                    : (slIn.MaxReRecordings ?? (isAiRoleplaySlot ? 0 : 1));
 
                 var slotEntity = new ExamStructureSlot
                 {
@@ -1435,7 +1437,7 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                     ContextSourceSlot = contextSourceEntity,
                     GradingMode = slotPlan.ResolvedGradingMode,
                     MaxAudioPlays = slIn.MaxAudioPlays,
-                    MaxReRecordings = isFixedSingleRecordingSlot ? 0 : slIn.MaxReRecordings,
+                    MaxReRecordings = resolvedMaxReRecordings,
                     AllowRecordingPlayback = !isTextWritingSlot && slIn.AllowRecordingPlayback,
                     AllowNotepad = slIn.AllowNotepad,
                     KeepStimulusVisible = slIn.KeepStimulusVisible,

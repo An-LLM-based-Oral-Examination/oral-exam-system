@@ -93,6 +93,8 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
                 return Result.Failure(
                     "UNPROCESSABLE: Giám khảo chấm thi phải là Giảng viên thuộc bộ môn của môn thi này.");
             }
+            var roomChanged = !string.Equals(shift.RoomLab?.Trim(), request.RoomLab?.Trim(), StringComparison.OrdinalIgnoreCase);
+            var proctorChanged = shift.ProctorUserId != request.ProctorUserId;
             var scheduleConflict = await OfficialExamSchedulingHelper.FindShiftScheduleConflictAsync(
                 context,
                 request.RoomLab!,
@@ -101,7 +103,9 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
                 request.ProctorUserId,
                 request.ExaminerUserId,
                 excludeShiftId: shift.Id,
-                ct);
+                ct,
+                enforceRoomTurnaroundGap: scheduleChanged || roomChanged,
+                enforceProctorTurnaroundGap: scheduleChanged || proctorChanged);
             if (scheduleConflict is not null) return Result.Failure(scheduleConflict);
             var existingAllocation = await context.StudentExamTickets.AsNoTracking()
                 .Where(ticket => ticket.ShiftId == shift.Id)

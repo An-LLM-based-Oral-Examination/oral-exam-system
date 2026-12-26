@@ -170,7 +170,9 @@ function normalizeBlueprintSlot(value: unknown): OfficialBlueprintSlotDto {
     contextSourceGlobalOrderIndex: readNullableNumber(record, 'contextSourceGlobalOrderIndex'),
     gradingMode,
     maxAudioPlays: readNullableNumber(record, 'maxAudioPlays'),
-    maxReRecordings: readNumber(record, 'maxReRecordings') ?? 1,
+    maxReRecordings:
+      readNumber(record, 'maxReRecordings') ??
+      (archetypeCode === 'TEXT_WRITING' || archetypeCode === 'AI_ROLEPLAY' ? 0 : 1),
     allowRecordingPlayback: readBoolean(record, 'allowRecordingPlayback') ?? true,
     allowNotepad: readBoolean(record, 'allowNotepad') ?? false,
     keepStimulusVisible: readBoolean(record, 'keepStimulusVisible') ?? true,

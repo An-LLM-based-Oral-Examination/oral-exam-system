@@ -172,14 +172,31 @@ public sealed class ReassignExamShiftStaffCommandHandler(
                                 "UNPROCESSABLE: Giám thị phải là tài khoản Giám thị hoặc Giảng viên đang hoạt động.");
                         }
 
+                        var shiftStartUtc = OfficialExamSchedulingHelper.NormalizeUtc(shift.StartTime);
+                        var shiftEndUtc = OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime);
+                        var effectiveShiftEndUtc = shiftEndUtc;
+                        if (!string.Equals(shift.Status, ExamShiftWindow.Completed, StringComparison.OrdinalIgnoreCase))
+                        {
+                            var maxEndWithCompensation = await ExamShiftWindow.MaxEndForShiftAsync(context, shift, ct);
+                            if (maxEndWithCompensation > shiftEndUtc)
+                            {
+                                var occupiedWithGrace = maxEndWithCompensation + ExamShiftWindow.SubmissionGracePeriod;
+                                if (occupiedWithGrace > effectiveShiftEndUtc)
+                                {
+                                    effectiveShiftEndUtc = occupiedWithGrace;
+                                }
+                            }
+                        }
+
                         var staffConflict = await OfficialExamSchedulingHelper.FindStaffScheduleConflictAsync(
                             context,
-                            OfficialExamSchedulingHelper.NormalizeUtc(shift.StartTime),
-                            OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime),
+                            shiftStartUtc,
+                            effectiveShiftEndUtc,
                             proctor.Id,
                             examiner.Id,
                             excludeShiftId: shift.Id,
-                            ct);
+                            ct,
+                            enforceTurnaroundGap: shift.ProctorUserId != proctor.Id);
 
                         if (staffConflict is not null)
                         {

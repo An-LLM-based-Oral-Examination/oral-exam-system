@@ -8,6 +8,7 @@ import {
   formatLocalDateTimeInput,
   getLocalTodayDate,
   shiftEndPreservingDuration,
+  toVietnamDateYmd,
 } from './shiftStaffHelpers'
 
 const DURATION_PRESETS = [30, 45, 60, 90, 120] as const
@@ -196,8 +197,8 @@ export function ShiftTimeRangePicker({
     }
     const semStart = semesterBounds?.startDate?.slice(0, 10)
     const semEnd = semesterBounds?.endDate?.slice(0, 10)
-    const startYmd = startTime.slice(0, 10)
-    const endYmd = endTime.slice(0, 10)
+    const startYmd = toVietnamDateYmd(startTime)
+    const endYmd = toVietnamDateYmd(endTime)
     if ((semStart && startYmd < semStart) || (semEnd && startYmd > semEnd)) {
       list.push({
         tone: 'warning',

@@ -102,7 +102,9 @@ export function useOfficerInbox(enabled: boolean) {
     hub?.on('IncidentQueueChanged', schedule)
     hub?.onreconnected(join)
     hub?.onclose(reconnect)
-    connect()
+    // StrictMode may dispose this effect immediately. Let connect check the
+    // active subscription before opening a socket that would be stopped mid-handshake.
+    queueMicrotask(connect)
     void refresh()
     const interval = window.setInterval(() => void refresh(), 15000)
     const events = ['focus', 'online', 'oes:refresh-incidents']

@@ -36,6 +36,14 @@ export const eoUi = {
   subCardInteractive:
     'rounded-xl border border-[#9EB7D2] bg-white shadow-[0_2px_8px_rgba(15,40,84,0.06)] transition duration-200 hover:-translate-y-0.5 hover:border-[#4988C4] hover:shadow-[0_12px_24px_rgba(15,40,84,0.14)] motion-reduce:transform-none motion-reduce:transition-none',
 
+  /** Bề mặt card mềm đồng bộ với card môn/lớp ở các role khác. */
+  softCard: ds.softCard,
+  softCardShadow: ds.panelShadow,
+  softCardHover: ds.softCardHover,
+  softCardAccentWrap: ds.softCardAccentWrap,
+  softCardAccentGlow: ds.softCardAccentGlow,
+  softCardAccentLine: ds.softCardAccentLine,
+
   /** Khối lồng nhau bên trong modal/panel */
   modalSection: 'rounded-xl border border-[#9EB7D2] bg-[#F8FBFD]',
   insetBox: 'rounded-xl border border-[#9EB7D2] bg-[#EFF4F9]',
