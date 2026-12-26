@@ -1,6 +1,6 @@
 import { DialogScope } from '@/design/DialogContext'
 import { SectionHeader } from '@/design/ui'
-import { ListPagination } from '@/components/common/ListPagination'
+import { RowListPagination } from '@/components/common/ListPagination'
 import { LoadingState } from '@/components/common/LoadingState'
 import { SearchField } from '@/components/common/SearchField'
 import { BackLink } from '@/components/common/BackLink'
@@ -503,11 +503,11 @@ function StudentRoster({
         ) : students.length === 0 ? (
           <EmptyState icon={Search} title="Không có sinh viên khớp từ khóa" />
         ) : (
-          <ul aria-label="Danh sách sinh viên trong lớp" className={ds.dividedList}>
+          <ul aria-label="Danh sách sinh viên trong lớp" className={ds.rowList}>
             {visibleStudents.map((student) => (
               <li
                 key={student.studentId}
-                className={cn(ds.dividedListRow, 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 transition-colors hover:bg-[#F3F8FC] md:grid-cols-[minmax(0,1fr)_auto_auto] lg:gap-6')}
+                className={cn(ds.dividedListRow, ds.listRowHover, 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 md:grid-cols-[minmax(0,1fr)_auto_auto] lg:gap-6')}
               >
                 <div className="col-span-2 flex min-w-0 items-start gap-3 md:col-span-1">
                   <span className={cn(ds.listRowIcon, 'text-sm font-bold')} aria-hidden="true">
@@ -538,8 +538,8 @@ function StudentRoster({
           </ul>
         )}
       </div>
-      {students.length > 0 && (
-        <ListPagination compact
+      {students.length > 0 && pageCount > 1 && (
+        <RowListPagination
             label="Phân trang danh sách sinh viên"
             page={currentPage}
             pageCount={pageCount}

@@ -8,6 +8,7 @@ import {
   formatLocalDateTimeInput,
   getLocalTodayDate,
   shiftEndPreservingDuration,
+  toVietnamDateYmd,
 } from './shiftStaffHelpers'
 
 const DURATION_PRESETS = [30, 45, 60, 90, 120] as const
@@ -28,7 +29,11 @@ export interface ShiftTimeRangePickerProps {
   startTime: string
   endTime: string
   originalStartTime?: string
+  originalEndTime?: string
   mode?: 'create' | 'edit'
+  hasPapers?: boolean
+  minDurationMinutes?: number | null
+  recommendedDurationMinutes?: number | null
   semesterBounds?: {
     startDate?: string
     endDate?: string
@@ -70,7 +75,11 @@ export function ShiftTimeRangePicker({
   startTime,
   endTime,
   originalStartTime,
+  originalEndTime,
   mode = 'create',
+  hasPapers = false,
+  minDurationMinutes = null,
+  recommendedDurationMinutes = null,
   semesterBounds,
   disabled = false,
   onChange,
@@ -84,10 +93,23 @@ export function ShiftTimeRangePicker({
     return () => window.clearInterval(timer)
   }, [])
 
+  const validMinDuration =
+    typeof minDurationMinutes === 'number' &&
+    Number.isFinite(minDurationMinutes) &&
+    minDurationMinutes > 0
+      ? Math.ceil(minDurationMinutes)
+      : null
+  const validRecommendedDuration =
+    typeof recommendedDurationMinutes === 'number' &&
+    Number.isFinite(recommendedDurationMinutes) &&
+    recommendedDurationMinutes > 0
+      ? Math.ceil(recommendedDurationMinutes)
+      : null
+
   const currentDuration = useMemo(() => {
     const minutes = computeDurationMinutes(startTime, endTime)
-    return minutes && minutes > 0 ? minutes : 60
-  }, [startTime, endTime])
+    return minutes && minutes > 0 ? minutes : Math.max(60, validMinDuration ?? 0)
+  }, [startTime, endTime, validMinDuration])
 
   const warnings = useMemo(() => {
     const list: Array<{ tone: 'danger' | 'warning'; text: string }> = []
@@ -102,18 +124,71 @@ export function ShiftTimeRangePicker({
       list.push({ tone: 'danger', text: 'Giờ kết thúc phải sau giờ bắt đầu.' })
       return list
     }
-    if (mode === 'edit' && startDate.getTime() <= referenceNowMs) {
-      const originalDate = originalStartTime ? new Date(originalStartTime) : null
-      const isKeepingOriginalStart =
-        originalDate !== null &&
-        !Number.isNaN(originalDate.getTime()) &&
-        startTime === formatLocalDateTimeInput(originalDate)
+    const mins = Math.floor((endDate.getTime() - startDate.getTime()) / 60_000)
+    const originalStartDate = originalStartTime ? new Date(originalStartTime) : null
+    const originalEndDate = originalEndTime ? new Date(originalEndTime) : null
+    const isKeepingOriginalSchedule =
+      mode === 'edit' &&
+      originalStartDate !== null &&
+      originalEndDate !== null &&
+      !Number.isNaN(originalStartDate.getTime()) &&
+      !Number.isNaN(originalEndDate.getTime()) &&
+      startTime === formatLocalDateTimeInput(originalStartDate) &&
+      endTime === formatLocalDateTimeInput(originalEndDate)
+    if (validMinDuration !== null && mins < validMinDuration && !isKeepingOriginalSchedule) {
+      list.push({
+        tone: 'danger',
+        text: `Độ dài ca thi (${mins} phút) phải tối thiểu ${validMinDuration} phút.`,
+      })
+    } else if (validRecommendedDuration !== null && mins < validRecommendedDuration) {
       list.push({
         tone: 'warning',
-        text: isKeepingOriginalStart
-          ? 'Ca thi đã qua giờ dự kiến nhưng chưa mở đề — bạn vẫn có thể lưu thay đổi thông tin phòng/nhân sự, hoặc bấm "Sau 10 phút" để dời giờ bắt đầu sang tương lai.'
-          : 'Khi cập nhật ca đã lên lịch, giờ bắt đầu mới cần ở trong tương lai.',
+        text: `Khung đề hiện tại của môn là ${validRecommendedDuration} phút — bạn vẫn có thể ${mode === 'edit' ? 'lưu ca' : 'tạo ca'} ${mins} phút nếu Trưởng BM sẽ chỉnh khung đề; cần khớp thời lượng trước khi mở đề thi.`,
       })
+    }
+    if (mode === 'edit') {
+      const originalStartDate = originalStartTime ? new Date(originalStartTime) : null
+      const isKeepingOriginalStart =
+        originalStartDate !== null &&
+        !Number.isNaN(originalStartDate.getTime()) &&
+        startTime === formatLocalDateTimeInput(originalStartDate)
+      const isShorteningEnd =
+        originalEndDate !== null &&
+        !Number.isNaN(originalEndDate.getTime()) &&
+        endDate.getTime() < originalEndDate.getTime()
+
+      if (hasPapers && (!isKeepingOriginalStart || isShorteningEnd)) {
+        list.push({
+          tone: 'danger',
+          text: 'Phòng đã cấp đề: không thể đổi giờ bắt đầu hoặc rút ngắn giờ kết thúc (chỉ có thể gia hạn giờ kết thúc về sau).',
+        })
+      } else if (hasPapers) {
+        list.push({
+          tone: 'warning',
+          text: 'Phòng đã cấp đề: chỉ có thể giữ nguyên giờ bắt đầu và gia hạn giờ kết thúc về sau.',
+        })
+      }
+
+      if (endDate.getTime() <= referenceNowMs) {
+        list.push({
+          tone: 'danger',
+          text: 'Giờ kết thúc ca thi phải ở trong tương lai.',
+        })
+      }
+
+      if (startDate.getTime() <= referenceNowMs) {
+        if (!isKeepingOriginalStart) {
+          list.push({
+            tone: 'danger',
+            text: 'Khi cập nhật ca đã lên lịch, giờ bắt đầu mới cần ở trong tương lai.',
+          })
+        } else if (endDate.getTime() > referenceNowMs) {
+          list.push({
+            tone: 'warning',
+            text: 'Ca thi đã qua giờ dự kiến nhưng chưa hết giờ — bạn có thể giữ nguyên giờ bắt đầu để cập nhật thông tin hoặc gia hạn giờ kết thúc.',
+          })
+        }
+      }
     } else if (endDate.getTime() <= referenceNowMs) {
       list.push({
         tone: 'warning',
@@ -122,8 +197,8 @@ export function ShiftTimeRangePicker({
     }
     const semStart = semesterBounds?.startDate?.slice(0, 10)
     const semEnd = semesterBounds?.endDate?.slice(0, 10)
-    const startYmd = startTime.slice(0, 10)
-    const endYmd = endTime.slice(0, 10)
+    const startYmd = toVietnamDateYmd(startTime)
+    const endYmd = toVietnamDateYmd(endTime)
     if ((semStart && startYmd < semStart) || (semEnd && startYmd > semEnd)) {
       list.push({
         tone: 'warning',
@@ -138,7 +213,11 @@ export function ShiftTimeRangePicker({
     return list
   }, [
     endTime,
+    hasPapers,
+    validMinDuration,
+    validRecommendedDuration,
     mode,
+    originalEndTime,
     originalStartTime,
     referenceNowMs,
     semesterBounds?.code,
@@ -213,6 +292,18 @@ export function ShiftTimeRangePicker({
 
   const activeClock = /^\d{4}-\d{2}-\d{2}T(\d{2}:\d{2})/.exec(startTime)?.[1] ?? ''
   const exactDuration = computeDurationMinutes(startTime, endTime)
+  const disableStartMutation = disabled || (mode === 'edit' && hasPapers)
+  const originalEndMs = originalEndTime ? Date.parse(originalEndTime) : Number.NaN
+  const startMsForPresets = startTime ? Date.parse(startTime) : Number.NaN
+
+  const durationPresets = useMemo(() => {
+    const base: number[] = [...DURATION_PRESETS]
+    if (validMinDuration !== null && !base.includes(validMinDuration)) {
+      base.push(validMinDuration)
+      base.sort((a, b) => a - b)
+    }
+    return base
+  }, [validMinDuration])
 
   return (
     <div className="space-y-2.5">
@@ -220,7 +311,7 @@ export function ShiftTimeRangePicker({
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            disabled={disabled}
+            disabled={disableStartMutation}
             onClick={applyNowPreset}
             className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 transition-all duration-150 hover:border-emerald-300 hover:bg-emerald-50 active:scale-[0.97] disabled:opacity-50"
           >
@@ -231,7 +322,7 @@ export function ShiftTimeRangePicker({
             <button
               key={preset.label}
               type="button"
-              disabled={disabled}
+              disabled={disableStartMutation}
               onClick={() => applyClockPreset(preset.hour, preset.minute)}
               className={cn(
                 'rounded-lg border-[1.5px] px-2.5 py-1 text-[11px] font-semibold transition-all duration-150 active:scale-[0.97] disabled:opacity-50',
@@ -248,7 +339,7 @@ export function ShiftTimeRangePicker({
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            disabled={disabled}
+            disabled={disableStartMutation}
             onClick={() => applyDayOffset(0)}
             className="rounded-lg border-[1.5px] border-[#7AA5D2] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1E3A5F] transition-all duration-150 hover:border-[#1C4D8D] hover:bg-[#E4F2FC] hover:text-[#0F2854] active:scale-[0.97] disabled:opacity-50"
           >
@@ -256,7 +347,7 @@ export function ShiftTimeRangePicker({
           </button>
           <button
             type="button"
-            disabled={disabled}
+            disabled={disableStartMutation}
             onClick={() => applyDayOffset(1)}
             className="rounded-lg border-[1.5px] border-[#7AA5D2] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1E3A5F] transition-all duration-150 hover:border-[#1C4D8D] hover:bg-[#E4F2FC] hover:text-[#0F2854] active:scale-[0.97] disabled:opacity-50"
           >
@@ -275,7 +366,7 @@ export function ShiftTimeRangePicker({
             aria-label={startAriaLabel}
             className={eoUi.inputField}
             value={startTime}
-            disabled={disabled}
+            disabled={disableStartMutation}
             onChange={(event) => applyStartAndKeepDuration(event.target.value)}
           />
         </label>
@@ -296,22 +387,54 @@ export function ShiftTimeRangePicker({
 
       <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
         <span className="font-semibold text-[#64748B]">Thời lượng:</span>
-        {DURATION_PRESETS.map((minutes) => (
-          <button
-            key={minutes}
-            type="button"
-            disabled={disabled}
-            onClick={() => applyDurationPreset(minutes)}
-            className={cn(
-              'rounded-md border-[1.5px] px-2 py-0.5 font-semibold transition-all duration-150 active:scale-[0.97] disabled:opacity-50',
-              exactDuration === minutes
-                ? 'border-[#1C4D8D] bg-[#D8ECFD] text-[#113D75]'
-                : 'border-[#7AA5D2] bg-white text-[#1E3A5F] hover:border-[#1C4D8D] hover:text-[#0F2854]',
-            )}
-          >
-            {minutes}p
-          </button>
-        ))}
+        {durationPresets.map((minutes) => {
+          const belowBlueprint = validMinDuration !== null && minutes < validMinDuration
+          const shortensWithPapers =
+            mode === 'edit' &&
+            hasPapers &&
+            Number.isFinite(startMsForPresets) &&
+            Number.isFinite(originalEndMs) &&
+            startMsForPresets + minutes * 60_000 < originalEndMs
+          return (
+            <button
+              key={minutes}
+              type="button"
+              disabled={disabled || belowBlueprint || shortensWithPapers}
+              title={
+                belowBlueprint
+                  ? `Độ dài ca thi phải tối thiểu ${validMinDuration} phút`
+                  : shortensWithPapers
+                    ? 'Phòng đã cấp đề, không thể rút ngắn giờ kết thúc.'
+                    : undefined
+              }
+              onClick={() => applyDurationPreset(minutes)}
+              className={cn(
+                'rounded-md border-[1.5px] px-2 py-0.5 font-semibold transition-all duration-150 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40',
+                exactDuration === minutes
+                  ? 'border-[#1C4D8D] bg-[#D8ECFD] text-[#113D75]'
+                  : 'border-[#7AA5D2] bg-white text-[#1E3A5F] hover:border-[#1C4D8D] hover:text-[#0F2854]',
+              )}
+            >
+              {minutes}p
+            </button>
+          )
+        })}
+        {validMinDuration !== null || validRecommendedDuration !== null ? (
+          <span className="text-[11px] font-medium text-[#526781]">
+            (
+            {[
+              validMinDuration !== null
+                ? validRecommendedDuration !== null && validRecommendedDuration < validMinDuration
+                  ? `ca tối thiểu ${validMinDuration}p gồm điểm danh`
+                  : `tối thiểu ${validMinDuration}p`
+                : null,
+              validRecommendedDuration !== null ? `Khung đề hiện tại ${validRecommendedDuration}p` : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+            )
+          </span>
+        ) : null}
       </div>
 
       {warnings.length > 0 ? (

@@ -12,3 +12,16 @@ export function distributionDescription(mode?: ExamDistributionMode) {
       return ''
   }
 }
+
+export function distributionModeBadgeLabel(mode?: ExamDistributionMode): string {
+  switch (mode) {
+    case 'SHARED_PER_SHIFT':
+      return 'ENT/PEN · Chung 1 đề/ca · Khác đề giữa các ca'
+    case 'UNIQUE_PER_STUDENT':
+      return 'SE · Mỗi thí sinh trong phòng 1 đề riêng'
+    case 'LEGACY':
+      return 'Chế độ cũ · Không trùng đề trong phòng'
+    default:
+      return ''
+  }
+}

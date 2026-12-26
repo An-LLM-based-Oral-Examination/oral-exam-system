@@ -1,4 +1,5 @@
 using MediatR;
+using OralExamination.Application.Common.Helpers;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.Practice.Common;
@@ -144,9 +145,29 @@ public sealed class SubmitPracticeBatchCommandHandler : IRequestHandler<SubmitPr
             .ToListAsync(cancellationToken))
             .ToHashSet();
 
-        if (deduplicatedAnswers.Any(a => existingMainQuestionIds.Contains(a.QuestionId)))
+        // P1-29: Xử lý lũy đẳng (idempotent) cho các câu hỏi đã được ghi nhận trong cùng phiên khi mạng retry batch,
+        // giữ nguyên bài đã lưu và không enqueue chấm đúp thay vì làm hỏng toàn bộ batch bằng 409 CONFLICT.
+        deduplicatedAnswers = deduplicatedAnswers
+            .Where(a => !existingMainQuestionIds.Contains(a.QuestionId))
+            .ToList();
+
+        var courseExamInputMode = await _context.Courses
+            .AsNoTracking()
+            .Where(c => c.Id == session.CourseId)
+            .Select(c => (string?)c.ExamInputMode)
+            .FirstOrDefaultAsync(cancellationToken) ?? session.Course?.ExamInputMode;
+
+        if (CourseLearningPolicyHelper.IsVoiceOnly(courseExamInputMode))
         {
-            return Result<List<GradingTask>>.Failure("CONFLICT: Một hoặc nhiều câu hỏi trong danh sách nộp đã được nộp trước đó.");
+            foreach (var answerDto in deduplicatedAnswers)
+            {
+                if (!string.IsNullOrWhiteSpace(answerDto.AnswerText) &&
+                    !TranscriptHelper.IsVerifiedServerTranscript(answerDto.AnswerText, request.StudentId))
+                {
+                    return Result<List<GradingTask>>.Failure(
+                        "VOICE_ONLY_MODE: Môn học này cấu hình chỉ thu giọng nói (VoiceOnly), không cho phép nhập hoặc chỉnh sửa văn bản thủ công.");
+                }
+            }
         }
 
         if (session.SelectedQuestionIds.Count > 0)
@@ -268,6 +289,9 @@ public sealed class SubmitPracticeBatchCommandHandler : IRequestHandler<SubmitPr
                 var existingAnswers = await _context.PracticeAnswers
                     .AsNoTracking()
                     .Include(a => a.AiEvaluations)
+                        .ThenInclude(e => e.Details)
+                            .ThenInclude(d => d.Criterion)
+                    .AsSplitQuery()
                     .Where(a => a.SessionId == request.SessionId)
                     .ToListAsync(cancellationToken);
 

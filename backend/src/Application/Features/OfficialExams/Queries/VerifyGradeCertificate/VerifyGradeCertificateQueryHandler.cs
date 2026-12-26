@@ -11,6 +11,7 @@ using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Entities;
+using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Queries.VerifyGradeCertificate;
 
@@ -54,10 +55,11 @@ public sealed class VerifyGradeCertificateQueryHandler(IApplicationDbContext con
             {
                 // Tamper detected: stored certificate_hash matched, but live DB scores no longer match!
                 return Result<GradeCertificateVerificationDto>.Success(
-                    BuildDto(indexedShift, rows, normalizedTargetHash, isTampered: true));
+                    await BuildDtoAsync(indexedShift, rows, normalizedTargetHash, isTampered: true, request, cancellationToken));
             }
 
-            return Result<GradeCertificateVerificationDto>.Success(BuildDto(indexedShift, rows, recomputedHash, isTampered: false));
+            return Result<GradeCertificateVerificationDto>.Success(
+                await BuildDtoAsync(indexedShift, rows, recomputedHash, isTampered: false, request, cancellationToken));
         }
 
         // Step 2: Bounded legacy fallback only for older completed shifts whose certificate_hash was not yet persisted
@@ -73,7 +75,54 @@ public sealed class VerifyGradeCertificateQueryHandler(IApplicationDbContext con
             var computedHash = ExamShiftCertificateHashGenerator.ComputeCertificateHash(shift, rows);
             if (AreHashesEqualConstantTime(computedHash, normalizedTargetHash))
             {
-                return Result<GradeCertificateVerificationDto>.Success(BuildDto(shift, rows, computedHash, isTampered: false));
+                return Result<GradeCertificateVerificationDto>.Success(
+                    await BuildDtoAsync(shift, rows, computedHash, isTampered: false, request, cancellationToken));
+            }
+        }
+
+        // Step 3: Check if this certificate hash was legitimately superseded by an approved appeal re-seal
+        var supersededHit = await context.AuditLogs
+            .AsNoTracking()
+            .Where(a => a.Action == "OFFICIAL_SHIFT_CERTIFICATE_SUPERSEDED"
+                && a.EntityName == nameof(RealExamSessionShift)
+                && a.OldValues == normalizedTargetHash)
+            .OrderByDescending(a => a.CreatedAt)
+            .Select(a => new { a.EntityId, a.CreatedAt })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (supersededHit is not null && supersededHit.EntityId.HasValue)
+        {
+            var supersededShift = await BuildShiftIncludeQuery()
+                .Where(s => s.Id == supersededHit.EntityId.Value)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (supersededShift is not null && !string.IsNullOrWhiteSpace(supersededShift.CertificateHash))
+            {
+                var rows = ExamShiftCertificateHashGenerator.BuildGradeRows(supersededShift);
+                var recomputedLiveHash = ExamShiftCertificateHashGenerator.ComputeCertificateHash(supersededShift, rows);
+                if (AreHashesEqualConstantTime(recomputedLiveHash, supersededShift.CertificateHash))
+                {
+                    return Result<GradeCertificateVerificationDto>.Success(
+                        await BuildDtoAsync(
+                            supersededShift,
+                            rows,
+                            normalizedTargetHash,
+                            isTampered: false,
+                            request,
+                            cancellationToken,
+                            statusOverride: "SUPERSEDED",
+                            supersededByCertificateHash: supersededShift.CertificateHash,
+                            supersededAtUtc: supersededHit.CreatedAt));
+                }
+
+                return Result<GradeCertificateVerificationDto>.Success(
+                    await BuildDtoAsync(
+                        supersededShift,
+                        rows,
+                        normalizedTargetHash,
+                        isTampered: true,
+                        request,
+                        cancellationToken));
             }
         }
 
@@ -126,16 +175,87 @@ public sealed class VerifyGradeCertificateQueryHandler(IApplicationDbContext con
             && CryptographicOperations.FixedTimeEquals(leftBytes, rightBytes);
     }
 
-    private static GradeCertificateVerificationDto BuildDto(
+    private async Task<GradeCertificateVerificationDto> BuildDtoAsync(
         RealExamSessionShift shift,
         System.Collections.Generic.IReadOnlyList<ShiftGradeRowDto> rows,
         string verifiedHash,
-        bool isTampered)
+        bool isTampered,
+        VerifyGradeCertificateQuery request,
+        CancellationToken cancellationToken,
+        string? statusOverride = null,
+        string? supersededByCertificateHash = null,
+        DateTime? supersededAtUtc = null)
     {
         var lockedCount = rows.Count(r => r.IsLocked);
+        var isPiiRedacted = false;
+        System.Collections.Generic.IReadOnlyList<ShiftGradeRowDto> visibleRows = rows;
+
+        if (request.EnforceViewerPrivacy)
+        {
+            var canViewAll = false;
+            Guid? activeStudentViewerId = null;
+
+            if (request.ViewerUserId.HasValue && request.ViewerUserId.Value != Guid.Empty)
+            {
+                var viewer = await context.Users
+                    .AsNoTracking()
+                    .Where(u => u.Id == request.ViewerUserId.Value && u.IsActive)
+                    .Select(u => new { u.Id, u.Role })
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                if (viewer is not null
+                    && !string.IsNullOrWhiteSpace(request.ViewerRole)
+                    && !string.Equals(viewer.Role, request.ViewerRole.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    // Fail-closed khi claim role trong JWT không còn khớp role hiện hành trong DB.
+                    viewer = null;
+                }
+
+                if (viewer is not null)
+                {
+                    var role = viewer.Role ?? string.Empty;
+                    var isAcademicExaminerRole =
+                        string.Equals(role, UserRole.Lecturer, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(role, UserRole.DepartmentHead, StringComparison.OrdinalIgnoreCase);
+
+                    if (string.Equals(role, UserRole.Admin, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(role, UserRole.ExaminationOfficer, StringComparison.OrdinalIgnoreCase)
+                        || (isAcademicExaminerRole && shift.ExaminerUserId == viewer.Id)
+                        || (string.Equals(role, UserRole.DepartmentHead, StringComparison.OrdinalIgnoreCase)
+                            && shift.Session?.Course?.DepartmentHeadUserId == viewer.Id))
+                    {
+                        canViewAll = true;
+                    }
+                    else if (string.Equals(role, UserRole.Student, StringComparison.OrdinalIgnoreCase))
+                    {
+                        activeStudentViewerId = viewer.Id;
+                    }
+                }
+            }
+
+            if (!canViewAll)
+            {
+                isPiiRedacted = true;
+                if (activeStudentViewerId.HasValue)
+                {
+                    var ownTicketSeatNumbers = shift.StudentExamTickets
+                        .Where(t => t.StudentId == activeStudentViewerId.Value)
+                        .Select(t => t.SeatNumber)
+                        .ToHashSet();
+                    visibleRows = rows
+                        .Where(r => ownTicketSeatNumbers.Contains(r.SeatNumber))
+                        .ToList();
+                }
+                else
+                {
+                    visibleRows = [];
+                }
+            }
+        }
+
         return new GradeCertificateVerificationDto
         {
-            Status = isTampered ? "TAMPERED" : "VALID",
+            Status = statusOverride ?? (isTampered ? "TAMPERED" : "VALID"),
             University = "Trường Đại học FPT - Phân hiệu TP.HCM",
             DigitalSignatureIssuer = !string.IsNullOrWhiteSpace(shift.CertificateThumbprint)
                 ? "FPTU Examination Board PAdES-B-B X.509 & SHA-256 Cryptographic Seal"
@@ -143,6 +263,8 @@ public sealed class VerifyGradeCertificateQueryHandler(IApplicationDbContext con
             CertificateHash = verifiedHash,
             CertificateThumbprint = shift.CertificateThumbprint,
             CertificateSignedAt = shift.CertificateSignedAt,
+            SupersededByCertificateHash = supersededByCertificateHash,
+            SupersededAtUtc = supersededAtUtc,
             IsTampered = isTampered,
             ShiftId = shift.Id,
             ShiftName = shift.ShiftName,
@@ -154,12 +276,13 @@ public sealed class VerifyGradeCertificateQueryHandler(IApplicationDbContext con
             ExamDate = shift.Session?.ExamDate ?? DateOnly.FromDateTime(shift.StartTime),
             ShiftStartTime = shift.StartTime,
             ShiftEndTime = shift.EndTime,
-            ProctorName = shift.ProctorUser?.FullName ?? string.Empty,
+            ProctorName = isPiiRedacted ? string.Empty : (shift.ProctorUser?.FullName ?? string.Empty),
             TotalStudents = rows.Count,
             LockedTicketsCount = lockedCount,
             IsFullyLocked = rows.Count > 0 && lockedCount == rows.Count,
+            IsPiiRedacted = isPiiRedacted,
             VerifiedAtUtc = DateTime.UtcNow,
-            StudentScores = rows.Select(r => new VerifiedStudentScoreSummaryDto
+            StudentScores = visibleRows.Select(r => new VerifiedStudentScoreSummaryDto
             {
                 SeatNumber = r.SeatNumber,
                 StudentCode = r.StudentCode,

@@ -775,7 +775,7 @@ public sealed class BackendHardeningWs1EoTests
 
         // Cancelling resets IsExamPublished and PublishedAt
         var cancelled = await handler.Handle(
-            new UpdateExamShiftStatusCommand(officer.Id, UserRole.ExaminationOfficer, shift.Id, ExamShiftWindow.Cancelled),
+            new UpdateExamShiftStatusCommand(officer.Id, UserRole.ExaminationOfficer, shift.Id, ExamShiftWindow.Cancelled, "Hủy ca do sự cố phòng thi"),
             CancellationToken.None);
         cancelled.IsSuccess.Should().BeTrue(cancelled.Error);
         shift.IsExamPublished.Should().BeFalse();

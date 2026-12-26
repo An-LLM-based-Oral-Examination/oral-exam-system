@@ -1,11 +1,13 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
 import { RefreshCw } from 'lucide-react'
 import { DialogScope } from '@/design/DialogContext'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowLeft,
   Ban,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Download,
   FileBarChart2,
@@ -17,11 +19,16 @@ import {
 import { Link, useParams } from 'react-router-dom'
 import { officialExamService } from '@/services/officialExam.service'
 import { proctorService } from '@/services/proctor.service'
+import { deadLetterQueueService } from '@/services/deadLetterQueue.service'
+import { readRecovery } from '@/services/examRecovery.service'
+import { listIncidents, type IncidentRow } from '@/services/incidentCenter.service'
+import type { DeadLetterQueueTask } from '@/types/deadLetterQueue.types'
 import type {
   AuditEvidenceItem,
   ExamShift,
   PublishGradesResponse,
   ShiftOverview,
+  ShiftOverviewStudent,
 } from '@/types/officialExam.types'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { cn } from '@/lib/utils'
@@ -52,10 +59,83 @@ import {
   SuspendTicketDialog,
   type SuspendTicketTarget,
 } from '@/components/examination-officer/SuspendTicketDialog'
+import { IncidentReview } from '@/components/examination-officer/IncidentReview'
 
 const REVIEWED_TICKET_STATUSES = new Set(['AUDITED', 'PUBLISHED'])
 const INCOMPLETE_TICKET_STATUSES = new Set(['SCHEDULED', 'IN_PROGRESS', 'SUBMITTED'])
 const SUBMISSION_GRACE_PERIOD_MS = 2 * 60 * 1000
+const REASON_PREVIEW_LINE_COUNT = 2
+
+function ExpandableReasonText({ text }: { text: string }) {
+  const [expanded, setExpanded] = useState(false)
+  const [overflows, setOverflows] = useState(false)
+  const textId = useId()
+  const textRef = useRef<HTMLSpanElement>(null)
+
+  useEffect(() => {
+    const element = textRef.current
+    if (!element || expanded) return
+
+    const measureOverflow = () => {
+      const parent = element.parentElement
+      if (!parent) return
+
+      const measurementElement = element.cloneNode(true) as HTMLSpanElement
+      measurementElement.removeAttribute('id')
+      measurementElement.classList.remove('line-clamp-2')
+      measurementElement.style.position = 'absolute'
+      measurementElement.style.visibility = 'hidden'
+      measurementElement.style.pointerEvents = 'none'
+      measurementElement.style.width = `${element.clientWidth}px`
+      measurementElement.style.height = 'auto'
+      measurementElement.style.maxHeight = 'none'
+      measurementElement.style.overflow = 'visible'
+      parent.appendChild(measurementElement)
+
+      const lineHeight = Number.parseFloat(getComputedStyle(element).lineHeight)
+      const naturalHeight = measurementElement.getBoundingClientRect().height
+      measurementElement.remove()
+      setOverflows(naturalHeight > lineHeight * REASON_PREVIEW_LINE_COUNT + 1)
+    }
+
+    measureOverflow()
+    if (typeof ResizeObserver === 'undefined') return
+
+    const observer = new ResizeObserver(measureOverflow)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [expanded, text])
+
+  return (
+    <div className="min-w-0">
+      <span
+        id={textId}
+        ref={textRef}
+        className={cn(
+          'block break-words whitespace-pre-wrap leading-5 [overflow-wrap:anywhere]',
+          !expanded && 'line-clamp-2',
+        )}
+      >
+        {text.trim() || '—'}
+      </span>
+      {overflows || expanded ? (
+        <button
+          type="button"
+          aria-controls={textId}
+          aria-expanded={expanded}
+          onClick={() => setExpanded((current) => !current)}
+          className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-[#1C4D8D] transition-colors hover:text-[#0F2854] focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]"
+        >
+          {expanded ? 'Thu gọn' : 'Xem thêm'}
+          <ChevronDown
+            className={cn('size-3.5 transition-transform', expanded && 'rotate-180')}
+            aria-hidden="true"
+          />
+        </button>
+      ) : null}
+    </div>
+  )
+}
 
 function isKioskAutoLockedPendingReview(item: AuditEvidenceItem): boolean {
   return (
@@ -73,6 +153,18 @@ function getSubmissionGradingProgress(item: AuditEvidenceItem): {
   if (!subs || subs.length === 0) return null
   const graded = subs.filter((sub) => sub.finalScore !== null || sub.aiScore !== null).length
   return { graded, total: subs.length }
+}
+
+function getPendingPronunciationReviewCount(item: AuditEvidenceItem): number {
+  if (
+    isSuspendedOverrideReason(item.overrideReason) ||
+    isAbsentOverrideReason(item.overrideReason)
+  ) {
+    return 0
+  }
+  const subs = item.mainSubmissions
+  if (!subs || subs.length === 0) return 0
+  return subs.filter((sub) => Boolean(sub.requiresPronunciationReview)).length
 }
 
 function hasCompleteTicketScore(item: AuditEvidenceItem): boolean {
@@ -107,6 +199,12 @@ export function ExaminationOfficerGradePublicationPage() {
   const [reassignTarget, setReassignTarget] = useState<ReassignShiftStaffTarget | null>(null)
   const [unsuspendTarget, setUnsuspendTarget] = useState<UnsuspendTicketTarget | null>(null)
   const [suspendTarget, setSuspendTarget] = useState<SuspendTicketTarget | null>(null)
+  const [pendingDisciplineIncidents, setPendingDisciplineIncidents] = useState<IncidentRow[]>([])
+  const [disciplineReviewTarget, setDisciplineReviewTarget] = useState<IncidentRow | null>(null)
+  const [sessionUnallocatedCount, setSessionUnallocatedCount] = useState(0)
+  const [pendingKioskSyncTickets, setPendingKioskSyncTickets] = useState(0)
+  const [pendingKioskSyncAnswers, setPendingKioskSyncAnswers] = useState(0)
+  const [unresolvedDlqCount, setUnresolvedDlqCount] = useState(0)
   const [certificateHash, setCertificateHash] = useState<string | null>(null)
   const [referenceNowMs, setReferenceNowMs] = useState(() => Date.now())
   const loadEpochRef = useRef(0)
@@ -140,11 +238,12 @@ export function ExaminationOfficerGradePublicationPage() {
       setError(userMessage(evidenceResult.reason, 'Không tải được dữ liệu hậu kiểm.'))
     }
 
+    let matchedShift: ExamShift | null = null
     if (shiftsResult.status === 'fulfilled') {
       setAllShifts(shiftsResult.value)
-      const matched = shiftsResult.value.find((item) => item.id === shiftId) ?? null
-      setShift(matched)
-      setCertificateHash(matched?.certificateHash ?? null)
+      matchedShift = shiftsResult.value.find((item) => item.id === shiftId) ?? null
+      setShift(matchedShift)
+      setCertificateHash(matchedShift?.certificateHash ?? null)
     }
 
     if (overviewResult.status === 'fulfilled') {
@@ -152,6 +251,142 @@ export function ExaminationOfficerGradePublicationPage() {
       if (overviewResult.value?.certificateHash) {
         setCertificateHash(overviewResult.value.certificateHash)
       }
+    }
+
+    const shiftAlreadyPublished =
+      (overviewResult.status === 'fulfilled' &&
+        Boolean(
+          overviewResult.value?.isGradesPublished || overviewResult.value?.gradesPublishedAt,
+        )) ||
+      Boolean(matchedShift?.isGradesPublished || matchedShift?.gradesPublishedAt) ||
+      (evidenceResult.status === 'fulfilled' &&
+        evidenceResult.value.some((item) => item.status.toUpperCase() === 'PUBLISHED'))
+
+    if (shiftAlreadyPublished || typeof listIncidents !== 'function') {
+      setPendingDisciplineIncidents([])
+    } else {
+      void listIncidents(false)
+        .then((rows) => {
+          if (epoch !== loadEpochRef.current) return
+          setPendingDisciplineIncidents(
+            Array.isArray(rows)
+              ? rows.filter(
+                  (row) =>
+                    row.shiftId === shiftId &&
+                    row.kind === 'DISCIPLINE' &&
+                    row.status === 'FORWARDED',
+                )
+              : [],
+          )
+        })
+        .catch(() => {
+          if (epoch === loadEpochRef.current) {
+            setPendingDisciplineIncidents([])
+          }
+        })
+    }
+
+    const effectiveSessionId =
+      (overviewResult.status === 'fulfilled' ? overviewResult.value?.sessionId : null) ??
+      matchedShift?.sessionId ??
+      null
+
+    if (
+      effectiveSessionId &&
+      typeof officialExamService.getEnrollmentEstimate === 'function'
+    ) {
+      void Promise.resolve(officialExamService.getEnrollmentEstimate(effectiveSessionId))
+        .then((estimateData) => {
+          if (epoch !== loadEpochRef.current) return
+          setSessionUnallocatedCount(Math.max(0, estimateData?.unallocatedStudentCount ?? 0))
+        })
+        .catch(() => {
+          if (epoch === loadEpochRef.current) {
+            setSessionUnallocatedCount(0)
+          }
+        })
+    } else {
+      setSessionUnallocatedCount(0)
+    }
+
+    if (typeof readRecovery === 'function') {
+      const recoveryController = new AbortController()
+      void Promise.resolve(readRecovery(shiftId, recoveryController.signal))
+        .then((rows) => {
+          if (epoch !== loadEpochRef.current) return
+          let ticketCount = 0
+          let answersCount = 0
+          for (const row of Array.isArray(rows) ? rows : []) {
+            if (
+              (row.pendingCount ?? 0) > 0 ||
+              row.resumeState === 'SYNC_ONLY' ||
+              row.resumeState === 'SEALED_SYNC'
+            ) {
+              ticketCount += 1
+              answersCount += Math.max(0, row.pendingCount ?? 0)
+            }
+          }
+          setPendingKioskSyncTickets(ticketCount)
+          setPendingKioskSyncAnswers(answersCount)
+        })
+        .catch(() => {
+          if (epoch === loadEpochRef.current) {
+            setPendingKioskSyncTickets(0)
+            setPendingKioskSyncAnswers(0)
+          }
+        })
+    } else {
+      setPendingKioskSyncTickets(0)
+      setPendingKioskSyncAnswers(0)
+    }
+
+    if (typeof deadLetterQueueService?.listForExaminationOfficer === 'function') {
+      const dlqController = new AbortController()
+      const ticketIdsLower = new Set<string>()
+      if (evidenceResult.status === 'fulfilled') {
+        for (const item of evidenceResult.value) {
+          if (item.ticketId) ticketIdsLower.add(item.ticketId.toLowerCase())
+        }
+      }
+      if (overviewResult.status === 'fulfilled' && overviewResult.value?.students) {
+        for (const student of overviewResult.value.students) {
+          if (student.ticketId) ticketIdsLower.add(student.ticketId.toLowerCase())
+        }
+      }
+      const shiftIdLower = shiftId.toLowerCase()
+      const sessionIdLower = effectiveSessionId?.toLowerCase() ?? ''
+      void Promise.resolve(
+        deadLetterQueueService.listForExaminationOfficer('pending', dlqController.signal),
+      )
+        .then((tasks: DeadLetterQueueTask[]) => {
+          if (epoch !== loadEpochRef.current) return
+          let matchedCount = 0
+          for (const task of Array.isArray(tasks) ? tasks : []) {
+            const flow = (task.flowType ?? '').trim().toUpperCase()
+            if (flow && flow !== 'OFFICIAL_EXAM') continue
+            const payloadLower = (task.payloadJson ?? '').toLowerCase()
+            let matchesShift =
+              (Boolean(shiftIdLower) && payloadLower.includes(shiftIdLower)) ||
+              (Boolean(sessionIdLower) && payloadLower.includes(sessionIdLower))
+            if (!matchesShift) {
+              for (const ticketIdLower of ticketIdsLower) {
+                if (payloadLower.includes(ticketIdLower)) {
+                  matchesShift = true
+                  break
+                }
+              }
+            }
+            if (matchesShift) matchedCount += 1
+          }
+          setUnresolvedDlqCount(matchedCount)
+        })
+        .catch(() => {
+          if (epoch === loadEpochRef.current) {
+            setUnresolvedDlqCount(0)
+          }
+        })
+    } else {
+      setUnresolvedDlqCount(0)
     }
 
     setLoading(false)
@@ -168,6 +403,12 @@ export function ExaminationOfficerGradePublicationPage() {
         setReassignTarget(null)
         setUnsuspendTarget(null)
         setSuspendTarget(null)
+        setPendingDisciplineIncidents([])
+        setDisciplineReviewTarget(null)
+        setSessionUnallocatedCount(0)
+        setPendingKioskSyncTickets(0)
+        setPendingKioskSyncAnswers(0)
+        setUnresolvedDlqCount(0)
         setShift(null)
         setOverview(null)
         setEvidence([])
@@ -261,6 +502,35 @@ export function ExaminationOfficerGradePublicationPage() {
     }
   }
 
+  const pendingDisciplineByTicket = useMemo(() => {
+    const map = new Map<string, IncidentRow>()
+    for (const row of pendingDisciplineIncidents) {
+      if (!map.has(row.ticketId)) {
+        map.set(row.ticketId, row)
+      }
+    }
+    return map
+  }, [pendingDisciplineIncidents])
+
+  const overviewStudentByTicket = useMemo(() => {
+    const map = new Map<string, ShiftOverviewStudent>()
+    for (const student of overview?.students ?? []) {
+      map.set(student.ticketId, student)
+    }
+    return map
+  }, [overview?.students])
+
+  const pendingDisciplineTicketsCount = useMemo(
+    () =>
+      evidence.filter(
+        (item) =>
+          !item.isLocked &&
+          !isSuspendedOverrideReason(item.overrideReason) &&
+          pendingDisciplineByTicket.has(item.ticketId),
+      ).length,
+    [evidence, pendingDisciplineByTicket],
+  )
+
   const suspiciousCount = useMemo(
     () => evidence.filter((item) => item.isSuspicious).length,
     [evidence],
@@ -279,6 +549,11 @@ export function ExaminationOfficerGradePublicationPage() {
 
   const kioskAutoLockedPendingCount = useMemo(
     () => evidence.filter((item) => isKioskAutoLockedPendingReview(item)).length,
+    [evidence],
+  )
+
+  const pendingPronunciationTicketsCount = useMemo(
+    () => evidence.filter((item) => getPendingPronunciationReviewCount(item) > 0).length,
     [evidence],
   )
 
@@ -348,6 +623,26 @@ export function ExaminationOfficerGradePublicationPage() {
 
   const publishedTimestamp =
     published?.publishedAt ?? overview?.gradesPublishedAt ?? shift?.gradesPublishedAt ?? null
+  const attentionCount = isAlreadyPublished ? suspiciousCount : unresolvedSuspiciousCount
+  const hasPendingAttention = !isAlreadyPublished && attentionCount > 0
+  const attentionLabel = isAlreadyPublished ? 'Bài có cảnh báo' : 'Cần hậu kiểm'
+  const attentionDescription = isAlreadyPublished
+    ? attentionCount > 0
+      ? 'Ghi nhận trong ca thi'
+      : 'Không ghi nhận bất thường'
+    : attentionCount > 0
+      ? 'Cần rà soát trước khi công bố'
+      : 'Không còn bài cần rà soát'
+  const attentionNumberClass = hasPendingAttention
+    ? 'text-amber-700'
+    : isAlreadyPublished && attentionCount > 0
+      ? 'text-[#1C4D8D]'
+      : 'text-emerald-700'
+  const attentionIconClass = hasPendingAttention
+    ? 'bg-[linear-gradient(135deg,#D97706_0%,#F59E0B_100%)] shadow-[0_6px_14px_-4px_rgba(217,119,6,0.42)]'
+    : isAlreadyPublished && attentionCount > 0
+      ? 'bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] shadow-[0_6px_14px_-4px_rgba(37,99,235,0.45)]'
+      : 'bg-[linear-gradient(135deg,#059669_0%,#10B981_100%)] shadow-[0_6px_14px_-4px_rgba(5,150,105,0.42)]'
   const shiftStatusBlockReason = useMemo(() => {
     if (effectiveShiftStatus === 'cancelled') {
       return 'Ca thi đã bị hủy nên không thể công bố điểm.'
@@ -380,9 +675,19 @@ export function ExaminationOfficerGradePublicationPage() {
     if (pendingAiGradingCount > 0) {
       reasons.push(`Còn ${pendingAiGradingCount} bài thi chưa hoàn tất chấm AI.`)
     }
+    if (pendingPronunciationTicketsCount > 0) {
+      reasons.push(
+        `Còn ${pendingPronunciationTicketsCount} bài thi chờ Giảng viên duyệt phát âm từng từ trước khi công bố điểm.`,
+      )
+    }
     if (kioskAutoLockedPendingCount > 0) {
       reasons.push(
         `Còn ${kioskAutoLockedPendingCount} vé bị Kiosk tự khóa do vi phạm chưa được đình chỉ hoặc hậu kiểm.`,
+      )
+    }
+    if (pendingDisciplineTicketsCount > 0) {
+      reasons.push(
+        `Còn ${pendingDisciplineTicketsCount} đề nghị đình chỉ của Giám thị chưa được xem xét trước khi công bố điểm.`,
       )
     }
     if (unresolvedSuspiciousCount > 0) {
@@ -403,6 +708,8 @@ export function ExaminationOfficerGradePublicationPage() {
     kioskAutoLockedPendingCount,
     lockedCount,
     pendingAiGradingCount,
+    pendingDisciplineTicketsCount,
+    pendingPronunciationTicketsCount,
     shiftStatusBlockReason,
     unmarkedScheduledCount,
     unlockedCount,
@@ -416,6 +723,7 @@ export function ExaminationOfficerGradePublicationPage() {
     gradingFinalized &&
     evidence.length > 0 &&
     ungradedCount === 0 &&
+    pendingPronunciationTicketsCount === 0 &&
     unlockedCount === 0 &&
     publishBlockedReasons.length === 0
 
@@ -457,17 +765,23 @@ export function ExaminationOfficerGradePublicationPage() {
         key: 'examiner-lock',
         title: '3. Hoàn tất hậu kiểm toàn ca',
         ready:
-          gradingFinalized && evidence.length > 0 && unlockedCount === 0 && unresolvedSuspiciousCount === 0,
+          gradingFinalized &&
+          evidence.length > 0 &&
+          unlockedCount === 0 &&
+          unresolvedSuspiciousCount === 0 &&
+          pendingPronunciationTicketsCount === 0,
         detail:
           evidence.length === 0
             ? 'Chưa có bài chấm'
-            : unresolvedSuspiciousCount > 0
-              ? `Còn ${unresolvedSuspiciousCount} bài nghi ngờ chưa hậu kiểm`
-              : unlockedCount > 0
-                ? `Đã chốt ${lockedCount}/${evidence.length} thí sinh`
-                : gradingFinalized
-                  ? 'Giảng viên đã hoàn tất hậu kiểm toàn ca'
-                  : 'Chờ giảng viên hoàn tất hậu kiểm toàn ca',
+            : pendingPronunciationTicketsCount > 0
+              ? `Còn ${pendingPronunciationTicketsCount} bài chờ GV duyệt phát âm từng từ`
+              : unresolvedSuspiciousCount > 0
+                ? `Còn ${unresolvedSuspiciousCount} bài nghi ngờ chưa hậu kiểm`
+                : unlockedCount > 0
+                  ? `Đã chốt ${lockedCount}/${evidence.length} thí sinh`
+                  : gradingFinalized
+                    ? 'Giảng viên đã hoàn tất hậu kiểm toàn ca'
+                    : 'Chờ giảng viên hoàn tất hậu kiểm toàn ca',
       },
     ],
     [
@@ -477,6 +791,7 @@ export function ExaminationOfficerGradePublicationPage() {
       kioskAutoLockedPendingCount,
       lockedCount,
       pendingAiGradingCount,
+      pendingPronunciationTicketsCount,
       shiftStatusBlockReason,
       unlockedCount,
       unmarkedScheduledCount,
@@ -487,11 +802,22 @@ export function ExaminationOfficerGradePublicationPage() {
   return (
     <DialogScope name={shift?.shiftName}>
       <div className={eoUi.page}>
-      <header className={eoUi.pageHeader}>
-        <div className="min-w-0">
+      <header className={cn(eoUi.pageHeader, 'items-start')}>
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <Link
+            to="/examination-officer/grades"
+            aria-label="Quay lại danh sách ca"
+            title="Quay lại danh sách ca"
+            className={cn(eoUi.bannerBtnOutline, 'size-9 shrink-0 justify-center px-0')}
+          >
+            <ArrowLeft className="size-4" />
+          </Link>
+          <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
             <h2 className={eoUi.pageTitle}>
-              {shift ? `Hậu kiểm & khóa điểm · ${shift.shiftName}` : 'Hậu kiểm và khóa điểm'}
+              {shift
+                ? `${isAlreadyPublished ? 'Bảng điểm đã công bố' : 'Hậu kiểm & khóa điểm'} · ${shift.shiftName}`
+                : 'Hậu kiểm và khóa điểm'}
             </h2>
             {shift ? (
               <span className={eoUi.bannerPill}>
@@ -504,12 +830,10 @@ export function ExaminationOfficerGradePublicationPage() {
               ? `${formatRoomLabLabel(shift.roomLab)} · ${formatEoTimeRange(shift.startTime, shift.endTime)}`
               : 'Công bố và khóa cố định bảng điểm sau khi hoàn tất chấm & hậu kiểm.'}
           </p>
+          </div>
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <Link to="/examination-officer/grades" className={eoUi.bannerBtnOutline}>
-            <ArrowLeft className="size-4" /> Danh sách ca
-          </Link>
           <button
             type="button"
             onClick={() => void load()}
@@ -574,67 +898,166 @@ export function ExaminationOfficerGradePublicationPage() {
           </Link>
         </div>
       ) : null}
+
+      {sessionUnallocatedCount > 0 ? (
+        <div
+          role="status"
+          className={cn(
+            eoUi.focusWarn,
+            'flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs font-medium text-[#8A5307]',
+          )}
+        >
+          <span className="inline-flex min-w-0 flex-1 items-start gap-2">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <span>
+              Đợt thi này vẫn còn <strong>{sessionUnallocatedCount} thí sinh chưa được xếp phòng</strong>{' '}
+              — trạng thái đợt thi sẽ tiếp tục mở cho đến khi xếp phòng bổ sung hoặc gỡ khỏi danh
+              sách chờ.
+            </span>
+          </span>
+          {(overview?.sessionId ?? shift?.sessionId) ? (
+            <Link
+              to={`/examination-officer/exams/${encodeURIComponent(overview?.sessionId ?? shift?.sessionId ?? '')}?step=4`}
+              className={cn(eoUi.btnOutline, 'h-8 shrink-0 px-3 text-xs whitespace-nowrap')}
+            >
+              Về phân bổ đợt thi →
+            </Link>
+          ) : null}
+        </div>
+      ) : null}
+
+      {pendingKioskSyncTickets > 0 ? (
+        <div
+          role="status"
+          className={cn(
+            eoUi.focusWarn,
+            'flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs font-medium text-[#8A5307]',
+          )}
+        >
+          <span className="inline-flex min-w-0 flex-1 items-start gap-2">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <span>
+              Có <strong>{pendingKioskSyncTickets} thí sinh</strong> trong ca này đang còn bài thi
+              chờ đồng bộ từ Kiosk
+              {pendingKioskSyncAnswers > 0 ? ` (${pendingKioskSyncAnswers} câu chờ tải lên)` : ''}.
+              Vui lòng kiểm tra màn hình Giám sát trước khi chốt và công bố điểm.
+            </span>
+          </span>
+          <Link
+            to={`/examination-officer/monitor/${encodeURIComponent(shiftId)}`}
+            className={cn(eoUi.btnOutline, 'h-8 shrink-0 px-3 text-xs whitespace-nowrap')}
+          >
+            Mở Giám sát ca →
+          </Link>
+        </div>
+      ) : null}
+
+      {unresolvedDlqCount > 0 ? (
+        <div
+          role="alert"
+          className={cn(
+            eoUi.focusDanger,
+            'flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs font-medium text-[#B8344B]',
+          )}
+        >
+          <span className="inline-flex min-w-0 flex-1 items-start gap-2">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <span>
+              Phát hiện <strong>{unresolvedDlqCount} bài chấm gặp lỗi</strong> liên quan đến ca thi này chưa được xử lý.
+              Cần xem nguyên nhân và xử lý trước khi công bố điểm.
+            </span>
+          </span>
+          <Link
+            to="/examination-officer/dlq"
+            className={cn(eoUi.btnOutline, 'h-8 shrink-0 px-3 text-xs whitespace-nowrap')}
+          >
+            Xem bài chấm cần xử lý →
+          </Link>
+        </div>
+      ) : null}
       {overview ? (
-        <ShiftOverviewPanel
-          overview={overview}
-          defaultShowStudentTable={false}
-          canReassignStaff={
-            overview.summary.canReassignStaff &&
-            typeof officialExamService.reassignShiftStaff === 'function'
-          }
-          onReassignStaff={() =>
-            setReassignTarget({
-              shiftId: overview.shiftId,
-              shiftName: overview.shiftName,
-              roomLab: overview.roomLab,
-              shiftStatus: overview.status,
-              courseId: overview.courseId,
-              semesterId: overview.semesterId ?? undefined,
-              startTime: overview.startTime,
-              endTime: overview.endTime,
-              proctorUserId: overview.proctorUserId,
-              proctorName: overview.proctorName,
-              examinerUserId: overview.examinerUserId,
-              examinerName: overview.examinerName,
-            })
-          }
-          onUnsuspendStudent={
-            canUnsuspendAny
-              ? (student) =>
-                  setUnsuspendTarget({
-                    ticketId: student.ticketId,
-                    studentCode: student.studentCode,
-                    fullName: student.fullName,
-                    seatNumber: student.seatNumber,
-                    suspensionReason: student.overrideReason,
-                    canReopenForExam: false,
-                  })
-              : undefined
-          }
-          onSuspendStudent={
-            canSuspendAny
-              ? (student) =>
-                  setSuspendTarget({
-                    ticketId: student.ticketId,
-                    studentCode: student.studentCode,
-                    fullName: student.fullName,
-                    seatNumber: student.seatNumber,
-                    violationCount: student.violationCount,
-                  })
-              : undefined
-          }
-        />
+        <details className="group space-y-2">
+          <summary
+            className={cn(
+              eoUi.card,
+              'flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3.5 text-[#0F2854] transition hover:bg-[#F8FBFE] [&::-webkit-details-marker]:hidden',
+            )}
+          >
+            <span className="min-w-0">
+              <span className="block text-sm font-bold">Hồ sơ tổng hợp ca thi</span>
+              <span className="mt-0.5 block truncate text-xs font-medium text-[#526D8F]">
+                {overview.shiftName} · {getShiftStatusMeta(overview.status).label}
+              </span>
+            </span>
+            <span className="inline-flex shrink-0 items-center gap-2 text-xs font-semibold text-[#1C4D8D]">
+              Xem chi tiết
+              <ChevronDown
+                className="size-4 transition-transform group-open:rotate-180"
+                aria-hidden="true"
+              />
+            </span>
+          </summary>
+          <ShiftOverviewPanel
+            overview={overview}
+            defaultShowStudentTable={false}
+            canReassignStaff={
+              overview.summary.canReassignStaff &&
+              typeof officialExamService.reassignShiftStaff === 'function'
+            }
+            onReassignStaff={() =>
+              setReassignTarget({
+                shiftId: overview.shiftId,
+                shiftName: overview.shiftName,
+                roomLab: overview.roomLab,
+                shiftStatus: overview.status,
+                courseId: overview.courseId,
+                semesterId: overview.semesterId ?? undefined,
+                startTime: overview.startTime,
+                endTime: overview.endTime,
+                proctorUserId: overview.proctorUserId,
+                proctorName: overview.proctorName,
+                examinerUserId: overview.examinerUserId,
+                examinerName: overview.examinerName,
+              })
+            }
+            onUnsuspendStudent={
+              canUnsuspendAny
+                ? (student) =>
+                    setUnsuspendTarget({
+                      ticketId: student.ticketId,
+                      studentCode: student.studentCode,
+                      fullName: student.fullName,
+                      seatNumber: student.seatNumber,
+                      suspensionReason: student.overrideReason,
+                      canReopenForExam: false,
+                    })
+                : undefined
+            }
+            onSuspendStudent={
+              canSuspendAny
+                ? (student) =>
+                    setSuspendTarget({
+                      ticketId: student.ticketId,
+                      studentCode: student.studentCode,
+                      fullName: student.fullName,
+                      seatNumber: student.seatNumber,
+                      violationCount: student.violationCount,
+                    })
+                : undefined
+            }
+          />
+        </details>
       ) : null}
 
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <article className={cn(eoUi.statCardStatic, 'group flex-row items-center justify-between gap-3')}>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-xs font-semibold text-[#3A5A80]">Số bài chấm</p>
+            <p className="truncate text-xs font-semibold text-[#3A5A80]">Hồ sơ hậu kiểm</p>
             <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
               <strong className="text-2xl leading-none font-bold tracking-tight text-[#0F2854] tabular-nums">
                 {evidence.length}
               </strong>
-              <span className="truncate text-xs text-[#416084]">Tổng hồ sơ hậu kiểm trong ca</span>
+              <span className="truncate text-xs text-[#416084]">Tổng số bài trong ca</span>
             </div>
           </div>
           <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] text-white shadow-[0_6px_14px_-4px_rgba(37,99,235,0.45)]">
@@ -644,7 +1067,9 @@ export function ExaminationOfficerGradePublicationPage() {
         <article className={cn(eoUi.statCardStatic, 'group')}>
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-semibold text-[#3A5A80]">Chốt điểm Giám khảo</p>
+              <p className="truncate text-xs font-semibold text-[#3A5A80]">
+                {isAlreadyPublished ? 'Điểm đã khóa' : 'Chốt điểm Giám khảo'}
+              </p>
               <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                 <strong className="text-2xl leading-none font-bold tracking-tight text-[#0F2854] tabular-nums">
                   {lockedCount}/{evidence.length}
@@ -665,52 +1090,51 @@ export function ExaminationOfficerGradePublicationPage() {
               <LockKeyhole className="size-4" strokeWidth={2} aria-hidden="true" />
             </span>
           </div>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#D5E6F6]">
-            <div
-              className={cn(
-                'h-full rounded-full transition-[width] duration-300',
-                evidence.length > 0 && lockedCount === evidence.length
-                  ? 'bg-emerald-600'
-                  : 'bg-[#1C4D8D]',
-              )}
-              style={{
-                width: `${evidence.length > 0 ? Math.min(100, Math.round((lockedCount / evidence.length) * 100)) : 0}%`,
-              }}
-            />
-          </div>
+          {!isAlreadyPublished ? (
+            <div className="mt-2 w-full overflow-hidden rounded-full progress-track">
+              <div
+                className="h-full rounded-full progress-fill transition-[width] duration-300"
+                style={{
+                  width: `${evidence.length > 0 ? Math.min(100, Math.round((lockedCount / evidence.length) * 100)) : 0}%`,
+                }}
+              />
+            </div>
+          ) : null}
         </article>
         <article
           className={cn(
             eoUi.statCardStatic,
             'group flex-row items-center justify-between gap-3',
-            suspiciousCount > 0 && eoUi.focusWarn,
+            hasPendingAttention && eoUi.focusWarn,
           )}
         >
           <div className="min-w-0 flex-1">
-            <p className="truncate text-xs font-semibold text-[#3A5A80]">Cần lưu ý</p>
+            <p className="truncate text-xs font-semibold text-[#3A5A80]">{attentionLabel}</p>
             <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
               <strong
                 className={cn(
                   'text-2xl leading-none font-bold tracking-tight tabular-nums',
-                  suspiciousCount > 0 ? 'text-amber-700' : 'text-[#0F2854]',
+                  attentionNumberClass,
                 )}
               >
-                {suspiciousCount}
+                {attentionCount}
               </strong>
               <span className="truncate text-xs text-[#416084]">
-                {suspiciousCount > 0 ? 'Cần rà soát trước khi khóa sổ' : 'Không có bài bất thường'}
+                {attentionDescription}
               </span>
             </div>
           </div>
           <span
             className={cn(
               'grid size-9 shrink-0 place-items-center rounded-xl text-white',
-              suspiciousCount > 0
-                ? 'bg-[linear-gradient(135deg,#D97706_0%,#F59E0B_100%)] shadow-[0_6px_14px_-4px_rgba(217,119,6,0.42)]'
-                : 'bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] shadow-[0_6px_14px_-4px_rgba(37,99,235,0.45)]',
+              attentionIconClass,
             )}
           >
-            <AlertTriangle className="size-4" strokeWidth={2} aria-hidden="true" />
+            {hasPendingAttention ? (
+              <AlertTriangle className="size-4" strokeWidth={2} aria-hidden="true" />
+            ) : (
+              <ShieldCheck className="size-4" strokeWidth={2} aria-hidden="true" />
+            )}
           </span>
         </article>
         <article
@@ -735,11 +1159,11 @@ export function ExaminationOfficerGradePublicationPage() {
                 )}
                 aria-hidden="true"
               />
-              {isAlreadyPublished ? 'ĐÃ CÔNG BỐ' : 'CHƯA CÔNG BỐ'}
+              {isAlreadyPublished ? 'Đã công bố' : 'Chưa công bố'}
             </strong>
             {isAlreadyPublished && publishedTimestamp ? (
               <span className="mt-0.5 block truncate text-xs text-emerald-700 tabular-nums">
-                {new Date(publishedTimestamp).toLocaleString('vi-VN')}
+                {formatViDateTime(new Date(publishedTimestamp))}
               </span>
             ) : (
               <p className="mt-0.5 truncate text-xs text-[#526D8F]">Đang chờ khóa bảng điểm</p>
@@ -832,15 +1256,20 @@ export function ExaminationOfficerGradePublicationPage() {
                 <UserX className="size-4" /> Chốt vắng thi (0đ) cho {unmarkedScheduledCount} thí sinh
               </button>
             ) : null}
-            <button
-              type="button"
-              onClick={() => setConfirmPublishOpen(true)}
-              disabled={!canPublish}
-              className={eoUi.btnPrimary}
-            >
-              <LockKeyhole className="size-4" />{' '}
-              {isAlreadyPublished ? 'Đã công bố' : 'Công bố điểm'}
-            </button>
+            {isAlreadyPublished ? (
+              <span className={cn(eoUi.pillSuccess, 'inline-flex items-center gap-1.5 px-3 py-2')}>
+                <LockKeyhole className="size-4" aria-hidden="true" /> Đã công bố
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmPublishOpen(true)}
+                disabled={!canPublish}
+                className={eoUi.btnPrimary}
+              >
+                <LockKeyhole className="size-4" /> Công bố điểm
+              </button>
+            )}
           </div>
         </div>
         {loading && evidence.length === 0 ? (
@@ -881,23 +1310,48 @@ export function ExaminationOfficerGradePublicationPage() {
                 const isNoAnswers = Boolean(item.hasNoAnswers) && !isSuspended && !isAbsent && !isAutoLocked
                 const ticketStatusMeta = getTicketStatusMeta(item.status)
                 const progress = getSubmissionGradingProgress(item)
+                const pendingPronunciationCount = getPendingPronunciationReviewCount(item)
                 const displayedAiScore = item.ticketTotalAiScore ?? item.aiScore
                 const displayedFinalScore = item.ticketTotalFinalScore ?? item.finalScore
+                const pendingDiscipline = pendingDisciplineByTicket.get(item.ticketId) ?? null
+                const overviewStudent = overviewStudentByTicket.get(item.ticketId)
+                const normalizedItemStatus = item.status.trim().toUpperCase()
+                const hasPendingDiscipline = Boolean(
+                  pendingDiscipline && !isSuspended && !item.isLocked,
+                )
+                const hasDisciplineOrSuspiciousFlag =
+                  hasPendingDiscipline ||
+                  Boolean(item.isSuspicious) ||
+                  (overviewStudent?.violationCount ?? 0) > 0
+                const isEligibleForSuspend =
+                  effectiveShiftStatus !== 'cancelled' &&
+                  effectiveShiftStatus !== 'scheduled' &&
+                  !isSuspended &&
+                  !isAbsent &&
+                  normalizedItemStatus !== 'SCHEDULED' &&
+                  normalizedItemStatus !== 'PUBLISHED'
                 const canUnsuspendRow = Boolean(
                   canUnsuspendAny && isSuspended && !item.isLocked,
                 )
                 const canSuspendRow = Boolean(
-                  canSuspendAny && isAutoLocked && !item.isLocked,
+                  canSuspendAny &&
+                    !item.isLocked &&
+                    isEligibleForSuspend &&
+                    (isAutoLocked || hasDisciplineOrSuspiciousFlag),
                 )
                 const noteText =
                   item.suspiciousReason ||
-                  (isSuspended
-                    ? formatSuspensionReason(item.overrideReason)
-                    : isAbsent
-                      ? formatAbsentReason(item.overrideReason)
-                      : isNoAnswers
-                        ? 'Đã vào thi nhưng không trả lời câu hỏi nào (0.00đ)'
-                        : '')
+                  (hasPendingDiscipline
+                    ? pendingDiscipline?.reason?.trim() || 'Giám thị đề nghị xem xét đình chỉ thi'
+                    : isSuspended
+                      ? formatSuspensionReason(item.overrideReason)
+                      : isAbsent
+                        ? formatAbsentReason(item.overrideReason)
+                        : isNoAnswers
+                          ? 'Đã vào thi nhưng không trả lời câu hỏi nào (0.00đ)'
+                          : pendingPronunciationCount > 0
+                            ? `Còn ${pendingPronunciationCount} câu đọc từ chờ Giảng viên duyệt phát âm`
+                            : '')
                 return (
                   <tr
                     key={`${item.ticketId}-${item.questionId ?? 'summary'}`}
@@ -916,6 +1370,11 @@ export function ExaminationOfficerGradePublicationPage() {
                           }
                         >
                           {progress.graded}/{progress.total} câu đã chấm
+                        </span>
+                      ) : null}
+                      {pendingPronunciationCount > 0 ? (
+                        <span className="mt-0.5 block text-[11px] font-semibold text-[#8A5307]">
+                          Chờ GV duyệt phát âm ({pendingPronunciationCount} câu)
                         </span>
                       ) : null}
                     </td>
@@ -952,19 +1411,20 @@ export function ExaminationOfficerGradePublicationPage() {
                         <span className={eoUi.pillDanger}>Đình chỉ</span>
                       ) : isAbsent ? (
                         <span className={eoUi.pillNeutral}>Vắng thi</span>
+                      ) : hasPendingDiscipline ? (
+                        <span className={eoUi.pillDanger}>Đề nghị đình chỉ</span>
                       ) : isNoAnswers ? (
                         <span className={eoUi.pillWarning}>Không làm bài</span>
                       ) : item.isSuspicious ? (
                         <span className={eoUi.pillDanger}>Nghi ngờ</span>
+                      ) : pendingPronunciationCount > 0 ? (
+                        <span className={eoUi.pillWarning}>Chờ duyệt phát âm</span>
                       ) : (
                         <span className={eoUi.pillSuccess}>Bình thường</span>
                       )}
                     </td>
-                    <td
-                      className="max-w-[260px] truncate px-5 py-3.5 text-xs text-[#314C70]"
-                      title={noteText || undefined}
-                    >
-                      {noteText || '—'}
+                    <td className="max-w-[260px] px-5 py-3.5 align-top text-xs text-[#314C70]">
+                      <ExpandableReasonText text={noteText} />
                     </td>
                     {showRowActionColumn ? (
                       <td className="px-5 py-3.5 text-right whitespace-nowrap">
@@ -985,21 +1445,35 @@ export function ExaminationOfficerGradePublicationPage() {
                           >
                             <RotateCcw className="size-3.5" /> Gỡ đình chỉ
                           </button>
-                        ) : canSuspendRow ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSuspendTarget({
-                                ticketId: item.ticketId,
-                                studentCode: item.studentCode,
-                                fullName: item.fullName,
-                                seatNumber: item.seatNumber,
-                              })
-                            }
-                            className={cn(eoUi.btnDangerSoft, 'h-8 px-3 text-xs')}
-                          >
-                            <Ban className="size-3.5" /> Đình chỉ thi
-                          </button>
+                        ) : canSuspendRow || hasPendingDiscipline ? (
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {hasPendingDiscipline && pendingDiscipline ? (
+                              <button
+                                type="button"
+                                onClick={() => setDisciplineReviewTarget(pendingDiscipline)}
+                                className={cn(eoUi.btnOutline, 'h-8 px-3 text-xs')}
+                              >
+                                Xem xét kỷ luật
+                              </button>
+                            ) : null}
+                            {canSuspendRow ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSuspendTarget({
+                                    ticketId: item.ticketId,
+                                    studentCode: item.studentCode,
+                                    fullName: item.fullName,
+                                    seatNumber: item.seatNumber,
+                                    violationCount: overviewStudent?.violationCount,
+                                  })
+                                }
+                                className={cn(eoUi.btnDangerSoft, 'h-8 px-3 text-xs')}
+                              >
+                                <Ban className="size-3.5" /> Đình chỉ thi
+                              </button>
+                            ) : null}
+                          </div>
                         ) : (
                           <span className="text-xs text-[#7290B0]">—</span>
                         )}
@@ -1067,6 +1541,18 @@ export function ExaminationOfficerGradePublicationPage() {
         onClose={() => setSuspendTarget(null)}
         onSuspended={() => void load()}
       />
+
+      {disciplineReviewTarget ? (
+        <IncidentReview
+          key={disciplineReviewTarget.id}
+          row={disciplineReviewTarget}
+          close={() => setDisciplineReviewTarget(null)}
+          complete={() => {
+            setDisciplineReviewTarget(null)
+            void load()
+          }}
+        />
+      ) : null}
     </div>
     </DialogScope>
   )

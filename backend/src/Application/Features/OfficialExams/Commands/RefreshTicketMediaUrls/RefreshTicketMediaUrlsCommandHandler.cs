@@ -82,16 +82,21 @@ public sealed class RefreshTicketMediaUrlsCommandHandler(
         }
 
         var nowUtc = TicketSectionClockHelper.AsUtc(_clock.GetUtcNow().UtcDateTime);
-        var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc, ticket);
-        if (shiftWindowError is not null)
+        if (ticket.Shift.StartTime != default && nowUtc < TicketSectionClockHelper.AsUtc(ticket.Shift.StartTime))
         {
-            return Result<RefreshTicketMediaUrlsResponse>.Failure(shiftWindowError);
+            return Result<RefreshTicketMediaUrlsResponse>.Failure(OfficialExamErrors.ShiftNotOpen);
         }
 
         if (!ticket.Shift.IsExamPublished
             || !string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase))
         {
             return Result<RefreshTicketMediaUrlsResponse>.Failure(OfficialExamErrors.ShiftNotOpen);
+        }
+
+        var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc, ticket);
+        if (shiftWindowError is not null)
+        {
+            return Result<RefreshTicketMediaUrlsResponse>.Failure(shiftWindowError);
         }
 
         if (!ticket.SessionSetId.HasValue || ticket.SessionSet is null)

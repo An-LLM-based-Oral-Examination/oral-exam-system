@@ -220,15 +220,15 @@ describe('Wave 1 EO workflow fixes', () => {
       </MemoryRouter>,
     )
 
-    expect(await screen.findByText(/Ca 1 Chưa Mở/)).toBeInTheDocument()
-    const deleteButtons = screen.getAllByRole('button', { name: /Xóa ca/i })
-    // Only the scheduled unpublished shift has Xóa ca (NOT the cancelled shift!)
+    expect(await screen.findByText(/Lab 101/)).toBeInTheDocument()
+    const deleteButtons = screen.getAllByRole('button', { name: /Xóa phòng/i })
+    // Only the scheduled unpublished shift has Xóa phòng (NOT the cancelled shift!)
     expect(deleteButtons).toHaveLength(1)
 
     fireEvent.click(deleteButtons[0])
     const confirmDialog = await screen.findByRole('alertdialog')
     expect(confirmDialog).toHaveTextContent(/thu hồi toàn bộ ghế chưa sử dụng/i)
-    fireEvent.click(within(confirmDialog).getByRole('button', { name: /Thu hồi ghế & Xóa ca/i }))
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: /Thu hồi ghế & Xóa phòng/i }))
 
     await waitFor(() =>
       expect(officialExamService.deleteShift).toHaveBeenCalledWith('shift-with-tickets', {
@@ -342,18 +342,27 @@ describe('Wave 1 EO workflow fixes', () => {
       </MemoryRouter>,
     )
 
-    expect(await screen.findByText(/Ca Quá Giờ/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Xóa ca/i })).toBeDisabled()
-    const cancelBtn = screen.getByRole('button', { name: /Hủy ca/i })
+    expect(await screen.findByText(/Phòng 101/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Xóa phòng/i })).toBeDisabled()
+    const cancelBtn = screen.getByRole('button', { name: /Hủy phòng thi/i })
     expect(cancelBtn).toBeEnabled()
     fireEvent.click(cancelBtn)
-    const cancelDialog = await screen.findByRole('alertdialog')
-    fireEvent.click(within(cancelDialog).getByRole('button', { name: /Xác nhận hủy ca/i }))
+    const cancelDialog = await screen.findByRole('dialog')
+    const confirmCancelBtn = within(cancelDialog).getByRole('button', {
+      name: /Xác nhận hủy phòng thi/i,
+    })
+    expect(confirmCancelBtn).toBeDisabled()
+    fireEvent.change(within(cancelDialog).getByLabelText(/Lý do hủy phòng/i), {
+      target: { value: 'Phòng thi đã quá giờ dự kiến, chuyển dồn sang ca khác' },
+    })
+    expect(confirmCancelBtn).toBeEnabled()
+    fireEvent.click(confirmCancelBtn)
 
     await waitFor(() =>
       expect(officialExamService.updateShiftStatus).toHaveBeenCalledWith(
         'shift-past-start',
         'cancelled',
+        'Phòng thi đã quá giờ dự kiến, chuyển dồn sang ca khác',
       ),
     )
 

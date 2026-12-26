@@ -216,7 +216,8 @@ public static class TicketSectionClockHelper
         DateTime cursorUtc,
         DateTime effectiveExamDeadline,
         DateTime nowUtc,
-        IEnumerable<TicketSlotState>? slotStates = null)
+        IEnumerable<TicketSlotState>? slotStates = null,
+        IReadOnlyList<ExamRecoveryIncident>? resumed = null)
     {
         var cursor = AsUtc(cursorUtc);
         var examDeadline = AsUtc(effectiveExamDeadline);
@@ -247,11 +248,24 @@ public static class TicketSectionClockHelper
             }
 
             var nextDeadline = MinUtc(cursor.AddSeconds(next.AllocatedSeconds), examDeadline);
+            // The server may have compensated the previous part before receiving the offline handoff.
+            // Replay only approved gaps in this part, without increasing the exam deadline again.
+            if (resumed != null)
+            {
+                foreach (var gap in resumed)
+                {
+                    var detected = AsUtc(gap.DetectedAt);
+                    if (detected >= cursor && detected < nextDeadline)
+                        nextDeadline = MinUtc(nextDeadline.AddSeconds(gap.CompensationSeconds), examDeadline);
+                }
+            }
             if (nextDeadline <= utc)
             {
                 next.Status = TicketSectionStatus.TimedOut;
-                next.StartedAt = null;
-                next.DeadlineUtc = null;
+                // A kiosk may already have answered this entire part offline.
+                // Preserve its authoritative window for sealed delivery without reopening it.
+                next.StartedAt = cursor;
+                next.DeadlineUtc = nextDeadline;
                 next.CompletedAt = nextDeadline;
                 next.CompletionReason = SectionCompletionReason.SectionTimeout;
                 next.UnusedSecondsCarriedOut = 0;

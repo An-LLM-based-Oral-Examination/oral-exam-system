@@ -113,6 +113,24 @@ public sealed class ReassignExamShiftStaffCommandHandler(
                             "UNPROCESSABLE: Giám khảo phải là tài khoản Giảng viên đang hoạt động.");
                     }
 
+                    var shiftSessionScope = await context.OfficialExamSessions
+                        .AsNoTracking()
+                        .Where(s => s.Id == shift.SessionId)
+                        .Select(s => new { s.CourseId, s.SemesterId })
+                        .FirstOrDefaultAsync(ct);
+
+                    if (shiftSessionScope is not null
+                        && !await OfficialExamStaffRules.IsExaminerEligibleForCourseAsync(
+                            context,
+                            shiftSessionScope.CourseId,
+                            shiftSessionScope.SemesterId != Guid.Empty ? shiftSessionScope.SemesterId : null,
+                            examiner.Id,
+                            ct))
+                    {
+                        return Result<ReassignExamShiftStaffResponseDto>.Failure(
+                            "UNPROCESSABLE: Giám khảo chấm thi phải là Giảng viên thuộc bộ môn của môn thi này.");
+                    }
+
                     Guid effectiveProctorId;
                     string effectiveProctorName;
 
@@ -143,24 +161,42 @@ public sealed class ReassignExamShiftStaffCommandHandler(
 
                         var proctor = await context.Users
                             .AsNoTracking()
-                            .Where(u => u.Id == request.ProctorUserId && u.IsActive && u.Role == UserRole.Proctor)
+                            .Where(u => u.Id == request.ProctorUserId && u.IsActive
+                                && (u.Role == UserRole.Proctor || u.Role == UserRole.Lecturer))
                             .Select(u => new { u.Id, u.FullName })
                             .FirstOrDefaultAsync(ct);
 
                         if (proctor is null)
                         {
                             return Result<ReassignExamShiftStaffResponseDto>.Failure(
-                                "UNPROCESSABLE: Giám thị phải là tài khoản Giám thị đang hoạt động.");
+                                "UNPROCESSABLE: Giám thị phải là tài khoản Giám thị hoặc Giảng viên đang hoạt động.");
+                        }
+
+                        var shiftStartUtc = OfficialExamSchedulingHelper.NormalizeUtc(shift.StartTime);
+                        var shiftEndUtc = OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime);
+                        var effectiveShiftEndUtc = shiftEndUtc;
+                        if (!string.Equals(shift.Status, ExamShiftWindow.Completed, StringComparison.OrdinalIgnoreCase))
+                        {
+                            var maxEndWithCompensation = await ExamShiftWindow.MaxEndForShiftAsync(context, shift, ct);
+                            if (maxEndWithCompensation > shiftEndUtc)
+                            {
+                                var occupiedWithGrace = maxEndWithCompensation + ExamShiftWindow.SubmissionGracePeriod;
+                                if (occupiedWithGrace > effectiveShiftEndUtc)
+                                {
+                                    effectiveShiftEndUtc = occupiedWithGrace;
+                                }
+                            }
                         }
 
                         var staffConflict = await OfficialExamSchedulingHelper.FindStaffScheduleConflictAsync(
                             context,
-                            OfficialExamSchedulingHelper.NormalizeUtc(shift.StartTime),
-                            OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime),
+                            shiftStartUtc,
+                            effectiveShiftEndUtc,
                             proctor.Id,
                             examiner.Id,
                             excludeShiftId: shift.Id,
-                            ct);
+                            ct,
+                            enforceTurnaroundGap: shift.ProctorUserId != proctor.Id);
 
                         if (staffConflict is not null)
                         {

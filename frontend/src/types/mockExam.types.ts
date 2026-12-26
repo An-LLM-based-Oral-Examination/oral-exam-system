@@ -1,6 +1,7 @@
 /**
  * Hợp đồng MF-02 — thi thử vấn đáp bấm giờ có hạn ngạch.
  */
+import type { ExamInputMode } from './practice.types'
 
 export interface MockExamQuota {
   courseId: string
@@ -44,6 +45,7 @@ export interface StartMockExamResponse {
   hasFollowUp: boolean
   durationMinutes: number
   transcriptBufferSeconds?: number
+  examInputMode?: ExamInputMode
   maxFollowUps?: number
   startedAt: string
   expiresAt: string
@@ -125,6 +127,7 @@ export interface MockExamScorecard {
   courseName: string
   cloCode?: string | null
   transcriptBufferSeconds?: number
+  examInputMode?: ExamInputMode
   maxFollowUps?: number
   totalScore: number
   classification: string

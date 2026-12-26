@@ -89,6 +89,23 @@ public sealed class CurateExamQuestionBankCommandHandler(IApplicationDbContext c
                 "CONFLICT: Chỉ có thể phân loại các câu hỏi đang ở trạng thái chờ tổng hợp nạp kho (PENDING_CURATION).");
         }
 
+        var alreadyPromotedOriginIds = await context.ExamQuestions
+            .AsNoTracking()
+            .Where(q =>
+                q.OriginQuestionId.HasValue
+                && distinctIds.Contains(q.OriginQuestionId.Value)
+                && !q.IsPaperCopy
+                && !q.IsDeleted)
+            .Select(q => q.OriginQuestionId!.Value)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
+        if (alreadyPromotedOriginIds.Count > 0)
+        {
+            return Result<CurateExamQuestionBankResultDto>.Failure(
+                "CONFLICT: Một hoặc nhiều câu hỏi đã được nạp bản chính thức vào ngân hàng đề trước đó.");
+        }
+
         if (normalizedDecision == BankCurationStatus.CuratedIntoBank
             && questions.Any(q => q.ApprovalStatus != ApprovalStatus.Approved))
         {
@@ -104,12 +121,8 @@ public sealed class CurateExamQuestionBankCommandHandler(IApplicationDbContext c
             question.BankCurationStatus = normalizedDecision;
             question.CuratedBy = request.ActorUserId;
             question.CuratedAt = now;
-
-            if (normalizedDecision == BankCurationStatus.CuratedIntoBank)
-            {
-                question.IsActive = true;
-            }
-            // Với EXCLUDED_FROM_BANK: giữ nguyên IsDeleted = false để bảo toàn lịch sử bài thi và phúc khảo.
+            // Đồng bộ vòng đời 3NF: nạp kho -> IsActive = true; loại khỏi kho -> IsActive = false (giữ IsDeleted = false để bảo toàn lịch sử).
+            question.IsActive = normalizedDecision == BankCurationStatus.CuratedIntoBank;
         }
 
         context.AuditLogs.Add(new AuditLog

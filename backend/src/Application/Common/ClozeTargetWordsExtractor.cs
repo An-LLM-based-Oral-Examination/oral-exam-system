@@ -41,6 +41,9 @@ public static partial class ClozeTargetWordsExtractor
     [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
     private static partial Regex MultiWhitespaceRegex();
 
+    [GeneratedRegex(@"^\s*(?:\(\s*\d{1,2}\s*\)|\d{1,2}\s*[\.\)\:\-\s])\s*(?<word>[A-Za-z][A-Za-z'-]{0,30})(?:\s|$|[,;:\-\(\[])", RegexOptions.Multiline | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex NumberedLineFirstWordRegex();
+
     [GeneratedRegex(@"^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
     private static partial Regex EdgePunctuationRegex();
 
@@ -58,6 +61,26 @@ public static partial class ClozeTargetWordsExtractor
         var keyMatch = BracketKeyBlockRegex().Match(sampleAnswer);
         if (!keyMatch.Success)
         {
+            // Fallback cho đáp án bảng/danh sách đánh số từng dòng (ví dụ: "1 gestures Vocabulary: manners...")
+            var lineMatches = NumberedLineFirstWordRegex().Matches(sampleAnswer);
+            if (lineMatches.Count >= 2)
+            {
+                var lineWords = new List<string>(lineMatches.Count);
+                foreach (Match lm in lineMatches)
+                {
+                    var w = NormalizeTargetTerm(lm.Groups["word"].Value);
+                    if (!string.IsNullOrWhiteSpace(w) && !IsOrdinalIndexFiller(w))
+                    {
+                        lineWords.Add(w);
+                    }
+                }
+
+                if (lineWords.Count >= 2)
+                {
+                    return lineWords;
+                }
+            }
+
             return [];
         }
 

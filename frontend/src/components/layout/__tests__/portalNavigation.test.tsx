@@ -52,6 +52,9 @@ describe('portal navigation boundaries', () => {
         '/lecturer/question-bank',
         '/lecturer/exam-authoring',
         '/lecturer/audit',
+        '/lecturer/appeals',
+        '/lecturer/question-bank?view=bank',
+        '/proctor',
       ],
     ],
     [
@@ -59,10 +62,10 @@ describe('portal navigation boundaries', () => {
       [
         '/department-head/dashboard',
         '/department-head/courses',
-        '/department-head/lecturer-assignments',
+        '/department-head/question-bank',
+        '/department-head/exam-structures?view=bank',
         '/department-head/question-review',
         '/department-head/exam-structures',
-        '/department-head/ai-calibration',
       ],
     ],
     ['Proctor', ['/proctor']],
@@ -163,8 +166,8 @@ describe('portal navigation boundaries', () => {
     expect(links).not.toContain('/examination-officer/ai-calibration')
     expect(links).not.toContain('/examination-officer/tickets/assign')
     expect(screen.getByText('Điều hành')).toBeInTheDocument()
-    expect(screen.getByText('Tổ chức & Coi thi')).toBeInTheDocument()
-    expect(screen.getByText('Hậu kỳ & Sự cố')).toBeInTheDocument()
+    expect(screen.getByText('Tổ chức kỳ thi')).toBeInTheDocument()
+    expect(screen.getByText('Kết quả & Hậu kiểm')).toBeInTheDocument()
     expect(links.some((path) => path?.startsWith('/lecturer/'))).toBe(false)
     expect(links.some((path) => path?.startsWith('/admin/'))).toBe(false)
     expect(links.some((path) => path?.startsWith('/department-head/'))).toBe(false)

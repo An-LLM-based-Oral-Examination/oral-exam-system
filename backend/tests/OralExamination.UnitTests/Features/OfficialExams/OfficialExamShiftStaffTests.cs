@@ -103,8 +103,9 @@ public sealed class OfficialExamShiftStaffTests
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        result.Value.Proctors.Select(p => p.UserId).Should().BeEquivalentTo(new[] { proctor1.Id, proctor2.Id });
-        result.Value.Proctors.Should().OnlyContain(p => p.Role == UserRole.Proctor);
+        result.Value.Proctors.Select(p => p.UserId).Should().Contain(new[] { proctor1.Id, proctor2.Id, lecSwd1.Id, lecSwd2.Id, lecSeOther.Id, lecEnt.Id });
+        result.Value.Proctors.Select(p => p.UserId).Should().NotContain(new[] { headSe.Id, headEnt.Id, inactiveLec.Id });
+        result.Value.Proctors.Should().OnlyContain(p => p.Role == UserRole.Proctor || p.Role == UserRole.Lecturer);
 
         var examinerIds = result.Value.Examiners.Select(e => e.UserId).ToList();
         examinerIds.Should().Contain(lecSwd1.Id);
@@ -160,7 +161,7 @@ public sealed class OfficialExamShiftStaffTests
             new GetOfficialExamShiftStaffQuery(officer.Id, null, null),
             CancellationToken.None);
         allWithoutCourse.IsSuccess.Should().BeTrue();
-        allWithoutCourse.Value.Proctors.Select(p => p.UserId).Should().Equal(proctor.Id);
+        allWithoutCourse.Value.Proctors.Select(p => p.UserId).Should().BeEquivalentTo(new[] { proctor.Id, lecturer.Id });
         allWithoutCourse.Value.Examiners.Select(e => e.UserId).Should().Equal(lecturer.Id);
         allWithoutCourse.Value.Examiners.Select(e => e.UserId).Should().NotContain(new[] { deptHead.Id, proctor.Id, inactiveLecturer.Id });
 
@@ -209,12 +210,11 @@ public sealed class OfficialExamShiftStaffTests
             CancellationToken.None);
 
         zeroAssignedResult.IsSuccess.Should().BeTrue();
-        zeroAssignedResult.Value.Examiners.Select(e => e.UserId).Should().Equal(spareLecturer.Id);
-        zeroAssignedResult.Value.Examiners.Select(e => e.UserId).Should().NotContain(headSe.Id);
-        zeroAssignedResult.Value.Examiners.Select(e => e.UserId).Should().NotContain(headEnt.Id);
-        zeroAssignedResult.Value.Examiners.Should().OnlyContain(e => e.Role == UserRole.Lecturer);
+        zeroAssignedResult.Value.Examiners.Should().BeEmpty();
+        zeroAssignedResult.Value.Proctors.Select(p => p.UserId).Should().Contain(spareLecturer.Id);
+        zeroAssignedResult.Value.Proctors.Select(p => p.UserId).Should().NotContain(new[] { headSe.Id, headEnt.Id });
 
-        // Ca 1 GV thuộc môn (< 2): phải chạy nhánh excludedIds.Count > 0 để bổ sung GV dự phòng không trùng và vẫn loại TBM
+        // Có 1 GV thuộc môn: chỉ trả GV thuộc bộ môn đó, không kéo GV ngoài bộ môn hay TBM
         var assignedLecturer = new User { Email = "assigned@fpt.edu.vn", FullName = "GV Đúng Môn", Role = UserRole.Lecturer, IsActive = true };
         db.Users.Add(assignedLecturer);
         db.CourseLecturers.Add(new CourseLecturer
@@ -232,9 +232,8 @@ public sealed class OfficialExamShiftStaffTests
             CancellationToken.None);
 
         oneAssignedResult.IsSuccess.Should().BeTrue();
-        oneAssignedResult.Value.Examiners.Select(e => e.UserId).Should().Equal(assignedLecturer.Id, spareLecturer.Id);
+        oneAssignedResult.Value.Examiners.Select(e => e.UserId).Should().Equal(assignedLecturer.Id);
         oneAssignedResult.Value.Examiners[0].IsCourseAssigned.Should().BeTrue();
-        oneAssignedResult.Value.Examiners[1].IsCourseAssigned.Should().BeFalse();
         oneAssignedResult.Value.Examiners.Should().OnlyContain(e => e.Role == UserRole.Lecturer);
     }
 

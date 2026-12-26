@@ -8,6 +8,7 @@ import type { ExamShift, OfficialExamSession } from '@/types/officialExam.types'
 import { cn } from '@/lib/utils'
 import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { pickCurrentSemester, sortSemestersNewestFirst } from '@/lib/semester'
+import { courseCodeTone } from '@/lib/courseCodeTone'
 import { EmptyState } from '@/components/common/EmptyState'
 import { FilterDropMenu, type FilterDropMenuOption } from '@/components/common/FilterDropMenu'
 import { ListPagination } from '@/components/common/ListPagination'
@@ -20,7 +21,18 @@ import { userMessage } from '@/lib/userMessage'
 
 const SELECTOR_PAGE_SIZE = 12
 
-type GradeTabValue = 'unpublished' | 'in_progress' | 'published' | 'ALL'
+type GradeCategory =
+  | 'ready_to_publish'
+  | 'post_review'
+  | 'in_progress'
+  | 'scheduled'
+  | 'published'
+  | 'cancelled'
+  | 'other'
+
+type GradeTabValue = GradeCategory | 'ALL'
+
+type GradeTabCounts = Record<GradeCategory, number> & { all: number }
 
 function isDateWithinSemester(isoOrDate: string | null | undefined, semester: SemesterOption): boolean {
   if (!isoOrDate || !semester.startDate || !semester.endDate) return false
@@ -43,41 +55,56 @@ function shiftMatchesSemester(
   )
 }
 
-function isShiftUnpublishedCompleted(shift: ExamShift): boolean {
-  return !shift.isGradesPublished && Boolean(shift.gradingFinalizedAt) && shift.status.trim().toLowerCase() === 'completed'
+function getGradeCategory(shift: ExamShift): GradeCategory {
+  if (shift.isGradesPublished) return 'published'
+
+  const status = shift.status.trim().toLowerCase()
+  if (status === 'completed') {
+    return shift.gradingFinalizedAt ? 'ready_to_publish' : 'post_review'
+  }
+  if (status === 'in_progress') return 'in_progress'
+  if (status === 'scheduled') return 'scheduled'
+  if (status === 'cancelled') return 'cancelled'
+  return 'other'
 }
 
 function getGradePriorityRank(shift: ExamShift): number {
-  if (isShiftUnpublishedCompleted(shift)) return 0
-  if (shift.isGradesPublished) return 3
-  const status = shift.status.trim().toLowerCase()
-  if (status === 'in_progress') return 1
-  if (status === 'scheduled') return 2
-  return 4
+  const ranks: Record<GradeCategory, number> = {
+    ready_to_publish: 0,
+    post_review: 1,
+    in_progress: 2,
+    scheduled: 3,
+    published: 4,
+    cancelled: 5,
+    other: 6,
+  }
+  return ranks[getGradeCategory(shift)]
 }
 
 function getPublicationBadge(shift: ExamShift): { label: string; className: string } {
-  if (shift.isGradesPublished) {
-    return { label: 'Đã khóa điểm', className: eoUi.pillSuccess }
+  const category = getGradeCategory(shift)
+  if (category === 'published') {
+    return { label: 'Đã công bố', className: eoUi.pillSuccess }
   }
-  const status = shift.status.trim().toLowerCase()
-  if (status === 'completed') {
-    if (!shift.gradingFinalizedAt) return { label: 'Chờ hoàn tất hậu kiểm', className: eoUi.pillBrand }
-    return {
-      label: 'Sẵn sàng công bố',
-      className: eoUi.pillWarning,
-    }
+  if (category === 'ready_to_publish') {
+    return { label: 'Chờ công bố', className: eoUi.pillWarning }
   }
-  if (status === 'in_progress') {
+  if (category === 'post_review') {
+    return { label: 'Chờ hậu kiểm', className: eoUi.pillBrand }
+  }
+  if (category === 'in_progress') {
     return {
       label: 'Đang thi',
       className: eoUi.pillBrand,
     }
   }
-  if (status === 'cancelled') {
+  if (category === 'cancelled') {
     return { label: 'Đã hủy', className: eoUi.pillDanger }
   }
-  return { label: 'Đã lên lịch', className: eoUi.pillNeutral }
+  if (category === 'scheduled') {
+    return { label: 'Đã lên lịch', className: eoUi.pillNeutral }
+  }
+  return { label: 'Trạng thái khác', className: eoUi.pillNeutral }
 }
 
 export function ExaminationOfficerGradeSelectorPage() {
@@ -204,8 +231,13 @@ export function ExaminationOfficerGradeSelectorPage() {
       const scopedForTab = activeSem
         ? loadedShifts.filter((shift) => shiftMatchesSemester(shift, activeSem, sessionMap))
         : loadedShifts
-      const hasUnpublished = scopedForTab.some(isShiftUnpublishedCompleted)
-      setStatusFilter(hasUnpublished ? 'unpublished' : 'ALL')
+      const hasReadyToPublish = scopedForTab.some(
+        (shift) => getGradeCategory(shift) === 'ready_to_publish',
+      )
+      const hasPostReview = scopedForTab.some(
+        (shift) => getGradeCategory(shift) === 'post_review',
+      )
+      setStatusFilter(hasReadyToPublish ? 'ready_to_publish' : hasPostReview ? 'post_review' : 'ALL')
       userPickedTabRef.current = true
     }
 
@@ -251,40 +283,31 @@ export function ExaminationOfficerGradeSelectorPage() {
     return shifts.filter((shift) => shiftMatchesSemester(shift, activeSemester, sessionsById))
   }, [activeSemester, sessionsById, shifts])
 
-  const tabCounts = useMemo(() => {
-    let unpublished = 0
-    let inProgress = 0
-    let published = 0
-    for (const shift of semesterScopedShifts) {
-      if (shift.isGradesPublished) {
-        published += 1
-      } else {
-        const status = shift.status.trim().toLowerCase()
-        if (isShiftUnpublishedCompleted(shift)) unpublished += 1
-        else if (status === 'in_progress') inProgress += 1
-      }
-    }
-    return {
-      unpublished,
-      inProgress,
-      published,
+  const tabCounts = useMemo<GradeTabCounts>(() => {
+    const counts: GradeTabCounts = {
+      ready_to_publish: 0,
+      post_review: 0,
+      in_progress: 0,
+      scheduled: 0,
+      published: 0,
+      cancelled: 0,
+      other: 0,
       all: semesterScopedShifts.length,
     }
+    for (const shift of semesterScopedShifts) {
+      counts[getGradeCategory(shift)] += 1
+    }
+    return counts
   }, [semesterScopedShifts])
 
   const filteredShifts = useMemo(() => {
     const term = search.trim().toLowerCase()
     const matched = semesterScopedShifts.filter((shift) => {
       const sessionTitle = sessionsById.get(shift.sessionId)?.title ?? ''
-      const normalizedStatus = shift.status.trim().toLowerCase()
       const matchesStatus =
         statusFilter === 'ALL'
           ? true
-          : statusFilter === 'published'
-            ? Boolean(shift.isGradesPublished)
-            : statusFilter === 'unpublished'
-              ? isShiftUnpublishedCompleted(shift)
-              : !shift.isGradesPublished && normalizedStatus === 'in_progress'
+          : getGradeCategory(shift) === statusFilter
       const matchesSearch =
         !term ||
         [shift.shiftName, shift.roomLab, sessionTitle]
@@ -389,7 +412,7 @@ export function ExaminationOfficerGradeSelectorPage() {
             ) : null}
           </div>
           <StatusTabs
-            variant="pills"
+            variant="tabs"
             label="Lọc trạng thái công bố điểm"
             value={statusFilter}
             onChange={(nextStatus) => {
@@ -399,16 +422,28 @@ export function ExaminationOfficerGradeSelectorPage() {
             }}
             options={[
               {
-                value: 'unpublished',
+                value: 'ready_to_publish',
                 label: 'Chờ công bố',
-                count: tabCounts.unpublished,
+                count: tabCounts.ready_to_publish,
                 dotClass: 'bg-amber-500',
               },
               {
+                value: 'post_review',
+                label: 'Chờ hậu kiểm',
+                count: tabCounts.post_review,
+                dotClass: 'bg-sky-600',
+              },
+              {
                 value: 'in_progress',
-                label: 'Đang diễn ra',
-                count: tabCounts.inProgress,
+                label: 'Đang thi',
+                count: tabCounts.in_progress,
                 dotClass: 'bg-[#1C4D8D]',
+              },
+              {
+                value: 'scheduled',
+                label: 'Đã lên lịch',
+                count: tabCounts.scheduled,
+                dotClass: 'bg-slate-500',
               },
               {
                 value: 'published',
@@ -417,9 +452,26 @@ export function ExaminationOfficerGradeSelectorPage() {
                 dotClass: 'bg-emerald-600',
               },
               {
+                value: 'cancelled',
+                label: 'Đã hủy',
+                count: tabCounts.cancelled,
+                dotClass: 'bg-rose-600',
+              },
+              ...(tabCounts.other > 0
+                ? [
+                    {
+                      value: 'other' as const,
+                      label: 'Trạng thái khác',
+                      count: tabCounts.other,
+                      dotClass: 'bg-slate-400',
+                    },
+                  ]
+                : []),
+              {
                 value: 'ALL',
                 label: 'Tất cả',
                 count: tabCounts.all,
+                dotClass: 'bg-[#1C4D8D]',
               },
             ]}
           />
@@ -466,11 +518,12 @@ export function ExaminationOfficerGradeSelectorPage() {
           ) : null}
           {pagedShifts.map((shift) => {
             const pubBadge = getPublicationBadge(shift)
-            const sessionTitle = sessionsById.get(shift.sessionId)?.title
-            const isReady = isShiftUnpublishedCompleted(shift)
+            const session = sessionsById.get(shift.sessionId)
+            const sessionTitle = session?.title
+            const courseCode = session?.courseCode?.trim()
+            const category = getGradeCategory(shift)
+            const isReady = category === 'ready_to_publish'
             const assignedCount = shift.assignedTicketsCount ?? 0
-            const maxSeats = shift.maxSeats ?? 24
-            const fillRatio = Math.min(100, Math.round((assignedCount / Math.max(1, maxSeats)) * 100))
             return (
               <article
                 key={shift.id}
@@ -479,15 +532,31 @@ export function ExaminationOfficerGradeSelectorPage() {
                   navigate(`/examination-officer/grades/${shift.id}`)
                 }}
                 className={cn(
-                  eoUi.subCardInteractive,
+                  eoUi.softCard,
+                  eoUi.softCardShadow,
+                  eoUi.softCardHover,
                   isReady && eoUi.focusReady,
-                  'group flex min-w-0 cursor-pointer flex-col justify-between overflow-hidden',
+                  'group min-w-0 cursor-pointer',
                 )}
               >
-                <div className="min-w-0 space-y-2.5 px-4 pt-4 pb-3">
+                <div className={eoUi.softCardAccentWrap} aria-hidden="true">
+                  <div className={eoUi.softCardAccentGlow} />
+                  <div className={eoUi.softCardAccentLine} />
+                </div>
+                <div className="relative z-10 flex min-w-0 flex-1 flex-col p-4">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <h3 className="truncate text-[15px] font-bold text-[#0F2854]">
+                      {courseCode ? (
+                        <span
+                          className={cn(
+                            'inline-flex max-w-full items-center truncate rounded-lg px-2.5 py-1 text-xs font-bold',
+                            courseCodeTone(courseCode),
+                          )}
+                        >
+                          {courseCode}
+                        </span>
+                      ) : null}
+                      <h3 className="mt-2 truncate text-[15px] font-bold text-[#0F2854]">
                         {shift.shiftName || shift.id}
                       </h3>
                       {sessionTitle ? (
@@ -498,48 +567,38 @@ export function ExaminationOfficerGradeSelectorPage() {
                     </div>
                     <span className={`${pubBadge.className} shrink-0`}>{pubBadge.label}</span>
                   </div>
-                  <p className="text-xs text-[#416084] tabular-nums">
+                  <p className="mt-3 text-xs text-[#416084] tabular-nums">
                     <strong className="font-semibold text-[#0F2854]">
                       {formatRoomLabLabel(shift.roomLab)}
                     </strong>{' '}
                     · {formatEoTimeRange(shift.startTime, shift.endTime)}
                   </p>
-                  <div className="space-y-1.5">
-                    <p className="flex items-center justify-between gap-1.5 text-xs text-[#416084]">
-                      <span className="inline-flex items-center gap-1.5 font-medium">
-                        <Users className="size-3.5 text-[#0E6B84]" aria-hidden="true" />
-                        <span className="tabular-nums">
-                          {assignedCount}/{maxSeats} sinh viên
-                        </span>
-                      </span>
-                      <span className="text-[11px] font-semibold text-[#1C4D8D] tabular-nums">
-                        {fillRatio}%
-                      </span>
-                    </p>
-                    <div className="h-1.5 overflow-hidden rounded-full bg-[#DCEBF7]">
-                      <div
-                        className={cn(
-                          'h-full rounded-full transition-[width] duration-300',
-                          shift.isGradesPublished ? 'bg-emerald-600' : 'bg-[#1C4D8D]',
-                        )}
-                        style={{ width: `${fillRatio}%` }}
-                      />
-                    </div>
+                  <div className="mt-2 flex items-center gap-1.5 text-xs font-medium text-[#416084]">
+                    <Users className="size-3.5 shrink-0 text-[#0E6B84]" aria-hidden="true" />
+                    <span className="tabular-nums">{assignedCount} thí sinh đã xếp</span>
                   </div>
-                </div>
-                <div className="border-t-[1.5px] border-[#8AB4DC] bg-[#ECF4FD] px-4 py-2.5">
-                  <Link
-                    to={`/examination-officer/grades/${shift.id}`}
-                    className={cn(
-                      isReady ? eoUi.btnPrimary : eoUi.btnOutline,
-                      'h-8.5 w-full justify-between text-xs',
-                    )}
-                  >
-                    <span>
-                      {shift.isGradesPublished ? 'Xem bảng điểm & xuất file' : isReady ? 'Mở công bố điểm' : 'Xem tiến độ'}
-                    </span>
-                    <ArrowRight className={cn('size-4', eoUi.arrowGlide)} />
-                  </Link>
+                  <div className="mt-auto pt-3">
+                    <Link
+                      to={`/examination-officer/grades/${shift.id}`}
+                      className={cn(
+                        isReady ? eoUi.btnPrimary : eoUi.btnOutline,
+                        'flex h-9 w-full items-center justify-between text-xs shadow-none enabled:hover:translate-y-0 enabled:hover:shadow-none [&:any-link]:hover:translate-y-0 [&:any-link]:hover:shadow-none',
+                      )}
+                    >
+                      <span>
+                        {category === 'published'
+                          ? 'Xem bảng điểm & xuất file'
+                          : isReady
+                            ? 'Mở công bố điểm'
+                            : category === 'post_review'
+                              ? 'Xem tiến độ hậu kiểm'
+                              : category === 'in_progress'
+                                ? 'Xem tiến độ thi'
+                                : 'Xem chi tiết'}
+                      </span>
+                      <ArrowRight className={cn('size-4', eoUi.arrowGlide)} />
+                    </Link>
+                  </div>
                 </div>
               </article>
             )
@@ -554,24 +613,6 @@ export function ExaminationOfficerGradeSelectorPage() {
                   shifts.length === 0
                     ? 'Các ca thi sẽ xuất hiện sau khi được tạo.'
                     : 'Thử chuyển tab trạng thái, học kỳ hoặc từ khóa tìm kiếm.'
-                }
-                action={
-                  shifts.length > 0 &&
-                  (statusFilter !== 'ALL' || semesterFilter !== 'ALL' || Boolean(search.trim())) ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        userPickedTabRef.current = true
-                        setStatusFilter('ALL')
-                        setSearch('')
-                        if (semesterFilter !== 'ALL') handleSemesterChange('ALL')
-                        setPageNumber(1)
-                      }}
-                      className={eoUi.btnOutline}
-                    >
-                      Xem tất cả ca thi
-                    </button>
-                  ) : undefined
                 }
               />
             </div>

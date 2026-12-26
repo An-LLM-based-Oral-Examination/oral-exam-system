@@ -60,17 +60,19 @@ $RECYCLE.BIN/
 ~$*
 
 # Analyzer, AI Agent Workspaces & Temporary Outputs
+# Note: AGENTS.md (root, backend/, frontend/) are intentionally tracked in Git so every teammate's AI agent loads Leader rules automatically.
 graphify-out/
 .gemini/
 .agents/
-AGENTS.md
 .playwright-mcp/
 __pycache__/
 *.py[cod]
 backend/wwwroot/uploads/
 
-# Local Documentation & Working Reports (Kept locally, excluded from VPS/Git)
-/docs/
+# Local Thesis Reports & Heavy Diagram Binaries (Excluded from VPS/Git; active team specs are tracked)
+/docs/*
+!/docs/KE_HOACH_CHIA_VIEC_VA_DAC_TA_NANG_CAP_2026_12_26.md
+!/docs/Task QuangThanh.md
 
 # Database Backups & Dumps
 backups/

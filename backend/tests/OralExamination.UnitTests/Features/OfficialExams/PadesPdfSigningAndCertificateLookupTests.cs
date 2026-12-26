@@ -293,9 +293,20 @@ public sealed class PadesPdfSigningAndCertificateLookupTests
         newVerify.IsSuccess.Should().BeTrue();
         newVerify.Value.StudentScores.Single().FinalScore.Should().Be(9.5m);
 
-        // Old pre-appeal hash is now invalid
+        // Old pre-appeal hash is legitimately SUPERSEDED (not tampered) and points to the new post-appeal hash
         var oldVerify = await verifyHandler.Handle(new VerifyGradeCertificateQuery(publishedShift.CertificateHash!), CancellationToken.None);
-        oldVerify.IsSuccess.Should().BeFalse();
+        oldVerify.IsSuccess.Should().BeTrue(oldVerify.Error);
+        oldVerify.Value.Status.Should().Be("SUPERSEDED");
+        oldVerify.Value.IsTampered.Should().BeFalse();
+        oldVerify.Value.IsValid.Should().BeFalse();
+        oldVerify.Value.CertificateHash.Should().Be(publishedShift.CertificateHash);
+        oldVerify.Value.SupersededByCertificateHash.Should().Be(afterAppealShift.CertificateHash);
+        oldVerify.Value.SupersededAtUtc.Should().NotBeNull();
+        (await context.AuditLogs.AsNoTracking().AnyAsync(a =>
+            a.Action == "OFFICIAL_SHIFT_CERTIFICATE_SUPERSEDED"
+            && a.EntityName == nameof(RealExamSessionShift)
+            && a.EntityId == shift.Id
+            && a.OldValues == publishedShift.CertificateHash)).Should().BeTrue();
 
         // 4. Direct DB tamper (bypassing lock interceptor on separate context or raw SQL simulation) -> live re-hash catches TAMPERED!
         await using var tamperDb = new OralExamDbContext(new DbContextOptionsBuilder<OralExamDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
@@ -371,10 +382,10 @@ public sealed class PadesPdfSigningAndCertificateLookupTests
         var sessionEntity = model.FindEntityType(typeof(OfficialExamSession))!;
         sessionEntity.FindProperty(nameof(OfficialExamSession.SemesterId))!.IsNullable.Should().BeFalse();
 
-        var attemptUniqueIdx = sessionEntity.GetIndexes()
+        var attemptIdx = sessionEntity.GetIndexes()
             .Single(i => i.GetDatabaseName() == "uq_official_exam_sessions_semester_course_attempt");
-        attemptUniqueIdx.IsUnique.Should().BeTrue();
-        attemptUniqueIdx.GetFilter().Should().BeNull("M4 upgrades partial unique index to unfiltered UNIQUE(semester_id, course_id, exam_attempt_type)");
+        attemptIdx.IsUnique.Should().BeTrue();
+        attemptIdx.GetFilter().Should().BeNull();
 
         sessionEntity.GetIndexes()
             .Any(i => i.GetDatabaseName() == "ix_official_exam_sessions_semester_course")

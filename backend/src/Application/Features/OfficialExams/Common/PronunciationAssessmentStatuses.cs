@@ -15,6 +15,9 @@ public static class PronunciationAssessmentStatuses
     public const string Pending = "PENDING";
     public const string NoSpeech = "NO_SPEECH";
     public const string ServiceError = "SERVICE_ERROR";
+    public const string ServiceErrorMarker = "[AZURE_PA_SERVICE_ERROR]";
+    public const string OversizedAudioMarker = "[AZURE_PA_AUDIO_OVERSIZED]";
+    public const string NoSpeechMarker = "[AZURE_PA_NO_SPEECH]";
 
     /// <summary>
     /// Slot có chạy Azure PA hay không: AUDIO_NATIVE_RUBRIC, CROSS_BLOCK_CHECK hoặc Part 1 đọc từng từ (ORAL_CLOZE_READ_ALOUD)
@@ -29,7 +32,8 @@ public static class PronunciationAssessmentStatuses
         string.Equals(status, "pending", StringComparison.OrdinalIgnoreCase)
         || string.Equals(status, "processing", StringComparison.OrdinalIgnoreCase)
         || string.Equals(status, "transcribing", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(status, "transcribed", StringComparison.OrdinalIgnoreCase);
+        || string.Equals(status, "transcribed", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(status, "grading", StringComparison.OrdinalIgnoreCase);
 
     /// <param name="hasAssessment">Đã có bản ghi pronunciation_assessments.</param>
     /// <param name="serviceEnabledForCourse">AzureSpeech:Enabled + khóa + tiền tố môn khớp.</param>
@@ -47,14 +51,22 @@ public static class PronunciationAssessmentStatuses
         bool isSharedMasterAudio,
         string? jobStatus,
         string? gradingStatus,
-        string? transcript)
+        string? transcript,
+        string? suspiciousReason = null,
+        bool isOversizedAudio = false,
+        bool isExplicitNoSpeech = false)
     {
         if (hasAssessment)
         {
             return Available;
         }
 
-        if (!serviceEnabledForCourse || !slotEligible || isSharedMasterAudio)
+        if (!serviceEnabledForCourse
+            || !slotEligible
+            || isSharedMasterAudio
+            || isOversizedAudio
+            || (!string.IsNullOrWhiteSpace(suspiciousReason)
+                && suspiciousReason.Contains(OversizedAudioMarker, StringComparison.OrdinalIgnoreCase)))
         {
             return NotEnabled;
         }
@@ -70,9 +82,18 @@ public static class PronunciationAssessmentStatuses
         }
 
         if (string.Equals(jobStatus, "failed", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(gradingStatus, "failed", StringComparison.OrdinalIgnoreCase))
+            || string.Equals(gradingStatus, "failed", StringComparison.OrdinalIgnoreCase)
+            || (!string.IsNullOrWhiteSpace(suspiciousReason)
+                && suspiciousReason.Contains(ServiceErrorMarker, StringComparison.OrdinalIgnoreCase)))
         {
             return ServiceError;
+        }
+
+        if (isExplicitNoSpeech
+            || (!string.IsNullOrWhiteSpace(suspiciousReason)
+                && suspiciousReason.Contains(NoSpeechMarker, StringComparison.OrdinalIgnoreCase)))
+        {
+            return NoSpeech;
         }
 
         return string.IsNullOrWhiteSpace(transcript) ? NoSpeech : ServiceError;

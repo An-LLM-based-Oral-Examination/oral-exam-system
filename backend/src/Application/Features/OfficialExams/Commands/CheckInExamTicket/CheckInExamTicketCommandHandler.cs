@@ -129,9 +129,8 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                         && (!string.IsNullOrWhiteSpace(ticket.DeviceId)
                             || ticket.DeviceUnlockCount > 0
                             || ticket.ExamStartedAt.HasValue);
-                    var inWindow = isRecoveryCheckIn
-                        ? ExamShiftWindow.CanReconnect(ticket, request.AtUtc)
-                        : ExamShiftWindow.Contains(ticket.Shift, request.AtUtc);
+                    var inWindow = ExamShiftWindow.ContainsPreShiftCheckInWindow(ticket.Shift, request.AtUtc)
+                        || (isRecoveryCheckIn && ExamShiftWindow.CanReconnect(ticket, request.AtUtc));
                     if (!inWindow)
                     {
                         return Result<ExamTicketResponse>.Failure(OfficialExamErrors.ShiftNotOpen);
@@ -210,7 +209,14 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                             });
 
                             if (ticket.ExamStartedAt.HasValue && ticket.ResumeState == "ACTIVE")
-                                ticket.ResumeState = request.SealedRetry ? "SYNC_ONLY" : "HOLD";
+                            {
+                                var canEnterSyncOnly = request.SealedRetry
+                                    && await CanEnterSyncOnlyAsync(ticket, ct);
+                                // Only the original bound device may recover a sealed submission after expiry.
+                                var deadline = TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, ticket.Shift);
+                                var expiredRetry = request.SealedRetry && deadline.HasValue && nowUtc >= deadline.Value;
+                                ticket.ResumeState = canEnterSyncOnly ? "SYNC_ONLY" : expiredRetry ? "SEALED_SYNC" : "HOLD";
+                            }
                             await SaveTicketWithExamCodeAsync(ticket, ct);
 
                             // Reconnect chỉ được đồng bộ lại clock khi sinh viên đã bấm Bắt đầu.
@@ -224,7 +230,7 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                                     nowUtc,
                                     ct)
                                 : EmptyClockOutcome();
-                            shouldExposeMedia = ticket.ResumeState is null && CanExposeMediaForShift(ticket, resumedSync);
+                            shouldExposeMedia = ticket.ResumeState is null or "ACTIVE" && CanExposeMediaForShift(ticket, resumedSync, nowUtc);
                             var resumed = AssignExamTicketCommandHandler.ToResponse(ticket, resolvedExamSetId, resolvedExamSetCode);
                             return Result<ExamTicketResponse>.Success(
                                 EnrichClockResponse(ticket, resumed, rawSessionToken, resumedSync, nowUtc));
@@ -233,6 +239,12 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                         if (IsMissingRequiredCheckInPhotoBeforeStart(ticket))
                         {
                             return Result<ExamTicketResponse>.Failure(CheckInPhotoRequiredError);
+                        }
+
+                        if (await OfficialExamDeviceBindingPolicy.IsRevokedPreviousDevicePendingRebindAsync(
+                                _context, ticket, normalizedDeviceId, request.SealedRetry, ct))
+                        {
+                            return Result<ExamTicketResponse>.Failure(OfficialExamErrors.DeviceMismatch);
                         }
 
                         var deviceTaken = await OfficialExamDeviceBindingPolicy.HasConflictingBindingAsync(
@@ -286,7 +298,11 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                         });
 
                         if (ticket.ExamStartedAt.HasValue && ticket.ResumeState == "ACTIVE")
-                            ticket.ResumeState = request.SealedRetry ? "SYNC_ONLY" : "HOLD";
+                        {
+                            var canEnterSyncOnly = request.SealedRetry
+                                && await CanEnterSyncOnlyAsync(ticket, ct);
+                            ticket.ResumeState = canEnterSyncOnly ? "SYNC_ONLY" : "HOLD";
+                        }
                         await SaveTicketWithExamCodeAsync(ticket, ct);
 
                         var reboundSync = ticket.ExamStartedAt.HasValue && ticket.ResumeState is null
@@ -297,7 +313,7 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                                 nowUtc,
                                 ct)
                             : EmptyClockOutcome();
-                        shouldExposeMedia = ticket.ResumeState is null && CanExposeMediaForShift(ticket, reboundSync);
+                        shouldExposeMedia = ticket.ResumeState is null or "ACTIVE" && CanExposeMediaForShift(ticket, reboundSync, nowUtc);
                         var rebound = AssignExamTicketCommandHandler.ToResponse(ticket, resolvedExamSetId, resolvedExamSetCode);
                         return Result<ExamTicketResponse>.Success(
                             EnrichClockResponse(ticket, rebound, rawSessionToken, reboundSync, nowUtc));
@@ -316,6 +332,13 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
 
                     if (!string.IsNullOrWhiteSpace(ticket.DeviceId)
                         && !string.Equals(ticket.DeviceId, normalizedDeviceId, StringComparison.Ordinal))
+                    {
+                        return Result<ExamTicketResponse>.Failure(OfficialExamErrors.DeviceMismatch);
+                    }
+
+                    if (string.IsNullOrWhiteSpace(ticket.DeviceId)
+                        && await OfficialExamDeviceBindingPolicy.IsRevokedPreviousDevicePendingRebindAsync(
+                            _context, ticket, normalizedDeviceId, request.SealedRetry, ct))
                     {
                         return Result<ExamTicketResponse>.Failure(OfficialExamErrors.DeviceMismatch);
                     }
@@ -375,7 +398,7 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                     // Pre-check chỉ gắn thiết bị và cấp phiên Kiosk. Vé vẫn SCHEDULED cho tới khi
                     // Giám thị xác nhận điểm danh; đồng hồ chỉ khởi chạy khi sinh viên bấm Bắt đầu.
                     var initialSync = EmptyClockOutcome();
-                    shouldExposeMedia = ticket.ResumeState is null && CanExposeMediaForShift(ticket, initialSync);
+                    shouldExposeMedia = ticket.ResumeState is null or "ACTIVE" && CanExposeMediaForShift(ticket, initialSync, nowUtc);
 
                     var response = AssignExamTicketCommandHandler.ToResponse(ticket, resolvedExamSetId, resolvedExamSetCode);
                     return Result<ExamTicketResponse>.Success(
@@ -423,9 +446,10 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
         || (string.Equals(ticket.Shift.CheckInPhotoPolicy, CheckInPhotoPolicy.RequiredWithProctorFallback, StringComparison.Ordinal)
             && string.Equals(ticket.DirectCheckInVerificationStatus, DirectCheckInVerificationStatus.Confirmed, StringComparison.Ordinal));
 
-    private static bool CanExposeMediaForShift(StudentExamTicket ticket, TicketSectionClockOutcome sync) =>
+    private static bool CanExposeMediaForShift(StudentExamTicket ticket, TicketSectionClockOutcome sync, DateTime nowUtc) =>
         ticket.Shift.IsExamPublished
         && string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
+        && (ticket.Shift.StartTime == default || nowUtc >= TicketSectionClockHelper.AsUtc(ticket.Shift.StartTime))
         && !ticket.IsLocked
         && !sync.AutoSubmittedOnTimeout
         && string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal);
@@ -491,6 +515,59 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
             DirectCheckInVerificationRequestedAtUtc = ticket.DirectCheckInVerificationRequestedAt,
             DirectCheckInVerificationConfirmedAtUtc = ticket.DirectCheckInVerificationConfirmedAt
         };
+    }
+
+    private async Task<bool> CanEnterSyncOnlyAsync(StudentExamTicket ticket, CancellationToken ct)
+    {
+        if (ticket.PendingAnswerCount != 0)
+        {
+            return false;
+        }
+
+        var sectionStatuses = await _context.TicketSectionStates
+            .AsNoTracking()
+            .Where(s => s.TicketId == ticket.Id)
+            .Select(s => s.Status)
+            .ToListAsync(ct);
+
+        if (sectionStatuses.Count > 0)
+        {
+            return sectionStatuses.All(status => status == TicketSectionStatus.Completed);
+        }
+
+        if (ticket.AudioVerifiedAt.HasValue)
+        {
+            return true;
+        }
+
+        if (ticket.SessionSet is null)
+        {
+            return false;
+        }
+
+        var examSetQuestionIds = await _context.ExamSetQuestions
+            .AsNoTracking()
+            .Where(q => q.ExamSetId == ticket.SessionSet.ExamSetId)
+            .Select(q => q.ExamQuestionId)
+            .ToListAsync(ct);
+
+        if (examSetQuestionIds.Count == 0)
+        {
+            return false;
+        }
+
+        var submissions = await _context.ExamQuestionSubmissions
+            .AsNoTracking()
+            .Where(s => s.TicketId == ticket.Id && !s.IsFollowUp && s.FollowUpIndex == 0)
+            .Select(s => new { s.ExamQuestionId, s.GradingStatus })
+            .ToListAsync(ct);
+
+        var submittedQuestionIds = submissions
+            .Where(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
+            .Select(s => s.ExamQuestionId)
+            .ToHashSet();
+
+        return examSetQuestionIds.All(submittedQuestionIds.Contains);
     }
 
     private static TicketSectionClockOutcome EmptyClockOutcome() =>

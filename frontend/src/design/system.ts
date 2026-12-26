@@ -18,6 +18,8 @@ const panelShadow = 'shadow-[0_1px_0_#fff_inset,0_4px_12px_rgba(15,40,84,0.1)]'
 
 export const SECTION_LIST_PAGE_SIZE = 5
 
+const dividedRows = 'divide-y divide-[#B7CBE0]'
+
 export const ds = {
   page: 'space-y-6',
   /** Chiều rộng theo loại bộ lọc trên trang, không dùng trong form/popup. */
@@ -55,12 +57,15 @@ export const ds = {
     'rounded-full border border-[#9EB7D2] bg-white px-2.5 py-0.5 text-xs font-bold text-[#1C4D8D]',
   sectionHint: 'mt-0.5 text-sm text-[#1E3A5F]',
   sectionBody: 'rounded-b-2xl bg-white p-5',
-  dividedList: 'divide-y divide-[#B7CBE0] border-b border-[#B7CBE0] bg-white',
+  dividedRows,
+  rowList: `${dividedRows} bg-white`,
+  dividedList: `${dividedRows} border-b border-[#B7CBE0] bg-white`,
   dividedListRow: 'px-4 py-4 sm:px-5',
+  listRowHover: 'transition-colors hover:bg-[#EBF5FC]',
   listRowViewing: 'bg-[#D7F1F8] shadow-[inset_4px_0_0_0_#1C4D8D] ring-1 ring-inset ring-[#4988C4]/55',
   listRowSelected: 'bg-[#4988C4]/16',
   listState: 'bg-white p-5',
-  listFilters: 'bg-white px-5 pt-2',
+  listFilters: 'bg-white px-4 pt-2 sm:px-5',
   listRowAction: 'h-9 min-h-9 px-3 text-xs',
   listRowIcon: 'grid size-10 shrink-0 place-items-center rounded-lg bg-[#E7F3FB] text-[#1C4D8D]',
   primaryButton:
@@ -84,7 +89,7 @@ export const ds = {
   mutedChip:
     'inline-flex items-center gap-1 rounded-full border border-[#CBD8E6] bg-[#EFF4F9] px-2.5 py-1 text-xs font-bold text-[#1E3A5F]',
   field:
-    'min-h-10 w-full min-w-0 max-w-full rounded-xl border border-[#4988C4] bg-white px-3 text-sm font-semibold text-[#0F2854] outline-none placeholder:font-medium placeholder:text-[#27476E] focus:ring-2 focus:ring-[#4988C4]/30',
+    'min-h-10 w-full min-w-0 max-w-full rounded-xl border border-[#4988C4] bg-white px-3 text-sm font-semibold text-[#0F2854] outline-none placeholder:font-medium placeholder:text-[#27476E] focus:ring-2 focus:ring-[#4988C4]/30 aria-invalid:border-[#c2415b] aria-invalid:focus:border-[#c2415b] aria-invalid:focus:ring-[#c2415b]/25',
   /** Card mềm (lớp/môn/ca): nền mist → trắng + accent trên. */
   softCard:
     'relative flex h-full flex-col overflow-hidden rounded-[22px] border border-[#9EB7D2] bg-[linear-gradient(180deg,#EAF5FB_0%,#F8FBFD_22%,#FFFFFF_48%,#FFFFFF_100%)]',

@@ -251,9 +251,9 @@ export const ScorecardModal: React.FC<ScorecardModalProps> = ({
                           {item.score.toFixed(1)}/{maxScore.toFixed(1)} đ
                         </Badge>
                       </div>
-                      <div className="h-1.5 overflow-hidden rounded-full bg-[#eef2f7]">
+                      <div className="overflow-hidden rounded-full progress-track">
                         <div
-                          className="h-full rounded-full bg-[#4f7df0]"
+                          className="h-full rounded-full progress-fill"
                           style={{ width: `${ratio}%` }}
                         />
                       </div>

@@ -1,3 +1,4 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, Eye, FileText, SlidersHorizontal, UserRound } from 'lucide-react'
@@ -36,7 +37,7 @@ import { adminUi } from '@/pages/admin/components/adminUi'
 
 function formatDateTime(raw: string): string {
   const parsed = new Date(raw)
-  return Number.isNaN(parsed.getTime()) ? raw : parsed.toLocaleString('vi-VN')
+  return Number.isNaN(parsed.getTime()) ? raw : formatViDateTime(parsed)
 }
 
 function getActionBadgeClass(action: string): string {
@@ -126,6 +127,7 @@ export function AdminAuditLogsPage() {
   const [actors, setActors] = useState<AdminUserItem[]>([])
   const [actorsLoading, setActorsLoading] = useState(false)
   const [actorsError, setActorsError] = useState(false)
+  const [actorsTruncated, setActorsTruncated] = useState(false)
   const actorsRequestRef = useRef(0)
 
   // Diff modal
@@ -133,20 +135,37 @@ export function AdminAuditLogsPage() {
   const [showRawPayload, setShowRawPayload] = useState(false)
 
   const loadActors = useCallback(async () => {
+    const MAX_ACTOR_PAGES = 10
     const requestId = ++actorsRequestRef.current
     setActorsLoading(true)
     setActorsError(false)
+    setActorsTruncated(false)
     try {
       const firstPage = await adminService.getUsers({ page: 1, pageSize: 100 })
       if (requestId !== actorsRequestRef.current) return
 
+      const totalPages = Math.max(1, firstPage.totalPages ?? 1)
+      const pagesToFetch = Math.min(totalPages, MAX_ACTOR_PAGES)
+      const extraPages =
+        pagesToFetch > 1
+          ? await Promise.all(
+              Array.from({ length: pagesToFetch - 1 }, (_, index) =>
+                adminService.getUsers({ page: index + 2, pageSize: 100 }),
+              ),
+            )
+          : []
+      if (requestId !== actorsRequestRef.current) return
+
       const dedupedById = new Map<string, AdminUserItem>()
-      for (const actor of firstPage.items ?? []) {
-        if (!dedupedById.has(actor.id)) {
-          dedupedById.set(actor.id, actor)
+      for (const pageData of [firstPage, ...extraPages]) {
+        for (const actor of pageData.items ?? []) {
+          if (!dedupedById.has(actor.id)) {
+            dedupedById.set(actor.id, actor)
+          }
         }
       }
       setActors(Array.from(dedupedById.values()))
+      setActorsTruncated(totalPages > MAX_ACTOR_PAGES)
     } catch {
       if (requestId !== actorsRequestRef.current) return
       setActors([])
@@ -214,7 +233,9 @@ export function AdminAuditLogsPage() {
           ? 'Đang tải danh sách…'
           : actorsError
             ? 'Tất cả người thực hiện (không tải được danh bạ)'
-            : 'Tất cả người thực hiện',
+            : actorsTruncated
+              ? 'Tất cả người thực hiện (tối đa 1.000 người)'
+              : 'Tất cả người thực hiện',
       },
       ...actors.map((actor) => ({
         value: actor.id,
@@ -224,7 +245,7 @@ export function AdminAuditLogsPage() {
         ? [{ value: userIdFilter, label: `ID: ${userIdFilter} (tùy chỉnh)` }]
         : []),
     ]
-  }, [actors, actorsError, actorsLoading, userIdFilter])
+  }, [actors, actorsError, actorsLoading, actorsTruncated, userIdFilter])
 
   const entityMenuOptions: FilterDropMenuOption[] = useMemo(() => {
     const hasCustom =
@@ -427,21 +448,6 @@ export function AdminAuditLogsPage() {
                 hasActiveFilters
                   ? 'Bộ lọc đối tượng và hành động so khớp chính xác theo mã.'
                   : 'Mọi thay đổi tài khoản, học kỳ, cấu hình và thông báo sẽ được ghi nhận tại đây.'
-              }
-              action={
-                hasActiveFilters ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCustomEntity('')
-                      setCustomAction('')
-                      resetParams(['entity', 'action', 'userId', 'page'])
-                    }}
-                    className={adminUi.btnSecondary}
-                  >
-                    Xóa bộ lọc
-                  </button>
-                ) : undefined
               }
             />
           </div>

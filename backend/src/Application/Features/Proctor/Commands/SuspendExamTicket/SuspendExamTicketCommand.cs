@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
@@ -18,7 +19,8 @@ public sealed record SuspendExamTicketCommand(
     Guid ActorUserId,
     Guid TicketId,
     string Reason,
-    int? BlurViolationCount = null) : IRequest<Result<TicketProctorActionResponseDto>>;
+    int? BlurViolationCount = null,
+    Guid? ReviewLogId = null) : IRequest<Result<TicketProctorActionResponseDto>>;
 
 public sealed class SuspendExamTicketCommandHandler
     : IRequestHandler<SuspendExamTicketCommand, Result<TicketProctorActionResponseDto>>
@@ -127,6 +129,12 @@ public sealed class SuspendExamTicketCommandHandler
                 "CONFLICT: Thí sinh chưa điểm danh vào thi (SCHEDULED), không thể đình chỉ vi phạm; hãy chốt vắng thi sau khi đóng ca.");
         }
 
+        // Read under the shift/ticket locks so a dismissed request cannot suspend a ticket.
+        var pending = await DisciplineReview.Pending(_context).Where(l => l.TicketId == ticket.Id)
+            .Select(l => l.Id).ToListAsync(cancellationToken);
+        if (request.ReviewLogId is Guid reviewId && !pending.Contains(reviewId))
+            return Result<TicketProctorActionResponseDto>.Failure("INCIDENT_NOT_OPEN");
+
         var now = DateTime.UtcNow;
         var trimmedReason = request.Reason.Trim();
         var formattedReason = request.BlurViolationCount.HasValue
@@ -210,6 +218,37 @@ public sealed class SuspendExamTicketCommandHandler
             NewValues = formattedReason,
             CreatedAt = now
         });
+
+        foreach (var logId in pending)
+            DisciplineReview.Record(_context, logId, request.ActorUserId, DisciplineReview.Granted, trimmedReason, now);
+
+        var openRecoveryIncidents = await _context.ExamRecoveryIncidents
+            .Where(i => i.TicketId == ticket.Id
+                && (i.Status == "OPEN" || i.Status == "FORWARDED" || i.Status == "APPROVED" || i.Status == "LATE_ALLOWED"))
+            .ToListAsync(cancellationToken);
+
+        if (openRecoveryIncidents.Count > 0)
+        {
+            const string autoCloseReason = "Tự động đóng do đình chỉ vé thi";
+            var autoCloseDecisionJson = JsonSerializer.Serialize(new RecoveryDecision("RESOLVE", autoCloseReason));
+            foreach (var incident in openRecoveryIncidents)
+            {
+                incident.Status = "RESOLVED";
+                incident.ResolvedBy = request.ActorUserId;
+                incident.ResolvedAt = now;
+                incident.Reason = autoCloseReason;
+                _context.AuditLogs.Add(new AuditLog
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = request.ActorUserId == Guid.Empty ? null : request.ActorUserId,
+                    Action = "RESOLVE",
+                    EntityName = "exam_recovery_incidents",
+                    EntityId = incident.Id,
+                    NewValues = autoCloseDecisionJson,
+                    CreatedAt = now
+                });
+            }
+        }
 
         await _context.SaveChangesAsync(cancellationToken);
 

@@ -3,12 +3,13 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.QuestionBank;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Common;
 
-internal static class ExamSetStructureValidator
+public static class ExamSetStructureValidator
 {
     public static Result Validate(
         ExamStructure? structure,
@@ -117,16 +118,26 @@ internal static class ExamSetStructureValidator
         return Result.Success();
     }
 
+    public static bool IsUnconfiguredLegacyClozeSlot(ExamStructureSlot slot) =>
+        slot.MinSubItems == 0
+        && slot.MaxSubItems == 0
+        && string.IsNullOrWhiteSpace(slot.ItemGroupsJson)
+        && (string.Equals(slot.QuestionType?.ArchetypeCode, QuestionArchetype.OralClozeReadAloud, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(slot.QuestionType?.Code, "READ_ALOUD_CLOZE", StringComparison.OrdinalIgnoreCase));
+
     public static Result ValidateSlotCompatibility(
         ExamStructureSlot slot,
         int itemCount,
         string? audioObjectKey,
         IReadOnlyList<string?> itemTtsKeys)
     {
-        if (itemCount < slot.MinSubItems || itemCount > slot.MaxSubItems)
+        var effectiveMaxSubItems = IsUnconfiguredLegacyClozeSlot(slot)
+            ? QuestionAuthoringV4Validator.MaxSubItemsPerQuestion
+            : slot.MaxSubItems;
+        if (itemCount < slot.MinSubItems || itemCount > effectiveMaxSubItems)
         {
             return Result.Failure(
-                $"UNPROCESSABLE:SUB_ITEMS_COUNT_OUT_OF_RANGE: Câu hỏi ở vị trí #{slot.GlobalOrderIndex} có {itemCount} câu hỏi con, ngoài hành lang cho phép [{slot.MinSubItems}..{slot.MaxSubItems}] của Slot.");
+                $"UNPROCESSABLE:SUB_ITEMS_COUNT_OUT_OF_RANGE: Câu hỏi ở vị trí #{slot.GlobalOrderIndex} có {itemCount} câu hỏi con, ngoài hành lang cho phép [{slot.MinSubItems}..{effectiveMaxSubItems}] của Slot.");
         }
 
         if (string.Equals(slot.QuestionType?.Code, "AUDIO_QA", StringComparison.OrdinalIgnoreCase)

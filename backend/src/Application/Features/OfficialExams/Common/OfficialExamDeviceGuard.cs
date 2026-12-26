@@ -84,12 +84,8 @@ public static partial class OfficialExamDeviceGuard
         bool requireSessionToken,
         bool requireBoundDevice = false,
         bool allowUnlockedPendingRebind = false, bool allowRecovery = false,
-        bool requiresExamAccess = false)
+        bool requiresExamAccess = false, bool allowSealedDelivery = false)
     {
-        if (requiresExamAccess && ticket.ResumeState == "SYNC_ONLY")
-            return "CONFLICT: SESSION_SYNC_ONLY";
-        if (!allowRecovery && ticket.ResumeState is ("HOLD" or "BLOCKED" or "RESUME_READY"))
-            return "CONFLICT: SESSION_RESUME_REQUIRED";
         var hasProvidedDevice = !string.IsNullOrWhiteSpace(rawDeviceId);
         var normalizedProvidedDevice = string.Empty;
         if (hasProvidedDevice && !TryNormalizeDeviceId(rawDeviceId, out normalizedProvidedDevice))
@@ -108,31 +104,44 @@ public static partial class OfficialExamDeviceGuard
             {
                 return OfficialExamErrors.DeviceMismatch;
             }
-
-            return null;
         }
-
-        if (!hasProvidedDevice
-            || !string.Equals(ticket.DeviceId, normalizedProvidedDevice, StringComparison.Ordinal))
+        else
         {
-            return OfficialExamErrors.DeviceMismatch;
+            if (!hasProvidedDevice
+                || !string.Equals(ticket.DeviceId, normalizedProvidedDevice, StringComparison.Ordinal))
+            {
+                return OfficialExamErrors.DeviceMismatch;
+            }
+
+            if (string.IsNullOrWhiteSpace(ticket.DeviceSessionTokenHash))
+            {
+                if (requireBoundDevice && requireSessionToken)
+                {
+                    return OfficialExamErrors.ActiveSessionConflict;
+                }
+            }
+            else
+            {
+                var hasProvidedToken = !string.IsNullOrWhiteSpace(rawSessionToken);
+                if (!hasProvidedToken)
+                {
+                    if (requireSessionToken)
+                    {
+                        return OfficialExamErrors.ActiveSessionConflict;
+                    }
+                }
+                else if (!VerifySessionToken(rawSessionToken, ticket.DeviceSessionTokenHash))
+                {
+                    return OfficialExamErrors.ActiveSessionConflict;
+                }
+            }
         }
 
-        if (string.IsNullOrWhiteSpace(ticket.DeviceSessionTokenHash))
-        {
-            return requireBoundDevice && requireSessionToken
-                ? OfficialExamErrors.ActiveSessionConflict
-                : null;
-        }
+        if (requiresExamAccess && ticket.ResumeState is ("SYNC_ONLY" or "SEALED_SYNC") && !allowSealedDelivery)
+            return "CONFLICT: SESSION_SYNC_ONLY";
+        if (!allowRecovery && ticket.ResumeState is ("HOLD" or "BLOCKED" or "RESUME_READY"))
+            return "CONFLICT: SESSION_RESUME_REQUIRED";
 
-        var hasProvidedToken = !string.IsNullOrWhiteSpace(rawSessionToken);
-        if (!hasProvidedToken)
-        {
-            return requireSessionToken ? OfficialExamErrors.ActiveSessionConflict : null;
-        }
-
-        return VerifySessionToken(rawSessionToken, ticket.DeviceSessionTokenHash)
-            ? null
-            : OfficialExamErrors.ActiveSessionConflict;
+        return null;
     }
 }

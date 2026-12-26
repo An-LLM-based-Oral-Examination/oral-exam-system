@@ -120,6 +120,9 @@ public class PostgresSchemaReconcilerTests
         postSql.Should().Contain("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_student_code_lower ON users (lower(student_code)) WHERE student_code IS NOT NULL;");
         postSql.Should().Contain("IF to_regclass('public.course_question_types') IS NOT NULL THEN");
         postSql.Should().Contain("uq_course_question_types_course_name_ci");
+        postSql.Should().Contain("IF to_regclass('public.exam_structures') IS NOT NULL THEN");
+        postSql.Should().Contain("DROP INDEX IF EXISTS uq_exam_structures_active_official_group;");
+        postSql.Should().Contain("uq_exam_structures_active_official_course");
         postSql.Should().Contain("IF to_regclass('public.exam_questions') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm') THEN");
         postSql.Should().Contain("ix_exam_questions_content_trgm");
         postSql.Should().Contain("ix_exam_questions_title_trgm");
@@ -201,7 +204,13 @@ public class PostgresSchemaReconcilerTests
             "20261218120022_RecordingTakeChoices",
             "20261218160050_ShiftExamDistribution",
             "20261219061907_ExamRecovery",
-            "20261219083237_TicketResumeApproval");
+            "20261219063721_IndependentOfficialBlueprints",
+            "20261219083237_TicketResumeApproval",
+            "20261221065317_DropUniqueOfficialExamSessionSemesterCourseAttempt",
+            "20261221065440_AddBlueprintRubricsAndBandDescriptors",
+            "20261222044127_RestoreUniqueOfficialExamSessionSemesterCourseAttempt",
+            "20261222115647_EnforceSingleActiveOfficialBlueprintPerCourse",
+            "20261222143000_FollowUpVoiceWait");
         postSql.Should().Contain("INSERT INTO question_review_request_items");
         postSql.Should().Contain("ON CONFLICT DO NOTHING;");
         postSql.Should().NotContain("__EFMigrationsHistory");

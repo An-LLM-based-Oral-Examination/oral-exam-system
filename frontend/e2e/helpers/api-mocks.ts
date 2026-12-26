@@ -216,6 +216,11 @@ export function createApiMocksController(
       const parsed = new URL(request.url())
       const path = parsed.pathname.replace(/\/+$/, '')
 
+      // The examination officer layout polls the incident badge on every page.
+      if (method === 'GET' && path === '/api/v1/official-exams/recovery/incidents/summary') {
+        return jsonFulfill(route, 200, [])
+      }
+
       // 1. Auth defaults (refresh-token MUST default to 401 ProblemDetails, never 501!)
       if (path === '/api/v1/auth/refresh-token' && method === 'POST') {
         return route.fulfill({
@@ -453,6 +458,15 @@ export function createApiMocksController(
           },
         ])
       }
+      if (path === '/api/v1/department-head/recent-activity' && method === 'GET') {
+        return jsonFulfill(route, 200, [])
+      }
+      if (path === '/api/v1/courses/' + E2E_IDS.course + '/official-blueprint/versions' && method === 'GET') {
+        return jsonFulfill(route, 200, [])
+      }
+      if (path === '/api/v1/courses/' + E2E_IDS.course + '/exam-set-bank' && method === 'GET') {
+        return jsonFulfill(route, 200, { items: [], totalCount: 0, pageNumber: 1, pageSize: 100, totalPages: 0 })
+      }
       if (path === '/api/v1/courses/managed-for-clos' && method === 'GET') {
         const course = makeCourse()
         return jsonFulfill(route, 200, [{ id: course.id, code: course.code, name: course.name }])
@@ -608,6 +622,7 @@ export function createApiMocksController(
           maxPracticeFollowUpQuestions: 2,
           sessionInactivityTimeoutMinutes: 5,
           transcriptBufferSeconds: 60,
+          examInputMode: 'VoiceWithTranscriptEdit',
           courseId: requestedCourseId && requestedCourseId.trim() ? requestedCourseId : null,
         })
       }
@@ -643,6 +658,9 @@ export function createApiMocksController(
         return jsonFulfill(route, 200, [])
       }
       if (path === '/api/v1/official-exams/shifts' && method === 'GET') {
+        return jsonFulfill(route, 200, [])
+      }
+      if (path === '/api/v1/official-exams/busy-schedules' && method === 'GET') {
         return jsonFulfill(route, 200, [])
       }
       if (path === '/api/v1/official-exams/shift-staff' && method === 'GET') {

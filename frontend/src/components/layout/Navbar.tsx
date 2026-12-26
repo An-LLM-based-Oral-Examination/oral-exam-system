@@ -56,22 +56,22 @@ const PAGE_META: Record<string, { label: string; icon: LucideIcon }> = {
   '/dashboard': { label: 'Tổng quan', icon: LayoutDashboard },
   [ROUTE_PATHS.lecturer.dashboard]: { label: 'Tổng quan', icon: LayoutDashboard },
   '/lecturer/classes': { label: 'Quản lý lớp học', icon: UsersRound },
-  [ROUTE_PATHS.lecturer.questionBank]: { label: 'Ngân hàng câu hỏi', icon: BookOpenCheck },
-  [ROUTE_PATHS.lecturer.createQuestion]: { label: 'Ngân hàng câu hỏi', icon: BookOpenCheck },
-  '/question-bank': { label: 'Ngân hàng câu hỏi', icon: BookOpenCheck },
-  '/question-bank/create': { label: 'Ngân hàng câu hỏi', icon: BookOpenCheck },
-  [ROUTE_PATHS.lecturer.audit]: { label: 'Công tác chấm thi', icon: FileCheck2 },
-  [ROUTE_PATHS.lecturer.appeals]: { label: 'Công tác chấm thi', icon: FileCheck2 },
+  [ROUTE_PATHS.lecturer.questionBank]: { label: 'Câu hỏi của tôi', icon: BookOpenCheck },
+  [ROUTE_PATHS.lecturer.createQuestion]: { label: 'Câu hỏi của tôi', icon: BookOpenCheck },
+  '/question-bank': { label: 'Câu hỏi của tôi', icon: BookOpenCheck },
+  '/question-bank/create': { label: 'Câu hỏi của tôi', icon: BookOpenCheck },
+  [ROUTE_PATHS.lecturer.audit]: { label: 'Hậu kiểm theo ca', icon: FileCheck2 },
+  [ROUTE_PATHS.lecturer.appeals]: { label: 'Chấm phúc khảo', icon: FileCheck2 },
   [ROUTE_PATHS.departmentHead.dashboard]: { label: 'Tổng quan', icon: LayoutDashboard },
-  [ROUTE_PATHS.departmentHead.questionReview]: { label: 'Quản lý câu hỏi', icon: BookOpenCheck },
-  [ROUTE_PATHS.departmentHead.questionBank]: { label: 'Quản lý câu hỏi', icon: BookOpenCheck },
+  [ROUTE_PATHS.departmentHead.questionReview]: { label: 'Yêu cầu duyệt', icon: BookOpenCheck },
+  [ROUTE_PATHS.departmentHead.questionBank]: { label: 'Ngân hàng câu hỏi', icon: BookOpenCheck },
   [ROUTE_PATHS.departmentHead.appeals]: { label: 'Quản lý phúc khảo', icon: ClipboardCheck },
   [ROUTE_PATHS.departmentHead.courses]: { label: 'Quản lý môn học', icon: BookOpen },
   [ROUTE_PATHS.departmentHead.aiCalibration]: { label: 'Hiệu chuẩn điểm AI', icon: Activity },
   '/department-head/lecturer-assignments': { label: 'Phân công giảng viên', icon: UsersRound },
   '/department-head/clos': { label: 'Chuẩn đầu ra (CLO)', icon: BookOpenCheck },
   '/lecturer/exam-authoring': { label: 'Soạn đề thi', icon: FilePenLine },
-  '/department-head/exam-structures': { label: 'Chuẩn bị đề thi', icon: ClipboardList },
+  '/department-head/exam-structures': { label: 'Chuẩn bị đề', icon: ClipboardList },
   '/official-exams/manage': { label: 'Kỳ thi chính thức', icon: TicketCheck },
   '/appeals': { label: 'Phúc khảo', icon: ClipboardCheck },
   '/proctor': { label: 'Ca coi thi', icon: UsersRound },
@@ -117,6 +117,11 @@ export function Navbar({ onOpenSidebar, headerClassName }: NavbarProps) {
     user?.id ?? null,
   )
   const page =
+    (location.pathname === ROUTE_PATHS.lecturer.questionBank && new URLSearchParams(location.search).get('view') === 'bank'
+      ? PAGE_META[ROUTE_PATHS.departmentHead.questionBank] : undefined) ??
+    (location.pathname === '/department-head/exam-structures' && ['bank', 'curation'].includes(new URLSearchParams(location.search).get('view') ?? '')
+      ? { label: 'Ngân hàng đề', icon: BookOpen } : undefined) ??
+    (location.pathname.startsWith(ROUTE_PATHS.lecturer.audit + '/') ? PAGE_META[ROUTE_PATHS.lecturer.audit] : undefined) ??
     PAGE_META[location.pathname] ??
     (location.pathname.startsWith('/lecturer/exam-authoring/')
       ? PAGE_META['/lecturer/exam-authoring']
@@ -204,6 +209,7 @@ export function Navbar({ onOpenSidebar, headerClassName }: NavbarProps) {
         {hasNotifications && (
           <div id="student-notification-drawer">
             <StudentNotificationDrawer
+              useStatusTabs={isStudent || normalizedRole === 'Instructor' || normalizedRole === 'DepartmentHead'}
               open={isNotificationOpen}
               onClose={() => setIsNotificationOpen(false)}
               notifications={notifications.items}
@@ -311,38 +317,28 @@ export function Navbar({ onOpenSidebar, headerClassName }: NavbarProps) {
             ) : null}
           </button>
           )}
-          {normalizedRole === 'Proctor' ? (
-            <div className="hidden max-w-52 min-w-0 items-center gap-2 border-l border-[#CBD8E6] pl-3 sm:flex">
-              <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-full bg-[#E7F3FC] text-xs font-bold text-[#1C4D8D]">
-                {getInitials(user?.fullName ?? '') || roleInitialsFallback}
-              </span>
-              <div className="min-w-0">
-                <p className="truncate text-xs font-bold text-[#0F2854]">{user?.fullName ?? roleLabel}</p>
-                <p className="text-xs text-[#1E3A5F]">{roleLabel}</p>
-              </div>
-            </div>
-          ) : (
-            <Link
-              to="/profile"
-              className="flex size-11 shrink-0 items-center justify-center gap-2 rounded-full border border-[#4988C4] bg-white p-0.5 text-left transition-colors duration-150 hover:bg-[#F4FBFD] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none sm:size-auto sm:min-h-11 sm:py-1 sm:pr-1 sm:pl-3"
-              aria-label="Hồ sơ & Đổi mật khẩu"
-              title="Hồ sơ & Đổi mật khẩu"
-            >
-              <div className="hidden text-right sm:block">
-                <p className="max-w-[180px] truncate text-xs font-bold text-[#0F2854]">
-                  {user?.fullName ?? roleLabel}
-                </p>
-                <p className="max-w-[180px] truncate text-xs font-medium text-[#1C4D8D]">
-                  {isStudent
-                    ? user?.studentCode || 'Hồ sơ & Đổi mật khẩu'
+          <Link
+            to="/profile"
+            className="flex size-11 shrink-0 items-center justify-center gap-2 rounded-full border border-[#4988C4] bg-white p-0.5 text-left transition-colors duration-150 hover:bg-[#F4FBFD] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none sm:size-auto sm:min-h-11 sm:py-1 sm:pr-1 sm:pl-3"
+            aria-label="Hồ sơ & Đổi mật khẩu"
+            title="Hồ sơ & Đổi mật khẩu"
+          >
+            <div className="hidden text-right sm:block">
+              <p className="max-w-[180px] truncate text-xs font-bold text-[#0F2854]">
+                {user?.fullName ?? roleLabel}
+              </p>
+              <p className="max-w-[180px] truncate text-xs font-medium text-[#1C4D8D]">
+                {isStudent
+                  ? user?.studentCode || 'Hồ sơ & Đổi mật khẩu'
+                  : normalizedRole === 'Proctor'
+                    ? roleLabel
                     : user?.email ?? roleLabel}
-                </p>
-              </div>
-              <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#0F2854] text-xs font-bold text-white">
-                {getInitials(user?.fullName ?? roleLabel) || roleInitialsFallback}
-              </div>
-            </Link>
-          )}
+              </p>
+            </div>
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#0F2854] text-xs font-bold text-white">
+              {getInitials(user?.fullName ?? roleLabel) || roleInitialsFallback}
+            </div>
+          </Link>
 
 
           <button

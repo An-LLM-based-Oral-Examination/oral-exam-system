@@ -349,20 +349,23 @@ public class OfficialShiftMutationPostgresTests(PostgresFixture fixture)
         occupied.IsSuccess.Should().BeFalse();
         occupied.Error.Should().StartWith("CONFLICT:");
 
-        // Auto-seat transfer picks #2 and clears/reassigns conflicting SessionSetId cleanly on real PG16
+        // Auto-seat transfer picks #2 and clears conflicting draft SessionSetId/ExamCode cleanly on real PG16 (Wave 2 spec)
         var moved = await handler.Handle(
             new UpdateExamTicketCommand(officer.Id, officer.Role, data.Ticket.Id, targetShiftId, null),
             default);
         moved.IsSuccess.Should().BeTrue(moved.Error);
         moved.Value.ShiftId.Should().Be(targetShiftId);
         moved.Value.SeatNumber.Should().Be(2);
-        moved.Value.SessionSetId.Should().NotBeNull();
-        moved.Value.SessionSetId.Should().NotBe(data.Ticket.SessionSetId!.Value);
+        moved.Value.SessionSetId.Should().BeNull();
+        moved.Value.ExamSetId.Should().BeNull();
+        moved.Value.ExamCode.Should().BeNull();
 
         await using var verify = database.CreateContext();
         var saved = await verify.StudentExamTickets.AsNoTracking().SingleAsync(t => t.Id == data.Ticket.Id);
         saved.ShiftId.Should().Be(targetShiftId);
         saved.SeatNumber.Should().Be(2);
+        saved.SessionSetId.Should().BeNull();
+        saved.ExamCode.Should().BeNull();
         (await verify.AuditLogs.CountAsync(a => a.Action == "OFFICIAL_EXAM_TICKET_UPDATED" && a.EntityId == data.Ticket.Id))
             .Should().Be(1);
     }

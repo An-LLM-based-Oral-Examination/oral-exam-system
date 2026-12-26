@@ -74,15 +74,22 @@ public sealed class FinalizeShiftGradingCommandHandler(
                 }
 
                 var now = _clock.GetUtcNow().UtcDateTime;
+                var maxEnd = await ExamShiftWindow.MaxEndForShiftAsync(context, shift, ct);
                 var isEnded = string.Equals(shift.Status, ExamShiftWindow.Completed, StringComparison.OrdinalIgnoreCase)
                     || (string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
                         && shift.EndTime != default
-                        && now >= OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime).Add(ExamShiftWindow.SubmissionGracePeriod));
+                        && now >= maxEnd.Add(ExamShiftWindow.SubmissionGracePeriod));
 
                 if (!isEnded)
                 {
                     return Result<FinalizeShiftGradingResponseDto>.Failure(
                         "CONFLICT: Không thể chốt điểm khi ca thi chưa kết thúc.");
+                }
+
+                if (await RecoveryGate.BlocksClose(context, shift.Id, ct, now))
+                {
+                    return Result<FinalizeShiftGradingResponseDto>.Failure(
+                        "CONFLICT: Ca thi vẫn còn sự cố khôi phục hoặc bài thi đang đồng bộ chưa xử lý xong.");
                 }
 
                 // Khi ca vẫn đang in_progress nhưng đã qua EndTime + ân hạn, bắt buộc chạy bước đóng ca
@@ -136,6 +143,38 @@ public sealed class FinalizeShiftGradingCommandHandler(
                         OriginalAiScore = 0m,
                         AuditedScore = 0m,
                         OverrideReason = "[ABSENT] Thí sinh chưa vào phòng và không có bài nộp khi ca thi kết thúc.",
+                        IsLocked = false,
+                        AuditedAt = now
+                    };
+                    context.LecturerAudits.Add(ticket.LecturerAudit);
+                }
+
+                // Vé bị Kiosk tự khóa (Status == LOCKED && !IsLocked) nhưng không có bài nộp non-draft,
+                // không có master audio và chưa bị đình chỉ: tự động chốt 0đ [KIOSK_LOCKED] sau khi ca thi kết thúc
+                // để tránh kẹt khóa vé và hoàn tất hậu kiểm; giữ nguyên CONFLICT cho vé đã có bài nộp hoặc audio.
+                var kioskLockedZeroTickets = tickets
+                    .Where(t =>
+                        t.Status == ExamTicketStatus.Locked
+                        && !t.IsLocked
+                        && t.LecturerAudit is null
+                        && !OfficialExamTicketScoreHelper.IsSuspended(t)
+                        && !t.Submissions.Any(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
+                        && string.IsNullOrWhiteSpace(t.AudioObjectKey)
+                        && string.IsNullOrWhiteSpace(t.AudioR2Url)
+                        && !t.AudioVerifiedAt.HasValue)
+                    .ToList();
+
+                foreach (var ticket in kioskLockedZeroTickets)
+                {
+                    ticket.Status = ExamTicketStatus.Audited;
+                    ticket.LecturerAudit = new LecturerAudit
+                    {
+                        Id = Guid.NewGuid(),
+                        TicketId = ticket.Id,
+                        LecturerId = actor.Id,
+                        OriginalAiScore = 0m,
+                        AuditedScore = 0m,
+                        OverrideReason = "[KIOSK_LOCKED] Vé thi bị Kiosk tự khóa và chưa có câu trả lời khi ca thi kết thúc.",
                         IsLocked = false,
                         AuditedAt = now
                     };
@@ -212,6 +251,7 @@ public sealed class FinalizeShiftGradingCommandHandler(
                             finalizedCount,
                             alreadyFinalizedCount,
                             absentCount = absentTickets.Count,
+                            kioskLockedZeroCount = kioskLockedZeroTickets.Count,
                             totalTickets = tickets.Count
                         }),
                         CreatedAt = now
@@ -219,6 +259,7 @@ public sealed class FinalizeShiftGradingCommandHandler(
                 }
 
                 if (statusUpdatedToCompleted || needsHandoffRecord || finalizedCount > 0 || absentTickets.Count > 0
+                    || kioskLockedZeroTickets.Count > 0
                     || closeResult.AutoSubmittedCount > 0 || closeResult.DemotedToScheduledCount > 0)
                 {
                     await context.SaveChangesAsync(ct);

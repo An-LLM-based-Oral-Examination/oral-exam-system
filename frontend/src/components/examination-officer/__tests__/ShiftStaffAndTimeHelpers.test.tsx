@@ -2,15 +2,26 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { ShiftTimeRangePicker } from '../ShiftTimeRangePicker'
 import { CreateSingleShiftDialog } from '../SingleShiftDialog'
-import { computeDefaultRequiredExamSets } from '../eoFormatters'
+import { RequestExamPreparationDialog } from '../RequestExamPreparationDialog'
+import { computeDefaultRequiredExamSets, computeMaxAllowedExamSets } from '../eoFormatters'
+import { examPreparationService } from '@/services/examPreparation.service'
 import {
+  collectBusyScheduleForWindow,
   createInitialShiftForm,
   createShiftRoomRow,
+  DEFAULT_SUGGESTED_SHIFT_GAP_MINUTES,
+  findShiftGapConflicts,
   formatShiftTimeSummaryVi,
   getDefaultShiftWindow,
   getLocalTodayDate,
+  isWithinTurnaroundGap,
+  mergeBusyScheduleSources,
+  MIN_SHIFT_GAP_MINUTES,
+  pickRoundRobinExaminer,
   resolveShiftStaffPools,
   shiftEndPreservingDuration,
+  suggestNextShiftTimes,
+  toVietnamDateYmd,
 } from '../shiftStaffHelpers'
 import { officialExamService } from '@/services/officialExam.service'
 
@@ -127,6 +138,11 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     expect(spy).toHaveBeenCalledWith({ courseId: 'course-swd', semesterId: 'sem-fa26' })
     expect(pools.proctors).toEqual([
       { userId: 'proctor-real-1', fullName: 'Giám thị Hải', detail: 'haind@fpt.edu.vn' },
+      {
+        userId: 'lec-swd-1',
+        fullName: 'Nguyễn Trọng Tốt',
+        detail: 'GV môn SWD392 · totnt@fpt.edu.vn',
+      },
     ])
     expect(pools.examiners).toEqual([
       {
@@ -196,7 +212,74 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     expect(new Date(nextEnd).getTime() - new Date(nextStart).getTime()).toBe(60 * 60_000)
   })
 
-  it('SingleShiftDialog blocks duplicate examiner across parallel rooms in the same shift', () => {
+  it('ShiftTimeRangePicker edit mode hides <45m danger warning only while keeping exact original start and end times', () => {
+    const originalStartLocal = '2099-11-28T08:00'
+    const originalEndLocal = '2099-11-28T08:30'
+    const originalStartIso = new Date(originalStartLocal).toISOString()
+    const originalEndIso = new Date(originalEndLocal).toISOString()
+
+    const { rerender } = render(
+      <ShiftTimeRangePicker
+        startId="edit-legacy-start"
+        endId="edit-legacy-end"
+        startTime={originalStartLocal}
+        endTime={originalEndLocal}
+        originalStartTime={originalStartIso}
+        originalEndTime={originalEndIso}
+        mode="edit"
+        minDurationMinutes={45}
+        onChange={vi.fn()}
+      />,
+    )
+
+    expect(
+      screen.queryByText(/Độ dài ca thi \(30 phút\) phải tối thiểu 45 phút\./i),
+    ).not.toBeInTheDocument()
+
+    // Editing endTime while remaining < 45m surfaces the red danger warning
+    rerender(
+      <ShiftTimeRangePicker
+        startId="edit-legacy-start"
+        endId="edit-legacy-end"
+        startTime={originalStartLocal}
+        endTime="2099-11-28T08:25"
+        originalStartTime={originalStartIso}
+        originalEndTime={originalEndIso}
+        mode="edit"
+        minDurationMinutes={45}
+        onChange={vi.fn()}
+      />,
+    )
+
+    const endChangedWarning = screen.getByText(
+      'Độ dài ca thi (25 phút) phải tối thiểu 45 phút.',
+    )
+    expect(endChangedWarning).toBeInTheDocument()
+    expect(endChangedWarning.closest('[role="status"]')).toHaveClass('border-rose-200')
+
+    // Editing startTime while keeping original endTime (< 45m) also surfaces the danger warning
+    rerender(
+      <ShiftTimeRangePicker
+        startId="edit-legacy-start"
+        endId="edit-legacy-end"
+        startTime="2099-11-28T08:05"
+        endTime={originalEndLocal}
+        originalStartTime={originalStartIso}
+        originalEndTime={originalEndIso}
+        mode="edit"
+        minDurationMinutes={45}
+        onChange={vi.fn()}
+      />,
+    )
+
+    const startChangedWarning = screen.getByText(
+      'Độ dài ca thi (25 phút) phải tối thiểu 45 phút.',
+    )
+    expect(startChangedWarning).toBeInTheDocument()
+    expect(startChangedWarning.closest('[role="status"]')).toHaveClass('border-rose-200')
+  })
+
+  it('SingleShiftDialog allows shared examiner across parallel rooms while blocking duplicate proctor', () => {
     const baseForm = createInitialShiftForm({ startDate: '2026-09-01', endDate: '2026-12-31' })
     baseForm.semesterId = 'sem-1'
     baseForm.courseId = 'course-1'
@@ -218,46 +301,24 @@ describe('EO Shift Staff & Time UX Helpers', () => {
       }),
     ]
 
-    render(
-      <CreateSingleShiftDialog
-        open
-        busy={false}
-        isLoading={false}
-        isLoadingOfferings={false}
-        isLoadingLecturers={false}
-        semesters={[
-          {
-            id: 'sem-1',
-            code: 'FA26',
-            name: 'Fall 2026',
-            startDate: '2026-09-01',
-            endDate: '2026-12-31',
-            isActive: true,
-          },
-        ]}
-        offerings={[
-          {
-            courseOfferingId: 'off-1',
-            courseId: 'course-1',
-            courseCode: 'SWD392',
-            courseName: 'Software Architecture',
-            description: null,
-            credits: 3,
-            academicProgramId: null,
-            academicProgramCode: null,
-            isCourseActive: true,
-            isSelected: true,
-          },
-        ]}
-        selectedSemester={{
+    const commonProps = {
+      open: true,
+      busy: false,
+      isLoading: false,
+      isLoadingOfferings: false,
+      isLoadingLecturers: false,
+      semesters: [
+        {
           id: 'sem-1',
           code: 'FA26',
           name: 'Fall 2026',
           startDate: '2026-09-01',
           endDate: '2026-12-31',
           isActive: true,
-        }}
-        selectedCourse={{
+        },
+      ],
+      offerings: [
+        {
           courseOfferingId: 'off-1',
           courseId: 'course-1',
           courseCode: 'SWD392',
@@ -268,34 +329,81 @@ describe('EO Shift Staff & Time UX Helpers', () => {
           academicProgramCode: null,
           isCourseActive: true,
           isSelected: true,
-        }}
-        selectedCourseSessions={[]}
-        proctorOptions={[
-          { userId: 'p1', fullName: 'Giám thị 1' },
-          { userId: 'p2', fullName: 'Giám thị 2' },
-        ]}
-        examinerOptions={[
-          { userId: 'e1', fullName: 'Giám khảo 1' },
-          { userId: 'e2', fullName: 'Giám khảo 2' },
-        ]}
-        shiftForm={baseForm}
-        error=""
-        offeringsError=""
-        lecturersError=""
-        onClose={vi.fn()}
-        onSubmit={vi.fn()}
-        onSemesterChange={vi.fn()}
-        onCourseChange={vi.fn()}
-        onChangeField={vi.fn()}
-      />,
-    )
+        },
+      ],
+      selectedSemester: {
+        id: 'sem-1',
+        code: 'FA26',
+        name: 'Fall 2026',
+        startDate: '2026-09-01',
+        endDate: '2026-12-31',
+        isActive: true,
+      },
+      selectedCourse: {
+        courseOfferingId: 'off-1',
+        courseId: 'course-1',
+        courseCode: 'SWD392',
+        courseName: 'Software Architecture',
+        description: null,
+        credits: 3,
+        academicProgramId: null,
+        academicProgramCode: null,
+        isCourseActive: true,
+        isSelected: true,
+      },
+      selectedCourseSessions: [],
+      proctorOptions: [
+        { userId: 'p1', fullName: 'Giám thị 1' },
+        { userId: 'p2', fullName: 'Giám thị 2' },
+      ],
+      examinerOptions: [
+        { userId: 'e1', fullName: 'Giám khảo 1' },
+        { userId: 'e2', fullName: 'Giám khảo 2' },
+      ],
+      error: '',
+      offeringsError: '',
+      lecturersError: '',
+      onClose: vi.fn(),
+      onSubmit: vi.fn(),
+      onSemesterChange: vi.fn(),
+      onCourseChange: vi.fn(),
+      onChangeField: vi.fn(),
+    }
+
+    const { rerender } = render(<CreateSingleShiftDialog {...commonProps} shiftForm={baseForm} />)
 
     fireEvent.click(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i }))
 
     expect(
-      screen.getByText(/Một Giám khảo không thể chấm đồng thời 2 phòng trong cùng khung giờ/i),
-    ).toBeInTheDocument()
-    expect(screen.getAllByText('Giám khảo trùng phòng khác')).toHaveLength(2)
+      screen.queryByText(/Một Giám khảo không thể chấm đồng thời 2 phòng trong cùng khung giờ/i),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText('Giám khảo trùng phòng khác')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Tiếp tục: Xem lại/i })).toBeEnabled()
+
+    const duplicateProctorForm = {
+      ...baseForm,
+      shifts: [
+        {
+          ...baseForm.shifts[0],
+          rooms: [
+            createShiftRoomRow({
+              roomLab: 'A1',
+              maxSeats: '24',
+              proctorUserId: 'p1',
+              examinerUserId: 'e1',
+            }),
+            createShiftRoomRow({
+              roomLab: 'A2',
+              maxSeats: '24',
+              proctorUserId: 'p1',
+              examinerUserId: 'e2',
+            }),
+          ],
+        },
+      ],
+    }
+
+    rerender(<CreateSingleShiftDialog {...commonProps} shiftForm={duplicateProctorForm} />)
     expect(screen.getByRole('button', { name: /Tiếp tục: Xem lại/i })).toBeDisabled()
   })
 
@@ -385,6 +493,7 @@ describe('EO Shift Staff & Time UX Helpers', () => {
       error: '',
       offeringsError: '',
       lecturersError: '',
+      onSelectCandidateFile: vi.fn(),
       onClose: vi.fn(),
       onSubmit: vi.fn(),
       onSemesterChange: vi.fn(),
@@ -431,7 +540,7 @@ describe('EO Shift Staff & Time UX Helpers', () => {
 
     expect(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeDisabled()
 
-    // Removing the broken file re-enables Step 1 progression
+    // Removing the broken file still blocks Step 1 progression until a valid file is uploaded
     rerender(
       <CreateSingleShiftDialog
         {...commonProps}
@@ -441,7 +550,205 @@ describe('EO Shift Staff & Time UX Helpers', () => {
       />,
     )
 
+    expect(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeDisabled()
+
+    const validFile = new File(['student_code\nSE180001'], 'valid.csv', { type: 'text/csv' })
+    rerender(
+      <CreateSingleShiftDialog
+        {...commonProps}
+        candidateFile={validFile}
+        candidateImportBusy={false}
+        candidatePreview={{
+          sessionId: 'sess-1',
+          examAttemptType: 'FE',
+          mode: 'REPLACE',
+          totalRows: 1,
+          validCount: 1,
+          invalidCount: 0,
+          duplicateCount: 0,
+          canCommit: true,
+          existingCandidateCount: 0,
+          projectedTotalCandidates: 1,
+          maxStudentsPerRoom: 24,
+          recommendedTotalRooms: 1,
+          issues: [],
+          rows: [],
+        }}
+      />,
+    )
+
     expect(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeEnabled()
+  })
+
+  it('enforces Step 1 required candidates across Excel/CSV and Manual entry modes', () => {
+    const baseForm = createInitialShiftForm()
+    baseForm.semesterId = 'sem-1'
+    baseForm.courseId = 'course-1'
+    const sharedProps = {
+      open: true,
+      busy: false,
+      isLoading: false,
+      isLoadingOfferings: false,
+      isLoadingLecturers: false,
+      semesters: [
+        {
+          id: 'sem-1',
+          code: 'FA26',
+          name: 'Fall 2026',
+          startDate: '2026-09-01',
+          endDate: '2026-12-31',
+          isActive: true,
+        },
+      ],
+      offerings: [
+        {
+          courseOfferingId: 'offering-1',
+          courseId: 'course-1',
+          courseCode: 'PRN231',
+          courseName: 'Back-End .NET',
+          description: null,
+          credits: 3,
+          isCourseActive: true,
+          isSelected: true,
+          semesterId: 'sem-1',
+          academicProgramId: 'prog-se',
+          academicProgramCode: 'SE',
+        },
+      ],
+      selectedSemester: {
+        id: 'sem-1',
+        code: 'FA26',
+        name: 'Fall 2026',
+        startDate: '2026-09-01',
+        endDate: '2026-12-31',
+        isActive: true,
+      },
+      selectedCourse: {
+        courseOfferingId: 'offering-1',
+        courseId: 'course-1',
+        courseCode: 'PRN231',
+        courseName: 'Back-End .NET',
+        description: null,
+        credits: 3,
+        isCourseActive: true,
+        isSelected: true,
+        semesterId: 'sem-1',
+        academicProgramId: 'prog-se',
+        academicProgramCode: 'SE',
+      },
+      selectedCourseSessions: [],
+      proctorOptions: [],
+      examinerOptions: [],
+      shiftForm: baseForm,
+      error: '',
+      offeringsError: '',
+      lecturersError: '',
+      onSelectCandidateFile: vi.fn(),
+      onToggleManualStudent: vi.fn(),
+      onChangeManualCodesInput: vi.fn(),
+      onClose: vi.fn(),
+      onSubmit: vi.fn(),
+      onSemesterChange: vi.fn(),
+      onCourseChange: vi.fn(),
+      onChangeField: vi.fn(),
+    }
+
+    const { rerender } = render(
+      <CreateSingleShiftDialog
+        {...sharedProps}
+        candidateFile={null}
+        candidatePreview={null}
+        manualSelectedStudents={[]}
+        manualCodesInput=""
+      />,
+    )
+
+    // 1) File mode with no file -> required label (no "(tùy chọn)"), Next button disabled
+    expect(screen.queryByText(/\(tùy chọn\)/i)).not.toBeInTheDocument()
+    expect(screen.getByText(/Bắt buộc tải lên tệp Excel\/CSV/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeDisabled()
+
+    // 2) File mode with valid file -> enabled and advances to Step 2
+    const validFile = new File(['student_code\nSE180001'], 'list.csv', { type: 'text/csv' })
+    rerender(
+      <CreateSingleShiftDialog
+        {...sharedProps}
+        candidateFile={validFile}
+        candidatePreview={{
+          sessionId: 'sess-1',
+          examAttemptType: 'FE',
+          mode: 'REPLACE',
+          totalRows: 1,
+          validCount: 1,
+          invalidCount: 0,
+          duplicateCount: 0,
+          canCommit: true,
+          existingCandidateCount: 0,
+          projectedTotalCandidates: 1,
+          maxStudentsPerRoom: 24,
+          recommendedTotalRooms: 1,
+          issues: [],
+          rows: [],
+        }}
+        manualSelectedStudents={[]}
+        manualCodesInput=""
+      />,
+    )
+    expect(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeEnabled()
+
+    // 3) Switch to Manual mode with 0 students -> disabled even if file tab had data
+    rerender(
+      <CreateSingleShiftDialog
+        {...sharedProps}
+        candidateFile={null}
+        candidatePreview={null}
+        manualSelectedStudents={[]}
+        manualCodesInput=""
+      />,
+    )
+    fireEvent.click(screen.getByRole('tab', { name: /Thêm thủ công/i }))
+    expect(screen.getByText(/Bắt buộc thêm ít nhất 1 thí sinh/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeDisabled()
+
+    // 4) Whitespace/commas only in manualCodesInput -> still 0 students -> disabled
+    rerender(
+      <CreateSingleShiftDialog
+        {...sharedProps}
+        candidateFile={null}
+        candidatePreview={null}
+        manualSelectedStudents={[]}
+        manualCodesInput={' , , \n '}
+      />,
+    )
+    expect(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeDisabled()
+
+    // 5) Over MAX_MANUAL_CANDIDATES -> disabled
+    const tooManyCodes = Array.from({ length: 201 }, (_, i) => `SE${180000 + i}`).join(',')
+    rerender(
+      <CreateSingleShiftDialog
+        {...sharedProps}
+        candidateFile={null}
+        candidatePreview={null}
+        manualSelectedStudents={[]}
+        manualCodesInput={tooManyCodes}
+      />,
+    )
+    expect(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeDisabled()
+
+    // 6) Exactly 1 manual student -> enabled and transitions to Step 2 without any file
+    rerender(
+      <CreateSingleShiftDialog
+        {...sharedProps}
+        candidateFile={null}
+        candidatePreview={null}
+        manualSelectedStudents={[]}
+        manualCodesInput="SE180001"
+      />,
+    )
+    const nextBtn = screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })
+    expect(nextBtn).toBeEnabled()
+    fireEvent.click(nextBtn)
+    expect(screen.getByRole('button', { name: /Tiếp tục: Xem lại/i })).toBeInTheDocument()
   })
 
   it('offers inline TBM exam request on Step 3 of CreateSingleShiftDialog defaulting to max students per room when exam sets are insufficient', async () => {
@@ -817,7 +1124,7 @@ describe('EO Shift Staff & Time UX Helpers', () => {
       screen.getByRole('dialog', { name: 'Yêu cầu Trưởng Bộ môn làm đề' }),
     ).toBeInTheDocument()
 
-    // Still disables inline request if matching attempt session becomes completed/cancelled
+    // Still allows inline request even when an earlier attempt session is completed/cancelled (unlimited sessions)
     rerender(
       <CreateSingleShiftDialog
         {...commonProps}
@@ -843,11 +1150,11 @@ describe('EO Shift Staff & Time UX Helpers', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Hủy' }))
     const requestBtnCompleted = screen.getByRole('button', { name: /Yêu cầu TBM làm đề/i })
-    expect(requestBtnCompleted).toBeDisabled()
+    expect(requestBtnCompleted).toBeEnabled()
     expect(onRequestPreparation).not.toHaveBeenCalled()
   })
 
-  it('groups rooms by original window despite extension and distinguishes legacy, shared and individual modes', () => {
+  it('computes slot-grouped sets for SHARED_PER_SHIFT, UNIQUE_PER_STUDENT, and LEGACY', () => {
     const shifts = [20, 15, 12, 10].map((maxSeats, i) => ({
       maxSeats,
       startTime: '2027-01-12T09:00:00Z',
@@ -863,16 +1170,24 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     })).toBe(60)
   })
 
-  it('computes default required exam sets accurately across single-shift, multi-shift (>72 students), cancelled shifts, and 0-student boundaries', () => {
-    // 73 students -> 4 rooms across 2 shifts -> Shift 1 packs 24/room -> requires 24 sets (not ceil(73/4)=19!)
+  it('computes balanced default required exam sets across single-shift, multi-shift, cancelled shifts, and 0-student boundaries', () => {
+    // 73 students -> 4 rooms (<= 5 rooms/shift = single shift) balanced 19+18+18+18 -> suggests 19 sets
     expect(
       computeDefaultRequiredExamSets({
         eligibleStudentCount: 73,
         maxStudentsPerRoom: 24,
         recommendedRoomCount: 4,
       }),
+    ).toBe(19)
+    // 121 students -> 6 rooms (> 5 rooms/shift = multi-shift) packs up to 24 per room -> suggests 24 sets
+    expect(
+      computeDefaultRequiredExamSets({
+        eligibleStudentCount: 121,
+        maxStudentsPerRoom: 24,
+        recommendedRoomCount: 6,
+      }),
     ).toBe(24)
-    // 27 students -> 2 rooms in 1 shift -> balanced 14 + 13 -> requires 14 sets
+    // 27 students -> 2 rooms balanced -> 14 + 13 -> suggests 14 sets
     expect(
       computeDefaultRequiredExamSets({
         eligibleStudentCount: 27,
@@ -899,6 +1214,176 @@ describe('EO Shift Staff & Time UX Helpers', () => {
         eligibleStudentCount: 31,
       }),
     ).toBe(16)
+  })
+
+  it('balances UNIQUE_PER_STUDENT demand across active shifts when eligibleStudentCount is known (matching BE SetDemand)', () => {
+    const slot1 = {
+      startTime: '2027-01-12T08:00:00Z',
+      endTime: '2027-01-12T09:00:00Z',
+      status: 'scheduled',
+    }
+    const slot2 = {
+      startTime: '2027-01-12T10:00:00Z',
+      endTime: '2027-01-12T11:00:00Z',
+      status: 'scheduled',
+    }
+    // 2 rooms x 24 seats in 1 slot with 10 students -> balanced 5 + 5 -> 5 sets
+    expect(
+      computeDefaultRequiredExamSets({
+        mode: 'UNIQUE_PER_STUDENT',
+        shifts: [
+          { ...slot1, maxSeats: 24 },
+          { ...slot1, maxSeats: 24 },
+        ],
+        eligibleStudentCount: 10,
+      }),
+    ).toBe(5)
+    // 1 room x 24 seats with 10 students -> 10 sets
+    expect(
+      computeDefaultRequiredExamSets({
+        mode: 'UNIQUE_PER_STUDENT',
+        shifts: [{ ...slot1, maxSeats: 24 }],
+        eligibleStudentCount: 10,
+      }),
+    ).toBe(10)
+    // 1 room x 25 seats with 25 students -> 25 sets
+    expect(
+      computeDefaultRequiredExamSets({
+        mode: 'UNIQUE_PER_STUDENT',
+        shifts: [{ ...slot1, maxSeats: 25 }],
+        eligibleStudentCount: 25,
+      }),
+    ).toBe(25)
+    // 2 separate slots (24 + 24 seats) with 30 students -> slot1 fills 24 + slot2 fills 6 -> 30 sets
+    expect(
+      computeDefaultRequiredExamSets({
+        mode: 'UNIQUE_PER_STUDENT',
+        shifts: [
+          { ...slot2, maxSeats: 24 },
+          { ...slot1, maxSeats: 24 },
+        ],
+        eligibleStudentCount: 30,
+      }),
+    ).toBe(30)
+  })
+
+  it('computes upper-bound exam set caps matching BE MaxAllowedSets', () => {
+    const slot1 = { startTime: '2027-01-12T08:00:00Z', endTime: '2027-01-12T09:00:00Z', status: 'scheduled' }
+    const slot2 = { startTime: '2027-01-12T10:00:00Z', endTime: '2027-01-12T11:00:00Z', status: 'scheduled' }
+    expect(
+      computeMaxAllowedExamSets({
+        mode: 'SHARED_PER_SHIFT',
+        shifts: [
+          { ...slot1, maxSeats: 24 },
+          { ...slot1, maxSeats: 24 },
+        ],
+      }),
+    ).toBe(1)
+    expect(
+      computeMaxAllowedExamSets({
+        mode: 'SHARED_PER_SHIFT',
+        shifts: [
+          { ...slot1, maxSeats: 24 },
+          { ...slot2, maxSeats: 24 },
+        ],
+      }),
+    ).toBe(2)
+    expect(
+      computeMaxAllowedExamSets({
+        mode: 'UNIQUE_PER_STUDENT',
+        shifts: [
+          { ...slot1, maxSeats: 24 },
+          { ...slot1, maxSeats: 24 },
+        ],
+        eligibleStudentCount: 30,
+      }),
+    ).toBe(24)
+    expect(
+      computeMaxAllowedExamSets({
+        mode: 'UNIQUE_PER_STUDENT',
+        shifts: [
+          { ...slot1, maxSeats: 24 },
+          { ...slot2, maxSeats: 24 },
+        ],
+        eligibleStudentCount: 30,
+      }),
+    ).toBe(48)
+  })
+
+  it('ShiftTimeRangePicker enforces minDurationMinutes=45 and shows advisory warning for longer blueprint duration', () => {
+    const onChange = vi.fn()
+    const { rerender } = render(
+      <ShiftTimeRangePicker
+        startId="bp-start"
+        endId="bp-end"
+        startTime="2026-12-20T08:00"
+        endTime="2026-12-20T08:30"
+        mode="create"
+        minDurationMinutes={45}
+        recommendedDurationMinutes={60}
+        onChange={onChange}
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: '30p' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '45p' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '60p' })).toBeEnabled()
+    expect(
+      screen.getByText(/Độ dài ca thi \(30 phút\) phải tối thiểu 45 phút/i),
+    ).toBeInTheDocument()
+
+    rerender(
+      <ShiftTimeRangePicker
+        startId="bp-start"
+        endId="bp-end"
+        startTime="2026-12-20T08:00"
+        endTime="2026-12-20T08:45"
+        mode="create"
+        minDurationMinutes={45}
+        recommendedDurationMinutes={60}
+        onChange={onChange}
+      />,
+    )
+
+    expect(
+      screen.getByText(/Khung đề hiện tại của môn là 60 phút — bạn vẫn có thể tạo ca 45 phút/i),
+    ).toBeInTheDocument()
+  })
+
+  it('RequestExamPreparationDialog locks SHARED_PER_SHIFT set count to shift count and submits exact value', async () => {
+    const updateSpy = vi.spyOn(examPreparationService, 'updateCount').mockResolvedValueOnce({} as never)
+    const onRequested = vi.fn()
+    const onClose = vi.fn()
+
+    render(
+      <RequestExamPreparationDialog
+        open
+        sessionId="sess-ent104"
+        sessionTitle="ENT104 · FA26 · Thi thật 2026-12-19"
+        existing={{
+          sessionId: 'sess-ent104',
+          requiredSetCount: 25,
+          deadline: '2026-12-25T10:00:00Z',
+          notes: null,
+        }}
+        suggestedRequiredSetCount={1}
+        maxRequiredSetCount={1}
+        distributionMode="SHARED_PER_SHIFT"
+        activeShiftCount={1}
+        onClose={onClose}
+        onRequested={onRequested}
+      />,
+    )
+
+    const input = screen.getByLabelText(/Số bộ đề cần chuẩn bị/i) as HTMLInputElement
+    expect(input.value).toBe('1')
+    expect(input).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: /Lưu số bộ đề/i }))
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'sess-ent104' }), 1)
+    })
+    updateSpy.mockRestore()
   })
 
   it('Package D + E1 + E5: SingleShiftDialog sorts semesters newest-first, auto-selects first offering, uses ExamRoomSelect, and auto-fills non-busy staff', async () => {
@@ -1258,5 +1743,188 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     expect(checkbox).toBeChecked()
     expect(screen.getByText(/Tự chia phòng ngẫu nhiên & phát bộ đề đã bàn giao/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Yêu cầu TBM làm đề/i })).not.toBeInTheDocument()
+  })
+
+  it('suggests 30-minute default gap and blocks manual shift gaps shorter than MIN_SHIFT_GAP_MINUTES (15m)', () => {
+    expect(DEFAULT_SUGGESTED_SHIFT_GAP_MINUTES).toBe(30)
+    expect(MIN_SHIFT_GAP_MINUTES).toBe(15)
+    expect(suggestNextShiftTimes('2026-11-20T08:00', '2026-11-20T09:00')).toEqual({
+      startTime: '2026-11-20T09:30',
+      endTime: '2026-11-20T10:30',
+    })
+    expect(suggestNextShiftTimes('2026-11-20T08:00', '2026-11-20T09:00', 15)).toEqual({
+      startTime: '2026-11-20T09:15',
+      endTime: '2026-11-20T10:15',
+    })
+
+    // 10-minute gap -> blocked
+    const tooClose = findShiftGapConflicts([
+      { id: 's1', shiftName: 'Ca 1', startTime: '2026-11-20T08:00', endTime: '2026-11-20T09:00' },
+      { id: 's2', shiftName: 'Ca 2', startTime: '2026-11-20T09:10', endTime: '2026-11-20T10:10' },
+    ])
+    expect(tooClose).toHaveLength(1)
+    expect(tooClose[0].actualGapMinutes).toBe(10)
+    expect(tooClose[0].isOverlapping).toBe(false)
+
+    // Overlapping -> blocked
+    const overlap = findShiftGapConflicts([
+      { id: 's1', shiftName: 'Ca 1', startTime: '2026-11-20T08:00', endTime: '2026-11-20T09:00' },
+      { id: 's2', shiftName: 'Ca 2', startTime: '2026-11-20T08:30', endTime: '2026-11-20T09:30' },
+    ])
+    expect(overlap).toHaveLength(1)
+    expect(overlap[0].isOverlapping).toBe(true)
+
+    // Exactly 15 minutes and > 15 minutes -> allowed
+    expect(
+      findShiftGapConflicts([
+        { id: 's1', shiftName: 'Ca 1', startTime: '2026-11-20T08:00', endTime: '2026-11-20T09:00' },
+        { id: 's2', shiftName: 'Ca 2', startTime: '2026-11-20T09:15', endTime: '2026-11-20T10:15' },
+      ]),
+    ).toHaveLength(0)
+    expect(
+      findShiftGapConflicts([
+        { id: 's1', shiftName: 'Ca 1', startTime: '2026-11-20T08:00', endTime: '2026-11-20T09:00' },
+        { id: 's2', shiftName: 'Ca 2', startTime: '2026-11-20T09:30', endTime: '2026-11-20T10:30' },
+      ]),
+    ).toHaveLength(0)
+  })
+
+  it('enforces 15-minute turnaround gap for Room and Proctor without blocking offline Examiner', () => {
+    expect(
+      isWithinTurnaroundGap(
+        '2026-11-20T09:10',
+        '2026-11-20T10:10',
+        '2026-11-20T08:00',
+        '2026-11-20T09:00',
+      ),
+    ).toBe(true)
+    expect(
+      isWithinTurnaroundGap(
+        '2026-11-20T09:15',
+        '2026-11-20T10:15',
+        '2026-11-20T08:00',
+        '2026-11-20T09:00',
+      ),
+    ).toBe(false)
+    expect(
+      isWithinTurnaroundGap(
+        '2026-11-20T08:30',
+        '2026-11-20T09:30',
+        '2026-11-20T08:00',
+        '2026-11-20T09:00',
+      ),
+    ).toBe(false)
+
+    const existing = [
+      {
+        id: 'shift-ca1',
+        status: 'scheduled',
+        shiftName: 'Ca 1',
+        roomLab: 'Phòng 101',
+        startTime: '2026-11-20T08:00',
+        endTime: '2026-11-20T09:00',
+        proctorUserId: 'proc-1',
+        examinerUserId: 'exam-1',
+        courseCode: 'ENT101',
+      },
+    ]
+
+    const tight = collectBusyScheduleForWindow(existing, '2026-11-20T09:10', '2026-11-20T10:10')
+    expect(tight.busyRoomKeys.has('phòng 101')).toBe(true)
+    expect(tight.busyRoomLabels.get('phòng 101')).toContain('cách < 15p')
+    expect(tight.busyProctorIds.has('proc-1')).toBe(true)
+    expect(tight.busyProctorLabels.get('proc-1')).toContain('cách < 15p')
+    expect(tight.busyStaffIds.has('exam-1')).toBe(false)
+    expect(tight.busyProctorIds.has('exam-1')).toBe(false)
+
+    const exact15m = collectBusyScheduleForWindow(existing, '2026-11-20T09:15', '2026-11-20T10:15')
+    expect(exact15m.busyRoomKeys.size).toBe(0)
+    expect(exact15m.busyProctorIds.size).toBe(0)
+    expect(exact15m.busyStaffIds.size).toBe(0)
+
+    const directOverlap = collectBusyScheduleForWindow(
+      existing,
+      '2026-11-20T08:30',
+      '2026-11-20T09:30',
+    )
+    expect(directOverlap.busyRoomKeys.has('phòng 101')).toBe(true)
+    expect(directOverlap.busyProctorIds.has('proc-1')).toBe(true)
+    // Offline Examiner is NOT marked physically busy even on direct overlap, only counted in examinerLoadByUserId for round-robin balancing
+    expect(directOverlap.busyStaffIds.has('exam-1')).toBe(false)
+    expect(directOverlap.busyProctorIds.has('exam-1')).toBe(false)
+    expect(directOverlap.examinerLoadByUserId.get('exam-1')).toBe(1)
+
+    // P1 #8: Vietnam UTC+7 date extraction handles UTC ISO strings crossing midnight
+    expect(toVietnamDateYmd('2026-12-31T18:00:00.000Z')).toBe('2027-01-01')
+    expect(toVietnamDateYmd('2026-12-31')).toBe('2026-12-31')
+
+    // Round-robin examiner picker balances across 3 rooms with 2 lecturers and skips same-room proctor
+    const loads = new Map<string, number>()
+    const pool = [
+      { userId: 'gv-1', fullName: 'GV 1' },
+      { userId: 'gv-2', fullName: 'GV 2' },
+    ]
+    const first = pickRoundRobinExaminer(pool, loads, 'proc-1')
+    expect(first?.userId).toBe('gv-1')
+    loads.set('gv-1', 1)
+    const second = pickRoundRobinExaminer(pool, loads, 'proc-2')
+    expect(second?.userId).toBe('gv-2')
+    loads.set('gv-2', 1)
+    const third = pickRoundRobinExaminer(pool, loads, 'gv-1')
+    expect(third?.userId).toBe('gv-2')
+
+    // Red-Team P1 #5: mergeBusyScheduleSources preserves compensated endTime (+2m grace) from both local extendedEndTime and /busy-schedules
+    const mergedCompensated = mergeBusyScheduleSources(
+      [
+        {
+          id: 'shift-comp-1',
+          sessionId: 'sess-1',
+          shiftName: 'Ca 1',
+          roomLab: 'Phòng 101',
+          startTime: '2026-11-20T01:00:00.000Z',
+          endTime: '2026-11-20T02:00:00.000Z',
+          extendedEndTime: '2026-11-20T02:20:00.000Z',
+          proctorUserId: 'proc-1',
+          examinerUserId: 'exam-1',
+          proctorName: 'GT 1',
+          examinerName: 'GK 1',
+          status: 'in_progress',
+        },
+        {
+          id: 'shift-comp-2',
+          sessionId: 'sess-1',
+          shiftName: 'Ca 2',
+          roomLab: 'Phòng 102',
+          startTime: '2026-11-20T01:00:00.000Z',
+          endTime: '2026-11-20T02:00:00.000Z',
+          extendedEndTime: null,
+          proctorUserId: 'proc-2',
+          examinerUserId: 'exam-1',
+          proctorName: 'GT 2',
+          examinerName: 'GK 1',
+          status: 'in_progress',
+        },
+      ],
+      [
+        {
+          shiftId: 'shift-comp-2',
+          sessionId: 'sess-1',
+          courseId: 'course-1',
+          courseCode: 'ENT101',
+          shiftName: 'Ca 2',
+          roomLab: 'Phòng 102',
+          startTime: '2026-11-20T01:00:00.000Z',
+          endTime: '2026-11-20T02:18:00.000Z',
+          proctorUserId: 'proc-2',
+          examinerUserId: 'exam-1',
+        },
+      ],
+    )
+    expect(mergedCompensated.find((s) => s.id === 'shift-comp-1')?.endTime).toBe(
+      '2026-11-20T02:22:00.000Z',
+    )
+    expect(mergedCompensated.find((s) => s.id === 'shift-comp-2')?.endTime).toBe(
+      '2026-11-20T02:18:00.000Z',
+    )
   })
 })

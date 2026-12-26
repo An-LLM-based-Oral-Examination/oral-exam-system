@@ -49,8 +49,51 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
             return Result<ExamShiftResponse>.Failure("BAD_REQUEST: Trạng thái ca thi yêu cầu không hợp lệ.");
         }
 
-        return await context.ExecuteShiftMutationAsync(request.ShiftId, true, async ct =>
+        var trimmedReason = string.IsNullOrWhiteSpace(request.Reason) ? null : request.Reason.Trim();
+        if (trimmedReason is { Length: > 500 })
         {
+            return Result<ExamShiftResponse>.Failure("VALIDATION: Lý do cập nhật trạng thái ca thi không được vượt quá 500 ký tự.");
+        }
+
+        if (targetStatus == ExamShiftWindow.Cancelled && string.IsNullOrWhiteSpace(trimmedReason))
+        {
+            return Result<ExamShiftResponse>.Failure("VALIDATION: Vui lòng nhập lý do hủy phòng thi để lưu vết kiểm toán.");
+        }
+
+        if (targetStatus == ExamShiftWindow.Cancelled)
+        {
+            var cancelSessionId = await context.RealExamSessionShifts
+                .AsNoTracking()
+                .Where(s => s.Id == request.ShiftId)
+                .Select(s => (Guid?)s.SessionId)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (cancelSessionId.HasValue && cancelSessionId.Value != Guid.Empty)
+            {
+                return await context.ExecuteOfficialSessionAllocationAsync(
+                    cancelSessionId.Value,
+                    sessionCt => context.ExecuteShiftMutationAsync(
+                        request.ShiftId,
+                        true,
+                        ct => UpdateShiftStatusLockedAsync(request, targetStatus, trimmedReason, ct),
+                        sessionCt),
+                    cancellationToken);
+            }
+        }
+
+        return await context.ExecuteShiftMutationAsync(
+            request.ShiftId,
+            true,
+            ct => UpdateShiftStatusLockedAsync(request, targetStatus, trimmedReason, ct),
+            cancellationToken);
+    }
+
+    private async Task<Result<ExamShiftResponse>> UpdateShiftStatusLockedAsync(
+        UpdateExamShiftStatusCommand request,
+        string targetStatus,
+        string? trimmedReason,
+        CancellationToken ct)
+    {
             var shift = await context.RealExamSessionShifts
                 .Include(s => s.ProctorUser)
                 .Include(s => s.ExaminerUser)
@@ -169,7 +212,9 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
                 var proctorActive = await context.Users
                     .AsNoTracking()
                     .AnyAsync(
-                        u => u.Id == shift.ProctorUserId.Value && u.IsActive && u.Role == UserRole.Proctor,
+                        u => u.Id == shift.ProctorUserId.Value
+                            && u.IsActive
+                            && (u.Role == UserRole.Proctor || u.Role == UserRole.Lecturer),
                         ct);
                 if (!proctorActive)
                 {
@@ -191,140 +236,6 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
                 shift.IsExamPublished = true;
                 shift.PublishedAt ??= openAtUtc;
                 shift.Status = ExamShiftWindow.InProgress;
-
-                // Khởi tạo đồng hồ 2 tầng (Section → Slot) theo lô (batch-load chống N+1) chỉ cho các vé đã check-in thiết bị Kiosk sớm tại Lobby trước khi ca mở.
-                // Không chạy đồng hồ cho vé mới chỉ được Giám thị điểm danh vật lý (DeviceId == null).
-                var alreadyCheckedInTickets = await context.StudentExamTickets
-                    .Where(t => t.ShiftId == shift.Id
-                        && t.Status == ExamTicketStatus.InProgress
-                        && t.DeviceId != null
-                        && t.DeviceId != string.Empty
-                        && !t.IsLocked
-                        && t.SessionSetId.HasValue
-                        && !t.SectionStates.Any())
-                    .ToListAsync(ct);
-
-                if (alreadyCheckedInTickets.Count > 0)
-                {
-                    var shiftEndUtc = shift.EndTime != default
-                        ? TicketSectionClockHelper.AsUtc(shift.EndTime)
-                        : openAtUtc.AddMinutes(60);
-
-                    var distinctSessionSetIds = alreadyCheckedInTickets
-                        .Select(t => t.SessionSetId!.Value)
-                        .Distinct()
-                        .ToList();
-
-                    var sessionSetsById = await context.OfficialExamSessionSets
-                        .AsNoTracking()
-                        .Include(ss => ss.Structure)
-                            .ThenInclude(st => st.Sections)
-                                .ThenInclude(sec => sec.Slots)
-                        .AsSplitQuery()
-                        .Where(ss => distinctSessionSetIds.Contains(ss.Id))
-                        .ToDictionaryAsync(ss => ss.Id, ct);
-
-                    var checkedInTicketIds = alreadyCheckedInTickets.Select(t => t.Id).ToList();
-                    var existingSlotStatesByTicket = (await context.TicketSlotStates
-                        .Where(s => checkedInTicketIds.Contains(s.TicketId))
-                        .OrderBy(s => s.SlotOrderInSection)
-                        .ToListAsync(ct))
-                        .GroupBy(s => s.TicketId)
-                        .ToDictionary(g => g.Key, g => g.ToList());
-
-                    foreach (var checkedInTicket in alreadyCheckedInTickets)
-                    {
-                        sessionSetsById.TryGetValue(checkedInTicket.SessionSetId!.Value, out var sessionSet);
-                        var orderedSections = sessionSet?.Structure?.Sections
-                            ?.OrderBy(s => s.OrderIndex)
-                            .ToList() ?? [];
-
-                        var totalDurationMinutes = orderedSections.Count > 0
-                            ? orderedSections.Sum(s => s.DurationMinutes)
-                            : (sessionSet?.Structure?.DurationMinutes > 0 ? sessionSet.Structure.DurationMinutes : 0);
-
-                        checkedInTicket.ExamStartedAt ??= openAtUtc;
-                        if (!checkedInTicket.ExamDeadlineUtc.HasValue)
-                        {
-                            checkedInTicket.ExamDeadlineUtc = totalDurationMinutes > 0
-                                ? TicketSectionClockHelper.MinUtc(
-                                    TicketSectionClockHelper.AsUtc(checkedInTicket.ExamStartedAt.Value).AddMinutes(totalDurationMinutes),
-                                    shiftEndUtc)
-                                : shiftEndUtc;
-                        }
-
-                        var effectiveExamDeadline = TicketSectionClockHelper.MinUtc(checkedInTicket.ExamDeadlineUtc.Value, shiftEndUtc);
-                        var effectiveExamDeadlineWithGrace = effectiveExamDeadline.AddSeconds(OfficialExamRules.SectionSubmissionGraceSeconds);
-
-                        if (openAtUtc > effectiveExamDeadlineWithGrace)
-                        {
-                            await TicketSectionClockHelper.InitializeOrFastForwardSectionsAsync(
-                                context,
-                                checkedInTicket,
-                                shift,
-                                openAtUtc,
-                                ct);
-                            continue;
-                        }
-
-                        if (orderedSections.Count == 0)
-                        {
-                            continue;
-                        }
-
-                        var newSectionStates = new List<TicketSectionState>(orderedSections.Count);
-                        for (var i = 0; i < orderedSections.Count; i++)
-                        {
-                            var section = orderedSections[i];
-                            var allocatedSeconds = Math.Max(60, section.DurationMinutes * 60);
-                            var state = new TicketSectionState
-                            {
-                                Id = Guid.NewGuid(),
-                                TicketId = checkedInTicket.Id,
-                                SectionId = section.Id,
-                                SectionOrderIndex = section.OrderIndex,
-                                AllocatedSeconds = allocatedSeconds,
-                                CarryOverSeconds = 0,
-                                UnusedSecondsCarriedOut = 0
-                            };
-
-                            if (i == 0)
-                            {
-                                var sectionDeadline = TicketSectionClockHelper.MinUtc(
-                                    openAtUtc.AddSeconds(allocatedSeconds),
-                                    effectiveExamDeadline);
-                                if (sectionDeadline < openAtUtc)
-                                {
-                                    sectionDeadline = openAtUtc;
-                                }
-
-                                state.Status = TicketSectionStatus.InProgress;
-                                state.StartedAt = openAtUtc;
-                                state.DeadlineUtc = sectionDeadline;
-                            }
-                            else
-                            {
-                                state.Status = TicketSectionStatus.NotStarted;
-                            }
-
-                            context.TicketSectionStates.Add(state);
-                            newSectionStates.Add(state);
-                        }
-
-                        var ticketSlotStates = existingSlotStatesByTicket.TryGetValue(checkedInTicket.Id, out var existingSlots)
-                            ? existingSlots
-                            : new List<TicketSlotState>();
-
-                        TicketSlotClockHelper.EnsureSlotStatesForSections(
-                            checkedInTicket.Id,
-                            newSectionStates,
-                            orderedSections,
-                            ticketSlotStates,
-                            openAtUtc,
-                            slotState => context.TicketSlotStates.Add(slotState),
-                            initializingTicket: true);
-                    }
-                }
             }
             else if (targetStatus == ExamShiftWindow.Completed)
             {
@@ -334,9 +245,9 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
                         "CONFLICT: Ca thi phải đang diễn ra trước khi kết thúc.");
                 }
 
-                if (await RecoveryGate.BlocksClose(context, shift.Id, ct))
-                    return Result<ExamShiftResponse>.Failure("CONFLICT: Còn vé đang đồng bộ, chưa nộp xong hoặc có sự cố chưa xử lý. Kiểm tra danh sách nhận bài trước khi đóng ca.");
                 var closedAtUtc = DateTime.UtcNow;
+                if (await RecoveryGate.BlocksClose(context, shift.Id, ct, closedAtUtc))
+                    return Result<ExamShiftResponse>.Failure("CONFLICT: Còn vé đang đồng bộ, chưa nộp xong hoặc có sự cố chưa xử lý. Kiểm tra danh sách nhận bài trước khi đóng ca.");
                 closeFinalization = await OfficialExamShiftCloseHelper.FinalizeInProgressTicketsAsync(
                     context,
                     shift.Id,
@@ -378,20 +289,59 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
                 shift.Status = ExamShiftWindow.Cancelled;
                 shift.IsExamPublished = false;
                 shift.PublishedAt = null;
+
+                int? previousRequiredSetCount = null;
+                int? updatedRequiredSetCount = null;
+                if (shift.SessionId != Guid.Empty)
+                {
+                    var trackedSession = await context.OfficialExamSessions
+                        .FirstOrDefaultAsync(s => s.Id == shift.SessionId, ct);
+                    if (trackedSession is not null
+                        && trackedSession.RequiredSetCount is int requiredCount
+                        && trackedSession.ExamDistributionMode == ExamDistributionModes.SharedPerShift)
+                    {
+                        var hasActiveHandover = trackedSession.HandedOverAt.HasValue
+                            || await context.OfficialExamSessionSets.AsNoTracking()
+                                .AnyAsync(x => x.SessionId == shift.SessionId && x.RevokedAt == null, ct);
+                        if (!hasActiveHandover)
+                        {
+                            var remainingRooms = await ExamPaperRules.ActiveRooms(context, [shift.SessionId])
+                                .Where(r => r.ShiftId != shift.Id)
+                                .ToListAsync(ct);
+                            var remainingSlots = remainingRooms
+                                .GroupBy(r => (r.OriginalStart, r.OriginalEnd))
+                                .Count();
+                            if (remainingSlots >= 1 && requiredCount > remainingSlots)
+                            {
+                                previousRequiredSetCount = requiredCount;
+                                trackedSession.RequiredSetCount = remainingSlots;
+                                updatedRequiredSetCount = remainingSlots;
+                            }
+                        }
+                    }
+                }
+
                 context.AuditLogs.Add(new AuditLog
                 {
                     UserId = request.ActorUserId,
                     Action = "OFFICIAL_EXAM_SHIFT_STATUS_UPDATED",
                     EntityName = nameof(RealExamSessionShift),
                     EntityId = shift.Id,
-                    OldValues = JsonSerializer.Serialize(new { status = oldStatus, isExamPublished = oldIsExamPublished }),
+                    OldValues = JsonSerializer.Serialize(new
+                    {
+                        status = oldStatus,
+                        isExamPublished = oldIsExamPublished,
+                        previousRequiredSetCount
+                    }),
                     NewValues = JsonSerializer.Serialize(new
                     {
                         status = shift.Status,
                         isExamPublished = shift.IsExamPublished,
                         publishedAt = shift.PublishedAt,
+                        reason = trimmedReason,
                         revokedTicketCount = scheduledTickets.Count,
-                        revokedTicketIds = scheduledTickets.Select(t => t.Id).ToArray()
+                        revokedTicketIds = scheduledTickets.Select(t => t.Id).ToArray(),
+                        updatedRequiredSetCount
                     }),
                     CreatedAt = DateTime.UtcNow
                 });
@@ -428,7 +378,6 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
             await context.SaveChangesAsync(ct);
 
             return Result<ExamShiftResponse>.Success(await BuildShiftResponseAsync(shift, ct));
-        }, cancellationToken);
     }
 
     private async Task<ExamShiftResponse> BuildShiftResponseAsync(RealExamSessionShift shift, CancellationToken ct)
@@ -441,7 +390,8 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
             {
                 AssignedTicketsCount = g.Count(),
                 IsGradesPublished = g.Any(t => t.Status == ExamTicketStatus.Published),
-                GradesPublishedAt = g.Where(t => t.GradesPublishedAt != null).Max(t => t.GradesPublishedAt)
+                GradesPublishedAt = g.Where(t => t.GradesPublishedAt != null).Max(t => t.GradesPublishedAt),
+                MaxCompensatedDeadline = g.Where(t => t.CompensatedSeconds > 0 && t.ExamDeadlineUtc != null).Max(t => t.ExamDeadlineUtc)
             })
             .FirstOrDefaultAsync(ct);
 
@@ -491,6 +441,9 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
             shift.EnableFocusMonitoring,
             GradingFinalizedAt: shift.GradingFinalizedAt,
             OriginalStartTime: shift.OriginalStartTime,
-            OriginalEndTime: shift.OriginalEndTime);
+            OriginalEndTime: shift.OriginalEndTime,
+            ExtendedEndTime: ticketStats?.MaxCompensatedDeadline is DateTime maxDeadline && maxDeadline > shift.EndTime
+                ? maxDeadline
+                : shift.EndTime);
     }
 }

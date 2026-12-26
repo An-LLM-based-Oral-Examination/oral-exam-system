@@ -7,6 +7,7 @@ import { ExaminationOfficerLayout } from '@/layouts/ExaminationOfficerLayout'
 import { RoleRouteErrorBoundary, RouterErrorElement } from '@/components/common/ErrorBoundary'
 import { LegacyRoleRouteLayout } from '@/routes/LegacyRoleRouteLayout'
 import { ProtectedRoute } from '@/routes/ProtectedRoute'
+import { ProctorRouteLayout } from '@/routes/ProctorRouteLayout'
 import { ProfileRouteLayout } from '@/routes/ProfileRouteLayout'
 import { RoleBasedRedirect } from '@/routes/RoleBasedRedirect'
 import {
@@ -354,6 +355,8 @@ export const appRoutes = createRoutesFromElements(
             <Route path={ROUTE_PATHS.departmentHead.dashboard} element={<DepartmentHeadDashboardPage />} />
             <Route path={ROUTE_PATHS.departmentHead.questionReview} element={<QuestionReviewRequestsPage />} />
             <Route path={ROUTE_PATHS.departmentHead.questionBank} element={<QuestionStudioPage />} />
+            <Route path={ROUTE_PATHS.departmentHead.audit} element={<LecturerExamReviewPage />} />
+            <Route path={`${ROUTE_PATHS.departmentHead.audit}/:shiftId`} element={<LecturerExamReviewPage />} />
             <Route path={`${ROUTE_PATHS.departmentHead.questionReview}/bank`} element={<Navigate to={ROUTE_PATHS.departmentHead.questionBank} replace />} />
             <Route path={`${ROUTE_PATHS.departmentHead.questionReview}/:requestId`} element={<QuestionReviewRequestsPage />} />
             <Route
@@ -365,14 +368,8 @@ export const appRoutes = createRoutesFromElements(
       </Route>
 
       {/* Proctor portal: attendance, seat monitor and anti-cheat violation logging */}
-      <Route element={<ProtectedRoute allowedRoles={['Proctor']} />}>
-        <Route
-          element={
-            <AppLayout
-              showSidebar={false}
-            />
-          }
-        >
+      <Route element={<ProtectedRoute allowedRoles={['Proctor', 'Instructor']} />}>
+        <Route element={<ProctorRouteLayout />}>
           <Route
             element={
               <RoleRouteErrorBoundary portalLabel="Cổng Giám thị">

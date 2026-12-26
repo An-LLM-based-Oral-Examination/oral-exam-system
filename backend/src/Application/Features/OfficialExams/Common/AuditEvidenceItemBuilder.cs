@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using OralExamination.Application.Common;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Entities;
@@ -13,6 +14,20 @@ namespace OralExamination.Application.Features.OfficialExams.Common;
 
 internal static class AuditEvidenceItemBuilder
 {
+    internal static string? SanitizeDisplayedSuspiciousReason(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var cleaned = raw
+            .Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(part => !string.Equals(part, PronunciationAssessmentStatuses.NoSpeechMarker, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        return cleaned.Length == 0 ? null : string.Join(" | ", cleaned);
+    }
+
     // Suppress only the old, synthetic blank flag. Preserve real evidence and combined reasons.
     internal static bool IsLegacyBlank(ExamQuestionSubmission submission) =>
         submission.SuspiciousReason == "Sinh viên bỏ trống không trả lời câu hỏi này (0.0/10.0 điểm)."
@@ -100,7 +115,11 @@ internal static class AuditEvidenceItemBuilder
             return candidate;
         }
 
-        List<AuditCriterionEvidenceItemDto>? BuildCriterionDetails(ExamQuestionSubmission? sub, AiEvaluation? eval)
+        List<AuditCriterionEvidenceItemDto>? BuildCriterionDetails(
+            ExamQuestionSubmission? sub,
+            AiEvaluation? eval,
+            ExamStructureSlot? slot = null,
+            ExamQuestion? question = null)
         {
             if (sub is null)
             {
@@ -108,47 +127,164 @@ internal static class AuditEvidenceItemBuilder
             }
 
             var auditDetails = ticket.LecturerAudit?.Details?
-                .Where(d => d.SubmissionId == sub.Id || (d.SubmissionId is null && mainSubmissions.Count <= 1))
+                .Where(d => d.SubmissionId == sub.Id || (!sub.IsFollowUp && d.SubmissionId is null && mainSubmissions.Count <= 1))
                 .GroupBy(d => d.CriterionId)
                 .ToDictionary(
                     g => g.Key,
                     g => g.OrderByDescending(d => d.SubmissionId.HasValue).ThenByDescending(d => d.Id).First())
                 ?? new Dictionary<Guid, LecturerAuditDetail>();
 
-            var evalDetails = eval?.Details?.ToList() ?? [];
+            question ??= (questionMap.TryGetValue(sub.ExamQuestionId, out var mappedQ) ? mappedQ : sub.ExamQuestion);
+            var questionCriteria = question?.Rubric?.Criteria?
+                .OrderBy(c => c.OrderIndex)
+                .ToList() ?? [];
+
+            var evalDetails = eval?.Details?
+                .OrderBy(d => d.Criterion?.OrderIndex ?? int.MaxValue)
+                .ThenBy(d => d.CriterionId)
+                .ToList() ?? [];
+
+            var blueprintRubric = slot?.Rubric ?? slot?.Section?.Rubric;
+            var orderedBlueprintCriteria = blueprintRubric?.Criteria?
+                .OrderBy(c => c.OrderIndex)
+                .ToList() ?? [];
+            var criteriaCountMatchesBlueprint = orderedBlueprintCriteria.Count > 0
+                && (questionCriteria.Count > 0
+                    ? questionCriteria.Count == orderedBlueprintCriteria.Count
+                    : evalDetails.Count > 0 && evalDetails.Count == orderedBlueprintCriteria.Count);
+            var blueprintBandsByName = orderedBlueprintCriteria
+                .Where(c => !string.IsNullOrWhiteSpace(c.CriterionName) && !string.IsNullOrWhiteSpace(c.BandDescriptorsJson))
+                .GroupBy(c => c.CriterionName.Trim(), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => RubricBandDescriptorHelper.Parse(g.First().BandDescriptorsJson)?.ToList(), StringComparer.OrdinalIgnoreCase);
+            var blueprintBandsByOrderIndex = orderedBlueprintCriteria
+                .Where(c => !string.IsNullOrWhiteSpace(c.BandDescriptorsJson))
+                .GroupBy(c => c.OrderIndex)
+                .ToDictionary(g => g.Key, g => RubricBandDescriptorHelper.Parse(g.First().BandDescriptorsJson)?.ToList());
+
+            List<RubricBandDescriptorDto>? ResolveBands(RubricCriterion? criterion, int? positionIndex = null)
+            {
+                var own = RubricBandDescriptorHelper.Parse(criterion?.BandDescriptorsJson)?.ToList();
+                if (own is { Count: > 0 })
+                {
+                    return own;
+                }
+
+                if (!string.IsNullOrWhiteSpace(criterion?.CriterionName))
+                {
+                    var trimmedName = criterion.CriterionName.Trim();
+                    if (blueprintBandsByName.TryGetValue(trimmedName, out var fallbackByName))
+                    {
+                        return fallbackByName;
+                    }
+
+                    var alias = MapLegacyCriterionToCefrAlias(trimmedName);
+                    if (alias is not null && blueprintBandsByName.TryGetValue(alias, out var fallbackByAlias))
+                    {
+                        return fallbackByAlias;
+                    }
+                }
+
+                if (!criteriaCountMatchesBlueprint)
+                {
+                    return null;
+                }
+
+                if (criterion is not null
+                    && blueprintBandsByOrderIndex.TryGetValue(criterion.OrderIndex, out var fallbackByOrder))
+                {
+                    return fallbackByOrder;
+                }
+
+                if (positionIndex.HasValue
+                    && positionIndex.Value >= 0
+                    && positionIndex.Value < orderedBlueprintCriteria.Count)
+                {
+                    var fallbackPos = RubricBandDescriptorHelper.Parse(orderedBlueprintCriteria[positionIndex.Value].BandDescriptorsJson)?.ToList();
+                    if (fallbackPos is { Count: > 0 })
+                    {
+                        return fallbackPos;
+                    }
+                }
+
+                return null;
+            }
+
+            static string? MapLegacyCriterionToCefrAlias(string criterionName)
+            {
+                if (criterionName.Contains("lexical", StringComparison.OrdinalIgnoreCase)
+                    || criterionName.Contains("vocabulary", StringComparison.OrdinalIgnoreCase))
+                    return "Range";
+                if (criterionName.Contains("grammatical", StringComparison.OrdinalIgnoreCase)
+                    || criterionName.Contains("grammar", StringComparison.OrdinalIgnoreCase))
+                    return "Accuracy";
+                if (criterionName.Contains("fluency", StringComparison.OrdinalIgnoreCase))
+                    return "Fluency";
+                if (criterionName.Contains("coherence", StringComparison.OrdinalIgnoreCase)
+                    || criterionName.Contains("task achievement", StringComparison.OrdinalIgnoreCase))
+                    return "Coherence";
+                if (criterionName.Contains("interaction", StringComparison.OrdinalIgnoreCase))
+                    return "Interaction";
+                return null;
+            }
+
             if (evalDetails.Count == 0 && auditDetails.Count == 0)
             {
-                return null;
+                if (questionCriteria.Count == 0)
+                {
+                    return null;
+                }
+
+                return questionCriteria
+                    .Select((c, idx) => new AuditCriterionEvidenceItemDto
+                    {
+                        CriterionId = c.Id,
+                        CriterionName = c.CriterionName ?? "Tiêu chí đánh giá",
+                        MaxScore = c.MaxScore,
+                        AiScore = null,
+                        AuditedScore = null,
+                        Comment = null,
+                        BandDescriptors = ResolveBands(c, idx)
+                    })
+                    .ToList();
             }
 
             var result = new List<AuditCriterionEvidenceItemDto>();
             var seenCriteria = new HashSet<Guid>();
 
-            foreach (var d in evalDetails)
+            for (var idx = 0; idx < evalDetails.Count; idx++)
             {
+                var d = evalDetails[idx];
                 seenCriteria.Add(d.CriterionId);
                 auditDetails.TryGetValue(d.CriterionId, out var overrideDetail);
+                var resolvedCriterion = d.Criterion ?? questionCriteria.FirstOrDefault(c => c.Id == d.CriterionId);
                 result.Add(new AuditCriterionEvidenceItemDto
                 {
                     CriterionId = d.CriterionId,
-                    CriterionName = d.Criterion?.CriterionName ?? "Tiêu chí đánh giá",
-                    MaxScore = d.Criterion?.MaxScore ?? 10m,
+                    CriterionName = resolvedCriterion?.CriterionName ?? "Tiêu chí đánh giá",
+                    MaxScore = resolvedCriterion?.MaxScore ?? 10m,
                     AiScore = d.Score,
                     AuditedScore = overrideDetail?.AuditedScore,
-                    Comment = overrideDetail?.LecturerComment ?? d.Comment
+                    Comment = overrideDetail?.LecturerComment ?? d.Comment,
+                    BandDescriptors = ResolveBands(resolvedCriterion, idx)
                 });
             }
 
-            foreach (var extra in auditDetails.Values.Where(a => !seenCriteria.Contains(a.CriterionId)))
+            foreach (var extra in auditDetails.Values
+                .Where(a => !seenCriteria.Contains(a.CriterionId))
+                .OrderBy(a => a.Criterion?.OrderIndex ?? int.MaxValue)
+                .ThenBy(a => a.CriterionId))
             {
+                var resolvedExtraCriterion = extra.Criterion ?? questionCriteria.FirstOrDefault(c => c.Id == extra.CriterionId);
+                var extraPos = resolvedExtraCriterion is not null ? questionCriteria.IndexOf(resolvedExtraCriterion) : -1;
                 result.Add(new AuditCriterionEvidenceItemDto
                 {
                     CriterionId = extra.CriterionId,
-                    CriterionName = extra.Criterion?.CriterionName ?? "Tiêu chí đánh giá",
-                    MaxScore = extra.Criterion?.MaxScore ?? 10m,
+                    CriterionName = resolvedExtraCriterion?.CriterionName ?? "Tiêu chí đánh giá",
+                    MaxScore = resolvedExtraCriterion?.MaxScore ?? 10m,
                     AiScore = extra.AiScore,
                     AuditedScore = extra.AuditedScore,
-                    Comment = extra.LecturerComment
+                    Comment = extra.LecturerComment,
+                    BandDescriptors = ResolveBands(resolvedExtraCriterion, extraPos >= 0 ? extraPos : null)
                 });
             }
 
@@ -288,6 +424,19 @@ internal static class AuditEvidenceItemBuilder
                     ? QuestionArchetype.GetDefaultGradingMode(statusArchetype)
                     : null);
 
+            var latestEvalCotTrace = sub.AiEvaluations
+                .OrderByDescending(e => e.EvaluatedAt)
+                .Select(e => e.CotTrace)
+                .FirstOrDefault();
+            var isExplicitNoSpeech =
+                (!string.IsNullOrWhiteSpace(latestEvalCotTrace)
+                    && latestEvalCotTrace.Contains(PronunciationAssessmentStatuses.NoSpeechMarker, StringComparison.OrdinalIgnoreCase))
+                || (!string.IsNullOrWhiteSpace(sub.SuspiciousReason)
+                    && sub.SuspiciousReason.Contains(PronunciationAssessmentStatuses.NoSpeechMarker, StringComparison.OrdinalIgnoreCase));
+
+            var isOversizedAudio = !string.IsNullOrWhiteSpace(sub.SuspiciousReason)
+                && sub.SuspiciousReason.Contains(PronunciationAssessmentStatuses.OversizedAudioMarker, StringComparison.OrdinalIgnoreCase);
+
             var status = PronunciationAssessmentStatuses.Resolve(
                 hasAssessment: sub.PronunciationAssessment is not null,
                 serviceEnabledForCourse: pronunciationServiceEnabled,
@@ -296,7 +445,10 @@ internal static class AuditEvidenceItemBuilder
                 isSharedMasterAudio: isSharedMasterAudio,
                 jobStatus: sub.GradingJob?.Status,
                 gradingStatus: sub.GradingStatus,
-                transcript: sub.TranscriptWhisper);
+                transcript: sub.TranscriptWhisper,
+                suspiciousReason: sub.SuspiciousReason,
+                isOversizedAudio: isOversizedAudio,
+                isExplicitNoSpeech: isExplicitNoSpeech);
             pronunciationStatusBySubmissionId[sub.Id] = status;
             return status;
         }
@@ -351,9 +503,22 @@ internal static class AuditEvidenceItemBuilder
                 || sub.TimeSpentSeconds > 0;
         }
 
+        var sharedTicketKeyCount = string.IsNullOrWhiteSpace(ticketKey)
+            ? 0
+            : mainOralSubmissions.Count(m =>
+            {
+                var mKey = (m.AudioObjectKey ?? m.AudioR2Url)?.Trim();
+                if (string.IsNullOrWhiteSpace(mKey))
+                {
+                    return CanFallbackToMasterAudioFor(m, false);
+                }
+
+                return string.Equals(mKey, ticketKey, StringComparison.OrdinalIgnoreCase);
+            });
+
         bool IsSharedMasterAudioFor(ExamQuestionSubmission sub, bool isTextWithoutAudio)
         {
-            if (isTextWithoutAudio || string.IsNullOrWhiteSpace(ticketKey))
+            if (isTextWithoutAudio || string.IsNullOrWhiteSpace(ticketKey) || sharedTicketKeyCount <= 1)
             {
                 return false;
             }
@@ -456,7 +621,7 @@ internal static class AuditEvidenceItemBuilder
                     ?? (allowMasterFallback ? ticketKey : null));
             var mainAudioHash = isTextWithoutAudio
                 ? null
-                : main.AudioHashSha256 ?? (isSharedMasterAudio ? ticket.AudioHashSha256 : null);
+                : main.AudioHashSha256 ?? (allowMasterFallback ? ticket.AudioHashSha256 : null);
 
             var mainHasAudio = !isTextWithoutAudio
                 && (!string.IsNullOrWhiteSpace(mainAudio)
@@ -522,6 +687,7 @@ internal static class AuditEvidenceItemBuilder
             }
 
             var mainPronunciationStatus = ResolvePronunciationStatus(main, mainHasAudio, isSharedMasterAudio);
+            var clozeRule = SlotPresentationRules.ReadGroups(slot?.ItemGroupsJson)?.FirstOrDefault(g => g.PassageCount is > 0);
 
             mainSubmissionItems.Add(new AuditMainSubmissionEvidenceItemDto
             {
@@ -545,7 +711,9 @@ internal static class AuditEvidenceItemBuilder
                 ConfidenceScore = mainEval?.ConfidenceScore,
                 RequiresPronunciationReview = main.RequiresPronunciationReview,
                 IsSuspicious = !legacyBlank && main.IsSuspicious,
-                SuspiciousReason = legacyBlank ? null : main.SuspiciousReason,
+                SuspiciousReason = legacyBlank
+                    ? null
+                    : SanitizeDisplayedSuspiciousReason(main.SuspiciousReason),
                 FinalScore = rawMainFinal,
                 CotTrace = mainEval?.CotTrace,
                 DualModelGrading = DualModelGradingTraceParser.TryParse(mainEval?.CotTrace),
@@ -568,10 +736,12 @@ internal static class AuditEvidenceItemBuilder
                 WrittenAnswerText = main.WrittenAnswerText,
                 QuestionItemExpectedAnswer = resolvedItem?.ExpectedAnswer,
                 QuestionItemScoringNotes = resolvedItem?.ScoringNotes,
-                CriterionDetails = BuildCriterionDetails(main, mainEval),
+                CriterionDetails = BuildCriterionDetails(main, mainEval, slot, mainQuestion),
                 TimelineMarkers = mainTimelineMarkers,
                 PronunciationAssessment = BuildPronunciationAssessmentDto(main.PronunciationAssessment),
-                PronunciationAssessmentStatus = mainPronunciationStatus
+                PronunciationAssessmentStatus = mainPronunciationStatus,
+                ClozeMissingEndingScorePercent = clozeRule?.MissingEndingScorePercent,
+                ClozeFullCreditAccuracyThreshold = clozeRule?.FullCreditAccuracyThreshold
             });
         }
 
@@ -621,6 +791,10 @@ internal static class AuditEvidenceItemBuilder
         foreach (var fu in followUpSubmissions)
         {
             var fuEval = fu.AiEvaluations.OrderByDescending(e => e.EvaluatedAt).FirstOrDefault();
+            questionMap.TryGetValue(fu.ExamQuestionId, out var fuQuestion);
+            setQuestionByQuestionId.TryGetValue(fu.ExamQuestionId, out var fuEsq);
+            fuQuestion ??= fuEsq?.ExamQuestion;
+            var fuSlot = fuEsq?.StructureSlot;
             var fuAudio = await ResolveAudioUrlAsync(fu.AudioObjectKey ?? fu.AudioR2Url);
             var fuHasAudio = !string.IsNullOrWhiteSpace(fuAudio)
                 || !string.IsNullOrWhiteSpace(fu.AudioObjectKey)
@@ -657,6 +831,7 @@ internal static class AuditEvidenceItemBuilder
                 FinalScore = fu.FinalScore ?? fu.AiScore ?? fuEval?.TotalScore,
                 CotTrace = fuEval?.CotTrace,
                 DualModelGrading = DualModelGradingTraceParser.TryParse(fuEval?.CotTrace),
+                CriterionDetails = BuildCriterionDetails(fu, fuEval, fuSlot, fuQuestion),
                 TimelineMarkers = fuTimelineMarkers,
                 PronunciationAssessment = BuildPronunciationAssessmentDto(fu.PronunciationAssessment),
                 PronunciationAssessmentStatus = followUpPronunciationStatus
@@ -692,7 +867,7 @@ internal static class AuditEvidenceItemBuilder
             isSuspicious = true;
             suspiciousReason = orderedSubmissions
                 .Where(s => s.IsSuspicious && !IsLegacyBlank(s))
-                .Select(s => s.SuspiciousReason)
+                .Select(s => SanitizeDisplayedSuspiciousReason(s.SuspiciousReason))
                 .FirstOrDefault(r => !string.IsNullOrWhiteSpace(r))
                 ?? "Bài nộp bị đánh dấu nghi ngờ trong quá trình chấm.";
         }
@@ -792,7 +967,7 @@ internal static class AuditEvidenceItemBuilder
             HasNoAnswers = hasNoAnswers && !mainSubmissionItems.Any(s => s.AnswerStatus == "PROCESSING"),
             MissingQuestions = missing.Count > 0 ? missing : null,
             AnsweredSubmissionCount = OfficialExamTicketScoreHelper.CountSubstantiveAnswers(ticket),
-            CriterionDetails = BuildCriterionDetails(latestSubmission, latestSubmissionEval),
+            CriterionDetails = BuildCriterionDetails(latestSubmission, latestSubmissionEval, latestSlot, latestQuestion),
             MainSubmissions = mainSubmissionItems.Count > 0 ? mainSubmissionItems : null,
             FollowUpItems = followUpItems.Count > 0 ? followUpItems : null,
             TimelineMarkers = latestSubmission is not null

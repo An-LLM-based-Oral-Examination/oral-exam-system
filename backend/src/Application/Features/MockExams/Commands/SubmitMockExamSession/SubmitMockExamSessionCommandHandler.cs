@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common.Helpers;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.MockExams.Common;
@@ -116,17 +117,47 @@ public sealed class SubmitMockExamSessionCommandHandler(
                 claimedSubmittedAt = (isAutoClosedExpiredWithoutClaim || isStaleInFlightClaim || !claimedSession.SubmittedAt.HasValue)
                     ? nowUtc
                     : claimedSession.SubmittedAt.Value;
-                var effectiveSubmittedAt = claimedSession.PausedAt ?? originalSubmittedAt;
-                claimedIsOverdue = effectiveSubmittedAt > claimedSession.ExpiresAt.AddSeconds(10);
+                if (claimedSession.PausedAt.HasValue)
+                {
+                    var baseDurationForExpiry = await MockExamClockHelper.ResolveBaseDurationMinutesAsync(
+                        _context,
+                        claimedSession,
+                        lockCt);
+                    var clampedExpiresAt = MockExamClockHelper.ResolveEffectiveExpirationUtc(
+                        claimedSession,
+                        originalSubmittedAt,
+                        baseDurationForExpiry);
+                    claimedSession.ExpiresAt = clampedExpiresAt;
+                    claimedIsOverdue = originalSubmittedAt > clampedExpiresAt.AddSeconds(10);
+                }
+                else
+                {
+                    claimedIsOverdue = originalSubmittedAt > claimedSession.ExpiresAt.AddSeconds(10);
+                }
                 claimedSession.PausedAt = null;
                 claimedSession.SubmittedAt = claimedSubmittedAt;
             }
             else
             {
-                // Server Master Timer check (kèm 10s Network Grace Period & hỗ trợ ca đang tạm dừng PausedAt)
+                // Server Master Timer check (kèm 10s Network Grace Period & thực thi trần tạm dừng 15 phút khi đang PausedAt)
                 claimedSubmittedAt = claimedSession.SubmittedAt ?? nowUtc;
-                var effectiveSubmittedAt = claimedSession.PausedAt ?? claimedSubmittedAt;
-                claimedIsOverdue = effectiveSubmittedAt > claimedSession.ExpiresAt.AddSeconds(10);
+                if (claimedSession.PausedAt.HasValue)
+                {
+                    var baseDurationForExpiry = await MockExamClockHelper.ResolveBaseDurationMinutesAsync(
+                        _context,
+                        claimedSession,
+                        lockCt);
+                    var clampedExpiresAt = MockExamClockHelper.ResolveEffectiveExpirationUtc(
+                        claimedSession,
+                        claimedSubmittedAt,
+                        baseDurationForExpiry);
+                    claimedSession.ExpiresAt = clampedExpiresAt;
+                    claimedIsOverdue = claimedSubmittedAt > clampedExpiresAt.AddSeconds(10);
+                }
+                else
+                {
+                    claimedIsOverdue = claimedSubmittedAt > claimedSession.ExpiresAt.AddSeconds(10);
+                }
                 claimedSession.PausedAt = null;
                 claimedSession.Status = "submitted";
                 claimedSession.SubmittedAt = claimedSubmittedAt;
@@ -902,15 +933,20 @@ public sealed class SubmitMockExamSessionCommandHandler(
             bool hasCriterionImprovement = mergedSum > originalMainScore;
 
             // Đồng nhất quy tắc Follow-up (MF-01 / MF-02 / MF-05): câu hỏi phụ chỉ bổ sung/bù điểm,
-            // điểm hiệu dụng của câu chính KHÔNG BAO GIỜ thấp hơn điểm câu trả lời gốc.
+            // điểm hiệu dụng của câu chính KHÔNG BAO GIỜ thấp hơn điểm câu trả lời gốc;
+            // với rubric nhiều tiêu chí (> 1), chỉ cộng điểm khi có tiêu chí thực sự cải thiện để tổng khớp chi tiết rubric.
             decimal effectiveMainScore;
             if (hasCriterionImprovement)
             {
                 effectiveMainScore = Math.Clamp(mergedSum, originalMainScore, 10.0m);
             }
-            else
+            else if (mergedCriteria.Count <= 1)
             {
                 effectiveMainScore = Math.Clamp(Math.Max(originalMainScore, weightedScore), 0.0m, 10.0m);
+            }
+            else
+            {
+                effectiveMainScore = Math.Clamp(originalMainScore, 0.0m, 10.0m);
             }
 
             var effectiveCriteria = mergedCriteria;
@@ -1112,15 +1148,20 @@ public sealed class SubmitMockExamSessionCommandHandler(
                 .Select(c => c.Value)
                 .FirstOrDefaultAsync(lockCt);
 
-            var transcriptBufferSeconds = int.TryParse(sysBufferStr, out var parsedBuffer)
-                ? Math.Clamp(parsedBuffer, 10, 300)
-                : (trackedSession.Course is { TranscriptBufferSeconds: > 0 }
-                    ? Math.Clamp(trackedSession.Course.TranscriptBufferSeconds, 10, 300)
-                    : 60);
+            var transcriptBufferSeconds = CourseLearningPolicyHelper.ResolveTranscriptBufferSeconds(
+                trackedSession.Course?.TranscriptBufferSeconds,
+                sysBufferStr);
 
             var maxFollowUps = trackedSession.HasFollowUp
                 ? Math.Clamp(trackedSession.Course is { MaxFollowUpQuestions: > 0 } ? trackedSession.Course.MaxFollowUpQuestions : 2, 1, 5)
                 : 0;
+
+            var summaryCloCode = string.Join(
+                " · ",
+                mainResults
+                    .Select(r => r.score.CloCode?.Trim())
+                    .Where(c => !string.IsNullOrWhiteSpace(c))
+                    .Distinct(StringComparer.OrdinalIgnoreCase));
 
             var scorecard = new MockExamScorecardDto(
                 SessionId: trackedSession.Id,
@@ -1136,8 +1177,10 @@ public sealed class SubmitMockExamSessionCommandHandler(
                 StartedAt: trackedSession.StartedAt,
                 SubmittedAt: submittedAt,
                 Questions: results.Select(r => r.score).ToList(),
+                CloCode: string.IsNullOrWhiteSpace(summaryCloCode) ? null : summaryCloCode,
                 TranscriptBufferSeconds: transcriptBufferSeconds,
-                MaxFollowUps: maxFollowUps
+                MaxFollowUps: maxFollowUps,
+                ExamInputMode: CourseLearningPolicyHelper.NormalizeExamInputMode(trackedSession.Course?.ExamInputMode)
             );
 
             return Result<MockExamScorecardDto>.Success(scorecard);

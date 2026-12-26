@@ -1,6 +1,6 @@
 import { courseService, type ShiftStaffCandidate } from '@/services/course.service'
 import { officialExamService } from '@/services/officialExam.service'
-import type { ExamAttemptType, ExamShift } from '@/types/officialExam.types'
+import type { BusyScheduleShift, ExamAttemptType, ExamShift } from '@/types/officialExam.types'
 import { DEFAULT_SHIFT_KIOSK_POLICY, type ShiftKioskPolicy } from './shiftKioskPolicy'
 import { DEFAULT_SHIFT_CAPACITY } from '@/lib/shiftCapacity'
 
@@ -139,7 +139,7 @@ export function formatShiftTimeSummaryVi(startTime: string, endTime: string): st
     start.getDate() === end.getDate()
   const endLabel = sameDay
     ? clockFormatter.format(end)
-    : `${dateFormatter.format(end)} ${clockFormatter.format(end)}`
+    : `${dateFormatter.format(end)} · ${clockFormatter.format(end)}`
 
   const duration = computeDurationMinutes(startTime, endTime)
   return duration ? `${startLabel} → ${endLabel} (${duration} phút)` : `${startLabel} → ${endLabel}`
@@ -171,10 +171,69 @@ export function createShiftGroupRow(
   }
 }
 
+export const MIN_SHIFT_GAP_MINUTES = 15
+export const DEFAULT_SUGGESTED_SHIFT_GAP_MINUTES = 30
+
+export interface ShiftGapConflict {
+  shiftAId: string
+  shiftAIndex: number
+  shiftALabel: string
+  shiftBId: string
+  shiftBIndex: number
+  shiftBLabel: string
+  actualGapMinutes: number
+  isOverlapping: boolean
+}
+
+export function findShiftGapConflicts(
+  shifts: ReadonlyArray<Pick<CreateShiftGroupRow, 'id' | 'shiftName' | 'startTime' | 'endTime'>>,
+  minGapMinutes = MIN_SHIFT_GAP_MINUTES,
+): ShiftGapConflict[] {
+  const minGapMs = Math.max(0, minGapMinutes) * 60_000
+  const parsed = shifts.map((shift, index) => {
+    const startMs = shift.startTime ? new Date(shift.startTime).getTime() : Number.NaN
+    const endMs = shift.endTime ? new Date(shift.endTime).getTime() : Number.NaN
+    const valid = !Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs > startMs
+    return {
+      id: shift.id,
+      index,
+      label: shift.shiftName.trim() || `Ca ${index + 1}`,
+      startMs,
+      endMs,
+      valid,
+    }
+  })
+
+  const conflicts: ShiftGapConflict[] = []
+  for (let i = 0; i < parsed.length; i += 1) {
+    const a = parsed[i]
+    if (!a.valid) continue
+    for (let j = i + 1; j < parsed.length; j += 1) {
+      const b = parsed[j]
+      if (!b.valid) continue
+      const isOverlapping = a.startMs < b.endMs && b.startMs < a.endMs
+      const gapMs = isOverlapping ? 0 : Math.max(a.startMs - b.endMs, b.startMs - a.endMs)
+      if (gapMs < minGapMs) {
+        conflicts.push({
+          shiftAId: a.id,
+          shiftAIndex: a.index,
+          shiftALabel: a.label,
+          shiftBId: b.id,
+          shiftBIndex: b.index,
+          shiftBLabel: b.label,
+          actualGapMinutes: Math.max(0, Math.floor(gapMs / 60_000)),
+          isOverlapping,
+        })
+      }
+    }
+  }
+  return conflicts
+}
+
 export function suggestNextShiftTimes(
   prevStartTime: string,
   prevEndTime: string,
-  gapMinutes = 15,
+  gapMinutes = DEFAULT_SUGGESTED_SHIFT_GAP_MINUTES,
 ): { startTime: string; endTime: string } {
   if (!prevStartTime || !prevEndTime) return { startTime: '', endTime: '' }
   const prevStart = new Date(prevStartTime)
@@ -256,6 +315,8 @@ export interface AllocatedRoomSummary {
 export interface CreatedShiftNotice {
   sessionId?: string
   courseCode: string
+  attemptType?: 'FE' | 'RE'
+  sessionCreated?: boolean
   shiftName: string
   roomLab: string
   shiftCount?: number
@@ -333,19 +394,353 @@ export function doTimeRangesOverlap(
   return a0 < b1 && b0 < a1
 }
 
+export function isWithinTurnaroundGap(
+  startA: string,
+  endA: string,
+  startB: string,
+  endB: string,
+  minGapMinutes = MIN_SHIFT_GAP_MINUTES,
+): boolean {
+  if (!startA || !endA || !startB || !endB || minGapMinutes <= 0) return false
+  const a0 = new Date(startA).getTime()
+  const a1 = new Date(endA).getTime()
+  const b0 = new Date(startB).getTime()
+  const b1 = new Date(endB).getTime()
+  if (
+    Number.isNaN(a0) ||
+    Number.isNaN(a1) ||
+    Number.isNaN(b0) ||
+    Number.isNaN(b1) ||
+    a1 <= a0 ||
+    b1 <= b0
+  ) {
+    return false
+  }
+  if (a0 < b1 && b0 < a1) return false
+  const gapMs = minGapMinutes * 60_000
+  return a0 < b1 + gapMs && b0 < a1 + gapMs
+}
+
+export interface BusyScheduleSourceShift {
+  id: string
+  status?: string | null
+  shiftName?: string | null
+  roomLab?: string | null
+  startTime: string
+  endTime: string
+  proctorUserId?: string | null
+  examinerUserId?: string | null
+  courseCode?: string | null
+}
+
+const SUBMISSION_GRACE_MS = 2 * 60_000
+
+function resolveShiftOccupiedEndIso(
+  shift: Pick<ExamShift, 'endTime' | 'extendedEndTime' | 'status'>,
+  existingEndTime?: string,
+): string {
+  const baseEndMs = Date.parse(shift.endTime)
+  let maxMs = Number.isFinite(baseEndMs) ? baseEndMs : Number.NaN
+  let maxIso = shift.endTime
+
+  const normalizedStatus = (shift.status ?? '').trim().toLowerCase()
+  if (
+    normalizedStatus !== 'completed' &&
+    normalizedStatus !== 'cancelled' &&
+    shift.extendedEndTime
+  ) {
+    const extendedMs = Date.parse(shift.extendedEndTime)
+    if (Number.isFinite(extendedMs) && (!Number.isFinite(baseEndMs) || extendedMs > baseEndMs)) {
+      const occupiedMs = extendedMs + SUBMISSION_GRACE_MS
+      if (!Number.isFinite(maxMs) || occupiedMs > maxMs) {
+        maxMs = occupiedMs
+        maxIso = new Date(occupiedMs).toISOString()
+      }
+    }
+  }
+
+  if (existingEndTime) {
+    const existingMs = Date.parse(existingEndTime)
+    if (Number.isFinite(existingMs) && (!Number.isFinite(maxMs) || existingMs > maxMs)) {
+      maxIso = existingEndTime
+    }
+  }
+
+  return maxIso
+}
+
+export function mergeBusyScheduleSources(
+  localShifts: readonly (ExamShift & { courseCode?: string | null })[] = [],
+  crossCourseBusySchedules: readonly BusyScheduleShift[] = [],
+): BusyScheduleSourceShift[] {
+  const byId = new Map<string, BusyScheduleSourceShift>()
+  for (const shift of crossCourseBusySchedules) {
+    if (!shift.shiftId) continue
+    byId.set(shift.shiftId, {
+      id: shift.shiftId,
+      status: 'scheduled',
+      shiftName: shift.shiftName,
+      roomLab: shift.roomLab,
+      startTime: shift.startTime,
+      endTime: shift.endTime,
+      proctorUserId: shift.proctorUserId,
+      examinerUserId: shift.examinerUserId,
+      courseCode: shift.courseCode || null,
+    })
+  }
+  for (const shift of localShifts) {
+    if (!shift.id) continue
+    const existing = byId.get(shift.id)
+    byId.set(shift.id, {
+      id: shift.id,
+      status: shift.status,
+      shiftName: shift.shiftName,
+      roomLab: shift.roomLab,
+      startTime: shift.startTime,
+      endTime: resolveShiftOccupiedEndIso(shift, existing?.endTime),
+      proctorUserId: shift.proctorUserId,
+      examinerUserId: shift.examinerUserId,
+      courseCode: shift.courseCode ?? existing?.courseCode ?? null,
+    })
+  }
+  return Array.from(byId.values())
+}
+
+export function toVietnamDateYmd(dateTimeInput: string): string {
+  const trimmed = (dateTimeInput ?? '').trim()
+  if (!trimmed) return ''
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed
+  const parsed = new Date(trimmed)
+  if (Number.isNaN(parsed.getTime())) return trimmed.slice(0, 10)
+  const vn = new Date(parsed.getTime() + 7 * 3600_000)
+  return `${vn.getUTCFullYear()}-${pad2(vn.getUTCMonth() + 1)}-${pad2(vn.getUTCDate())}`
+}
+
+export function isShiftWindowInsideSemester(
+  startTime: string,
+  endTime: string,
+  semester?: SemesterDateBounds | null,
+): { valid: boolean; reason: 'start' | 'end' | null } {
+  if (!semester || !semester.startDate || !semester.endDate) {
+    return { valid: true, reason: null }
+  }
+  const semStart = semester.startDate.slice(0, 10)
+  const semEnd = semester.endDate.slice(0, 10)
+  if (startTime) {
+    const startYmd = toVietnamDateYmd(startTime)
+    if (startYmd < semStart || startYmd > semEnd) {
+      return { valid: false, reason: 'start' }
+    }
+  }
+  if (endTime) {
+    const endYmd = toVietnamDateYmd(endTime)
+    if (endYmd < semStart || endYmd > semEnd) {
+      return { valid: false, reason: 'end' }
+    }
+  }
+  return { valid: true, reason: null }
+}
+
+export function extractShiftGroupBaseName(shiftName?: string | null, roomLab?: string | null): string {
+  const trimmed = (shiftName ?? '').trim()
+  if (!trimmed) return ''
+  const lab = (roomLab ?? '').trim()
+  if (lab) {
+    const escapedLab = lab.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const stripped = trimmed.replace(new RegExp(`\\s*[-–—·]\\s*${escapedLab}$`, 'i'), '').trim()
+    if (stripped) return stripped
+  }
+  return trimmed
+}
+
+export function suggestNextShiftGroupName(
+  existingShifts: readonly Pick<
+    ExamShift,
+    'shiftName' | 'status' | 'startTime' | 'endTime' | 'originalStartTime' | 'originalEndTime'
+  >[],
+  extraNames: readonly string[] = [],
+): string {
+  const activeShifts = existingShifts.filter(
+    (item) => (item.status ?? '').trim().toLowerCase() !== 'cancelled',
+  )
+  let maxNumber = 0
+  const inspectName = (name?: string | null) => {
+    const match = /\bCa\s*(\d+)/i.exec(name ?? '')
+    if (match) {
+      const num = Number(match[1])
+      if (Number.isFinite(num) && num > maxNumber) maxNumber = num
+    }
+  }
+  for (const shift of activeShifts) {
+    inspectName(shift.shiftName)
+  }
+  for (const name of extraNames) {
+    inspectName(name)
+  }
+  if (maxNumber > 0) {
+    return `Ca ${maxNumber + 1}`
+  }
+  const distinctWindows = new Set<string>()
+  for (const shift of activeShifts) {
+    const start = shift.originalStartTime ?? shift.startTime
+    const end = shift.originalEndTime ?? shift.endTime
+    if (start && end) {
+      distinctWindows.add(`${Date.parse(start) || start}/${Date.parse(end) || end}`)
+    }
+  }
+  const nextNumber = Math.max(distinctWindows.size, extraNames.filter((n) => n.trim().length > 0).length) + 1
+  return `Ca ${nextNumber}`
+}
+
+export function suggestNextShiftWindowFromExisting(
+  existingShifts: readonly Pick<ExamShift, 'status' | 'startTime' | 'endTime'>[],
+  durationMinutes = 60,
+  semester?: SemesterDateBounds | null,
+  fallbackExamDate?: string | null,
+  now: Date = new Date(),
+): { startTime: string; endTime: string } {
+  const safeDuration = Math.max(45, Math.round(durationMinutes || 60))
+  let latestEndMs = Number.NEGATIVE_INFINITY
+  for (const shift of existingShifts) {
+    if ((shift.status ?? '').trim().toLowerCase() === 'cancelled') continue
+    const endMs = Date.parse(shift.endTime)
+    if (Number.isFinite(endMs) && endMs > latestEndMs) {
+      latestEndMs = endMs
+    }
+  }
+  if (Number.isFinite(latestEndMs)) {
+    const nextStart = new Date(latestEndMs + DEFAULT_SUGGESTED_SHIFT_GAP_MINUTES * 60_000)
+    const nextEnd = new Date(nextStart.getTime() + safeDuration * 60_000)
+    return {
+      startTime: formatLocalDateTimeInput(nextStart),
+      endTime: formatLocalDateTimeInput(nextEnd),
+    }
+  }
+
+  const todayLocal = getLocalTodayDate(now)
+  const rawDate = fallbackExamDate?.slice(0, 10)
+  if (rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate) && rawDate !== todayLocal) {
+    const semStart = semester?.startDate?.slice(0, 10)
+    const semEnd = semester?.endDate?.slice(0, 10)
+    let clampedDate = rawDate
+    if (semStart && clampedDate < semStart) clampedDate = semStart
+    if (semEnd && clampedDate > semEnd) clampedDate = semEnd
+    const startTime = `${clampedDate}T08:00`
+    return {
+      startTime,
+      endTime: addMinutesToLocalDateTime(startTime, safeDuration),
+    }
+  }
+
+  return getDefaultShiftWindow(semester ?? undefined, safeDuration, now)
+}
+
+export interface ShiftGroupContainer {
+  key: string
+  groupName: string
+  startTime: string
+  endTime: string
+  startSort: number
+  endSort: number
+  rooms: ExamShift[]
+  totalSeats: number
+  assignedStudents: number
+  hasPreOpenRoom: boolean
+  preOpenRoomIds: string[]
+}
+
+export function groupShiftsIntoShiftGroups(shifts: readonly ExamShift[]): ShiftGroupContainer[] {
+  const groups = new Map<string, ShiftGroupContainer>()
+  for (const shift of shifts) {
+    if ((shift.status ?? '').trim().toLowerCase() === 'cancelled') continue
+    const start = shift.originalStartTime ?? shift.startTime
+    const end = shift.originalEndTime ?? shift.endTime
+    const startMs = Date.parse(start)
+    const endMs = Date.parse(end)
+    const key =
+      Number.isFinite(startMs) && Number.isFinite(endMs)
+        ? `${startMs}/${endMs}`
+        : `${start}/${end}`
+    const baseName = extractShiftGroupBaseName(shift.shiftName, shift.roomLab)
+    const isPreOpen =
+      (shift.status ?? '').trim().toLowerCase() === 'scheduled' && !shift.isExamPublished
+    const seats = shift.maxSeats ?? DEFAULT_SHIFT_CAPACITY
+    const assigned = shift.assignedTicketsCount ?? 0
+
+    const existing = groups.get(key)
+    if (existing) {
+      existing.rooms.push(shift)
+      existing.totalSeats += seats
+      existing.assignedStudents += assigned
+      if (isPreOpen) {
+        existing.hasPreOpenRoom = true
+        existing.preOpenRoomIds.push(shift.id)
+      }
+    } else {
+      groups.set(key, {
+        key,
+        groupName: baseName || shift.shiftName || 'Ca thi',
+        startTime: start,
+        endTime: end,
+        startSort: Number.isFinite(startMs) ? startMs : Number.MAX_SAFE_INTEGER,
+        endSort: Number.isFinite(endMs) ? endMs : Number.MAX_SAFE_INTEGER,
+        rooms: [shift],
+        totalSeats: seats,
+        assignedStudents: assigned,
+        hasPreOpenRoom: isPreOpen,
+        preOpenRoomIds: isPreOpen ? [shift.id] : [],
+      })
+    }
+  }
+
+  return Array.from(groups.values())
+    .sort((a, b) => a.startSort - b.startSort || a.endSort - b.endSort)
+    .map((group, idx) => ({
+      ...group,
+      groupName: group.groupName || `Ca ${idx + 1}`,
+      rooms: [...group.rooms].sort((a, b) =>
+        (a.roomLab || '').localeCompare(b.roomLab || '', 'vi', { numeric: true }),
+      ),
+    }))
+}
+
 export interface BusyScheduleSnapshot {
-  /** Key phòng đã chuẩn hóa (lowercase) đang bận trong khung giờ */
+  /** Key phòng đã chuẩn hóa (lowercase) đang bận trong khung giờ hoặc cách < 15 phút */
   busyRoomKeys: Set<string>
   /** Map roomKey -> mô tả ngắn ca đang dùng phòng */
   busyRoomLabels: Map<string, string>
-  /** UserId Giám thị / Giám khảo đang bận ở ca khác trùng khung giờ */
+  /** UserId Giám thị đang coi ca khác trùng khung giờ trực tiếp */
   busyStaffIds: Set<string>
-  /** Map staffUserId -> tên ca đang bận */
+  /** Map staffUserId -> tên ca đang bận trùng khung giờ trực tiếp */
   busyStaffLabels: Map<string, string>
+  /** UserId Giám thị đang bận (đè giờ trực tiếp HOẶC coi thi cách < 15 phút) */
+  busyProctorIds: Set<string>
+  /** Map proctorUserId -> tên ca đang bận hoặc cách < 15 phút */
+  busyProctorLabels: Map<string, string>
+  /** Số phòng đang phụ trách chấm hậu kiểm ở các ca trùng khung giờ (dùng để chia đều round-robin, không chặn) */
+  examinerLoadByUserId: Map<string, number>
+}
+
+export function pickRoundRobinExaminer(
+  examiners: readonly ShiftStaffCandidate[],
+  assignedCounts: ReadonlyMap<string, number>,
+  forbiddenProctorId?: string,
+): ShiftStaffCandidate | undefined {
+  let chosen: ShiftStaffCandidate | undefined
+  let bestCount = Number.POSITIVE_INFINITY
+  for (const candidate of examiners) {
+    if (forbiddenProctorId && candidate.userId === forbiddenProctorId) continue
+    const load = assignedCounts.get(candidate.userId) ?? 0
+    if (load < bestCount) {
+      bestCount = load
+      chosen = candidate
+    }
+  }
+  return chosen
 }
 
 export function collectBusyScheduleForWindow(
-  existingShifts: readonly (ExamShift & { courseCode?: string | null })[],
+  existingShifts: readonly BusyScheduleSourceShift[],
   startTime: string,
   endTime: string,
   excludeShiftId?: string,
@@ -354,9 +749,20 @@ export function collectBusyScheduleForWindow(
   const busyRoomLabels = new Map<string, string>()
   const busyStaffIds = new Set<string>()
   const busyStaffLabels = new Map<string, string>()
+  const busyProctorIds = new Set<string>()
+  const busyProctorLabels = new Map<string, string>()
+  const examinerLoadByUserId = new Map<string, number>()
 
   if (!startTime || !endTime || existingShifts.length === 0) {
-    return { busyRoomKeys, busyRoomLabels, busyStaffIds, busyStaffLabels }
+    return {
+      busyRoomKeys,
+      busyRoomLabels,
+      busyStaffIds,
+      busyStaffLabels,
+      busyProctorIds,
+      busyProctorLabels,
+      examinerLoadByUserId,
+    }
   }
 
   for (const shift of existingShifts) {
@@ -378,19 +784,62 @@ export function collectBusyScheduleForWindow(
     }
     if (shift.proctorUserId) {
       busyStaffIds.add(shift.proctorUserId)
+      busyProctorIds.add(shift.proctorUserId)
       if (!busyStaffLabels.has(shift.proctorUserId)) {
         busyStaffLabels.set(shift.proctorUserId, `${label} (${shift.roomLab})`)
       }
+      if (!busyProctorLabels.has(shift.proctorUserId)) {
+        busyProctorLabels.set(shift.proctorUserId, `${label} (${shift.roomLab})`)
+      }
     }
     if (shift.examinerUserId) {
-      busyStaffIds.add(shift.examinerUserId)
-      if (!busyStaffLabels.has(shift.examinerUserId)) {
-        busyStaffLabels.set(shift.examinerUserId, `${label} (${shift.roomLab})`)
+      examinerLoadByUserId.set(
+        shift.examinerUserId,
+        (examinerLoadByUserId.get(shift.examinerUserId) ?? 0) + 1,
+      )
+    }
+  }
+
+  for (const shift of existingShifts) {
+    if (excludeShiftId && shift.id === excludeShiftId) continue
+    const statusLower = (shift.status ?? '').toLowerCase()
+    if (statusLower === 'cancelled') continue
+    if (!isWithinTurnaroundGap(startTime, endTime, shift.startTime, shift.endTime, MIN_SHIFT_GAP_MINUTES)) {
+      continue
+    }
+
+    const label = shift.courseCode
+      ? `${shift.courseCode} · ${shift.shiftName}`
+      : shift.shiftName || 'Ca thi khác'
+    const turnaroundNote = `${label} · cách < ${MIN_SHIFT_GAP_MINUTES}p`
+
+    const roomKey = normalizeRoomKey(shift.roomLab)
+    if (roomKey) {
+      busyRoomKeys.add(roomKey)
+      if (!busyRoomLabels.has(roomKey)) {
+        busyRoomLabels.set(roomKey, turnaroundNote)
+      }
+    }
+    if (shift.proctorUserId) {
+      busyProctorIds.add(shift.proctorUserId)
+      if (!busyProctorLabels.has(shift.proctorUserId)) {
+        busyProctorLabels.set(
+          shift.proctorUserId,
+          `${label} (${shift.roomLab}) · cách < ${MIN_SHIFT_GAP_MINUTES}p`,
+        )
       }
     }
   }
 
-  return { busyRoomKeys, busyRoomLabels, busyStaffIds, busyStaffLabels }
+  return {
+    busyRoomKeys,
+    busyRoomLabels,
+    busyStaffIds,
+    busyStaffLabels,
+    busyProctorIds,
+    busyProctorLabels,
+    examinerLoadByUserId,
+  }
 }
 
 export async function resolveShiftStaffPools(
@@ -399,30 +848,42 @@ export async function resolveShiftStaffPools(
   existingShifts: ExamShift[],
   academicProgramId?: string | null,
 ): Promise<{ proctors: ShiftStaffCandidate[]; examiners: ShiftStaffCandidate[] }> {
-  // Nguồn sự thật duy nhất từ Backend: GET /api/v1/official-exams/shift-staff
-  // - Proctors: chỉ tài khoản đang hoạt động có vai trò Giám thị (proctor)
-  // - Examiners: chỉ tài khoản đang hoạt động có vai trò Giảng viên (lecturer), tuyệt đối không gồm Trưởng BM
+  // Nguồn sự thật từ Backend: GET /api/v1/official-exams/shift-staff
+  // - Proctors (Giám thị): mọi Giảng viên (lecturer) ở bất kỳ ngành/môn nào và tài khoản Giám thị (proctor) đang hoạt động
+  // - Examiners (Giám khảo): chỉ Giảng viên (lecturer) thuộc đúng bộ môn của môn thi, không gồm Trưởng BM
   if (typeof officialExamService.getShiftStaff === 'function') {
     const staffResponse = await officialExamService.getShiftStaff({
       courseId: courseId || undefined,
       semesterId: semesterId || undefined,
     })
 
+    const examiners: ShiftStaffCandidate[] = staffResponse.examiners
+      .filter((member) => (member.role ?? '').trim().toLowerCase() === 'lecturer')
+      .map((member) => ({
+        userId: member.userId,
+        fullName: member.fullName,
+        detail: member.detail || member.email || undefined,
+      }))
+
+    const proctorById = new Map<string, ShiftStaffCandidate>()
+    for (const member of staffResponse.proctors) {
+      const normalizedRole = (member.role ?? '').trim().toLowerCase()
+      if (normalizedRole !== 'proctor' && normalizedRole !== 'lecturer') continue
+      proctorById.set(member.userId, {
+        userId: member.userId,
+        fullName: member.fullName,
+        detail: member.detail || member.email || undefined,
+      })
+    }
+    for (const examiner of examiners) {
+      if (!proctorById.has(examiner.userId)) {
+        proctorById.set(examiner.userId, examiner)
+      }
+    }
+
     return {
-      proctors: staffResponse.proctors
-        .filter((member) => (member.role ?? '').trim().toLowerCase() === 'proctor')
-        .map((member) => ({
-          userId: member.userId,
-          fullName: member.fullName,
-          detail: member.detail || member.email || undefined,
-        })),
-      examiners: staffResponse.examiners
-        .filter((member) => (member.role ?? '').trim().toLowerCase() === 'lecturer')
-        .map((member) => ({
-          userId: member.userId,
-          fullName: member.fullName,
-          detail: member.detail || member.email || undefined,
-        })),
+      proctors: Array.from(proctorById.values()),
+      examiners,
     }
   }
 

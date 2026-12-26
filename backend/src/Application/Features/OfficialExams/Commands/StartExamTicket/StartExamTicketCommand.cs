@@ -83,6 +83,12 @@ public sealed class StartExamTicketCommandHandler(
 
                 var nowUtc = TicketSectionClockHelper.AsUtc(request.AtUtc);
                 if (!ticket.ExamStartedAt.HasValue
+                    && ticket.Shift.StartTime != default
+                    && nowUtc < OfficialExamSchedulingHelper.NormalizeUtc(ticket.Shift.StartTime))
+                {
+                    return Result<StartExamTicketResponse>.Failure(OfficialExamErrors.ShiftNotOpen);
+                }
+                if (!ticket.ExamStartedAt.HasValue
                     && ticket.Shift.EndTime != default
                     && nowUtc >= OfficialExamSchedulingHelper.NormalizeUtc(ticket.Shift.EndTime))
                 {
@@ -108,7 +114,7 @@ public sealed class StartExamTicketCommandHandler(
                 }
 
                 // Protect the ticket even if connectivity is lost before the first recovery poll.
-                if (request.RequireApproval && !ticket.ExamStartedAt.HasValue) ticket.ResumeState = "ACTIVE";
+                if (request.RequireApproval && ticket.ResumeState is null) ticket.ResumeState = "ACTIVE";
                 if ((request.SupportsRecovery || request.RequireApproval) && ticket.LastSyncAt is null)
                 {
                     ticket.LastSyncAt = nowUtc;

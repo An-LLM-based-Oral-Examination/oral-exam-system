@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common.Helpers;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.MockExams.Common;
@@ -278,11 +279,9 @@ public sealed class ResumeMockExamSessionQueryHandler(
             .Select(c => c.Value)
             .FirstOrDefaultAsync(cancellationToken);
 
-        var transcriptBufferSeconds = int.TryParse(sysBufferStr, out var parsedBuffer)
-            ? Math.Clamp(parsedBuffer, 10, 300)
-            : (course is not null && course.TranscriptBufferSeconds > 0
-                ? Math.Clamp(course.TranscriptBufferSeconds, 10, 300)
-                : 60);
+        var transcriptBufferSeconds = CourseLearningPolicyHelper.ResolveTranscriptBufferSeconds(
+            course?.TranscriptBufferSeconds,
+            sysBufferStr);
 
         var usedQuota = quota?.UsedCount ?? 0;
         var remainingQuota = Math.Max(0, maxDailyQuota - usedQuota);
@@ -310,7 +309,8 @@ public sealed class ResumeMockExamSessionQueryHandler(
             MaxFollowUps: maxFollowUps,
             ServerNowUtc: serverNowUtc,
             RemainingSeconds: remainingSeconds,
-            EnglishStt: SpeechCourseLanguage.UsesEnglishStt(course?.AcademicProgram?.Code, course?.Code)
+            EnglishStt: SpeechCourseLanguage.UsesEnglishStt(course?.AcademicProgram?.Code, course?.Code),
+            ExamInputMode: CourseLearningPolicyHelper.NormalizeExamInputMode(course?.ExamInputMode)
         );
 
         return Result<ResumeMockExamResponse>.Success(response);

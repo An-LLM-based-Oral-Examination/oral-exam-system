@@ -661,35 +661,6 @@ export function AdminUsersPage() {
                   ? 'Thử thay đổi từ khóa tìm kiếm, vai trò hoặc trạng thái hoạt động.'
                   : 'Tạo tài khoản đầu tiên để cấp quyền truy cập cho giảng viên, khảo thí hoặc sinh viên.'
               }
-              action={
-                hasActiveFilters ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      searchInput.reset('')
-                      resetParams(['q', 'role', 'status', 'page'])
-                    }}
-                    className={adminUi.btnSecondary}
-                  >
-                    Xóa bộ lọc
-                  </button>
-                ) : (
-                  <div className="flex flex-wrap items-center justify-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowImportDialog(true)}
-                      className={adminUi.btnSecondary}
-                    >
-                      <FileSpreadsheet className="size-4" strokeWidth={1.9} aria-hidden="true" />
-                      Nhập từ Excel
-                    </button>
-                    <button type="button" onClick={handleOpenCreate} className={adminUi.btnPrimary}>
-                      <UserPlus className="size-4" strokeWidth={1.9} aria-hidden="true" />
-                      Tạo tài khoản mới
-                    </button>
-                  </div>
-                )
-              }
             />
           </div>
         ) : (
@@ -831,7 +802,14 @@ export function AdminUsersPage() {
                             </button>
                             <button
                               type="button"
+                              disabled={isSelf}
+                              title={
+                                isSelf
+                                  ? 'Không thể tự cấp lại mật khẩu cho tài khoản đang đăng nhập'
+                                  : undefined
+                              }
                               onClick={() => {
+                                if (isSelf) return
                                 setResetPwdUser(item)
                                 setTempPassword('')
                                 setShowResetPassword(false)
@@ -948,7 +926,14 @@ export function AdminUsersPage() {
                       </button>
                       <button
                         type="button"
+                        disabled={isSelf}
+                        title={
+                          isSelf
+                            ? 'Không thể tự cấp lại mật khẩu cho tài khoản đang đăng nhập'
+                            : undefined
+                        }
                         onClick={() => {
+                          if (isSelf) return
                           setResetPwdUser(item)
                           setTempPassword('')
                           setShowResetPassword(false)

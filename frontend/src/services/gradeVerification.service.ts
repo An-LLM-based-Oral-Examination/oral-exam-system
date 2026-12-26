@@ -1,3 +1,6 @@
+import axios from 'axios'
+import { apiClient, ensureFreshAccessToken } from '@/services/api.client'
+
 export interface VerifiedStudentScoreSummary {
   seatNumber: number
   studentCode: string
@@ -6,14 +9,18 @@ export interface VerifiedStudentScoreSummary {
   isLocked: boolean
 }
 
+export type GradeCertificateVerificationStatus = 'VALID' | 'TAMPERED' | 'SUPERSEDED'
+
 export interface GradeCertificateVerification {
-  status: string
+  status: GradeCertificateVerificationStatus | string
   university: string
   digitalSignatureIssuer: string
   certificateHash: string
   certificateThumbprint: string | null
   certificateSignedAt: string | null
   isTampered: boolean
+  supersededByCertificateHash?: string | null
+  supersededAtUtc?: string | null
   shiftId: string
   shiftName: string
   roomLab: string
@@ -28,6 +35,7 @@ export interface GradeCertificateVerification {
   totalStudents: number
   lockedTicketsCount: number
   isFullyLocked: boolean
+  isPiiRedacted?: boolean
   verifiedAtUtc: string
   studentScores: VerifiedStudentScoreSummary[]
 }
@@ -48,11 +56,6 @@ export function isValidCertificateHash(value: string): boolean {
   return SHA256_HEX_REGEX.test(value.trim())
 }
 
-function resolveBaseApiUrl(): string {
-  const configured = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '')
-  return configured || '/api/v1'
-}
-
 export async function verifyGradeCertificate(
   certificateHash: string,
   signal?: AbortSignal,
@@ -65,35 +68,64 @@ export async function verifyGradeCertificate(
     )
   }
 
-  const response = await fetch(
-    `${resolveBaseApiUrl()}/verification/grades/${encodeURIComponent(normalized)}`,
-    {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      signal,
-    },
-  )
+  await ensureFreshAccessToken(30)
 
-  if (response.status === 429) {
-    throw new GradeVerificationError(
-      'Bạn đang tra cứu quá nhanh. Vui lòng đợi ít phút rồi thử lại.',
-      429,
+  let rawData: unknown
+  try {
+    const response = await apiClient.get<unknown>(
+      `/verification/grades/${encodeURIComponent(normalized)}`,
+      {
+        signal,
+        headers: { Accept: 'application/json' },
+        suppressNetworkToast: true,
+        _silentAuthFailure: true,
+      },
     )
+    rawData = response.data
+  } catch (error: unknown) {
+    if (
+      axios.isCancel(error) ||
+      (error instanceof Error && (error.name === 'CanceledError' || error.name === 'AbortError')) ||
+      (typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        (error as { code?: unknown }).code === 'ERR_CANCELED')
+    ) {
+      throw error
+    }
+
+    if (
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      (error as { code?: unknown }).code === 'ERR_NETWORK'
+    ) {
+      throw error
+    }
+
+    if (typeof error === 'object' && error !== null && 'status' in error) {
+      const problem = error as { status?: unknown; detail?: unknown; title?: unknown }
+      const status = typeof problem.status === 'number' ? problem.status : 500
+      if (status === 429) {
+        throw new GradeVerificationError(
+          'Bạn đang tra cứu quá nhanh. Vui lòng đợi ít phút rồi thử lại.',
+          429,
+        )
+      }
+      const detail =
+        (typeof problem.detail === 'string' && problem.detail.trim()) ||
+        (typeof problem.title === 'string' && problem.title.trim()) ||
+        'Chứng thư bảng điểm không hợp lệ hoặc không tồn tại trên hệ thống.'
+      throw new GradeVerificationError(detail, status)
+    }
+
+    throw error
   }
 
-  const contentType = response.headers.get('content-type') ?? ''
   const payload =
-    contentType.includes('application/json') || contentType.includes('+json')
-      ? ((await response.json()) as Record<string, unknown>)
+    typeof rawData === 'object' && rawData !== null && !Array.isArray(rawData)
+      ? (rawData as Record<string, unknown>)
       : null
-
-  if (!response.ok) {
-    const detail =
-      (typeof payload?.detail === 'string' && payload.detail.trim()) ||
-      (typeof payload?.title === 'string' && payload.title.trim()) ||
-      'Chứng thư bảng điểm không hợp lệ hoặc không tồn tại trên hệ thống.'
-    throw new GradeVerificationError(detail, response.status)
-  }
 
   if (!payload) {
     throw new GradeVerificationError('Phản hồi xác thực từ máy chủ không hợp lệ.', 500)
@@ -111,8 +143,18 @@ export async function verifyGradeCertificate(
     }
   })
 
+  const supersededByCertificateHash =
+    typeof payload.supersededByCertificateHash === 'string' &&
+    payload.supersededByCertificateHash.trim()
+      ? payload.supersededByCertificateHash.trim()
+      : null
+  const supersededAtUtc =
+    typeof payload.supersededAtUtc === 'string' && payload.supersededAtUtc.trim()
+      ? payload.supersededAtUtc.trim()
+      : null
+
   return {
-    status: typeof payload.status === 'string' ? payload.status : 'VALID',
+    status: typeof payload.status === 'string' && payload.status.trim() ? payload.status.trim() : 'VALID',
     university: typeof payload.university === 'string' ? payload.university : '',
     digitalSignatureIssuer:
       typeof payload.digitalSignatureIssuer === 'string' ? payload.digitalSignatureIssuer : '',
@@ -122,6 +164,8 @@ export async function verifyGradeCertificate(
     certificateSignedAt:
       typeof payload.certificateSignedAt === 'string' ? payload.certificateSignedAt : null,
     isTampered: payload.isTampered === true,
+    supersededByCertificateHash,
+    supersededAtUtc,
     shiftId: typeof payload.shiftId === 'string' ? payload.shiftId : '',
     shiftName: typeof payload.shiftName === 'string' ? payload.shiftName : '',
     roomLab: typeof payload.roomLab === 'string' ? payload.roomLab : '',
@@ -137,6 +181,7 @@ export async function verifyGradeCertificate(
     lockedTicketsCount:
       typeof payload.lockedTicketsCount === 'number' ? payload.lockedTicketsCount : 0,
     isFullyLocked: payload.isFullyLocked === true,
+    isPiiRedacted: payload.isPiiRedacted === true,
     verifiedAtUtc: typeof payload.verifiedAtUtc === 'string' ? payload.verifiedAtUtc : '',
     studentScores,
   }

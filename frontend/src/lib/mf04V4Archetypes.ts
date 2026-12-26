@@ -30,18 +30,15 @@ export interface QuestionArchetypeMeta {
 export const ARCHETYPE_BADGE_CLASSES: Readonly<Record<ArchetypeBadgeTone, string>> = {
   slate:
     'inline-flex items-center rounded-full border border-[#CBD8E6] bg-[#F4F7FA] px-2.5 py-0.5 text-xs font-semibold text-[#1E3A5F]',
-  blue:
-    'inline-flex items-center rounded-full border border-[#9EB7D2] bg-[#E7F3FB] px-2.5 py-0.5 text-xs font-semibold text-[#1C4D8D]',
+  blue: 'inline-flex items-center rounded-full border border-[#9EB7D2] bg-[#E7F3FB] px-2.5 py-0.5 text-xs font-semibold text-[#1C4D8D]',
   emerald:
     'inline-flex items-center rounded-full border border-[#a9dfc7] bg-[#eaf8f1] px-2.5 py-0.5 text-xs font-semibold text-[#14765e]',
   amber:
     'inline-flex items-center rounded-full border border-[#efd092] bg-[#fff7e6] px-2.5 py-0.5 text-xs font-semibold text-[#94600e]',
   violet:
     'inline-flex items-center rounded-full border border-[#cfc0ef] bg-[#f2edfc] px-2.5 py-0.5 text-xs font-semibold text-[#5b34a6]',
-  cyan:
-    'inline-flex items-center rounded-full border border-[#99d8e6] bg-[#ebf9fc] px-2.5 py-0.5 text-xs font-semibold text-[#0e6b7e]',
-  rose:
-    'inline-flex items-center rounded-full border border-[#f3bdc9] bg-[#fff1f3] px-2.5 py-0.5 text-xs font-semibold text-[#9f1239]',
+  cyan: 'inline-flex items-center rounded-full border border-[#99d8e6] bg-[#ebf9fc] px-2.5 py-0.5 text-xs font-semibold text-[#0e6b7e]',
+  rose: 'inline-flex items-center rounded-full border border-[#f3bdc9] bg-[#fff1f3] px-2.5 py-0.5 text-xs font-semibold text-[#9f1239]',
 }
 
 export const ARCHETYPE_ACCENT_BORDER_CLASSES: Readonly<Record<ArchetypeBadgeTone, string>> = {
@@ -281,17 +278,16 @@ export const QUESTION_ARCHETYPE_META: Readonly<Record<QuestionArchetype, Questio
 export const SLOT_GRADING_MODE_META: Readonly<Record<SlotGradingMode, SlotGradingModeMeta>> = {
   TRANSCRIPT_RUBRIC: {
     code: 'TRANSCRIPT_RUBRIC',
-    label: 'Bóc băng giọng nói + Rubric',
-    shortLabel: 'STT + Rubric',
-    description: 'Chuyển giọng nói sang văn bản bằng Whisper rồi chấm theo Barem Rubric 10 điểm.',
+    label: 'Chấm theo văn bản',
+    shortLabel: 'Chấm theo văn bản',
+    description: 'AI chấm nội dung bản chép lời theo tiêu chí của câu hỏi.',
     badgeTone: 'blue',
   },
   AUDIO_NATIVE_RUBRIC: {
     code: 'AUDIO_NATIVE_RUBRIC',
-    label: 'Nghe trực tiếp âm thanh + Rubric',
-    shortLabel: 'Audio trực tiếp',
-    description:
-      'Chấm trực tiếp tệp ghi âm bằng AI đa phương thức (phát âm, trôi chảy, ngữ điệu; có dự phòng Whisper nếu quá tải).',
+    label: 'Chấm theo âm thanh',
+    shortLabel: 'Chấm theo âm thanh',
+    description: 'AI dùng bản ghi và bản chép lời để chấm theo tiêu chí của câu hỏi.',
     badgeTone: 'amber',
   },
   TEXT_RUBRIC: {
@@ -366,20 +362,82 @@ export function normalizeNullableSlotGradingMode(value: unknown): SlotGradingMod
 }
 
 export function getArchetypeMeta(archetype?: QuestionArchetype | null): QuestionArchetypeMeta {
-  return QUESTION_ARCHETYPE_META[archetype ?? 'ORAL_STANDARD'] ?? QUESTION_ARCHETYPE_META.ORAL_STANDARD
+  return (
+    QUESTION_ARCHETYPE_META[archetype ?? 'ORAL_STANDARD'] ?? QUESTION_ARCHETYPE_META.ORAL_STANDARD
+  )
 }
 
 export function getGradingModeMeta(mode?: SlotGradingMode | null): SlotGradingModeMeta {
-  return SLOT_GRADING_MODE_META[mode ?? 'TRANSCRIPT_RUBRIC'] ?? SLOT_GRADING_MODE_META.TRANSCRIPT_RUBRIC
+  return (
+    SLOT_GRADING_MODE_META[mode ?? 'TRANSCRIPT_RUBRIC'] ?? SLOT_GRADING_MODE_META.TRANSCRIPT_RUBRIC
+  )
 }
 
 export function getDefaultGradingMode(archetype: QuestionArchetype): SlotGradingMode {
   return getArchetypeMeta(archetype).defaultGradingMode
 }
 
-export function isEnglishCourseCode(courseCode?: string | null): boolean {
+export function inferQuestionArchetype(options: {
+  archetypeCode?: unknown
+  questionTypeCode?: string | null
+  itemGroups?: ReadonlyArray<{ passageCount?: number | null }> | null
+  gradingMode?: unknown
+}): QuestionArchetype {
+  const explicit = normalizeNullableQuestionArchetype(options.archetypeCode)
+  if (explicit) return explicit
+
+  const normalizedTypeCode = options.questionTypeCode?.trim().toUpperCase() ?? ''
+  if (normalizedTypeCode === 'READ_ALOUD_CLOZE') return 'ORAL_CLOZE_READ_ALOUD'
+  if (
+    normalizedTypeCode === 'READING_MULTI_ORAL' ||
+    normalizedTypeCode === 'LISTENING_SPEAKING' ||
+    normalizedTypeCode === 'CUE_CARD_MULTI'
+  ) {
+    return 'STIMULUS_MULTI_ORAL'
+  }
+  if (normalizedTypeCode === 'AUDIO_QA') return 'AUDIO_PROMPT_ORAL'
+  if (
+    normalizedTypeCode === 'WRITING' ||
+    normalizedTypeCode === 'TEXT_WRITING' ||
+    normalizedTypeCode === 'ESSAY'
+  ) {
+    return 'TEXT_WRITING'
+  }
+  if (
+    normalizedTypeCode === 'REPRODUCTION' ||
+    normalizedTypeCode === 'ORAL_REPRODUCTION'
+  ) {
+    return 'ORAL_REPRODUCTION'
+  }
+  if (normalizedTypeCode === 'ROLEPLAY' || normalizedTypeCode === 'AI_ROLEPLAY') {
+    return 'AI_ROLEPLAY'
+  }
+
+  if (Array.isArray(options.itemGroups) && options.itemGroups.length > 0) {
+    return options.itemGroups.some((g) => g?.passageCount != null)
+      ? 'ORAL_CLOZE_READ_ALOUD'
+      : 'STIMULUS_MULTI_ORAL'
+  }
+
+  const normalizedGradingMode = normalizeNullableSlotGradingMode(options.gradingMode)
+  if (normalizedGradingMode === 'TEXT_RUBRIC') return 'TEXT_WRITING'
+  if (normalizedGradingMode === 'CROSS_BLOCK_CHECK') return 'ORAL_REPRODUCTION'
+
+  return 'ORAL_STANDARD'
+}
+
+export function isEnglishCourseCode(
+  courseCode?: string | null,
+  academicProgramCode?: string | null,
+): boolean {
+  if (
+    academicProgramCode &&
+    /^(?:ENT|PEN|ENG)(?:$|[_-]|\d{3}(?!\d))/i.test(academicProgramCode.trim())
+  ) {
+    return true
+  }
   if (!courseCode) return false
-  return /^(ENT|PEN)/i.test(courseCode.trim())
+  return /^(?:ENT|PEN|ENG)(?:$|[_-]|\d{3}(?!\d))/i.test(courseCode.trim())
 }
 
 const ENGLISH_AUDIO_NATIVE_STIMULUS_CODES = new Set([
@@ -392,6 +450,7 @@ export function getDefaultGradingModeForQuestionType(
   archetype: QuestionArchetype,
   questionTypeCode?: string | null,
   courseCode?: string | null,
+  academicProgramCode?: string | null,
 ): SlotGradingMode {
   if (archetype === 'TEXT_WRITING') return 'TEXT_RUBRIC'
   if (archetype === 'ORAL_REPRODUCTION') return 'CROSS_BLOCK_CHECK'
@@ -404,7 +463,10 @@ export function getDefaultGradingModeForQuestionType(
   }
   if (archetype === 'STIMULUS_MULTI_ORAL') {
     const normalizedCode = questionTypeCode?.trim().toUpperCase() ?? ''
-    if (ENGLISH_AUDIO_NATIVE_STIMULUS_CODES.has(normalizedCode) || isEnglishCourseCode(courseCode)) {
+    if (
+      ENGLISH_AUDIO_NATIVE_STIMULUS_CODES.has(normalizedCode) ||
+      isEnglishCourseCode(courseCode, academicProgramCode)
+    ) {
       return 'AUDIO_NATIVE_RUBRIC'
     }
   }
@@ -418,10 +480,7 @@ export function requiresMandatoryVoiceOnly(
   return getArchetypeMeta(archetype).mandatoryVoiceOnly || gradingMode === 'AUDIO_NATIVE_RUBRIC'
 }
 
-export function isGradingModeAllowed(
-  archetype: QuestionArchetype,
-  mode: SlotGradingMode,
-): boolean {
+export function isGradingModeAllowed(archetype: QuestionArchetype, mode: SlotGradingMode): boolean {
   return getArchetypeMeta(archetype).allowedGradingModes.includes(mode)
 }
 
@@ -698,9 +757,7 @@ function pickMatchedScorePair(item: SubItemMaxPointsLike): {
 }
 
 function itemHasFollowUps(item: SubItemMaxPointsLike): boolean {
-  return (
-    item.hasFollowUp === true || (Array.isArray(item.followUps) && item.followUps.length > 0)
-  )
+  return item.hasFollowUp === true || (Array.isArray(item.followUps) && item.followUps.length > 0)
 }
 
 export function resolveSubItemMaxPointsFromGroup<T extends SubItemMaxPointsLike>(

@@ -1,3 +1,5 @@
+import { useIncidentCount } from '@/hooks/useIncidentCenter'
+import { IncidentCenter } from '@/components/examination-officer/IncidentCenter'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, RefreshCw, ScanSearch, Users } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
@@ -9,6 +11,7 @@ import { eoUi } from '@/components/examination-officer/eoUi'
 import { cn } from '@/lib/utils'
 import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { pickCurrentSemester, sortSemestersNewestFirst } from '@/lib/semester'
+import { courseCodeTone } from '@/lib/courseCodeTone'
 import { EmptyState } from '@/components/common/EmptyState'
 import { FilterDropMenu, type FilterDropMenuOption } from '@/components/common/FilterDropMenu'
 import { ListPagination } from '@/components/common/ListPagination'
@@ -24,9 +27,12 @@ import { userMessage } from '@/lib/userMessage'
 
 const SELECTOR_PAGE_SIZE = 12
 
-type MonitorTabValue = 'in_progress' | 'scheduled' | 'completed' | 'ALL'
+type MonitorTabValue = 'in_progress' | 'scheduled' | 'completed' | 'cancelled' | 'ALL'
 
-function isDateWithinSemester(isoOrDate: string | null | undefined, semester: SemesterOption): boolean {
+function isDateWithinSemester(
+  isoOrDate: string | null | undefined,
+  semester: SemesterOption,
+): boolean {
   if (!isoOrDate || !semester.startDate || !semester.endDate) return false
   const datePart = isoOrDate.slice(0, 10)
   return datePart >= semester.startDate.slice(0, 10) && datePart <= semester.endDate.slice(0, 10)
@@ -52,10 +58,41 @@ function getMonitorPriorityRank(shift: ExamShift): number {
   if (status === 'in_progress') return 0
   if (status === 'scheduled') return 1
   if (status === 'completed') return 2
-  return 3
+  if (status === 'cancelled') return 3
+  return 4
 }
 
 export function ExaminationOfficerMonitorSelectorPage() {
+  const [params, setParams] = useSearchParams()
+  const pending = useIncidentCount()
+  const activeTab = params.get('tab') === 'incidents' ? 'incidents' : 'rooms'
+  const selectTab = (tab: string) => {
+    setParams((previous) => {
+      const next = new URLSearchParams(previous)
+      next.delete('incident')
+      if (tab === 'incidents') next.set('tab', tab)
+      else next.delete('tab')
+      return next
+    })
+  }
+  return (
+    <div className={eoUi.page}>
+      <StatusTabs
+        variant="tabs"
+        label="Giám sát phòng thi"
+        value={activeTab}
+        onChange={selectTab}
+        options={[
+          { value: 'rooms', label: 'Phòng thi', dotClass: 'bg-[#1C4D8D]' },
+          { value: 'incidents', label: 'Xử lý sự cố', count: pending, dotClass: 'bg-amber-500' },
+        ]}
+      />
+      {activeTab === 'incidents' ? <IncidentCenter /> : <RoomSelector />}
+    </div>
+  )
+}
+
+function RoomSelector() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const [semesters, setSemesters] = useState<SemesterOption[]>([])
@@ -102,9 +139,7 @@ export function ExaminationOfficerMonitorSelectorPage() {
     const loadedShifts = shiftsResult.status === 'fulfilled' ? shiftsResult.value : []
     const loadedSessions = sessionsResult.status === 'fulfilled' ? sessionsResult.value : []
     const sortedSemesters =
-      semestersResult.status === 'fulfilled'
-        ? sortSemestersNewestFirst(semestersResult.value)
-        : []
+      semestersResult.status === 'fulfilled' ? sortSemestersNewestFirst(semestersResult.value) : []
 
     if (shiftsResult.status === 'fulfilled') {
       setShifts(loadedShifts)
@@ -133,8 +168,7 @@ export function ExaminationOfficerMonitorSelectorPage() {
         setSemesterFallbackNotice('')
       } else if (requested) {
         const matched = sortedSemesters.find(
-          (item) =>
-            item.id === requested || item.code.toLowerCase() === requested.toLowerCase(),
+          (item) => item.id === requested || item.code.toLowerCase() === requested.toLowerCase(),
         )
         if (matched) {
           resolvedSemesterFilter = matched.id
@@ -198,16 +232,11 @@ export function ExaminationOfficerMonitorSelectorPage() {
     }
   }, [load])
 
-  const sessionsById = useMemo(
-    () => new Map(sessions.map((item) => [item.id, item])),
-    [sessions],
-  )
+  const sessionsById = useMemo(() => new Map(sessions.map((item) => [item.id, item])), [sessions])
 
   const activeSemester = useMemo(
     () =>
-      semesterFilter === 'ALL'
-        ? undefined
-        : semesters.find((item) => item.id === semesterFilter),
+      semesterFilter === 'ALL' ? undefined : semesters.find((item) => item.id === semesterFilter),
     [semesterFilter, semesters],
   )
 
@@ -231,16 +260,19 @@ export function ExaminationOfficerMonitorSelectorPage() {
     let inProgress = 0
     let scheduled = 0
     let completed = 0
+    let cancelled = 0
     for (const shift of semesterScopedShifts) {
       const status = shift.status.trim().toLowerCase()
       if (status === 'in_progress') inProgress += 1
       else if (status === 'scheduled') scheduled += 1
       else if (status === 'completed') completed += 1
+      else if (status === 'cancelled') cancelled += 1
     }
     return {
       inProgress,
       scheduled,
       completed,
+      cancelled,
       all: semesterScopedShifts.length,
     }
   }, [semesterScopedShifts])
@@ -359,7 +391,7 @@ export function ExaminationOfficerMonitorSelectorPage() {
             ) : null}
           </div>
           <StatusTabs
-            variant="pills"
+            variant="tabs"
             label="Lọc trạng thái ca thi"
             value={statusFilter}
             onChange={(nextStatus) => {
@@ -387,9 +419,16 @@ export function ExaminationOfficerMonitorSelectorPage() {
                 dotClass: 'bg-[#8DA6C2]',
               },
               {
+                value: 'cancelled',
+                label: 'Đã hủy',
+                count: tabCounts.cancelled,
+                dotClass: 'bg-rose-600',
+              },
+              {
                 value: 'ALL',
                 label: 'Tất cả',
                 count: tabCounts.all,
+                dotClass: 'bg-[#1C4D8D]',
               },
             ]}
           />
@@ -436,11 +475,23 @@ export function ExaminationOfficerMonitorSelectorPage() {
           ) : null}
           {pagedShifts.map((shift) => {
             const statusMeta = getShiftStatusMeta(shift.status)
-            const sessionTitle = sessionsById.get(shift.sessionId)?.title
-            const isLive = shift.status.trim().toLowerCase() === 'in_progress'
+            const session = sessionsById.get(shift.sessionId)
+            const sessionTitle = session?.title
+            const courseCode = session?.courseCode?.trim()
+            const normalizedStatus = shift.status.trim().toLowerCase()
+            const isLive = normalizedStatus === 'in_progress'
+            const actionLabel =
+              normalizedStatus === 'in_progress'
+                ? 'Mở giám sát'
+                : normalizedStatus === 'scheduled'
+                  ? 'Xem phòng thi'
+                  : 'Xem chi tiết'
             const assignedCount = shift.assignedTicketsCount ?? 0
             const maxSeats = shift.maxSeats ?? 24
-            const fillRatio = Math.min(100, Math.round((assignedCount / Math.max(1, maxSeats)) * 100))
+            const fillRatio = Math.min(
+              100,
+              Math.round((assignedCount / Math.max(1, maxSeats)) * 100),
+            )
             return (
               <article
                 key={shift.id}
@@ -449,15 +500,31 @@ export function ExaminationOfficerMonitorSelectorPage() {
                   navigate(`/examination-officer/monitor/${shift.id}`)
                 }}
                 className={cn(
-                  eoUi.subCardInteractive,
-                  'group flex min-w-0 cursor-pointer flex-col justify-between overflow-hidden',
+                  eoUi.softCard,
+                  eoUi.softCardShadow,
+                  eoUi.softCardHover,
+                  'group min-w-0 cursor-pointer',
                   isLive && eoUi.focusReady,
                 )}
               >
-                <div className="min-w-0 space-y-2.5 px-4 pt-4 pb-3">
+                <div className={eoUi.softCardAccentWrap} aria-hidden="true">
+                  <div className={eoUi.softCardAccentGlow} />
+                  <div className={eoUi.softCardAccentLine} />
+                </div>
+                <div className="relative z-10 flex min-w-0 flex-1 flex-col p-4">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <h3 className="truncate text-[15px] font-bold text-[#0F2854]">
+                      {courseCode ? (
+                        <span
+                          className={cn(
+                            'inline-flex max-w-full items-center truncate rounded-lg px-2.5 py-1 text-xs font-bold',
+                            courseCodeTone(courseCode),
+                          )}
+                        >
+                          {courseCode}
+                        </span>
+                      ) : null}
+                      <h3 className="mt-2 truncate text-[15px] font-bold text-[#0F2854]">
                         {shift.shiftName || shift.id}
                       </h3>
                       {sessionTitle ? (
@@ -476,13 +543,13 @@ export function ExaminationOfficerMonitorSelectorPage() {
                       {statusMeta.label}
                     </span>
                   </div>
-                  <p className="text-xs text-[#416084] tabular-nums">
+                  <p className="mt-3 text-xs text-[#416084] tabular-nums">
                     <strong className="font-semibold text-[#0F2854]">
                       {formatRoomLabLabel(shift.roomLab)}
                     </strong>{' '}
                     · {formatEoTimeRange(shift.startTime, shift.endTime)}
                   </p>
-                  <div className="space-y-1.5">
+                  <div className="mt-3 space-y-2">
                     <div className="flex items-center gap-1.5 text-xs text-[#416084] tabular-nums">
                       <Users className="size-3.5 text-[#0E6B84]" aria-hidden="true" />
                       <span className="font-medium">
@@ -494,28 +561,25 @@ export function ExaminationOfficerMonitorSelectorPage() {
                         </span>
                       ) : null}
                     </div>
-                    <div className="h-1.5 overflow-hidden rounded-full bg-[#DCEBF7]">
+                    <div className="h-1.5 overflow-hidden rounded-full progress-track">
                       <div
-                        className={cn(
-                          'h-full rounded-full transition-[width] duration-300',
-                          isLive ? 'bg-emerald-600' : 'bg-[#1C4D8D]',
-                        )}
+                        className="h-full rounded-full progress-fill transition-[width] duration-300"
                         style={{ width: `${fillRatio}%` }}
                       />
                     </div>
                   </div>
-                </div>
-                <div className="border-t-[1.5px] border-[#8AB4DC] bg-[#ECF4FD] px-4 py-2.5">
-                  <Link
-                    to={`/examination-officer/monitor/${shift.id}`}
-                    className={cn(
-                      isLive ? eoUi.btnPrimary : eoUi.btnOutline,
-                      'h-8.5 w-full justify-between text-xs',
-                    )}
-                  >
-                    <span>Mở giám sát</span>
-                    <ArrowRight className={cn('size-4', eoUi.arrowGlide)} />
-                  </Link>
+                  <div className="mt-auto pt-3">
+                    <Link
+                      to={`/examination-officer/monitor/${shift.id}`}
+                      className={cn(
+                        isLive ? eoUi.btnPrimary : eoUi.btnOutline,
+                        'flex h-9 w-full items-center justify-between text-xs',
+                      )}
+                    >
+                      <span>{actionLabel}</span>
+                      <ArrowRight className={cn('size-4', eoUi.arrowGlide)} />
+                    </Link>
+                  </div>
                 </div>
               </article>
             )
@@ -530,24 +594,6 @@ export function ExaminationOfficerMonitorSelectorPage() {
                   shifts.length === 0
                     ? 'Khi có ca thi, bạn có thể mở giám sát tại đây.'
                     : 'Thử chuyển tab trạng thái, học kỳ hoặc từ khóa tìm kiếm.'
-                }
-                action={
-                  shifts.length > 0 &&
-                  (statusFilter !== 'ALL' || semesterFilter !== 'ALL' || Boolean(search.trim())) ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        userPickedTabRef.current = true
-                        setStatusFilter('ALL')
-                        setSearch('')
-                        if (semesterFilter !== 'ALL') handleSemesterChange('ALL')
-                        setPageNumber(1)
-                      }}
-                      className={eoUi.btnOutline}
-                    >
-                      Xem tất cả ca thi
-                    </button>
-                  ) : undefined
                 }
               />
             </div>

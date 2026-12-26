@@ -4,6 +4,7 @@ import type {
   KioskQuestionItemDto,
   KioskWritingDraftStateDto,
   QuestionArchetype,
+  RubricBandDescriptor,
   SlotGradingMode,
 } from '@/types/mf04V3.types'
 
@@ -70,6 +71,7 @@ export interface AuditCriterionEvidenceItem {
   aiScore: number | null
   auditedScore: number | null
   comment: string | null
+  bandDescriptors?: RubricBandDescriptor[] | null
 }
 
 export interface PronunciationPhonemeIssueEvidence {
@@ -154,6 +156,8 @@ export interface AuditMainSubmissionItem {
   timelineMarkers?: EvidenceTimelineMarker[]
   pronunciationAssessment?: PronunciationAssessmentEvidence | null
   pronunciationAssessmentStatus?: PronunciationAssessmentStatus | null
+  clozeMissingEndingScorePercent?: number | null
+  clozeFullCreditAccuracyThreshold?: number | null
 }
 
 export interface AuditFollowUpEvidenceItem {
@@ -170,6 +174,7 @@ export interface AuditFollowUpEvidenceItem {
   finalScore: number | null
   cotTrace: string | null
   dualModelGrading?: DualModelGradingSummary | null
+  criterionDetails?: AuditCriterionEvidenceItem[] | null
   timelineMarkers?: EvidenceTimelineMarker[]
   pronunciationAssessment?: PronunciationAssessmentEvidence | null
   pronunciationAssessmentStatus?: PronunciationAssessmentStatus | null
@@ -266,6 +271,7 @@ export interface ExamSet {
   structureId: string
   courseId: string
   courseCode: string
+  academicProgramCode?: string | null
   sessionId: string | null
   createdBy: string | null
   setCode: string
@@ -404,11 +410,11 @@ export interface UpdateOfficialExamSessionRequest {
 
 export interface DeleteOfficialExamSessionOptions {
   clearUnallocatedCandidates?: boolean
+  forceCleanDraftSession?: boolean
 }
 
 export interface DeleteExamShiftOptions {
   revokeUnusedTickets?: boolean
-  allowPastStartIfUnopened?: boolean
 }
 
 export interface ExamShift {
@@ -420,6 +426,7 @@ export interface ExamShift {
   roomLab: string
   startTime: string
   endTime: string
+  extendedEndTime?: string | null
   proctorUserId: string | null
   examinerUserId: string | null
   examinerName: string | null
@@ -478,6 +485,7 @@ export interface CreateExamShiftRequest {
   enforceUniqueDevice?: boolean
   enableKeyboardLockdown?: boolean
   enableFocusMonitoring?: boolean
+  evictOverflowToWaitingList?: boolean
 }
 
 export interface UpdateExamShiftRequest {
@@ -493,6 +501,7 @@ export interface UpdateExamShiftRequest {
   enforceUniqueDevice?: boolean
   enableKeyboardLockdown?: boolean
   enableFocusMonitoring?: boolean
+  evictOverflowToWaitingList?: boolean
 }
 
 export interface AssignExamTicketRequest {
@@ -575,18 +584,12 @@ export interface BulkExamTicketImportCommitResult {
   tickets: ExamTicket[]
 }
 
-export interface KioskRecordingTakeDto {
-  takeNumber: number
-  playbackUrl: string | null
-}
-
 export interface KioskRecordingStateDto {
   questionItemId: string | null
   recordingCount: number
   playbackUrl: string | null
   selectedTakeNumber: number
   isFinalized: boolean
-  takes?: KioskRecordingTakeDto[] | null
 }
 
 export interface WorkstationExamQuestion {
@@ -892,6 +895,7 @@ export interface SemesterEligibleExamCourse {
   recommendedRoomCount: number
   activeExamStructureId: string | null
   activeExamStructureName: string | null
+  activeExamStructureDurationMinutes?: number | null
   handedOverExamSetCount: number
   hasFollowUp: boolean
   maxFollowUpQuestions: number
@@ -1134,6 +1138,97 @@ export type OfficialShiftStatusValue = 'scheduled' | 'in_progress' | 'completed'
 
 export interface UpdateShiftStatusRequest {
   status: OfficialShiftStatusValue
+  reason?: string | null
+}
+
+export interface BusyScheduleShift {
+  shiftId: string
+  sessionId: string
+  courseId: string
+  courseCode: string
+  shiftName: string
+  roomLab: string
+  startTime: string
+  endTime: string
+  proctorUserId: string | null
+  examinerUserId: string | null
+}
+
+export interface GetBusySchedulesParams {
+  semesterId?: string
+  excludeSessionId?: string
+}
+
+export type ReorganizeShiftOperation =
+  | 'SPLIT_TO_NEW_SHIFT'
+  | 'MERGE_INTO_SHIFT'
+  | 'DISSOLVE_SHIFTS'
+
+export type DissolveStudentMode =
+  | 'REDISTRIBUTE_TO_SHIFTS'
+  | 'RETURN_TO_WAITING_LIST'
+
+export interface ReorganizeRoomOverride {
+  shiftId: string
+  roomLab?: string | null
+  proctorUserId?: string | null
+  examinerUserId?: string | null
+}
+
+export interface ReorganizeSessionShiftsRequest {
+  operation: ReorganizeShiftOperation
+  dryRun: boolean
+  sourceShiftIds: string[]
+  targetShiftGroupName?: string | null
+  targetStartTime?: string | null
+  targetEndTime?: string | null
+  roomOverrides?: ReorganizeRoomOverride[]
+  dissolveStudentMode?: DissolveStudentMode | null
+  recipientShiftIds?: string[]
+  expandRecipientMaxSeatsUpTo?: number | null
+  cancelReason?: string | null
+  renumberPreOpenShifts?: boolean
+}
+
+export interface ReorganizeShiftConflict {
+  shiftId: string
+  field: string
+  message: string
+  suggestedRoomLab?: string | null
+  suggestedProctorUserId?: string | null
+  suggestedExaminerUserId?: string | null
+}
+
+export type ReorganizeRoomPreviewAction = 'MOVED' | 'RECIPIENT' | 'DELETED' | 'CANCELLED' | string
+
+export interface ReorganizeRoomPreview {
+  shiftId: string
+  shiftName: string
+  roomLab: string
+  startTime: string
+  endTime: string
+  maxSeatsBefore: number
+  maxSeatsAfter: number
+  assignedBefore: number
+  assignedAfter: number
+  action: ReorganizeRoomPreviewAction
+}
+
+export interface ReorganizeSessionShiftsResponse {
+  sessionId: string
+  operation: ReorganizeShiftOperation | string
+  dryRun: boolean
+  affectedShiftCount: number
+  movedStudentCount: number
+  returnedToWaitingCount: number
+  clearedDraftPaperTicketCount: number
+  cancelledInsteadOfDeletedCount: number
+  deletedShiftCount: number
+  requiresAdditionalExamSets: boolean
+  currentRequiredSetCount: number | null
+  minimumRequiredSetCount: number
+  conflicts: ReorganizeShiftConflict[]
+  roomPreviews: ReorganizeRoomPreview[]
 }
 
 export interface ConfigureOfficialExamFollowUpRequest {
@@ -1143,6 +1238,8 @@ export interface ConfigureOfficialExamFollowUpRequest {
 
 export interface UnlockTicketDeviceRequest {
   reason: string
+  dataReconciliationConfirmed?: boolean
+  requireDeviceChange?: boolean
 }
 
 export interface UnlockTicketDeviceResponse {

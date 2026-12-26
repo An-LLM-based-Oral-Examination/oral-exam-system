@@ -21,6 +21,14 @@ public sealed class ChangePasswordCommandValidator : AbstractValidator<ChangePas
             .MinimumLength(AuthTokenDefaults.PasswordMinimumLength)
             .WithMessage($"Mật khẩu mới phải có ít nhất {AuthTokenDefaults.PasswordMinimumLength} ký tự.")
             .MaximumLength(AuthTokenDefaults.PasswordMaximumLength)
-            .WithMessage($"Mật khẩu mới không được dài quá {AuthTokenDefaults.PasswordMaximumLength} ký tự.");
+            .WithMessage($"Mật khẩu mới không được dài quá {AuthTokenDefaults.PasswordMaximumLength} ký tự.")
+            .Matches("[A-Z]")
+            .WithMessage("Mật khẩu mới phải có ít nhất 1 chữ in hoa (A-Z).")
+            .Matches("[a-z]")
+            .WithMessage("Mật khẩu mới phải có ít nhất 1 chữ thường (a-z).")
+            .Matches("[0-9]")
+            .WithMessage("Mật khẩu mới phải có ít nhất 1 chữ số (0-9).")
+            .Matches(@"[^a-zA-Z0-9\s]")
+            .WithMessage("Mật khẩu mới phải có ít nhất 1 ký tự đặc biệt (ví dụ: !@#$%^&*).");
     }
 }

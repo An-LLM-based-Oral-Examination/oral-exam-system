@@ -114,7 +114,20 @@ public class OfficialExamCheckInTests
 
         var handler = new OpenExamShiftCommandHandler(context, new OpenExamShiftCommandValidator());
 
-        var rejectedLecturerProctor = await handler.Handle(new OpenExamShiftCommand(
+        var studentAsProctor = await SeedUser(context, UserRole.Student);
+        var rejectedStudentProctor = await handler.Handle(new OpenExamShiftCommand(
+            head.Id,
+            session.Id,
+            "Ca sáng",
+            "Lab 7.1",
+            ShiftStartUtc,
+            ShiftEndUtc,
+            studentAsProctor.Id,
+            examiner.Id), CancellationToken.None);
+        rejectedStudentProctor.IsSuccess.Should().BeFalse();
+        rejectedStudentProctor.Error.Should().Be(OfficialExamErrors.ProctorInvalid);
+
+        var acceptedLecturerProctor = await handler.Handle(new OpenExamShiftCommand(
             head.Id,
             session.Id,
             "Ca sáng",
@@ -123,23 +136,23 @@ public class OfficialExamCheckInTests
             ShiftEndUtc,
             lecturerProctor.Id,
             examiner.Id), CancellationToken.None);
-        rejectedLecturerProctor.IsSuccess.Should().BeFalse();
-        rejectedLecturerProctor.Error.Should().Be(OfficialExamErrors.ProctorInvalid);
+        acceptedLecturerProctor.IsSuccess.Should().BeTrue();
+        acceptedLecturerProctor.Value.ProctorUserId.Should().Be(lecturerProctor.Id);
 
         var result = await handler.Handle(new OpenExamShiftCommand(
             head.Id,
             session.Id,
-            "Ca sáng",
-            "Lab 7.1",
-            ShiftStartUtc,
-            ShiftEndUtc,
+            "Ca chiều",
+            "Lab 7.2",
+            ShiftStartUtc.AddHours(3),
+            ShiftEndUtc.AddHours(3),
             proctor.Id,
             examiner.Id), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
         result.Value.ProctorUserId.Should().Be(proctor.Id);
         result.Value.ExaminerUserId.Should().Be(examiner.Id);
-        result.Value.RoomLab.Should().Be("Lab 7.1");
+        result.Value.RoomLab.Should().Be("Lab 7.2");
         result.Value.MaxSeats.Should().Be(OfficialExamRules.DefaultShiftCapacity);
     }
 
@@ -463,7 +476,7 @@ public class OfficialExamCheckInTests
                 student.Id,
                 ticket.Id,
                 "192.168.1.101",
-                ShiftStartUtc.AddMinutes(-1)), CancellationToken.None);
+                ShiftStartUtc.AddMinutes(-16)), CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
         result.Error.Should().Be(OfficialExamErrors.ShiftNotOpen);

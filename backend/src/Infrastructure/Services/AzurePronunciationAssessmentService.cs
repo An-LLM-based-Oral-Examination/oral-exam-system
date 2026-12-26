@@ -15,6 +15,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using OralExamination.Application.Common;
 using OralExamination.Application.Common.Interfaces;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Domain.Enums;
 
 namespace OralExamination.Infrastructure.Services;
@@ -61,6 +62,7 @@ public sealed class AzurePronunciationAssessmentService : IPronunciationAssessme
     private readonly AzureSpeechOptions _options;
     private readonly ILogger<AzurePronunciationAssessmentService> _logger;
     private readonly SemaphoreSlim _concurrencyGate;
+    private readonly SemaphoreSlim _ffmpegGate;
     private readonly TimeProvider _timeProvider;
     private long _primaryKeyCooldownUntilUtcTicks;
 
@@ -74,39 +76,70 @@ public sealed class AzurePronunciationAssessmentService : IPronunciationAssessme
         _timeProvider = timeProvider ?? TimeProvider.System;
         var maxConcurrency = _options.GetClampedMaxConcurrency();
         _concurrencyGate = new SemaphoreSlim(maxConcurrency, maxConcurrency);
+        _ffmpegGate = new SemaphoreSlim(2, 2);
     }
 
-    public bool IsEnabledForCourse(string? courseCode)
+    public bool IsEnabledForCourse(string? courseCode) =>
+        IsEnabledForCourse(courseCode, academicProgramCode: null);
+
+    public bool IsEnabledForCourse(string? courseCode, string? academicProgramCode)
     {
-        if (!_options.Enabled
-            || _options.GetCandidateEndpoints().Length == 0
-            || string.IsNullOrWhiteSpace(courseCode))
+        if (!_options.Enabled || _options.GetCandidateEndpoints().Length == 0)
         {
             return false;
         }
 
-        var normalizedCode = courseCode.Trim();
+        if (string.IsNullOrWhiteSpace(courseCode) && string.IsNullOrWhiteSpace(academicProgramCode))
+        {
+            return false;
+        }
+
         var prefixes = _options.EnabledCoursePrefixes is { Length: > 0 }
             ? _options.EnabledCoursePrefixes
             : ["ENT", "PEN"];
 
-        return prefixes.Any(prefix =>
-            !string.IsNullOrWhiteSpace(prefix)
-            && normalizedCode.StartsWith(prefix.Trim(), StringComparison.OrdinalIgnoreCase));
+        static bool MatchesPrefix(string? value, string[] configuredPrefixes)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return false;
+            }
+
+            var normalized = value.Trim();
+            if (configuredPrefixes.Any(prefix =>
+                    !string.IsNullOrWhiteSpace(prefix)
+                    && normalized.StartsWith(prefix.Trim(), StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+
+            return normalized.StartsWith("ENG", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return MatchesPrefix(academicProgramCode, prefixes)
+            || MatchesPrefix(courseCode, prefixes);
     }
 
     public async Task<PronunciationAssessmentSnapshot?> AssessAsync(
         PronunciationAssessmentRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (request is null || !IsEnabledForCourse(request.CourseCode))
+        var outcome = await AssessDetailedAsync(request, cancellationToken);
+        return outcome.Snapshot;
+    }
+
+    public async Task<PronunciationAssessmentOutcome> AssessDetailedAsync(
+        PronunciationAssessmentRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request is null || !IsEnabledForCourse(request.CourseCode, request.AcademicProgramCode))
         {
-            return null;
+            return new PronunciationAssessmentOutcome(null, PronunciationAssessmentFailureKind.NotEnabled);
         }
 
         if (request.AudioBytes is null || request.AudioBytes.Length == 0)
         {
-            return null;
+            return new PronunciationAssessmentOutcome(null, PronunciationAssessmentFailureKind.NoSpeech);
         }
 
         if (request.AudioBytes.Length > MaxInputAudioBytes)
@@ -116,22 +149,33 @@ public sealed class AzurePronunciationAssessmentService : IPronunciationAssessme
                 request.FileName,
                 request.AudioBytes.Length,
                 MaxInputAudioBytes);
-            return null;
+            return new PronunciationAssessmentOutcome(
+                null,
+                PronunciationAssessmentFailureKind.ServiceError,
+                $"{PronunciationAssessmentStatuses.OversizedAudioMarker} Dung lượng file âm thanh vượt quá giới hạn 14MB của Azure Speech.");
         }
 
         var endpoints = _options.GetCandidateEndpoints();
         if (endpoints.Length == 0)
         {
-            return null;
+            return new PronunciationAssessmentOutcome(null, PronunciationAssessmentFailureKind.NotEnabled);
         }
 
         var timeoutSeconds = _options.GetClampedTimeoutSeconds();
+        var ffmpegTimeoutSeconds = Math.Min(timeoutSeconds, 20);
+        var queueWaitSeconds = Math.Min(160, Math.Max(90, timeoutSeconds * 6));
 
         byte[]? pcmBytes;
+        var ffmpegAcquired = false;
         try
         {
+            using var ffmpegQueueCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            ffmpegQueueCts.CancelAfter(TimeSpan.FromSeconds(Math.Min(queueWaitSeconds, 60)));
+            await _ffmpegGate.WaitAsync(ffmpegQueueCts.Token);
+            ffmpegAcquired = true;
+
             using var ffmpegTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            ffmpegTimeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+            ffmpegTimeoutCts.CancelAfter(TimeSpan.FromSeconds(ffmpegTimeoutSeconds));
             pcmBytes = await ConvertAudioToPcm16kMonoAsync(
                 request.AudioBytes,
                 _options.FfmpegPath,
@@ -141,9 +185,16 @@ public sealed class AzurePronunciationAssessmentService : IPronunciationAssessme
         {
             _logger.LogWarning(
                 "Azure Speech ffmpeg conversion timed out after {TimeoutSeconds}s for {FileName}; falling back to dual-model grading.",
-                timeoutSeconds,
+                ffmpegTimeoutSeconds,
                 request.FileName);
-            return null;
+            return new PronunciationAssessmentOutcome(
+                null,
+                PronunciationAssessmentFailureKind.ServiceError,
+                "Quá thời gian giải mã tệp âm thanh để phân tích phát âm.");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -151,12 +202,25 @@ public sealed class AzurePronunciationAssessmentService : IPronunciationAssessme
                 ex,
                 "Azure Speech ffmpeg conversion failed for {FileName}; falling back to dual-model grading.",
                 request.FileName);
-            return null;
+            return new PronunciationAssessmentOutcome(
+                null,
+                PronunciationAssessmentFailureKind.ServiceError,
+                "Không thể giải mã tệp âm thanh cho dịch vụ chấm phát âm.");
+        }
+        finally
+        {
+            if (ffmpegAcquired)
+            {
+                _ffmpegGate.Release();
+            }
         }
 
         if (pcmBytes is null || pcmBytes.Length == 0)
         {
-            return null;
+            return new PronunciationAssessmentOutcome(
+                null,
+                PronunciationAssessmentFailureKind.ServiceError,
+                "Giải mã âm thanh cho dịch vụ chấm phát âm không tạo ra dữ liệu PCM hợp lệ.");
         }
 
         var isCloze = string.Equals(
@@ -193,8 +257,10 @@ public sealed class AzurePronunciationAssessmentService : IPronunciationAssessme
         var primaryKey = endpoints[0].Key;
         var endpointByKey = endpoints.ToDictionary(e => e.Key, e => e.Region, StringComparer.Ordinal);
         var orderedKeys = GetOrderedCandidateKeys(endpoints.Select(e => e.Key).ToArray());
+        var effectiveAttemptTimeoutSeconds = request.IsIndividualWord
+            ? Math.Min(timeoutSeconds, 12)
+            : timeoutSeconds;
 
-        var queueWaitSeconds = Math.Min(120, Math.Max(60, timeoutSeconds * 4));
         using var queueWaitCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         queueWaitCts.CancelAfter(TimeSpan.FromSeconds(queueWaitSeconds));
 
@@ -209,7 +275,7 @@ public sealed class AzurePronunciationAssessmentService : IPronunciationAssessme
                 var activeKey = orderedKeys[keyIdx];
                 var activeRegion = endpointByKey[activeKey];
                 using var attemptTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                attemptTimeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+                attemptTimeoutCts.CancelAfter(TimeSpan.FromSeconds(effectiveAttemptTimeoutSeconds));
 
                 List<string> segments;
                 bool hadRecognitionError;
@@ -233,7 +299,7 @@ public sealed class AzurePronunciationAssessmentService : IPronunciationAssessme
                         _logger.LogWarning(
                             "Azure Speech key attempt #{Attempt} timed out after {TimeoutSeconds}s on region {Region} for {FileName}; retrying with backup key.",
                             keyIdx + 1,
-                            timeoutSeconds,
+                            effectiveAttemptTimeoutSeconds,
                             activeRegion,
                             request.FileName);
                         continue;
@@ -241,13 +307,16 @@ public sealed class AzurePronunciationAssessmentService : IPronunciationAssessme
 
                     _logger.LogWarning(
                         "Azure Speech pronunciation assessment timed out after {TimeoutSeconds}s on region {Region} for {FileName}; falling back to dual-model grading.",
-                        timeoutSeconds,
+                        effectiveAttemptTimeoutSeconds,
                         activeRegion,
                         request.FileName);
-                    return null;
+                    return new PronunciationAssessmentOutcome(
+                        null,
+                        PronunciationAssessmentFailureKind.ServiceError,
+                        "Dịch vụ chấm phát âm Azure quá thời gian phản hồi.");
                 }
 
-                if ((authFailed || retryWithSecondaryKey) && string.Equals(activeKey, primaryKey, StringComparison.Ordinal))
+                if (authFailed && string.Equals(activeKey, primaryKey, StringComparison.Ordinal))
                 {
                     MarkPrimaryKeyAuthCooldown();
                 }
@@ -265,7 +334,12 @@ public sealed class AzurePronunciationAssessmentService : IPronunciationAssessme
                     }
 
                     // Hủy bỏ mọi segment cắt cụt khi có lỗi giữa chừng để không lưu snapshot nửa chừng.
-                    return null;
+                    return new PronunciationAssessmentOutcome(
+                        null,
+                        PronunciationAssessmentFailureKind.ServiceError,
+                        authFailed
+                            ? "Dịch vụ chấm phát âm Azure lỗi xác thực khóa kết nối."
+                            : "Dịch vụ chấm phát âm Azure tạm thời quá tải hoặc gián đoạn kết nối.");
                 }
 
                 if (string.Equals(activeKey, primaryKey, StringComparison.Ordinal))
@@ -276,18 +350,24 @@ public sealed class AzurePronunciationAssessmentService : IPronunciationAssessme
                 var usableSegments = SelectUsableSegments(segments, hadRecognitionError);
                 if (usableSegments.Count == 0)
                 {
-                    return null;
+                    return new PronunciationAssessmentOutcome(null, PronunciationAssessmentFailureKind.NoSpeech);
                 }
 
-                return ParseContinuousJsonResults(
+                var parsedSnapshot = ParseContinuousJsonResults(
                     usableSegments,
                     assessmentMode,
                     locale,
                     filterClozeOrdinalFillers,
                     _timeProvider.GetUtcNow().UtcDateTime);
+                return parsedSnapshot is not null
+                    ? new PronunciationAssessmentOutcome(parsedSnapshot, PronunciationAssessmentFailureKind.None)
+                    : new PronunciationAssessmentOutcome(null, PronunciationAssessmentFailureKind.NoSpeech);
             }
 
-            return null;
+            return new PronunciationAssessmentOutcome(
+                null,
+                PronunciationAssessmentFailureKind.ServiceError,
+                "Dịch vụ chấm phát âm Azure không khả dụng.");
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -302,10 +382,19 @@ public sealed class AzurePronunciationAssessmentService : IPronunciationAssessme
             {
                 _logger.LogWarning(
                     "Azure Speech pronunciation assessment timed out after {TimeoutSeconds}s for {FileName}; falling back to dual-model grading.",
-                    timeoutSeconds,
+                    effectiveAttemptTimeoutSeconds,
                     request.FileName);
             }
-            return null;
+            return new PronunciationAssessmentOutcome(
+                null,
+                PronunciationAssessmentFailureKind.ServiceError,
+                !acquired
+                    ? "Hàng đợi chấm phát âm Azure tạm thời quá tải khi nhiều bài nộp cùng lúc."
+                    : "Dịch vụ chấm phát âm Azure quá thời gian phản hồi.");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -313,7 +402,10 @@ public sealed class AzurePronunciationAssessmentService : IPronunciationAssessme
                 ex,
                 "Azure Speech pronunciation assessment failed for {FileName}; falling back to dual-model grading.",
                 request.FileName);
-            return null;
+            return new PronunciationAssessmentOutcome(
+                null,
+                PronunciationAssessmentFailureKind.ServiceError,
+                "Dịch vụ chấm phát âm Azure gặp sự cố kỹ thuật.");
         }
         finally
         {
@@ -1117,5 +1209,6 @@ public sealed class AzurePronunciationAssessmentService : IPronunciationAssessme
     public void Dispose()
     {
         _concurrencyGate.Dispose();
+        _ffmpegGate.Dispose();
     }
 }

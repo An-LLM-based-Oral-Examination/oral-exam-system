@@ -14,10 +14,12 @@ namespace OralExamination.Application.Features.OfficialExams.Queries.GetOfficial
 
 public sealed class GetOfficialExamTicketStateQueryHandler(
     IApplicationDbContext context,
-    KioskSecurityOptions? kioskSecurityOptions = null)
+    KioskSecurityOptions? kioskSecurityOptions = null,
+    TimeProvider? clock = null)
     : IRequestHandler<GetOfficialExamTicketStateQuery, Result<OfficialExamTicketStateResponse>>
 {
     private readonly KioskSecurityOptions _kioskSecurityOptions = kioskSecurityOptions ?? new KioskSecurityOptions();
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     public async Task<Result<OfficialExamTicketStateResponse>> Handle(
         GetOfficialExamTicketStateQuery request,
         CancellationToken cancellationToken)
@@ -26,6 +28,13 @@ public sealed class GetOfficialExamTicketStateQueryHandler(
         {
             return Result<OfficialExamTicketStateResponse>.Failure(
                 "FORBIDDEN: Không xác định được danh tính thí sinh.");
+        }
+
+        if (_kioskSecurityOptions.EnforceMinimumVersion
+            && !KioskVersionPolicy.IsSupported(request.KioskVersion, _kioskSecurityOptions.MinimumSupportedVersion))
+        {
+            return Result<OfficialExamTicketStateResponse>.Failure(
+                KioskVersionPolicy.UpgradeRequiredError(_kioskSecurityOptions.MinimumSupportedVersion));
         }
 
         var actor = await context.Users
@@ -65,10 +74,19 @@ public sealed class GetOfficialExamTicketStateQueryHandler(
             request.DeviceId,
             request.KioskSessionToken,
             requireSessionToken: false,
-            allowUnlockedPendingRebind: true);
+            allowUnlockedPendingRebind: true,
+            allowRecovery: true);
         if (deviceError is not null)
         {
             return Result<OfficialExamTicketStateResponse>.Failure(deviceError);
+        }
+
+        if (string.IsNullOrWhiteSpace(ticket.DeviceId)
+            && OfficialExamDeviceGuard.TryNormalizeDeviceId(request.DeviceId, out var normalizedDeviceId)
+            && await OfficialExamDeviceBindingPolicy.IsRevokedPreviousDevicePendingRebindAsync(
+                context, ticket, normalizedDeviceId, isSealedRetry: false, cancellationToken))
+        {
+            return Result<OfficialExamTicketStateResponse>.Failure(OfficialExamErrors.DeviceMismatch);
         }
 
         var isExamPublished = ticket.Shift?.IsExamPublished ?? false;
@@ -92,17 +110,24 @@ public sealed class GetOfficialExamTicketStateQueryHandler(
             ExamTicketStatus.Locked;
 
         var isShiftInProgress = string.Equals(ticket.Shift?.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase);
+        var nowUtc = TicketSectionClockHelper.AsUtc(_clock.GetUtcNow().UtcDateTime);
+        var hasReachedShiftStart = ticket.Shift is null
+            || ticket.Shift.StartTime == default
+            || nowUtc >= TicketSectionClockHelper.AsUtc(ticket.Shift.StartTime);
 
         var canExposeFollowUps = sessionTokenSatisfied
+            && ticket.ResumeState is not ("HOLD" or "RESUME_READY" or "BLOCKED" or "SYNC_ONLY" or "SEALED_SYNC")
             && !isKioskLocked
             && isExamPublished
             && isShiftInProgress
+            && hasReachedShiftStart
+            && ticket.ExamStartedAt.HasValue
             && string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal);
 
         var followUps = canExposeFollowUps
             ? await context.ExamQuestionSubmissions
                 .AsNoTracking()
-                .Where(s => s.TicketId == ticket.Id && (s.IsFollowUp || s.GeneratedFollowUpPrompt != null || s.AudioVerifiedAt != null))
+                .Where(s => s.TicketId == ticket.Id && (s.IsFollowUp || s.GeneratedFollowUpPrompt != null || (s.AudioVerifiedAt != null && (s.RecordingFinalized || s.SelectedTakeNumber == null))))
                 .OrderBy(s => s.SubmittedAt)
                 .ThenBy(s => s.FollowUpIndex)
                 .Select(s => new WorkstationFollowUpItemDto(
@@ -125,13 +150,13 @@ public sealed class GetOfficialExamTicketStateQueryHandler(
                 .Where(s => s.TicketId == ticket.Id
                     && s.QuestionItemId != null
                     && s.FollowUpIndex == 0
-                    && s.GradingStatus != "draft")
+                    && s.GradingStatus != "draft"
+                    && (s.RecordingFinalized || s.SelectedTakeNumber == null || !string.IsNullOrWhiteSpace(s.WrittenAnswerText)))
                 .Select(s => s.QuestionItemId!.Value)
                 .Distinct()
                 .ToListAsync(cancellationToken)
             : new System.Collections.Generic.List<Guid>();
 
-        var nowUtc = DateTime.UtcNow;
         var remainingStrikes = Math.Max(0, OfficialExamRules.WindowBlurLockThreshold - violationCount);
         var examDeadlineUtc = TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, ticket.Shift);
         var remainingExamSeconds = TicketSectionClockHelper.ComputeRemainingSeconds(examDeadlineUtc, nowUtc);
@@ -175,6 +200,8 @@ public sealed class GetOfficialExamTicketStateQueryHandler(
             CheckInPhotoPolicy: ticket.Shift.CheckInPhotoPolicy,
             DirectCheckInVerificationStatus: ticket.DirectCheckInVerificationStatus,
             DirectCheckInVerificationRequestedAtUtc: ticket.DirectCheckInVerificationRequestedAt,
-            DirectCheckInVerificationConfirmedAtUtc: ticket.DirectCheckInVerificationConfirmedAt));
+            DirectCheckInVerificationConfirmedAtUtc: ticket.DirectCheckInVerificationConfirmedAt,
+            ResumeState: ticket.ResumeState,
+            CompensatedSeconds: ticket.CompensatedSeconds));
     }
 }

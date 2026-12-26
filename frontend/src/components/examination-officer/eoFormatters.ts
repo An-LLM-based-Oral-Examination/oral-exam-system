@@ -1,3 +1,4 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
 import { eoUi } from './eoUi'
 
 export interface StatusMeta {
@@ -9,14 +10,14 @@ export function formatEoDateTime(value?: string | null): string {
   if (!value) return '—'
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
-  return new Intl.DateTimeFormat('vi-VN', {
+  return formatViDateTime(date, {
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
-  }).format(date)
+  })
 }
 
 export function formatEoDate(value?: string | null): string {
@@ -57,7 +58,7 @@ export function formatEoTimeRange(startTime?: string | null, endTime?: string | 
   const endDatePart = dateFormatter.format(end)
   const endClock = clockFormatter.format(end)
   if (endDatePart !== datePart) {
-    return `${datePart} ${startClock} – ${endDatePart} ${endClock}`
+    return `${datePart} · ${startClock} – ${endDatePart} · ${endClock}`
   }
   return `${datePart} · ${startClock}–${endClock}`
 }
@@ -70,7 +71,7 @@ export function getShiftStatusMeta(status?: string | null): StatusMeta {
         chipClass: eoUi.pillSuccess,
       }
     case 'completed':
-      return { label: 'Đã kết thúc', chipClass: eoUi.pillSuccess }
+      return { label: 'Đã kết thúc', chipClass: eoUi.pillNeutral }
     case 'cancelled':
       return { label: 'Đã hủy', chipClass: eoUi.pillDanger }
     case 'scheduled':
@@ -98,9 +99,11 @@ export function getSessionStatusMeta(status?: string | null): StatusMeta {
       }
     case 'concluded':
     case 'completed':
-      return { label: 'Đã kết thúc', chipClass: eoUi.pillSuccess }
+      return { label: 'Đã kết thúc', chipClass: eoUi.pillDanger }
     case 'cancelled':
       return { label: 'Đã hủy', chipClass: eoUi.pillDanger }
+    case 'overdue':
+      return { label: 'Quá lịch thi', chipClass: eoUi.pillWarning }
     case 'scheduled':
       return { label: 'Đã lên lịch', chipClass: eoUi.pillBrand }
     default:
@@ -365,15 +368,18 @@ export interface ShiftRoomRecommendation {
 }
 
 export const STANDARD_STUDENTS_PER_ROOM = 24
-const MAX_ROOMS_PER_SHIFT = 3
+export const RECOMMENDED_MAX_ROOMS_PER_SHIFT = 5
 type PlannedRoom = {
   status?: string | null
   maxSeats?: number | null
+  assignedTicketsCount?: number | null
   startTime?: string
   endTime?: string
   originalStartTime?: string | null
   originalEndTime?: string | null
 }
+
+export const MIN_REQUIRED_EXAM_SETS = 1
 
 export function computeDefaultRequiredExamSets({
   mode,
@@ -392,33 +398,82 @@ export function computeDefaultRequiredExamSets({
     1,
     Math.min(40, Math.floor(Number(maxStudentsPerRoom) || STANDARD_STUDENTS_PER_ROOM)),
   )
-  const slots = new Map<string, number>()
+  const students = Math.floor(Number(eligibleStudentCount ?? 0))
+  const hasKnownStudents = Number.isFinite(students) && students > 0
+  const slots = new Map<
+    string,
+    { startSort: number; endSort: number; capacities: number[]; assigned: number[] }
+  >()
+  let totalAssigned = 0
   for (const room of shifts ?? []) {
     if ((room.status ?? '').trim().toLowerCase() === 'cancelled') continue
     const seats = Math.ceil(Number(room.maxSeats))
     if (!Number.isFinite(seats) || seats <= 0) continue
+    const assigned = Math.max(0, Math.floor(Number(room.assignedTicketsCount ?? 0) || 0))
+    const clampedSeats = Math.max(assigned, Math.max(1, Math.min(40, seats)))
+    totalAssigned += assigned
     const start = room.originalStartTime ?? room.startTime
     const end = room.originalEndTime ?? room.endTime
-    const slot = mode && mode !== 'LEGACY' && start && end
-      ? [start, end].map(time => Date.parse(time) || time).join('/')
-      : 'shared'
-    slots.set(slot, mode === 'SHARED_PER_SHIFT' ? 1 : Math.max(slots.get(slot) ?? 0, seats))
+    const parsedStart = start ? Date.parse(start) : Number.NaN
+    const parsedEnd = end ? Date.parse(end) : Number.NaN
+    const slot =
+      mode && mode !== 'LEGACY' && start && end
+        ? [start, end].map((time) => Date.parse(time) || time).join('/')
+        : 'shared'
+    const entry = slots.get(slot)
+    if (entry) {
+      entry.capacities.push(clampedSeats)
+      entry.assigned.push(assigned)
+    } else {
+      slots.set(slot, {
+        startSort: Number.isFinite(parsedStart) ? parsedStart : Number.MAX_SAFE_INTEGER,
+        endSort: Number.isFinite(parsedEnd) ? parsedEnd : Number.MAX_SAFE_INTEGER,
+        capacities: [clampedSeats],
+        assigned: [assigned],
+      })
+    }
   }
-  if (slots.size) return [...slots.values()].reduce((sum, count) => sum + count, 0)
+  if (slots.size) {
+    if (mode === 'SHARED_PER_SHIFT') return slots.size
+    if (mode === 'UNIQUE_PER_STUDENT' && hasKnownStudents) {
+      const orderedGroups = [...slots.values()].sort(
+        (a, b) => a.startSort - b.startSort || a.endSort - b.endSort,
+      )
+      let remaining = Math.max(0, students - totalAssigned)
+      let totalSuggested = 0
+      for (const group of orderedGroups) {
+        const peak = Math.max(...group.assigned)
+        const occupied = group.assigned.reduce((sum, count) => sum + count, 0)
+        const groupCapacity = group.capacities.reduce((sum, cap) => sum + cap, 0)
+        const extra = Math.min(remaining, Math.max(0, groupCapacity - occupied))
+        remaining -= extra
+        let low = peak
+        let high = Math.max(...group.capacities)
+        while (low < high) {
+          const mid = Math.floor((low + high) / 2)
+          const seated = group.capacities.reduce((sum, cap) => sum + Math.min(cap, mid), 0)
+          if (seated >= occupied + extra) high = mid
+          else low = mid + 1
+        }
+        totalSuggested += low
+      }
+      return Math.max(1, totalSuggested)
+    }
+    return [...slots.values()].reduce((sum, group) => sum + Math.max(...group.capacities), 0)
+  }
 
-  const students = Math.floor(Number(eligibleStudentCount ?? 0))
-  if (Number.isFinite(students) && students > 0) {
+  if (hasKnownStudents) {
     const minRoomsForCap = Math.ceil(students / roomCap)
     const rooms = Math.max(
       1,
       minRoomsForCap,
       recommendedRoomCount && recommendedRoomCount > 0 ? Math.floor(recommendedRoomCount) : 0,
     )
-    const slotCount = Math.ceil(rooms / MAX_ROOMS_PER_SHIFT)
+    const slotCount = Math.ceil(rooms / RECOMMENDED_MAX_ROOMS_PER_SHIFT)
     if (mode === 'SHARED_PER_SHIFT') return slotCount
     if (slotCount > 1) {
       if (mode !== 'UNIQUE_PER_STUDENT') return roomCap
-      const previousRooms = (slotCount - 1) * MAX_ROOMS_PER_SHIFT
+      const previousRooms = (slotCount - 1) * RECOMMENDED_MAX_ROOMS_PER_SHIFT
       const remainingStudents = students - previousRooms * roomCap
       return (slotCount - 1) * roomCap + Math.max(1, Math.ceil(remainingStudents / (rooms - previousRooms)))
     }
@@ -426,6 +481,51 @@ export function computeDefaultRequiredExamSets({
   }
 
   return mode === 'SHARED_PER_SHIFT' ? 1 : roomCap
+}
+
+export function computeMaxAllowedExamSets({
+  mode,
+  shifts,
+  eligibleStudentCount,
+}: {
+  mode?: import('@/types/officialExam.types').ExamDistributionMode
+  shifts?: ReadonlyArray<PlannedRoom>
+  eligibleStudentCount?: number | null
+}): number | null {
+  if (!mode || mode === 'LEGACY') return null
+
+  const students = Math.max(0, Math.floor(Number(eligibleStudentCount ?? 0) || 0))
+  const slotMaxSeats = new Map<string, number>()
+  let totalRoomSeats = 0
+  for (const room of shifts ?? []) {
+    if ((room.status ?? '').trim().toLowerCase() === 'cancelled') continue
+    const rawSeats = Number(room.maxSeats)
+    const clampedSeats = Math.max(
+      1,
+      Math.min(40, Number.isFinite(rawSeats) ? Math.ceil(rawSeats) : 1),
+    )
+    const assigned = Math.max(0, Math.floor(Number(room.assignedTicketsCount ?? 0) || 0))
+    const effectiveSeats = Math.max(assigned, clampedSeats)
+    totalRoomSeats += effectiveSeats
+    const start = room.originalStartTime ?? room.startTime
+    const end = room.originalEndTime ?? room.endTime
+    const slotKey =
+      start && end ? [start, end].map((time) => Date.parse(time) || time).join('/') : 'shared'
+    slotMaxSeats.set(slotKey, Math.max(slotMaxSeats.get(slotKey) ?? 0, effectiveSeats))
+  }
+
+  if (mode === 'SHARED_PER_SHIFT') {
+    return slotMaxSeats.size > 0 ? slotMaxSeats.size : 20
+  }
+
+  if (slotMaxSeats.size === 0) {
+    return Math.max(40, students)
+  }
+
+  const slotPeakCapacitySum = [...slotMaxSeats.values()].reduce((sum, cap) => sum + cap, 0)
+  return students > totalRoomSeats
+    ? slotPeakCapacitySum + (students - totalRoomSeats)
+    : slotPeakCapacitySum
 }
 
 function formatRoomSplit(students: number, rooms: number): {
@@ -462,7 +562,8 @@ function formatRoomSplit(students: number, rooms: number): {
 /**
  * Đề xuất chia ca và phòng thi theo trần cứng chuẩn 24 SV/phòng (khớp 100% với auto-allocate Backend):
  * 1. Tổng số phòng = ceil(tổng SV / 24).
- * 2. Chia đều tổng số phòng vào các ca (tối đa 3 phòng/ca, ví dụ 5 phòng -> Ca 1: 3 phòng, Ca 2: 2 phòng).
+ * 2. Chia đều tổng số phòng vào các ca theo ngưỡng khuyến nghị tối đa 5 phòng/ca
+ *    (ví dụ 1–5 phòng giữ 1 ca; 6 phòng -> Ca 1: 3 phòng, Ca 2: 3 phòng).
  * 3. Các ca trước ca cuối xếp đủ 24 SV/phòng; số sinh viên còn lại ở ca cuối chia đều cho tất cả
  *    các phòng của ca cuối (chênh lệch <= 1 SV/phòng).
  */
@@ -484,7 +585,7 @@ export function buildShiftRoomRecommendation(totalStudents: number): ShiftRoomRe
   }
 
   const totalRooms = Math.ceil(safeStudents / STANDARD_STUDENTS_PER_ROOM)
-  const recommendedShifts = Math.ceil(totalRooms / MAX_ROOMS_PER_SHIFT)
+  const recommendedShifts = Math.ceil(totalRooms / RECOMMENDED_MAX_ROOMS_PER_SHIFT)
   const baseRoomsPerShift = Math.floor(totalRooms / recommendedShifts)
   const shiftsWithExtraRoom = totalRooms % recommendedShifts
 

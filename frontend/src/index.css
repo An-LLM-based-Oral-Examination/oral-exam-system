@@ -307,6 +307,23 @@ body {
   animation: eo-panel-swap-kf 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
+.eo-pending-seat {
+  box-shadow: inset 0 0 0 1px #e11d48;
+}
+
+@keyframes eo-incident-pulse {
+  50% {
+    border-color: #fb7185;
+    box-shadow: inset 0 0 0 1px #fda4af, 0 0 0 2px #fecdd3;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .eo-pending-seat {
+    animation: eo-incident-pulse 1.6s ease-in-out infinite;
+  }
+}
+
 .eo-live-ring {
   position: relative;
   display: inline-block;
@@ -335,5 +352,40 @@ body {
   .eo-live-ring::after {
     animation: none;
     display: none;
+  }
+}
+
+@layer components {
+  .progress-track,
+  .progress-height {
+    @apply h-2;
+  }
+
+  .progress-track {
+    --progress-fill: linear-gradient(90deg, #4988c4, #1c4d8d);
+    background-color: #e7f3fb;
+    box-shadow: 0 0 0 1px #9eb7d2;
+  }
+
+  .progress-fill {
+    background: var(--progress-fill);
+  }
+
+  .progress-fill-warning {
+    background: linear-gradient(90deg, #e3a23a, #c26a12);
+  }
+
+  progress.progress-track::-webkit-progress-bar {
+    background: transparent;
+  }
+
+  progress.progress-track::-webkit-progress-value {
+    background: var(--progress-fill);
+    border-radius: inherit;
+  }
+
+  progress.progress-track::-moz-progress-bar {
+    background: var(--progress-fill);
+    border-radius: inherit;
   }
 }

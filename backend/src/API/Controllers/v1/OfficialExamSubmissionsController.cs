@@ -22,6 +22,7 @@ using OralExamination.Application.Features.OfficialExams.Queries.GetOfficialExam
 namespace API.Controllers.v1;
 
 [ApiController]
+[DesktopExam]
 [Route("api/v1/official-exams/tickets/{ticketId:guid}")]
 [Authorize(Roles = "student")]
 public sealed class OfficialExamSubmissionsController(
@@ -129,7 +130,7 @@ public sealed class OfficialExamSubmissionsController(
             ResolveKioskSessionToken(),
             DateTime.UtcNow,
             effectiveRequest.QuestionItemId,
-            effectiveRequest.ExpectedRecordingCount), cancellationToken);
+            effectiveRequest.ExpectedRecordingCount, effectiveRequest.Seal), cancellationToken);
 
         if (!result.IsSuccess)
         {
@@ -189,7 +190,8 @@ public sealed class OfficialExamSubmissionsController(
             request.WrittenAnswerText,
             request.DraftVersion,
             request.RecordingLeaseToken,
-            request.EnableTakeSelection, request.LocalRecordingCount, request.ConfirmedTakeNumber), cancellationToken);
+            request.EnableTakeSelection, request.LocalRecordingCount, request.ConfirmedTakeNumber,
+            request.LocalTakeTimesUtc, request.Seal), cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
     }

@@ -10,6 +10,7 @@ import {
 } from './mf04.response'
 import { normalizeQuestionArchetype } from '@/lib/mf04V4Archetypes'
 import { userMessage } from '@/lib/userMessage'
+import type { RubricBandDescriptor } from '@/types/mf04V3.types'
 import type {
   BatchApprovePendingFailure,
   BatchApprovePendingResult,
@@ -246,10 +247,45 @@ function normalizePagedQuestions(payload: unknown): PagedResult<QuestionSummary>
   return { items, totalCount, pageNumber, pageSize, totalPages }
 }
 
+function normalizeBandDescriptors(value: unknown): RubricBandDescriptor[] | null {
+  if (!Array.isArray(value) || value.length === 0) return null
+  const result: RubricBandDescriptor[] = []
+  for (const item of value) {
+    if (!isRecord(item)) continue
+    const band = readString(item, 'band')?.trim()
+    const descriptor = readString(item, 'descriptor')?.trim()
+    if (band && descriptor) {
+      result.push({ band, descriptor })
+    }
+  }
+  return result.length > 0 ? result : null
+}
+
+function resolveBandDescriptorFields(record: JsonRecord): {
+  bandDescriptors: RubricBandDescriptor[] | null
+  bandDescriptorsJson: string | null
+} {
+  let bandDescriptors = normalizeBandDescriptors(field(record, 'bandDescriptors'))
+  let bandDescriptorsJson = readTrimmedNullable(record, 'bandDescriptorsJson')
+  if (!bandDescriptors && bandDescriptorsJson) {
+    try {
+      const parsed: unknown = JSON.parse(bandDescriptorsJson)
+      bandDescriptors = normalizeBandDescriptors(parsed)
+    } catch {
+      bandDescriptors = null
+    }
+  }
+  if (bandDescriptors && !bandDescriptorsJson) {
+    bandDescriptorsJson = JSON.stringify(bandDescriptors)
+  }
+  return { bandDescriptors, bandDescriptorsJson }
+}
+
 function normalizeRubricCriterionDetail(value: unknown, index: number): RubricCriterionDetail {
   if (!isRecord(value)) {
     return invalidApiResponse('Tiêu chí chấm điểm trong Barem Rubric không hợp lệ.')
   }
+  const { bandDescriptors, bandDescriptorsJson } = resolveBandDescriptorFields(value)
   return {
     id: readString(value, 'id') ?? '',
     criterionName: readString(value, 'criterionName', 'name') ?? '',
@@ -258,6 +294,8 @@ function normalizeRubricCriterionDetail(value: unknown, index: number): RubricCr
     weight: readNumber(value, 'weight') ?? 0,
     bloomLevel: normalizeNullableBloom(field(value, 'bloomLevel')),
     orderIndex: readNumber(value, 'orderIndex') ?? index + 1,
+    ...(bandDescriptors ? { bandDescriptors } : {}),
+    ...(bandDescriptorsJson ? { bandDescriptorsJson } : {}),
   }
 }
 
@@ -283,6 +321,7 @@ function normalizeQuestion(payload: unknown): QuestionDetail {
   }
 
   const audioObjectKey = readTrimmedNullable(candidate, 'audioObjectKey')
+  const academicProgramCode = readTrimmedNullable(candidate, 'academicProgramCode')
   const items = normalizeExamQuestionItemList(field(candidate, 'items'))
   const hasAudio = readBoolean(candidate, 'hasAudio') ?? audioObjectKey !== null
   const itemCount = readNumber(candidate, 'itemCount') ?? items.length
@@ -292,6 +331,7 @@ function normalizeQuestion(payload: unknown): QuestionDetail {
     id,
     courseId: readString(candidate, 'courseId') ?? '',
     courseCode: readString(candidate, 'courseCode') ?? '',
+    ...(academicProgramCode !== null ? { academicProgramCode } : {}),
     rubricId: readString(candidate, 'rubricId') ?? readString(rawRubric, 'id') ?? '',
     structureId: readTrimmedNullable(candidate, 'structureId'),
     title,
@@ -341,6 +381,7 @@ function normalizeCreateResponse(payload: unknown): CreateDraftQuestionResponse 
 
 function normalizeRubricCriterionDraft(value: unknown, index: number): RubricCriterionDraft {
   const record = isRecord(value) ? value : {}
+  const { bandDescriptors, bandDescriptorsJson } = resolveBandDescriptorFields(record)
   return {
     criterionName: readString(record, 'criterionName', 'name') ?? '',
     maxScore: readNumber(record, 'maxScore') ?? 0,
@@ -348,6 +389,8 @@ function normalizeRubricCriterionDraft(value: unknown, index: number): RubricCri
     bloomLevel: normalizeBloom(field(record, 'bloomLevel')),
     description: readString(record, 'description') ?? '',
     orderIndex: readNumber(record, 'orderIndex') ?? index + 1,
+    ...(bandDescriptors ? { bandDescriptors } : {}),
+    ...(bandDescriptorsJson ? { bandDescriptorsJson } : {}),
   }
 }
 

@@ -270,7 +270,7 @@ public class PasswordLoginAdversarialChallengerTests
     {
         public bool MustChangePassword { get; private set; }
 
-        public IssuedAccessToken Issue(Guid userId, string email, string fullName, string role, bool mustChangePassword = false, int authVersion = 1)
+        public IssuedAccessToken Issue(Guid userId, string email, string fullName, string role, bool mustChangePassword = false, int authVersion = 1, bool desktopKiosk = false)
         {
             MustChangePassword = mustChangePassword;
             return new IssuedAccessToken("access-token-adversarial-test", 900);

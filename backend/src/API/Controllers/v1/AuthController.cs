@@ -215,9 +215,14 @@ public class AuthController : ControllerBase
             }
         }
 
+        var refreshToken = Request.Cookies[RefreshSessionCookieName] ?? request?.RefreshToken;
+        // Chỉ tin claim desktop_kiosk đã xác thực chữ ký JWT; không tin tiền tố chuỗi "dk." chưa đối chiếu DB.
+        var isDesktopClient = User?.HasClaim(AuthTokenDefaults.DesktopClaim, "true") == true;
+
         var command = new SignOutCommand(
-            Request.Cookies[RefreshSessionCookieName] ?? request?.RefreshToken,
-            authenticatedUserId);
+            refreshToken,
+            authenticatedUserId,
+            isDesktopClient);
         var result = await _sender.Send(command, cancellationToken);
 
         if (!result.IsSuccess)
@@ -429,6 +434,7 @@ public class AuthController : ControllerBase
     /// Đổi mật khẩu lần đầu dành riêng cho sinh viên trên Native Desktop Kiosk (MF-04).
     /// Trả refreshToken mới trong JSON body và KHÔNG đặt cookie trình duyệt.
     /// </summary>
+    [DesktopExam]
     [HttpPost("kiosk/change-password")]
     [Authorize(Roles = "student")]
     [EnableRateLimiting("auth-login")]
@@ -498,7 +504,8 @@ public class AuthController : ControllerBase
             && Request.Headers.TryGetValue(OfficialExamDeviceGuard.KioskVersionHeaderName, out var versionValues)
                 ? versionValues.ToString().Trim()
                 : null;
-        if (string.IsNullOrWhiteSpace(rawVersion) || !ValidKioskVersionRegex.IsMatch(rawVersion))
+        if (string.IsNullOrWhiteSpace(rawVersion) || !ValidKioskVersionRegex.IsMatch(rawVersion) ||
+            !rawVersion.StartsWith("desktop-kiosk-", StringComparison.Ordinal))
         {
             return CreateKioskAuthProblem(
                 StatusCodes.Status400BadRequest,
@@ -594,6 +601,7 @@ public class AuthController : ControllerBase
             AuthErrors.GoogleTokenInvalid => "GOOGLE_TOKEN_INVALID",
             AuthErrors.GoogleNonceInvalid => "GOOGLE_NONCE_INVALID",
             AuthErrors.CurrentPasswordWrong => "CURRENT_PASSWORD_WRONG",
+            AuthErrors.PasswordUnchanged => "PASSWORD_UNCHANGED",
             _ => "AUTH_FAILED"
         };
         problem.Extensions["traceId"] = HttpContext?.TraceIdentifier;

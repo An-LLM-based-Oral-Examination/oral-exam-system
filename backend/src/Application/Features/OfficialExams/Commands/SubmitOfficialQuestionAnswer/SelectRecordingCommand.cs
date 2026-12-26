@@ -26,7 +26,7 @@ public sealed class SelectRecordingCommandHandler(IApplicationDbContext context,
             if (ticket.StudentId != request.ActorId || ticket.Student.Role != UserRole.Student || !ticket.Student.IsActive)
                 return Fail(OfficialExamErrors.Forbidden);
             var deviceError = OfficialExamDeviceGuard.ValidateBoundDeviceAndSession(ticket,
-                request.DeviceId, request.SessionToken, requireSessionToken: true, requireBoundDevice: true);
+                request.DeviceId, request.SessionToken, requireSessionToken: true, requireBoundDevice: true, requiresExamAccess: true);
             if (deviceError != null) return Fail(deviceError);
             if (ticket.IsLocked || ticket.Status == ExamTicketStatus.Locked) return Fail(OfficialExamErrors.TicketLocked);
             if (ticket.Status != ExamTicketStatus.InProgress || ticket.Shift == null || ticket.SessionSet == null)
@@ -63,7 +63,15 @@ public sealed class SelectRecordingCommandHandler(IApplicationDbContext context,
             var take = answer.RecordingTakes.SingleOrDefault(t => t.TakeNumber == choice.TakeNumber);
             if (take == null) return Fail("CONFLICT: Bản ghi không tồn tại.");
             take.SelectFor(answer);
-            if (choice.Finalize) RecordingPolicy.Seal(answer, context, now);
+            if (choice.Finalize)
+            {
+                RecordingPolicy.Seal(answer, context, now);
+                var itemOrder = answer.QuestionItemId is null ? null : await context.ExamQuestionItems
+                    .Where(i => i.Id == answer.QuestionItemId).Select(i => (int?)i.OrderIndex).SingleOrDefaultAsync(ct);
+                context.AuditLogs.Add(new RecordingReceipt(answer.Id, slot.OrderIndex, itemOrder,
+                    answer.FollowUpIndex, answer.RecordingCount, choice.TakeNumber, true, true, now,
+                    [new ReportedTake(choice.TakeNumber, null)]).ToLog(request.ActorId, ticket.Id));
+            }
             await context.SaveChangesAsync(ct);
             return Current();
         }, cancellationToken);

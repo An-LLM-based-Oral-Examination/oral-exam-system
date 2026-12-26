@@ -1,3 +1,4 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
 import { useEffect, useState } from 'react'
 import { ArrowRight, History } from 'lucide-react'
 import { FormDialog, DialogFooter } from '@/design/overlays'
@@ -7,13 +8,23 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { LoadingState } from '@/components/common/LoadingState'
 import { CompactPagination } from '@/components/common/CompactPagination'
 import { ProgressBar } from '@/components/common/ProgressBar'
-import { DividedList } from '@/components/common/DividedList'
+import { courseCodeTone } from '@/lib/courseCodeTone'
 import {
   questionReviewRequestService,
   type ReviewRequestPage,
 } from '@/services/questionReviewRequest.service'
 import { userMessage } from '@/lib/userMessage'
 import { cn } from '@/lib/utils'
+
+const sentDate = (date: Date) => formatViDateTime(date, {
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+  timeZone: 'Asia/Ho_Chi_Minh',
+})
 
 const statuses = [
   { value: '', label: 'Tất cả trạng thái' },
@@ -63,8 +74,10 @@ export function SentReviewRequestsDialog({
       title="Yêu cầu đã gửi"
       eyebrow="Câu hỏi của tôi"
       icon={History}
-      size="2xl"
-      maxHeight="max-h-[min(90dvh,820px)]"
+      size="xl"
+      align="center"
+      bodyClassName="bg-white p-0"
+      maxHeight="max-h-[min(88vh,720px)]"
       onClose={onClose}
       headerExtra={
         !loading && !error ? (
@@ -108,7 +121,7 @@ export function SentReviewRequestsDialog({
                 setPage(1)
               }
             }}
-            className={cn(ds.filterCourse, 'w-full sm:w-56')}
+            className="w-full min-w-0 flex-1 basis-56 sm:max-w-96"
             menuMinWidth={0}
             wrapOptions
           />
@@ -124,15 +137,15 @@ export function SentReviewRequestsDialog({
                 setPage(1)
               }
             }}
-            className={cn(ds.filterStatus, 'w-full sm:w-44')}
+            className="w-full min-w-0 sm:w-44"
             menuMinWidth={0}
           />
         </div>
       }
     >
-      <div className="flex min-h-[340px] flex-col">
+      <div className="px-5">
         {loading ? (
-          <LoadingState className="flex-1" />
+          <LoadingState className="py-8" />
         ) : error ? (
           <div role="alert" className="space-y-3 py-6 text-center">
             <p className="text-sm text-[#a93d48]">{error}</p>
@@ -151,7 +164,8 @@ export function SentReviewRequestsDialog({
         ) : !data?.items.length ? (
           <EmptyState
             icon={History}
-            className="flex-1 justify-center"
+            compact
+            className="my-3.5"
             title="Chưa có yêu cầu phù hợp"
             description={
               courseId || status
@@ -160,94 +174,91 @@ export function SentReviewRequestsDialog({
             }
           />
         ) : (
-          <>
-            <DividedList
-              as="div"
-              className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white"
-            >
-              {data.items.map((request) => (
-                <div key={request.id} className="min-w-0 space-y-3 px-4 py-4 sm:px-5">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className={ds.sectionBadge}>{request.courseCode}</span>
-                        <span
-                          className={cn(
-                            ds.infoChip,
-                            request.status === 'COMPLETED'
-                              ? 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]'
-                              : request.status === 'PENDING'
-                                ? 'border-[#efdbaf] bg-[#fff8e8] text-[#925812]'
-                                : 'border-[#9EB7D2] bg-[#E7F3FB] text-[#1C4D8D]',
-                          )}
-                        >
-                          {statuses.find((item) => item.value === request.status)?.label ??
-                            request.status}
-                        </span>
-                        <span className="text-sm text-[#1E3A5F]">{request.total} câu hỏi</span>
-                      </div>
-                      <p className="mt-2 text-base font-bold wrap-anywhere text-[#0F2854]">
-                        {request.courseName}
-                      </p>
-                      <p className="mt-1 text-sm text-[#1E3A5F]">
-                        Gửi{' '}
-                        {request.submittedAt
-                          ? new Date(request.submittedAt).toLocaleString('vi-VN')
-                          : '—'}
-                      </p>
-                    </div>
-                    {request.needsRevision > 0 && (
-                      <button
-                        type="button"
-                        className={ds.outlineButton}
-                        onClick={() => onRevise(request.courseId)}
+          <ul className="divide-y divide-[#9EB7D2]">
+            {data.items.map((request) => (
+              <li
+                key={request.id}
+                className="relative min-w-0 space-y-2.5 bg-white py-4 transition-shadow hover:z-10 hover:shadow-[0_7px_7px_-7px_rgba(15,40,84,0.55)]"
+              >
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={cn(
+                          'rounded-md px-2 py-0.5 text-xs font-black',
+                          courseCodeTone(request.courseCode),
+                        )}
                       >
-                        Đi tới chỉnh sửa <ArrowRight className="size-4" aria-hidden="true" />
-                      </button>
+                        {request.courseCode}
+                      </span>
+                      <span
+                        className={cn(
+                          ds.infoChip,
+                          request.status === 'COMPLETED'
+                            ? 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]'
+                            : request.status === 'PENDING'
+                              ? 'border-[#efdbaf] bg-[#fff8e8] text-[#925812]'
+                              : 'border-[#9EB7D2] bg-[#E7F3FB] text-[#1C4D8D]',
+                        )}
+                      >
+                        {statuses.find((item) => item.value === request.status)?.label ??
+                          request.status}
+                      </span>
+                      {request.submittedAt && Number.isFinite(Date.parse(request.submittedAt)) && (
+                        <time className="text-sm text-[#1E3A5F]" dateTime={request.submittedAt}>
+                          {sentDate(new Date(request.submittedAt))}
+                        </time>
+                      )}
+                    </div>
+                    <h3 className="mt-1.5 text-sm font-bold wrap-anywhere text-[#0F2854]">
+                      {request.courseName}
+                    </h3>
+                    {request.notes?.trim() && (
+                      <p className="mt-1 text-sm wrap-anywhere whitespace-pre-wrap text-[#1E3A5F]">
+                        {request.notes}
+                      </p>
                     )}
                   </div>
-                  <p className="text-sm wrap-anywhere whitespace-pre-wrap text-[#1E3A5F]">
-                    {request.notes || 'Không có ghi chú.'}
-                  </p>
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-3 text-xs text-[#1E3A5F]">
-                      <span>Tiến độ duyệt</span>
-                      <span className="font-bold text-[#1C4D8D] tabular-nums">
-                        {request.total - request.pending}/{request.total} câu đã xử lý
-                      </span>
-                    </div>
-                    <ProgressBar
-                      aria-label={`Tiến độ duyệt ${request.courseCode}`}
-                      value={request.total - request.pending}
-                      max={Math.max(1, request.total)}
-                    />
-                  </div>
-                  <div className="flex flex-wrap gap-2 text-xs font-bold">
-                    <span
-                      className={cn(ds.infoChip, 'border-[#efdbaf] bg-[#fff8e8] text-[#925812]')}
+                  {request.needsRevision > 0 && (
+                    <button
+                      type="button"
+                      className={ds.outlineButton}
+                      onClick={() => onRevise(request.courseId)}
                     >
-                      {request.pending} chờ duyệt
-                    </span>
-                    <span
-                      className={cn(ds.infoChip, 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]')}
-                    >
-                      {request.approved} đã duyệt
-                    </span>
-                    <span
-                      className={cn(ds.infoChip, 'border-[#9EB7D2] bg-[#E7F3FB] text-[#1C4D8D]')}
-                    >
-                      {request.needsRevision} cần chỉnh sửa
-                    </span>
-                    <span
-                      className={cn(ds.infoChip, 'border-[#efc8cc] bg-[#fff2f3] text-[#a93d48]')}
-                    >
-                      {request.rejected} từ chối
-                    </span>
-                  </div>
+                      Đi tới chỉnh sửa <ArrowRight className="size-4" aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
-              ))}
-            </DividedList>
-          </>
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-3 text-xs text-[#1E3A5F]">
+                    <span>Tiến độ duyệt</span>
+                    <span className="font-bold text-[#1C4D8D] tabular-nums">
+                      {request.total - request.pending}/{request.total} câu đã xử lý
+                    </span>
+                  </div>
+                  <ProgressBar
+                    aria-label={`Tiến độ duyệt ${request.courseCode}`}
+                    value={request.total - request.pending}
+                    max={Math.max(1, request.total)}
+                  />
+                </div>
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs font-semibold tabular-nums">
+                  {request.pending > 0 && (
+                    <span className="text-[#925812]">{request.pending} chờ duyệt</span>
+                  )}
+                  {request.approved > 0 && (
+                    <span className="text-[#14765e]">{request.approved} đã duyệt</span>
+                  )}
+                  {request.needsRevision > 0 && (
+                    <span className="text-[#1C4D8D]">{request.needsRevision} cần chỉnh sửa</span>
+                  )}
+                  {request.rejected > 0 && (
+                    <span className="text-[#a93d48]">{request.rejected} từ chối</span>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
         )}
       </div>
     </FormDialog>

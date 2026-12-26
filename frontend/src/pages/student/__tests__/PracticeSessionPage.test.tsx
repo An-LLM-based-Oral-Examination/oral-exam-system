@@ -1459,4 +1459,130 @@ describe('PracticeSessionPage M3 fixes', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Kết thúc phiên luyện tập' }))
     expect(await screen.findByRole('button', { name: 'Đóng hộp thoại' })).toBeInTheDocument()
   })
+
+  it('[P0-13] restores draftAnswerText into textAnswer when draftAnswerMode is text on reload', async () => {
+    setupRuntime()
+    const baseRuntime = loadPracticeRuntime(SESSION_ID)!
+    savePracticeRuntime({
+      ...baseRuntime,
+      draftAnswerMode: 'text',
+      draftAnswerText: 'Bản nháp văn bản được lưu trước khi tải lại trang.',
+      voiceBaselineTranscript: '',
+      showBuffer: false,
+    })
+
+    renderPracticeSession()
+
+    const textarea = (await screen.findByLabelText(/Nhập câu trả lời bằng văn bản/i)) as HTMLTextAreaElement
+    expect(textarea.value).toBe('Bản nháp văn bản được lưu trước khi tải lại trang.')
+  })
+
+  it('[P1-26] keeps Kiểm tra tiến độ chấm button reachable inside grading card and polls getSession', async () => {
+    setupRuntime()
+    const baseRuntime = loadPracticeRuntime(SESSION_ID)!
+    savePracticeRuntime({
+      ...baseRuntime,
+      pendingAnswerId: ANSWER_ID,
+      resolvedAnswer: null,
+    })
+    vi.mocked(practiceService.getSession).mockResolvedValue({
+      sessionId: SESSION_ID,
+      studentId: STUDENT_ID,
+      studentName: 'Sinh viên Test',
+      courseId: COURSE_ID,
+      courseCode: 'PRN231',
+      courseName: 'PRN231',
+      practiceMode: 'per_question',
+      status: 'in_progress',
+      transcriptBufferSeconds: 60,
+      startedAt: new Date().toISOString(),
+      endedAt: null,
+      questions: baseRuntime.questions,
+      answers: [],
+    })
+
+    renderPracticeSession()
+
+    const pollBtn = await screen.findByRole('button', { name: /Kiểm tra tiến độ chấm/i })
+    const beforeCalls = vi.mocked(practiceService.getSession).mock.calls.length
+    fireEvent.click(pollBtn)
+    await waitFor(() => {
+      expect(vi.mocked(practiceService.getSession).mock.calls.length).toBeGreaterThan(beforeCalls)
+    })
+  })
+
+  it('[P1-28] closes BufferScreen overlay cleanly when 410 Gone expires the session', async () => {
+    setupRuntime()
+    const baseRuntime = loadPracticeRuntime(SESSION_ID)!
+    savePracticeRuntime({
+      ...baseRuntime,
+      draftAnswerMode: 'voice',
+      draftAnswerText: 'Câu trả lời đang hiệu đính trên màn hình buffer.',
+      showBuffer: true,
+      bufferDeadlineTimestamp: Date.now() + 30_000,
+    })
+    vi.mocked(practiceService.submitAnswer).mockRejectedValueOnce({
+      status: 410,
+      title: 'Session Expired',
+      detail: 'Phiên luyện tập đã hết hạn do không tương tác.',
+    })
+
+    renderPracticeSession()
+
+    const confirmBtn = await screen.findByRole('button', { name: /Xác nhận nộp ngay/i })
+    fireEvent.click(confirmBtn)
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Phiên đã hết hạn do không có tương tác/i),
+      ).toBeInTheDocument()
+    })
+    expect(screen.queryByRole('button', { name: /Xác nhận nộp ngay/i })).not.toBeInTheDocument()
+  })
+
+  it('[P1-29] preserves visible transcript when navigating back to an unsubmitted question in Full-Session voice mode', async () => {
+    const q2Id = '33333333-3333-4333-8333-333333333334'
+    setupRuntime()
+    const baseRuntime = loadPracticeRuntime(SESSION_ID)!
+    savePracticeRuntime({
+      ...baseRuntime,
+      config: {
+        ...baseRuntime.config,
+        mode: 'FULL_SESSION',
+        questionCount: 2,
+      },
+      questions: [
+        baseRuntime.questions[0],
+        {
+          questionId: q2Id,
+          content: 'Nội dung câu 2 Full Session.',
+          difficulty: 'medium',
+          bloomLevel: 'Apply',
+          cloCode: 'CLO2',
+          rubricCriteria: ['SOLID'],
+        },
+      ],
+      currentQuestionIndex: 1,
+      draftAnswerMode: 'voice',
+      draftAnswerText: '',
+      drafts: [
+        {
+          questionId: QUESTION_ID,
+          answerText: 'Nội dung ghi âm nháp của câu 1 chưa nộp.',
+          isFollowUp: false,
+          parentAnswerId: null,
+        },
+      ],
+    })
+
+    renderPracticeSession()
+
+    await screen.findByText(/Nội dung câu 2 Full Session/i)
+    fireEvent.click(screen.getByRole('button', { name: /Quay lại câu trước/i }))
+
+    const transcriptInput = await screen.findByDisplayValue(
+      'Nội dung ghi âm nháp của câu 1 chưa nộp.',
+    )
+    expect(transcriptInput.closest('.hidden')).toBeNull()
+  })
 })

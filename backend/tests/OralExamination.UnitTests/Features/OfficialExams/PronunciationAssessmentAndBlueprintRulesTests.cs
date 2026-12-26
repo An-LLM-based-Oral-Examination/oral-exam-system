@@ -395,7 +395,7 @@ public class PronunciationAssessmentAndBlueprintRulesTests
             ]
         };
         var slot = validReq.Sections[0].Slots[0];
-        slot.MaxReRecordings.Should().Be(1);
+        slot.MaxReRecordings.Should().BeNull();
         slot.AllowRecordingPlayback.Should().BeTrue();
         slot.MaxReRecordings = -1;
         var invalidRecording = await saveHandler.Handle(new(courseId, validReq, headId, UserRole.DepartmentHead), default);

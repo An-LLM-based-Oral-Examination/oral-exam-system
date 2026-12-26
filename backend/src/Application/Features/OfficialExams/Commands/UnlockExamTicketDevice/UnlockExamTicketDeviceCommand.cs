@@ -8,4 +8,7 @@ namespace OralExamination.Application.Features.OfficialExams.Commands.UnlockExam
 public sealed record UnlockExamTicketDeviceCommand(
     Guid ActorUserId,
     Guid TicketId,
-    string Reason) : IRequest<Result<UnlockExamTicketDeviceResponse>>;
+    string Reason,
+    bool ReconciliationConfirmed = false,
+    string? ReconciliationNote = null,
+    bool? RequireDeviceChange = null) : IRequest<Result<UnlockExamTicketDeviceResponse>>;

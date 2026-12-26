@@ -465,12 +465,15 @@ public sealed class OfficialExamDlqReplayWorker : BackgroundService
 
             var submission = await context.ExamQuestionSubmissions
                 .Include(item => item.Ticket)
+                    .ThenInclude(t => t!.LecturerAudit)
                 .FirstOrDefaultAsync(item => item.Id == job.SubmissionId, ct)
                 ?? await context.ExamQuestionSubmissions
                     .FirstOrDefaultAsync(item => item.Id == job.SubmissionId, ct);
 
-            var isTicketLockedOrPublished = submission?.Ticket?.IsLocked == true ||
-                string.Equals(submission?.Ticket?.Status, ExamTicketStatus.Published, StringComparison.OrdinalIgnoreCase);
+            var isTicketLockedOrPublished = submission?.Ticket?.IsLocked == true
+                || submission?.Ticket?.LecturerAudit?.IsLocked == true
+                || submission?.Ticket?.GradesPublishedAt.HasValue == true
+                || string.Equals(submission?.Ticket?.Status, ExamTicketStatus.Published, StringComparison.OrdinalIgnoreCase);
 
             if (isTicketLockedOrPublished)
             {

@@ -12,6 +12,10 @@ interface PronunciationAssessmentCardProps {
   className?: string
   /** Trọng số điểm thực tế của 1 từ mục tiêu (vd: 0.40 khi Part 1 có 5 từ / 2.0đ). Bỏ trống mặc định 1.0đ. */
   maxWordPoints?: number | null
+  missingEndingScorePercent?: number | null
+  fullCreditAccuracyThreshold?: number | null
+  /** Chế độ đọc từ đơn (Part 1): ẩn các chỉ số câu dài như Fluency, WPM và số khoảng lặng. */
+  singleWordMode?: boolean
 }
 
 function formatScaledPointBadge(points: number, useTwoDecimals: boolean): string {
@@ -19,17 +23,32 @@ function formatScaledPointBadge(points: number, useTwoDecimals: boolean): string
   return `${points.toFixed(useTwoDecimals ? 2 : 1)}đ`
 }
 
-function resolveWordPointScale(maxWordPoints?: number | null): {
+function resolveWordPointScale(
+  maxWordPoints?: number | null,
+  missingEndingScorePercent?: number | null,
+): {
   fullLabel: string
   halfLabel: string
+  partialPercent: number
 } {
+  const partialPercent =
+    typeof missingEndingScorePercent === 'number' &&
+    [0, 25, 50, 75].includes(missingEndingScorePercent)
+      ? missingEndingScorePercent
+      : 50
   if (typeof maxWordPoints !== 'number' || !Number.isFinite(maxWordPoints) || maxWordPoints <= 0) {
-    return { fullLabel: '1.0đ', halfLabel: '0.5đ' }
+    const partial = partialPercent / 100
+    return {
+      fullLabel: '1.0đ',
+      halfLabel: formatScaledPointBadge(partial, partialPercent === 25 || partialPercent === 75),
+      partialPercent,
+    }
   }
-  const useTwoDecimals = Math.abs(maxWordPoints - 1) >= 0.005
+  const useTwoDecimals = Math.abs(maxWordPoints - 1) >= 0.005 || partialPercent === 25 || partialPercent === 75
   return {
     fullLabel: formatScaledPointBadge(maxWordPoints, useTwoDecimals),
-    halfLabel: formatScaledPointBadge(maxWordPoints / 2, useTwoDecimals),
+    halfLabel: formatScaledPointBadge((maxWordPoints * partialPercent) / 100, useTwoDecimals),
+    partialPercent,
   }
 }
 
@@ -39,7 +58,11 @@ function getScoreBarTone(score: number): { bar: string; text: string } {
   return { bar: 'bg-[#C93B3B]', text: 'text-[#9F2424]' }
 }
 
-function getWordChipTone(word: PronunciationWordEvidence, isScripted: boolean): string {
+function getWordChipTone(
+  word: PronunciationWordEvidence,
+  isScripted: boolean,
+  fullThreshold = 70,
+): string {
   const err = (word.errorType || 'None').toLowerCase()
   if (err === 'omission') {
     return 'border-[#E6B8B8] bg-[#FDF2F2] text-[#9F2424] line-through'
@@ -51,7 +74,7 @@ function getWordChipTone(word: PronunciationWordEvidence, isScripted: boolean): 
     if (word.accuracyScore < 45 || (err === 'mispronunciation' && word.accuracyScore < 55)) {
       return 'border-[#E5A3A3] bg-[#FDECEC] text-[#9F2424] hover:bg-[#FADADA]'
     }
-    if (word.accuracyScore < 70 || err === 'mispronunciation') {
+    if (word.accuracyScore < fullThreshold || err === 'mispronunciation') {
       return 'border-[#E8CA8C] bg-[#FFF8E6] text-[#855209] hover:bg-[#FCEEC9]'
     }
     return 'border-[#B4E0D2] bg-[#EDF9F5] text-[#11644E] hover:bg-[#DCF3EB]'
@@ -69,6 +92,7 @@ function getScriptedWordScoreHint(
   word: PronunciationWordEvidence,
   fullLabel: string,
   halfLabel: string,
+  fullThreshold = 70,
 ): {
   label: string
   badgeClass: string
@@ -83,7 +107,7 @@ function getScriptedWordScoreHint(
   if (word.accuracyScore < 45 || (err === 'mispronunciation' && word.accuracyScore < 55)) {
     return { label: '0đ', badgeClass: 'bg-[#F8D0D0] text-[#8B1A1A]' }
   }
-  if (word.accuracyScore < 70 || err === 'mispronunciation') {
+  if (word.accuracyScore < fullThreshold || err === 'mispronunciation') {
     return { label: halfLabel, badgeClass: 'bg-[#F5D68B] text-[#6E4200]' }
   }
   return { label: fullLabel, badgeClass: 'bg-[#C7ECDF] text-[#0D5944]' }
@@ -128,14 +152,23 @@ export function PronunciationAssessmentCard({
   compact = false,
   className,
   maxWordPoints,
+  missingEndingScorePercent,
+  fullCreditAccuracyThreshold,
+  singleWordMode = false,
 }: PronunciationAssessmentCardProps) {
   const isScripted = assessment.assessmentMode?.toUpperCase() === 'SCRIPTED'
-  const { fullLabel, halfLabel } = resolveWordPointScale(maxWordPoints)
+  const fullThreshold =
+    typeof fullCreditAccuracyThreshold === 'number' && [60, 70, 80].includes(fullCreditAccuracyThreshold)
+      ? fullCreditAccuracyThreshold
+      : 70
+  const { fullLabel, halfLabel } = resolveWordPointScale(maxWordPoints, missingEndingScorePercent)
   const canSeek = typeof onSeekToMs === 'function'
   const metrics: Array<{ key: string; label: string; value: number }> = [
     { key: 'accuracy', label: 'Độ chính xác (Accuracy)', value: assessment.accuracyScore },
-    { key: 'fluency', label: 'Độ trôi chảy (Fluency)', value: assessment.fluencyScore },
   ]
+  if (!singleWordMode) {
+    metrics.push({ key: 'fluency', label: 'Độ trôi chảy (Fluency)', value: assessment.fluencyScore })
+  }
   if (typeof assessment.prosodyScore === 'number' && Number.isFinite(assessment.prosodyScore)) {
     metrics.push({ key: 'prosody', label: 'Ngữ điệu (Prosody)', value: assessment.prosodyScore })
   }
@@ -190,16 +223,18 @@ export function PronunciationAssessmentCard({
           >
             Tổng phát âm: {assessment.pronunciationScore.toFixed(1)}/100
           </span>
-          {typeof assessment.speechRateWpm === 'number' && (
+          {!singleWordMode && typeof assessment.speechRateWpm === 'number' && (
             <span className="inline-flex items-center gap-1 rounded-full border border-[#CBD8E6] bg-white px-2 py-0.5 font-medium text-[#1E3A5F]">
               <Gauge className="size-3 text-[#4988C4]" />
               {Math.round(assessment.speechRateWpm)} WPM
             </span>
           )}
-          <span className="inline-flex items-center gap-1 rounded-full border border-[#CBD8E6] bg-white px-2 py-0.5 font-medium text-[#1E3A5F]">
-            <PauseCircle className="size-3 text-[#4988C4]" />
-            {assessment.pauseCount} khoảng lặng
-          </span>
+          {!singleWordMode && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-[#CBD8E6] bg-white px-2 py-0.5 font-medium text-[#1E3A5F]">
+              <PauseCircle className="size-3 text-[#4988C4]" />
+              {assessment.pauseCount} khoảng lặng
+            </span>
+          )}
           {(assessment.mispronouncedWordCount > 0 || assessment.omissionCount > 0) && (
             <span className="inline-flex items-center gap-1 rounded-full border border-[#E5A3A3] bg-[#FDECEC] px-2 py-0.5 font-semibold text-[#9F2424]">
               <AlertTriangle className="size-3" />
@@ -213,7 +248,13 @@ export function PronunciationAssessmentCard({
       <div
         className={cn(
           'mt-3 grid gap-2.5',
-          metrics.length >= 4 ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3',
+          metrics.length >= 4
+            ? 'sm:grid-cols-2 lg:grid-cols-4'
+            : metrics.length === 2
+              ? 'sm:grid-cols-2'
+              : metrics.length === 1
+                ? 'sm:grid-cols-1'
+                : 'sm:grid-cols-3',
         )}
       >
         {metrics.map((metric) => {
@@ -228,7 +269,7 @@ export function PronunciationAssessmentCard({
                 <span className="font-medium text-[#526D8F]">{metric.label}</span>
                 <span className={cn('font-bold', tone.text)}>{clamped.toFixed(1)}</span>
               </div>
-              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#E8EFF7]">
+              <div className="mt-1.5 progress-height w-full overflow-hidden rounded-full bg-[#E8EFF7]">
                 <div
                   className={cn('h-full rounded-full transition-all', tone.bar)}
                   style={{ width: `${clamped}%` }}
@@ -289,10 +330,10 @@ export function PronunciationAssessmentCard({
               {isScripted ? (
                 <>
                   <span className="inline-flex items-center gap-1">
-                    <span className="size-2 rounded-full bg-[#168A6C]" /> ≥70 ({fullLabel})
+                    <span className="size-2 rounded-full bg-[#168A6C]" /> ≥{fullThreshold} ({fullLabel})
                   </span>
                   <span className="inline-flex items-center gap-1">
-                    <span className="size-2 rounded-full bg-[#C98512]" /> 45–69 / -s,-ed ({halfLabel})
+                    <span className="size-2 rounded-full bg-[#C98512]" /> 45–{fullThreshold - 1} / -s,-ed ({halfLabel})
                   </span>
                   <span className="inline-flex items-center gap-1">
                     <span className="size-2 rounded-full bg-[#C93B3B]" /> &lt;45 / Lỗi nặng (0đ)
@@ -317,9 +358,11 @@ export function PronunciationAssessmentCard({
             {words.map((word, index) => {
               const isOmission = (word.errorType || '').toLowerCase() === 'omission'
               const clickable = !isOmission && canSeek && word.offsetMs >= 0
-              const chipTone = getWordChipTone(word, isScripted)
+              const chipTone = getWordChipTone(word, isScripted, fullThreshold)
               const tooltip = buildWordTooltip(word, canSeek, halfLabel)
-              const scoreHint = isScripted ? getScriptedWordScoreHint(word, fullLabel, halfLabel) : null
+              const scoreHint = isScripted
+                ? getScriptedWordScoreHint(word, fullLabel, halfLabel, fullThreshold)
+                : null
               const content = (
                 <>
                   <span>{word.word}</span>

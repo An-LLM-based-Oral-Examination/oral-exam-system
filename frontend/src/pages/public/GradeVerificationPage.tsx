@@ -1,16 +1,19 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowRight,
   CheckCircle2,
+  History,
   LoaderCircle,
   LockKeyhole,
   Search,
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { AuthContext } from '@/context/auth-context'
 import { getRoleHomePath } from '@/routes/routeAccess'
 import {
@@ -26,13 +29,14 @@ import { NETWORK_ERROR_TOAST, userMessage } from '@/lib/userMessage'
 function formatDateTime(value: string | null | undefined): string {
   if (!value) return '—'
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('vi-VN')
+  return Number.isNaN(date.getTime()) ? value : formatViDateTime(date)
 }
 
 function formatCertificateStatusLabel(status: string | null | undefined, isTampered: boolean): string {
   if (isTampered) return 'Bị thay đổi'
   const normalized = (status ?? '').trim().toUpperCase()
   if (normalized === 'VALID') return 'Hợp lệ'
+  if (normalized === 'SUPERSEDED') return 'Đã thay thế'
   if (normalized === 'TAMPERED') return 'Bị thay đổi'
   return 'Đã xác thực'
 }
@@ -48,6 +52,7 @@ function formatSignatureIssuer(issuer: string | null | undefined): string {
 
 export function GradeVerificationPage() {
   const { certificateHash: routeHash = '' } = useParams<{ certificateHash?: string }>()
+  const location = useLocation()
   const navigate = useNavigate()
   const auth = useContext(AuthContext)
   const currentUser = auth?.user ?? null
@@ -144,6 +149,14 @@ export function GradeVerificationPage() {
 
   const returnHref = currentUser ? getRoleHomePath(currentUser.role) : '/login'
   const returnLabel = currentUser ? 'Quay lại cổng làm việc' : 'Đăng nhập hệ thống'
+  const normalizedResultStatus = (result?.status ?? '').trim().toUpperCase()
+  const isResultTampered = Boolean(
+    result && (result.isTampered || normalizedResultStatus === 'TAMPERED'),
+  )
+  const isResultSuperseded = Boolean(
+    result && !isResultTampered && normalizedResultStatus === 'SUPERSEDED',
+  )
+  const latestCertificateHash = result?.supersededByCertificateHash?.trim() || null
 
   return (
     <div className="min-h-screen bg-[#EFF4F9] px-4 py-8 text-[#0F2854]">
@@ -162,7 +175,11 @@ export function GradeVerificationPage() {
               </h1>
             </div>
           </div>
-          <Link to={returnHref} className={ds.outlineButton}>
+          <Link
+            to={returnHref}
+            state={currentUser ? undefined : { from: location }}
+            className={ds.outlineButton}
+          >
             <ArrowLeft className="size-4" /> {returnLabel}
           </Link>
         </header>
@@ -222,30 +239,84 @@ export function GradeVerificationPage() {
         {result ? (
           <section className="space-y-5">
             <div
-              className={`flex flex-wrap items-center justify-between gap-4 rounded-2xl border px-6 py-5 ${
-                result.isTampered
+              className={`rounded-2xl border px-6 py-5 ${
+                isResultTampered
                   ? 'border-[#f3c2c8] bg-[#fdecec] text-[#a43d4b]'
-                  : 'border-[#b7e4cf] bg-[#effaf6] text-[#176f58]'
+                  : isResultSuperseded
+                    ? 'border-[#F1CE87] bg-[#FFF8E7] text-[#0F2854]'
+                    : 'border-[#b7e4cf] bg-[#effaf6] text-[#176f58]'
               }`}
             >
-              <div className="flex items-center gap-3">
-                {result.isTampered ? (
-                  <AlertTriangle className="size-7 shrink-0" aria-hidden="true" />
-                ) : (
-                  <CheckCircle2 className="size-7 shrink-0" aria-hidden="true" />
-                )}
-                <div>
-                  <p className="text-xs font-bold tracking-wider uppercase">
-                    {result.isTampered ? 'Cảnh báo dữ liệu bị thay đổi' : 'Chứng thư hợp lệ & toàn vẹn 100%'}
-                  </p>
-                  <h2 className="text-lg font-extrabold">
-                    {result.courseCode} · {result.courseName} ({result.semesterCode})
-                  </h2>
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  {isResultTampered ? (
+                    <AlertTriangle className="size-7 shrink-0" aria-hidden="true" />
+                  ) : isResultSuperseded ? (
+                    <History className="size-7 shrink-0 text-[#885008]" aria-hidden="true" />
+                  ) : (
+                    <CheckCircle2 className="size-7 shrink-0" aria-hidden="true" />
+                  )}
+                  <div>
+                    <p
+                      className={`text-xs font-bold tracking-wider uppercase ${
+                        isResultSuperseded ? 'text-[#885008]' : ''
+                      }`}
+                    >
+                      {isResultTampered
+                        ? 'Cảnh báo dữ liệu bị thay đổi'
+                        : isResultSuperseded
+                          ? 'Chứng thư cũ — Đã cập nhật sau phúc khảo'
+                          : 'Chứng thư hợp lệ & toàn vẹn 100%'}
+                    </p>
+                    <h2 className="text-lg font-extrabold">
+                      {result.courseCode} · {result.courseName} ({result.semesterCode})
+                    </h2>
+                  </div>
                 </div>
+                <span
+                  className={
+                    isResultTampered
+                      ? ds.dangerChip
+                      : isResultSuperseded
+                        ? ds.warningChip
+                        : ds.successChip
+                  }
+                >
+                  {formatCertificateStatusLabel(result.status, isResultTampered)}
+                </span>
               </div>
-              <span className={result.isTampered ? ds.dangerChip : ds.successChip}>
-                {formatCertificateStatusLabel(result.status, result.isTampered)}
-              </span>
+
+              {isResultSuperseded ? (
+                <div
+                  role="status"
+                  className="mt-4 flex flex-col gap-3 rounded-xl border border-[#9EB7D2] bg-[#F4F9FD] px-4 py-3.5 text-sm text-[#1E3A5F] sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <p className="leading-relaxed">
+                      Biên bản bản in gốc này được phát hành hợp lệ cho ca thi trước khi có quyết
+                      định chấp thuận phúc khảo và cập nhật bảng điểm mới. Vui lòng đối chiếu chứng
+                      thư mới nhất để xem kết quả hiện hành.
+                    </p>
+                    {result.supersededAtUtc ? (
+                      <p className="text-xs font-medium text-[#1E3A5F]">
+                        Cập nhật thay thế lúc:{' '}
+                        <strong className="tabular-nums text-[#0F2854]">
+                          {formatDateTime(result.supersededAtUtc)}
+                        </strong>
+                      </p>
+                    ) : null}
+                  </div>
+                  {latestCertificateHash ? (
+                    <Link
+                      to={`/verify/grades/${encodeURIComponent(latestCertificateHash)}`}
+                      className={`${ds.primaryButton} shrink-0 whitespace-nowrap`}
+                    >
+                      Xem chứng thư mới nhất
+                      <ArrowRight className="size-4" aria-hidden="true" />
+                    </Link>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
 
             <div className="grid gap-4 rounded-2xl border border-[#9EB7D2] bg-white p-6 shadow-xs sm:grid-cols-2">
@@ -295,45 +366,76 @@ export function GradeVerificationPage() {
             </div>
 
             <div className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-xs">
-              <div className="border-b border-[#CBD8E6] px-6 py-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#CBD8E6] px-6 py-4">
                 <h3 className="text-sm font-bold text-[#0F2854]">
-                  Bảng điểm đã niêm phong ({result.studentScores.length} thí sinh)
+                  {result.isPiiRedacted && result.studentScores.length === 0
+                    ? `Bảo mật danh sách điểm niêm phong (${result.totalStudents} thí sinh)`
+                    : `Bảng điểm đã niêm phong (${result.studentScores.length} thí sinh)`}
                 </h3>
+                {result.isPiiRedacted ? (
+                  <span className={ds.infoChip}>Đã bảo vệ PII</span>
+                ) : null}
               </div>
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[600px] text-left text-sm">
-                  <thead className="bg-[#F4FBFD] text-xs font-bold text-[#1E3A5F] uppercase">
-                    <tr>
-                      <th className="px-5 py-3">Ghế</th>
-                      <th className="px-5 py-3">MSSV</th>
-                      <th className="px-5 py-3">Họ và tên</th>
-                      <th className="px-5 py-3">Điểm chính thức</th>
-                      <th className="px-5 py-3">Khóa</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#CBD8E6]">
-                    {result.studentScores.map((row) => (
-                      <tr key={`${row.seatNumber}-${row.studentCode}`}>
-                        <td className="px-5 py-3 font-mono text-xs font-bold text-[#1E3A5F]">
-                          #{row.seatNumber}
-                        </td>
-                        <td className="px-5 py-3 font-semibold text-[#0F2854]">{row.studentCode}</td>
-                        <td className="px-5 py-3 text-[#0F2854]">{row.fullName}</td>
-                        <td className="px-5 py-3 font-bold text-[#0F2854]">
-                          {row.finalScore !== null ? row.finalScore.toFixed(2) : '—'}
-                        </td>
-                        <td className="px-5 py-3">
-                          {row.isLocked ? (
-                            <span className={ds.successChip}>Đã khóa</span>
-                          ) : (
-                            <span className={ds.infoChip}>Chưa khóa</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              {result.isPiiRedacted && result.studentScores.length === 0 ? (
+                <div className="space-y-3 px-6 py-5 text-sm text-[#1E3A5F]">
+                  <p>
+                    Chứng thư số SHA-256 và trạng thái khóa một chiều ({result.lockedTicketsCount}/
+                    {result.totalStudents} bài thi) đã được xác thực toàn vẹn. Danh sách họ tên, MSSV
+                    và điểm chi tiết được ẩn ở chế độ tra cứu công khai để bảo vệ thông tin cá nhân thí sinh.
+                  </p>
+                  {!currentUser ? (
+                    <Link
+                      to="/login"
+                      state={{ from: location }}
+                      className={ds.outlineButton}
+                    >
+                      Đăng nhập để xem bảng điểm theo phân quyền
+                    </Link>
+                  ) : null}
+                </div>
+              ) : (
+                <>
+                  {result.isPiiRedacted ? (
+                    <div className="border-b border-[#CBD8E6] bg-[#F4FBFD] px-6 py-2.5 text-xs font-medium text-[#1E3A5F]">
+                      Chỉ hiển thị kết quả thuộc tài khoản của bạn để bảo vệ thông tin cá nhân thí sinh khác trong phòng thi.
+                    </div>
+                  ) : null}
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[600px] text-left text-sm">
+                      <thead className="bg-[#F4FBFD] text-xs font-bold text-[#1E3A5F] uppercase">
+                        <tr>
+                          <th className="px-5 py-3">Ghế</th>
+                          <th className="px-5 py-3">MSSV</th>
+                          <th className="px-5 py-3">Họ và tên</th>
+                          <th className="px-5 py-3">Điểm chính thức</th>
+                          <th className="px-5 py-3">Khóa</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#CBD8E6]">
+                        {result.studentScores.map((row) => (
+                          <tr key={`${row.seatNumber}-${row.studentCode}`}>
+                            <td className="px-5 py-3 font-mono text-xs font-bold text-[#1E3A5F]">
+                              #{row.seatNumber}
+                            </td>
+                            <td className="px-5 py-3 font-semibold text-[#0F2854]">{row.studentCode}</td>
+                            <td className="px-5 py-3 text-[#0F2854]">{row.fullName}</td>
+                            <td className="px-5 py-3 font-bold text-[#0F2854]">
+                              {row.finalScore !== null ? row.finalScore.toFixed(2) : '—'}
+                            </td>
+                            <td className="px-5 py-3">
+                              {row.isLocked ? (
+                                <span className={ds.successChip}>Đã khóa</span>
+                              ) : (
+                                <span className={ds.infoChip}>Chưa khóa</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
             </div>
           </section>
         ) : null}

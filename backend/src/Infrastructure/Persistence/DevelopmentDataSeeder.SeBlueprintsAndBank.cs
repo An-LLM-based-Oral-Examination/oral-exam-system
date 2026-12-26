@@ -181,6 +181,7 @@ public static partial class DevelopmentDataSeeder
             {
                 Guid? parentId = null;
                 var version = 1;
+                var groupId = spec.OfficialBlueprintId;
                 if (isPrn)
                 {
                     var latestPrn = courseOfficialStructures
@@ -189,6 +190,7 @@ public static partial class DevelopmentDataSeeder
                     if (latestPrn != null)
                     {
                         parentId = latestPrn.Id;
+                        groupId = latestPrn.BlueprintGroupId;
                         version = latestPrn.Version + 1;
                         // Tắt bản active cũ và thêm phiên bản kế tiếp trong cùng một SaveChangesAsync để thỏa isAuthorizedVersionSupersede của ExamPaperProtection.
                         foreach (var oldStruct in courseOfficialStructures.Where(s => s.IsActive))
@@ -201,6 +203,7 @@ public static partial class DevelopmentDataSeeder
                 var structure = new ExamStructure
                 {
                     Id = spec.OfficialBlueprintId,
+                    BlueprintGroupId = groupId,
                     CourseId = course.Id,
                     CreatedBy = DepartmentHeadUserId,
                     Name = spec.BlueprintName,
@@ -231,6 +234,8 @@ public static partial class DevelopmentDataSeeder
                         OrderIndex = 1,
                         Title = spec.Section1Title,
                         Description = spec.Section1Description,
+                        ScoringRuleNotes = SeSection1ScoringRuleNotes,
+                        AuthoringGuidelineNotes = SeSection1AuthoringGuidelineNotes,
                         DurationMinutes = 8,
                         HasStrictSlotTimers = false,
                         AllowSlotCarryOver = false
@@ -242,6 +247,8 @@ public static partial class DevelopmentDataSeeder
                         OrderIndex = 2,
                         Title = spec.Section2Title,
                         Description = spec.Section2Description,
+                        ScoringRuleNotes = SeSection2ScoringRuleNotes,
+                        AuthoringGuidelineNotes = SeSection2AuthoringGuidelineNotes,
                         DurationMinutes = 12,
                         HasStrictSlotTimers = false,
                         AllowSlotCarryOver = false
@@ -267,7 +274,9 @@ public static partial class DevelopmentDataSeeder
                         MinSubItems = 0,
                         MaxSubItems = 0,
                         GradingMode = SlotGradingMode.TranscriptRubric,
-                        KeepStimulusVisible = true
+                        KeepStimulusVisible = true,
+                        ScoringRuleNotes = SeSlot1ScoringRuleNotes,
+                        AuthoringGuidelineNotes = SeSlot1AuthoringGuidelineNotes
                     },
                     new ExamStructureSlot
                     {
@@ -288,7 +297,9 @@ public static partial class DevelopmentDataSeeder
                         MinSubItems = 0,
                         MaxSubItems = 0,
                         GradingMode = SlotGradingMode.TranscriptRubric,
-                        KeepStimulusVisible = true
+                        KeepStimulusVisible = true,
+                        ScoringRuleNotes = SeSlot2ScoringRuleNotes,
+                        AuthoringGuidelineNotes = SeSlot2AuthoringGuidelineNotes
                     },
                     new ExamStructureSlot
                     {
@@ -309,7 +320,9 @@ public static partial class DevelopmentDataSeeder
                         MinSubItems = 0,
                         MaxSubItems = 0,
                         GradingMode = SlotGradingMode.TranscriptRubric,
-                        KeepStimulusVisible = true
+                        KeepStimulusVisible = true,
+                        ScoringRuleNotes = SeSlot3ScoringRuleNotes,
+                        AuthoringGuidelineNotes = SeSlot3AuthoringGuidelineNotes
                     },
                     new ExamStructureSlot
                     {
@@ -330,7 +343,9 @@ public static partial class DevelopmentDataSeeder
                         MinSubItems = 0,
                         MaxSubItems = 0,
                         GradingMode = SlotGradingMode.TextRubric,
-                        KeepStimulusVisible = true
+                        KeepStimulusVisible = true,
+                        ScoringRuleNotes = SeSlot4ScoringRuleNotes,
+                        AuthoringGuidelineNotes = SeSlot4AuthoringGuidelineNotes
                     });
             }
 

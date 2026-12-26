@@ -63,6 +63,7 @@ public sealed class OfficialExamCandidatesAndAllocationTests : IDisposable
     private readonly User _lecturer;
     private readonly User _proctor;
     private readonly User _admin;
+    private readonly DateTime _retakeStart = DateTime.UtcNow.Date.AddDays(2).AddHours(1);
     private readonly Semester _semester;
     private readonly Course _course;
     private readonly ExamStructure _structure;
@@ -122,7 +123,7 @@ public sealed class OfficialExamCandidatesAndAllocationTests : IDisposable
             Code = "FA26",
             Name = "Fall 2026",
             StartDate = new DateOnly(2026, 9, 1),
-            EndDate = new DateOnly(2026, 12, 31),
+            EndDate = DateOnly.FromDateTime(_retakeStart.AddDays(60)),
             IsActive = true
         };
 
@@ -154,6 +155,7 @@ public sealed class OfficialExamCandidatesAndAllocationTests : IDisposable
             CourseId = _course.Id,
             CreatedBy = _owningDeptHead.Id,
             Name = "PRN231 Official Structure",
+            StructureKind = ExamStructureKind.Official,
             IsActive = true
         };
 
@@ -332,6 +334,7 @@ public sealed class OfficialExamCandidatesAndAllocationTests : IDisposable
         // 4. CreateOfficialExamSession đơn lẻ trùng (Semester, Course, RE) -> 409 Conflict
         var dupSingleRe = await SendJsonAsync("POST", "/api/v1/official-exams/sessions", _officer, new
         {
+            semesterId = _semester.Id,
             courseId = _course.Id,
             examStructureId = _structure.Id,
             title = "Duplicate RE",
@@ -518,11 +521,12 @@ public sealed class OfficialExamCandidatesAndAllocationTests : IDisposable
             l3Id = l3.Id;
         }
 
+        var futureShiftStart = _retakeStart;
         var openShiftsRes = await SendJsonAsync("POST", $"/api/v1/official-exams/sessions/{sessionId}/shifts/batch", _officer, new
         {
             shiftGroupName = "Ca 1",
-            startTime = "2026-12-20T01:00:00Z",
-            endTime = "2026-12-20T03:00:00Z",
+            startTime = futureShiftStart.ToString("O"),
+            endTime = futureShiftStart.AddHours(2).ToString("O"),
             rooms = new[]
             {
                 new { roomLab = "LAB-101", maxSeats = 24, proctorUserId = _proctor.Id, examinerUserId = _lecturer.Id },
@@ -1063,7 +1067,7 @@ public sealed class OfficialExamCandidatesAndAllocationTests : IDisposable
     {
         var res = await SendJsonAsync("POST", $"/api/v1/official-exams/semesters/{_semester.Id}/sessions/batch", _officer, new
         {
-            examDate = attemptType == OfficialExamAttemptType.RetakeExam ? "2026-12-20" : "2026-12-10",
+            examDate = attemptType == OfficialExamAttemptType.RetakeExam ? _retakeStart.ToString("yyyy-MM-dd") : "2026-12-10",
             examAttemptType = attemptType,
             examInputMode = ExamInputMode.VoiceWithTranscriptEdit,
             transcriptBufferSeconds = 60,

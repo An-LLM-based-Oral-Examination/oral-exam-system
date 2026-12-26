@@ -1,6 +1,9 @@
 using System;
 using System.Linq;
 using FluentValidation;
+using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common.Interfaces;
+using OralExamination.Application.Common.Models;
 using OralExamination.Application.Common.Validation;
 using OralExamination.Domain.Enums;
 
@@ -8,14 +11,19 @@ namespace OralExamination.Application.Features.QuestionBank.Commands.CreateDraft
 
 public sealed class CreateDraftQuestionCommandValidator : AbstractValidator<CreateDraftQuestionCommand>
 {
-    public CreateDraftQuestionCommandValidator()
+    private readonly IApplicationDbContext? _context;
+
+    public CreateDraftQuestionCommandValidator(IApplicationDbContext? context = null)
     {
+        _context = context;
+
         RuleFor(v => v.CourseId).NotEmpty().WithMessage("Mã môn học không được để trống.");
         RuleFor(v => v.LecturerId).NotEmpty().WithMessage("Định danh giảng viên không được để trống.");
         RuleFor(v => v.CloId)
-            .NotNull().WithMessage("Câu hỏi bắt buộc phải gắn với một CLO của môn học.")
-            .Must(id => id.HasValue && id.Value != Guid.Empty)
-            .WithMessage("CloId không được là Guid.Empty.");
+            .Must(id => !id.HasValue || id.Value != Guid.Empty)
+            .WithMessage("CloId không được là Guid.Empty.")
+            .Must((cmd, id) => id.HasValue || IsEnglishCourse(cmd.CourseId))
+            .WithMessage("Câu hỏi bắt buộc phải gắn với một CLO của môn học.");
         RuleFor(v => v.StructureId)
             .Must(id => !id.HasValue || id.Value != Guid.Empty)
             .WithMessage("StructureId không được là Guid.Empty.");
@@ -23,13 +31,16 @@ public sealed class CreateDraftQuestionCommandValidator : AbstractValidator<Crea
         RuleFor(v => v.Content).NotEmpty().WithMessage("Nội dung câu hỏi không được để trống.");
 
         RuleFor(v => v.SampleAnswer)
-            .Must(ans => string.IsNullOrEmpty(ans) || ans.Trim().Length >= 50)
+            .Must((cmd, ans) => string.IsNullOrEmpty(ans)
+                || ans.Trim().Length >= 50
+                || (cmd.Items is { Count: > 0 } && IsClozeQuestionType(cmd.CourseId, cmd.QuestionTypeId)))
             .WithErrorCode(ValidationErrorCodes.UnprocessableEntity)
             .WithMessage("Câu trả lời mẫu (Model Answer) khi cung cấp bắt buộc phải từ 50 ký tự trở lên.");
 
         RuleFor(v => v.Difficulty)
-            .Must(d => !string.IsNullOrWhiteSpace(d) &&
-                d.Trim().ToLowerInvariant() is QuestionDifficulty.Easy or QuestionDifficulty.Medium or QuestionDifficulty.Hard)
+            .Must((cmd, d) => string.IsNullOrWhiteSpace(d)
+                ? IsEnglishCourse(cmd.CourseId)
+                : d.Trim().ToLowerInvariant() is QuestionDifficulty.Easy or QuestionDifficulty.Medium or QuestionDifficulty.Hard)
             .WithErrorCode(ValidationErrorCodes.UnprocessableEntity)
             .WithMessage("Độ khó phải là 'easy', 'medium', hoặc 'hard'.");
 
@@ -39,7 +50,9 @@ public sealed class CreateDraftQuestionCommandValidator : AbstractValidator<Crea
             .WithMessage("Nguồn câu hỏi (Source) không được vượt quá 50 ký tự.");
 
         RuleFor(v => v.BloomLevel)
-            .Must(b => BloomLevel.All.Contains(b))
+            .Must((cmd, b) => string.IsNullOrWhiteSpace(b)
+                ? IsEnglishCourse(cmd.CourseId)
+                : BloomLevel.All.Any(level => string.Equals(level, b.Trim(), StringComparison.OrdinalIgnoreCase)))
             .WithMessage("Bậc Bloom không hợp lệ.");
 
         RuleFor(v => v.ImageUrl)
@@ -49,7 +62,8 @@ public sealed class CreateDraftQuestionCommandValidator : AbstractValidator<Crea
 
         RuleFor(v => v.Rubric)
             .NotNull().WithMessage("Barem Rubric không được để trống.")
-            .When(v => !v.RubricId.HasValue || v.RubricId.Value == Guid.Empty);
+            .When(v => (!v.RubricId.HasValue || v.RubricId.Value == Guid.Empty)
+                && !(IsExamUsageScope(v.UsageScope) && IsClozeQuestionType(v.CourseId, v.QuestionTypeId)));
 
         When(v => v.Rubric != null, () =>
         {
@@ -93,5 +107,51 @@ public sealed class CreateDraftQuestionCommandValidator : AbstractValidator<Crea
                         .WithMessage("Trọng số của từng tiêu chí con phải lớn hơn 0.");
                 });
         });
+    }
+
+    private bool IsEnglishCourse(Guid courseId)
+    {
+        if (_context is null || courseId == Guid.Empty || _context.Courses is null)
+        {
+            return false;
+        }
+
+        var courseInfo = _context.Courses
+            .AsNoTracking()
+            .Where(c => c.Id == courseId)
+            .Select(c => new
+            {
+                c.Code,
+                ProgramCode = c.AcademicProgram != null ? c.AcademicProgram.Code : null
+            })
+            .FirstOrDefault();
+
+        if (courseInfo is null)
+        {
+            return false;
+        }
+
+        return SpeechCourseLanguage.IsEnglishAcademicCourse(courseInfo.ProgramCode, courseInfo.Code);
+    }
+
+    private static bool IsExamUsageScope(string? usageScope)
+    {
+        var normalized = string.IsNullOrWhiteSpace(usageScope) ? "exam" : usageScope.Trim().ToLowerInvariant();
+        return normalized is "exam" or "official_exam";
+    }
+
+    private bool IsClozeQuestionType(Guid courseId, Guid? questionTypeId)
+    {
+        if (_context is null || !questionTypeId.HasValue || questionTypeId.Value == Guid.Empty || _context.CourseQuestionTypes is null)
+        {
+            return false;
+        }
+
+        return _context.CourseQuestionTypes
+            .AsNoTracking()
+            .Any(qt => qt.Id == questionTypeId.Value
+                && qt.CourseId == courseId
+                && qt.IsActive
+                && qt.ArchetypeCode == QuestionArchetype.OralClozeReadAloud);
     }
 }

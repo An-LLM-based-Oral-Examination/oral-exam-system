@@ -59,6 +59,7 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
       isConnected: true,
       alerts: [],
       latestAlert: null,
+      incidentRevision: 0,
       reconnectVersion: 0,
       lastError: null,
       clearAlerts: vi.fn(),
@@ -177,6 +178,7 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
   }, 15_000)
 
   it('Step 4: BatchShiftCreatorModal validates room/staff conflicts and calls batchOpenShifts without raw UUID inputs', async () => {
+    vi.mocked(officialExamService.getShifts).mockResolvedValue([])
     vi.mocked(officialExamService.batchOpenShifts).mockResolvedValue({
       sessionId: 'session-1',
       shiftGroupName: 'Ca 1 - Sáng',
@@ -209,7 +211,7 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
     fireEvent.change(screen.getByLabelText('Giám khảo phòng 1'), { target: { value: 'e1' } })
     fireEvent.change(screen.getByLabelText('Giám thị phòng 2'), { target: { value: 'p1' } })
     fireEvent.change(screen.getByLabelText('Giám khảo phòng 2'), { target: { value: 'e2' } })
-    fireEvent.click(screen.getByRole('button', { name: /Mở 2 phòng thi/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Tạo Ca 1 và 2 phòng/ }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/đã được phân công ở phòng khác/)
     expect(officialExamService.batchOpenShifts).not.toHaveBeenCalled()
@@ -220,7 +222,7 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
     fireEvent.click(screen.getByRole('checkbox', { name: /Khóa phím Windows và tổ hợp chuyển ứng dụng/ }))
     expect(screen.getByRole('checkbox', { name: /Giám sát mất focus/ })).toBeChecked()
     fireEvent.click(screen.getByRole('checkbox', { name: /Giám sát mất focus/ }))
-    fireEvent.click(screen.getByRole('button', { name: /Mở 2 phòng thi/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Tạo Ca 1 và 2 phòng/ }))
 
     await waitFor(() =>
       expect(officialExamService.batchOpenShifts).toHaveBeenCalledWith(
@@ -326,8 +328,8 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
             sessionId: 'session-1',
             shiftName: 'Ca 1',
             roomLab: 'Lab 301',
-            startTime: '2026-11-20T08:00:00.000Z',
-            endTime: '2026-11-20T09:30:00.000Z',
+            startTime: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+            endTime: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
             proctorUserId: 'p1',
             examinerUserId: 'e1',
             proctorName: 'Giám thị 1',
@@ -418,6 +420,7 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
         },
       ],
       latestAlert: null,
+      incidentRevision: 0,
       reconnectVersion: 0,
       lastError: null,
       clearAlerts: vi.fn(),
@@ -434,9 +437,17 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
       </MemoryRouter>,
     )
 
-    expect(await screen.findByText('Rời cửa sổ thi lần 2')).toBeInTheDocument()
+
     expect(await screen.findByText('BYOD-MAC-001')).toBeInTheDocument()
-    expect(screen.getByText('VP: 2')).toBeInTheDocument()
+    expect(screen.getByText('Vi phạm: 2 lần')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Cảnh báo \(/ })).not.toBeInTheDocument()
+    const eventDetails = screen.getByText('Rời cửa sổ thi lần 2').closest('details')!
+    expect(eventDetails.open).toBe(true)
+    fireEvent.click(eventDetails.querySelector('summary')!)
+    expect(eventDetails.open).toBe(false)
+    fireEvent.click(eventDetails.querySelector('summary')!)
+    expect(eventDetails.open).toBe(true)
+    expect(await screen.findByText('Rời cửa sổ thi lần 2')).toBeInTheDocument()
     unmount()
 
     vi.mocked(officialExamService.getShifts).mockResolvedValue([
@@ -484,8 +495,8 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
             sessionId: 'session-1',
             shiftName: 'Ca 1',
             roomLab: 'Lab 301',
-            startTime: '2026-11-20T08:00:00.000Z',
-            endTime: '2026-11-20T09:30:00.000Z',
+            startTime: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+            endTime: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
             proctorUserId: 'p1',
             examinerUserId: 'e1',
             proctorName: 'Giám thị 1',
@@ -529,7 +540,7 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
     const roomCountInput = screen.getByLabelText('Số lượng phòng') as HTMLInputElement
     expect(roomCountInput.value).toBe('15')
     fireEvent.change(roomCountInput, { target: { value: '25' } })
-    expect(screen.getByRole('button', { name: /Mở 25 phòng thi/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Tạo Ca 1 và 25 phòng/ })).toBeInTheDocument()
   })
 
   it('EO-08: renders pagination and requests next page when CandidateRosterImportPanel has >100 candidates', async () => {
@@ -665,8 +676,8 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
             sessionId: 'session-1',
             shiftName: 'Ca 1',
             roomLab: 'Phòng 201',
-            startTime: '2026-11-20T08:00:00.000Z',
-            endTime: '2026-11-20T09:30:00.000Z',
+            startTime: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+            endTime: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
             proctorUserId: 'p1',
             examinerUserId: 'e1',
             proctorName: 'Giám thị 1',
@@ -677,7 +688,11 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
             isExamPublished: false,
           },
         ]}
-        estimate={null}
+        estimate={
+          {
+            handedOverExamSetCount: 2,
+          } as unknown as NonNullable<Parameters<typeof AutoAllocateWizardDialog>[0]['estimate']>
+        }
         onClose={vi.fn()}
         onAllocated={vi.fn()}
       />,

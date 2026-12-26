@@ -1,9 +1,10 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
+import { ErrorState } from '@/components/common/ErrorState'
 import { coloredCardTones } from '@/design/coloredCardTones'
 import { CompactPagination } from '@/components/common/CompactPagination'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  AlertTriangle,
   ArrowRight,
   Award,
   CalendarDays,
@@ -15,7 +16,6 @@ import {
   History,
   MapPin,
   Mic2,
-  RefreshCw,
   TrendingUp,
   UsersRound,
   type LucideIcon,
@@ -139,28 +139,50 @@ function formatRelativeCompletion(iso: string | null, now: Date, inProgress: boo
 function buildOverviewStats(
   courses: CourseSummary[],
   history: PracticeHistoryItem[],
+  mockHistory: MockExamHistoryItem[],
   quotas: MockExamQuota[],
   classCount: number,
   now: Date,
 ): OverviewStat[] {
-  const completed = history.filter((item) => item.status === 'completed')
-  const scored = completed.filter(
-    (item): item is PracticeHistoryItem & { averageScore: number } => item.averageScore !== null,
+  const completedPractice = history.filter((item) => item.status === 'completed')
+  const completedMocks = mockHistory.filter((item) =>
+    ['submitted', 'graded', 'completed'].includes(item.status.trim().toLowerCase()),
   )
-  const overallAverage = average(scored.map((item) => item.averageScore))
-  const passingCount = scored.filter((item) => item.averageScore >= 5).length
+  const completedCount = completedPractice.length + completedMocks.length
+  const scored: Array<{ score: number; completedAt: string }> = [
+    ...completedPractice
+      .filter(
+        (item): item is PracticeHistoryItem & { averageScore: number } =>
+          item.averageScore !== null && Number.isFinite(item.averageScore),
+      )
+      .map((item) => ({
+        score: item.averageScore,
+        completedAt: item.endedAt ?? item.startedAt,
+      })),
+    ...completedMocks
+      .filter(
+        (item): item is MockExamHistoryItem & { totalScore: number } =>
+          item.totalScore !== null && Number.isFinite(item.totalScore),
+      )
+      .map((item) => ({
+        score: item.totalScore,
+        completedAt: item.startedAt,
+      })),
+  ]
+  const overallAverage = average(scored.map((item) => item.score))
+  const passingCount = scored.filter((item) => item.score >= 5).length
   const passRate = scored.length > 0 ? Math.round((passingCount / scored.length) * 1000) / 10 : null
 
   const weekMs = 7 * 24 * 60 * 60 * 1000
   const recentScores = scored
-    .filter((item) => now.getTime() - new Date(item.endedAt ?? item.startedAt).getTime() <= weekMs)
-    .map((item) => item.averageScore)
+    .filter((item) => now.getTime() - new Date(item.completedAt).getTime() <= weekMs)
+    .map((item) => item.score)
   const previousScores = scored
     .filter((item) => {
-      const age = now.getTime() - new Date(item.endedAt ?? item.startedAt).getTime()
+      const age = now.getTime() - new Date(item.completedAt).getTime()
       return age > weekMs && age <= weekMs * 2
     })
-    .map((item) => item.averageScore)
+    .map((item) => item.score)
   const recentAverage = average(recentScores)
   const previousAverage = average(previousScores)
   const scoreDelta =
@@ -188,7 +210,7 @@ function buildOverviewStats(
     },
     {
       label: 'Phiên đã hoàn tất',
-      value: padCount(completed.length),
+      value: padCount(completedCount),
       suffix: 'Phiên',
       helper:
         quotaLimit > 0
@@ -607,12 +629,6 @@ export function StudentDashboardPage() {
         'Không tải được dữ liệu tổng quan. Vui lòng thử lại.',
       )
       setLoadError(message)
-    } else if (classesResult.status === 'rejected') {
-      const message = userMessage(
-        classesResult.reason,
-        'Không tải được danh sách lớp học. Vui lòng thử lại.',
-      )
-      setLoadError(message)
     } else if (dashboardResult.status === 'rejected') {
       const message = userMessage(
         dashboardResult.reason,
@@ -629,12 +645,6 @@ export function StudentDashboardPage() {
       const message = userMessage(
         mockHistoryResult.reason,
         'Không tải được lịch sử thi thử. Vui lòng thử lại.',
-      )
-      setLoadError(message)
-    } else if (shiftsResult.status === 'rejected') {
-      const message = userMessage(
-        shiftsResult.reason,
-        'Không tải được danh sách ca kiểm tra trên lớp. Vui lòng thử lại.',
       )
       setLoadError(message)
     } else if (semestersResult.status === 'rejected') {
@@ -657,8 +667,8 @@ export function StudentDashboardPage() {
   }, [loadDashboard])
 
   const overviewStats = useMemo(
-    () => buildOverviewStats(courses, history, quotas, classCount, now),
-    [courses, history, quotas, classCount, now],
+    () => buildOverviewStats(courses, history, mockHistory, quotas, classCount, now),
+    [courses, history, mockHistory, quotas, classCount, now],
   )
   const recentActivities = useMemo(
     () => buildRecentActivities(history, now, mockHistory, shifts ?? []),
@@ -769,23 +779,7 @@ export function StudentDashboardPage() {
       />
 
       {loadError && !isLoading && (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm text-[#a43c47]"
-        >
-          <span className="inline-flex min-w-0 flex-1 items-center gap-2 font-medium">
-            <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
-            <span>{loadError}</span>
-          </span>
-          <button
-            type="button"
-            onClick={() => void loadDashboard()}
-            className={cn(ds.outlineButton, 'h-8 min-h-8 shrink-0 px-3 text-xs')}
-          >
-            <RefreshCw className="size-3.5" aria-hidden="true" />
-            Thử lại
-          </button>
-        </div>
+        <ErrorState compact title="Không tải được dữ liệu tổng quan" description={loadError} onRetry={() => void loadDashboard()} />
       )}
 
       {publishedSuspendedTickets.length > 0 && !isLoading && (
@@ -809,7 +803,7 @@ export function StudentDashboardPage() {
                 </span>
               </div>
               <Link
-                to={`/history?id=${encodeURIComponent(ticket.ticketId)}`}
+                to={`/exam?id=${encodeURIComponent(ticket.ticketId)}`}
                 className={cn(ds.outlineButton, 'h-8 min-h-8 shrink-0 px-3 text-xs')}
               >
                 Xem chi tiết
@@ -822,7 +816,7 @@ export function StudentDashboardPage() {
 
       <section aria-label="Tóm tắt học tập" className="relative z-10 grid gap-3 md:grid-cols-3">
         {(isLoading
-          ? buildOverviewStats([], [], [], 0, now).map((stat) => ({
+          ? buildOverviewStats([], [], [], [], 0, now).map((stat) => ({
               ...stat,
               value: '…',
               helper: 'Đang đồng bộ dữ liệu...',
@@ -887,7 +881,7 @@ export function StudentDashboardPage() {
                           </span>}
                           <span className="inline-flex items-center gap-1 text-sm font-medium text-[#1E3A5F]">
                             <Clock3 className="size-3.5 shrink-0" aria-hidden="true" />
-                            <time dateTime={shift.startTime}>{new Date(shift.startTime).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })}</time>
+                            <time dateTime={shift.startTime}>{formatViDateTime(new Date(shift.startTime), { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</time>
                           </span>
                         </div>
                       </div>
@@ -910,9 +904,11 @@ export function StudentDashboardPage() {
               </div>
             ) : isLoading ? (
               <p role="status" className="text-sm text-[#1E3A5F]">Đang tải lịch kiểm tra và thi…</p>
+            ) : !shifts ? (
+              <ErrorState compact className="min-h-[202px] w-full flex-1 justify-center" title="Không tải được lịch kiểm tra" onRetry={() => void loadDashboard()} />
             ) : (
-              <EmptyState compact className="min-h-[202px] w-full flex-1 justify-center" icon={CalendarDays} title={shifts ? 'Chưa có lịch kiểm tra hoặc thi sắp tới' : 'Không tải được lịch kiểm tra'}
-                description={shifts ? 'Lịch kiểm tra và thi chính thức sẽ hiển thị khi bạn được xếp ca.' : 'Tải lại trang để thử lấy lịch ca kiểm tra.'}
+              <EmptyState compact className="min-h-[202px] w-full flex-1 justify-center" icon={CalendarDays} title="Chưa có lịch kiểm tra hoặc thi sắp tới"
+                description="Lịch kiểm tra và thi chính thức sẽ hiển thị khi bạn được xếp ca."
               />
             )}
           </div>
@@ -972,27 +968,25 @@ export function StudentDashboardPage() {
               </div>
             ) : isLoading ? (
               <p role="status" className="text-sm text-[#1E3A5F]">Đang tải phiên học…</p>
+            ) : classesLoadFailed ? (
+              <ErrorState compact className="min-h-[202px] w-full flex-1 justify-center" title="Không tải được danh sách lớp" onRetry={() => void loadDashboard()} />
             ) : (
               <EmptyState
                 compact
                 className="min-h-[202px] w-full flex-1 justify-center"
                 icon={Mic2}
                 title={
-                  classesLoadFailed
-                    ? 'Không tải được danh sách lớp'
-                    : classCount === 0
+                  classCount === 0
                       ? 'Chưa tham gia lớp'
                       : 'Chưa có phiên đang dở'
                 }
                 description={
-                  classesLoadFailed
-                    ? undefined
-                    : classCount === 0
+                  classCount === 0
                       ? 'Tham gia lớp để luyện tập hoặc thi thử.'
                       : 'Bắt đầu luyện tập hoặc thi thử.'
                 }
                 action={
-                  classesLoadFailed ? undefined : classCount === 0 ? (
+                  classCount === 0 ? (
                     <Link to="/classes" className={ds.primaryButton}>Tìm lớp</Link>
                   ) : (
                     <>

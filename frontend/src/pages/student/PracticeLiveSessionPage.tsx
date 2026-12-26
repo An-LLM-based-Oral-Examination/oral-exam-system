@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useBlocker, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -24,6 +24,7 @@ import {
 import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
 import { ds } from '@/design/system'
+import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { LoadingState } from '@/components/common/LoadingState'
 import { fieldLabelClass } from '@/components/common/formFieldClasses'
@@ -600,8 +601,20 @@ export function PracticeLiveSessionPage({
 
   const handleDiscardRecoveredDraft = () => {
     if (!recoverableDraft) return
-    clearLiveDraft(recoverableDraft.sessionId)
+    const draftToDiscard = recoverableDraft
+    clearLiveDraft(draftToDiscard.sessionId)
     setRecoverableDraft(null)
+    const hadAnyUserTurn = draftToDiscard.turns.some(
+      (turn) => turn.role === 'student' && turn.text.trim().length > 0,
+    )
+    void practiceService
+      .abortLiveSession(draftToDiscard.sessionId, {
+        reason: 'draft_discarded_by_student',
+        hadAnyUserTurn,
+      })
+      .catch(() => {
+        // Best-effort abort so backend clears the active live session lock
+      })
   }
 
   // Step 1: Pre-Flight Mic check inside user click gesture (ZERO quota burned on failure)
@@ -1091,6 +1104,35 @@ export function PracticeLiveSessionPage({
     }
   }, [])
 
+  const isLivePhase =
+    Boolean(tokenSession) &&
+    (fsmState === 'CONNECTING_WS' || fsmState === 'DISCUSSING' || fsmState === 'WARNING_OFF_TOPIC')
+
+  const blocker = useBlocker(() => {
+    const state = fsmStateRef.current
+    const active = tokenSessionRef.current
+    const isLiveActive =
+      Boolean(active) &&
+      (state === 'CONNECTING_WS' || state === 'DISCUSSING' || state === 'WARNING_OFF_TOPIC')
+    return isLiveActive && !finalizedOrAbortedRef.current && !finalizingRef.current
+  })
+
+  useEffect(() => {
+    if (!isLivePhase) return
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      const state = fsmStateRef.current
+      const active = tokenSessionRef.current
+      const isLiveActive =
+        Boolean(active) &&
+        (state === 'CONNECTING_WS' || state === 'DISCUSSING' || state === 'WARNING_OFF_TOPIC')
+      if (!isLiveActive || finalizedOrAbortedRef.current || finalizingRef.current) return
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload)
+  }, [isLivePhase])
+
   const handleTogglePushToTalk = (nextEnabled: boolean) => {
     setPushToTalkMode(nextEnabled)
     setPushToTalkTalking(false)
@@ -1269,6 +1311,27 @@ export function PracticeLiveSessionPage({
   }
 
   const handleResetToIdle = () => {
+    const pendingSessionId =
+      pendingCompletePayload?.sessionId ?? tokenSessionRef.current?.sessionId ?? null
+    const pendingTurns = pendingCompletePayload?.payload.turns ?? turnsRef.current
+    const shouldBestEffortAbort =
+      Boolean(pendingSessionId) &&
+      (Boolean(pendingCompletePayload) || !finalizedOrAbortedRef.current)
+    if (pendingSessionId && shouldBestEffortAbort) {
+      finalizedOrAbortedRef.current = true
+      clearLiveDraft(pendingSessionId)
+      const hadAnyUserTurn = pendingTurns.some(
+        (turn) => turn.role === 'student' && turn.text.trim().length > 0,
+      )
+      void practiceService
+        .abortLiveSession(pendingSessionId, {
+          reason: 'complete_retry_aborted_by_student',
+          hadAnyUserTurn,
+        })
+        .catch(() => {
+          // Best-effort abort so failed /complete retries do not hit 7-minute 409 lockouts
+        })
+    }
     cleanupMediaAndSocket()
     setTokenSession(null)
     tokenSessionRef.current = null
@@ -2557,6 +2620,19 @@ export function PracticeLiveSessionPage({
             </Link>
           </div>
         </section>
+      ) : null}
+
+      {blocker.state === 'blocked' ? (
+        <ConfirmDialog
+          tone="warning"
+          icon={AlertTriangle}
+          title="Rời phiên luyện nói trực tiếp?"
+          message="Phiên luyện nói Live đang diễn ra. Nếu rời trang lúc này, cuộc hội thoại hiện tại sẽ bị hủy."
+          confirmLabel="Rời trang & Hủy phiên"
+          cancelLabel="Tiếp tục luyện tập"
+          onCancel={() => blocker.reset()}
+          onConfirm={() => blocker.proceed()}
+        />
       ) : null}
     </div>
   )

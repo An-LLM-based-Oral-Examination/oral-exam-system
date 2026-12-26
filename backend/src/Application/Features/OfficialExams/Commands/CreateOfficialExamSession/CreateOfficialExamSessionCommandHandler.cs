@@ -143,7 +143,7 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
         if (duplicateExists)
         {
             return Result<OfficialExamSessionResponse>.Failure(
-                $"CONFLICT: Môn {course.Code} đã có đợt {attemptDisplayLabel} trong học kỳ này. Vui lòng mở chi tiết đợt {attemptDisplayLabel} hiện có để thêm ca thi mới.");
+                $"CONFLICT: Môn {course.Code} đã có đợt {attemptDisplayLabel} trong học kỳ này. Nếu muốn tạo lại, vui lòng xóa đợt {attemptDisplayLabel} hiện có trước khi xuất bản mở ca thi.");
         }
 
         if (request.ExamStructureId.HasValue && request.ExamStructureId.Value != Guid.Empty)

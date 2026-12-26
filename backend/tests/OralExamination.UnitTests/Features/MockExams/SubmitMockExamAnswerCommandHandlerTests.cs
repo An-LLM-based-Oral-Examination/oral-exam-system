@@ -836,7 +836,9 @@ public class SubmitMockExamAnswerCommandHandlerTests
 
     [Theory]
     [InlineData("ENT", "SPK101", "lang:en")]
-    [InlineData("SE", "ENT104", "ENT104 - English 1")]
+    [InlineData("SE", "ENT104", "lang:en")]
+    [InlineData("ENG", "PEN401", "lang:en")]
+    [InlineData("SE", "SWD392", "SWD392 - English 1")]
     public async Task Handle_UsesAcademicProgramToSetEnglishTranscriptionHint(
         string programCode, string courseCode, string? expectedHint)
     {

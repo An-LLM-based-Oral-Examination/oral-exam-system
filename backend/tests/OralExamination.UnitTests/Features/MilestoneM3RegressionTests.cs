@@ -382,10 +382,18 @@ public sealed class MilestoneM3RegressionTests
         var mockRes = await new GetMockExamSessionDetailQueryHandler(context).Handle(
             new GetMockExamSessionDetailQuery(mockSession.Id, studentId, AttemptLazyGrading: false), CancellationToken.None);
         mockRes.IsSuccess.Should().BeTrue();
-        mockRes.Value.TranscriptBufferSeconds.Should().Be(120);
+        mockRes.Value.TranscriptBufferSeconds.Should().Be(95);
         mockRes.Value.MaxFollowUps.Should().Be(3);
         mockRes.Value.Questions.Single().CloCode.Should().Be("CLO2");
         mockRes.Value.Questions.Single().CriteriaScores.Single().CloCode.Should().Be("CLO2");
+
+        course.TranscriptBufferSeconds = 0;
+        await context.SaveChangesAsync();
+
+        var mockFallbackRes = await new GetMockExamSessionDetailQueryHandler(context).Handle(
+            new GetMockExamSessionDetailQuery(mockSession.Id, studentId, AttemptLazyGrading: false), CancellationToken.None);
+        mockFallbackRes.IsSuccess.Should().BeTrue();
+        mockFallbackRes.Value.TranscriptBufferSeconds.Should().Be(120);
     }
 
     // ── M3-1: Lecturer assignment queries require IsActive && Role == Lecturer ──
@@ -582,13 +590,13 @@ public sealed class MilestoneM3RegressionTests
             new CreateExamSetCommand(structure.Id, course.Id, null, "SAMPLE-DUP", [qInReal.Id], head.Id, UserRole.DepartmentHead, IsSampleSet: true),
             CancellationToken.None);
         createBlocked.IsSuccess.Should().BeFalse();
-        createBlocked.Error.Should().StartWith("UNPROCESSABLE:");
+        createBlocked.Error.Should().StartWith("FORBIDDEN:");
 
         var updateBlocked = await new UpdateExamSetCommandHandler(context).Handle(
             new UpdateExamSetCommand(sampleSet.Id, "SAMPLE-01", [qInReal.Id], head.Id, UserRole.DepartmentHead),
             CancellationToken.None);
         updateBlocked.IsSuccess.Should().BeFalse();
-        updateBlocked.Error.Should().StartWith("UNPROCESSABLE:");
+        updateBlocked.Error.Should().StartWith("FORBIDDEN:");
 
         // Bank has 3 easy questions total, minus 1 in sampleSet = 2 easy questions usable (enough for 2 papers * 1 easy = 0 additional)
         var capRes = await new ExamPaperAnalysisQueryHandler(context).Handle(
@@ -1396,12 +1404,16 @@ public sealed class MilestoneM3RegressionTests
             new CreateExamSetCommand(structureA.Id, course.Id, null, "PRN233-SAMPLE-BAD", [qLegacy.Id], head.Id, UserRole.DepartmentHead, IsSampleSet: true),
             CancellationToken.None);
         sampleWithRealQ.IsSuccess.Should().BeFalse();
-        sampleWithRealQ.Error.Should().StartWith("UNPROCESSABLE:");
+        sampleWithRealQ.Error.Should().StartWith("FORBIDDEN:");
 
         var validSample = await createHandler.Handle(
             new CreateExamSetCommand(structureA.Id, course.Id, null, "PRN233-SAMPLE-OK", [qSample.Id], head.Id, UserRole.DepartmentHead, IsSampleSet: true),
             CancellationToken.None);
-        validSample.IsSuccess.Should().BeTrue(validSample.Error);
+        validSample.IsSuccess.Should().BeFalse();
+        var legacySample = new ExamSet { Id = Guid.NewGuid(), StructureId = structureA.Id, CourseId = course.Id, CreatedBy = head.Id, SetCode = "LEGACY", Status = ExamSetStatus.Draft, IsSampleSet = true, IsActive = true };
+        legacySample.ExamSetQuestions.Add(new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = legacySample.Id, ExamQuestionId = qSample.Id, SourceQuestionId = qSample.Id, OrderIndex = 1 });
+        context.ExamSets.Add(legacySample);
+        await context.SaveChangesAsync();
 
         var sessionAUseSampleQ = await createHandler.Handle(
             new CreateExamSetCommand(structureA.Id, course.Id, sessionA.Id, "SESA-SAMPLE-BLOCKED", [qSample.Id, qExtraA.Id], lecA.Id, UserRole.Lecturer, AssignmentId: assignLecA.Id),

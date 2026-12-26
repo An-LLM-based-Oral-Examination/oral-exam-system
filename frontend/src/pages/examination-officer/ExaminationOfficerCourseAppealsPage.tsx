@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Check, LoaderCircle, RefreshCw, Search, Sparkles, UserRound, Users } from 'lucide-react'
+import { ArrowLeft, Check, FileText, LoaderCircle, RefreshCw, Search, Sparkles, Users, X } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { EmptyState } from '@/components/common/EmptyState'
+import { FilterDropMenu } from '@/components/common/FilterDropMenu'
+import { StatusTabs } from '@/components/common/StatusTabs'
 import { toast } from '@/components/common/toastStore'
 import { eoUi } from '@/components/examination-officer/eoUi'
 import { appealsService } from '@/services/appeals.service'
@@ -24,7 +26,18 @@ const MAX_STUDENTS_PER_COURSE = 12
 const MAX_ACTIVE_APPEALS_PER_LECTURER = 24
 const DEFAULT_SYSTEM_REVIEW_NOTE = 'Đồng ý cập nhật điểm theo kết quả giảng viên chấm lại.'
 
-type AppealFilter = 'ALL' | 'UNASSIGNED' | 'ASSIGNED' | 'LEGACY' | 'DONE'
+type AppealFilter = 'ALL' | 'UNASSIGNED' | 'ASSIGNED' | 'LEGACY' | 'DONE' | 'CANCELLED'
+
+const APPEAL_TABLE_COLUMNS =
+  'text-left xl:gap-x-3 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1.15fr)_minmax(0,0.55fr)_minmax(0,0.9fr)_minmax(0,1.5fr)]'
+const APPEAL_STATUS_TAB_DOT_CLASSES = {
+  ALL: 'bg-[#1C4D8D]',
+  UNASSIGNED: 'bg-amber-500',
+  ASSIGNED: 'bg-violet-600',
+  LEGACY: 'bg-orange-500',
+  DONE: 'bg-emerald-600',
+  CANCELLED: 'bg-rose-600',
+} as const
 
 interface CourseAppealData {
   appeals: Appeal[]
@@ -43,12 +56,12 @@ function getReadableSemester(semesterId: string, semesters: SemesterOption[]): s
 function appealStatusLabel(appeal: Appeal): { text: string; className: string } {
   const status = normalizeAppealStatus(appeal.status)
   if (status === 'SUBMITTED_TO_EXAM_OFFICE') return { text: 'Chờ phân công', className: eoUi.pillWarning }
-  if (status === 'ASSIGNED_TO_LECTURER') return { text: 'Đã giao chấm lại', className: eoUi.pillBrand }
-  if (status === 'REGRADED_BY_LECTURER') return { text: 'Chờ cập nhật điểm', className: eoUi.pillBrand }
+  if (status === 'ASSIGNED_TO_LECTURER') return { text: 'Đang chấm lại', className: eoUi.pillBrand }
+  if (status === 'REGRADED_BY_LECTURER') return { text: 'Đơn cũ chờ cập nhật', className: eoUi.pillBrand }
   if (status === 'APPROVED') return { text: 'Đã chốt điểm', className: eoUi.pillSuccess }
   if (status === 'REJECTED') return { text: 'Đã từ chối', className: eoUi.pillDanger }
   if (status === 'CANCELLED') return { text: 'Đã hủy', className: eoUi.pillDanger }
-  return { text: 'Đã hoàn tất', className: eoUi.pillSuccess }
+  return { text: 'Trạng thái chưa xác định', className: eoUi.pillNeutral }
 }
 
 function matchesFilter(appeal: Appeal, filter: AppealFilter): boolean {
@@ -56,8 +69,52 @@ function matchesFilter(appeal: Appeal, filter: AppealFilter): boolean {
   if (filter === 'UNASSIGNED') return status === 'SUBMITTED_TO_EXAM_OFFICE'
   if (filter === 'ASSIGNED') return status === 'ASSIGNED_TO_LECTURER'
   if (filter === 'LEGACY') return status === 'REGRADED_BY_LECTURER'
-  if (filter === 'DONE') return ['APPROVED', 'REJECTED', 'CANCELLED'].includes(status)
+  if (filter === 'DONE') return ['APPROVED', 'REJECTED'].includes(status)
+  if (filter === 'CANCELLED') return status === 'CANCELLED'
   return true
+}
+
+function getAppealPriority(status: string): number {
+  if (status === 'SUBMITTED_TO_EXAM_OFFICE') return 0
+  if (status === 'REGRADED_BY_LECTURER') return 1
+  if (status === 'ASSIGNED_TO_LECTURER') return 2
+  if (status === 'APPROVED' || status === 'REJECTED') return 3
+  if (status === 'CANCELLED') return 4
+  return 5
+}
+
+function compareAppealsByWorkflowPriority(left: Appeal, right: Appeal): number {
+  const leftStatus = normalizeAppealStatus(left.status)
+  const rightStatus = normalizeAppealStatus(right.status)
+  const priorityDifference = getAppealPriority(leftStatus) - getAppealPriority(rightStatus)
+  if (priorityDifference !== 0) return priorityDifference
+
+  const leftTime = Date.parse(left.createdAt)
+  const rightTime = Date.parse(right.createdAt)
+  const validLeftTime = Number.isFinite(leftTime)
+  const validRightTime = Number.isFinite(rightTime)
+  if (validLeftTime && validRightTime && leftTime !== rightTime) {
+    return getAppealPriority(leftStatus) <= 2 ? leftTime - rightTime : rightTime - leftTime
+  }
+  if (validLeftTime !== validRightTime) return validLeftTime ? -1 : 1
+  return left.id.localeCompare(right.id)
+}
+
+function formatAppealDateTime(value: string): string {
+  if (!value) return 'Chưa có thông tin'
+  const parsed = new Date(value)
+  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString('vi-VN')
+}
+
+function formatAppealDateTimeParts(value: string): { date: string; time: string | null } {
+  if (!value) return { date: 'Chưa có thông tin', time: null }
+  const parsed = new Date(value)
+  if (Number.isNaN(parsed.getTime())) return { date: value, time: null }
+
+  return {
+    date: parsed.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' }),
+    time: parsed.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+  }
 }
 
 function pendingDraftCounts(drafts: Readonly<Record<string, string>>): Map<string, number> {
@@ -94,6 +151,189 @@ function isLecturerEligibleForAppeal(
   return Boolean(eligible?.includes(lecturerId))
 }
 
+interface AppealDetailsDrawerProps {
+  appeal: Appeal
+  appealNumber?: { number: number; total: number }
+  sessionTitle: string
+  assignedLecturerName: string
+  onClose: () => void
+}
+
+function AppealDetailsDrawer({
+  appeal,
+  appealNumber,
+  sessionTitle,
+  assignedLecturerName,
+  onClose,
+}: AppealDetailsDrawerProps) {
+  const dialogRef = useRef<HTMLElement | null>(null)
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null)
+  const status = appealStatusLabel(appeal)
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog) return
+
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const previousBodyOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    closeButtonRef.current?.focus()
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        onClose()
+        return
+      }
+      if (event.key !== 'Tab') return
+
+      const focusable = Array.from(
+        dialog.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+        ),
+      )
+      if (focusable.length === 0) {
+        event.preventDefault()
+        dialog.focus()
+        return
+      }
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog)) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+      document.body.style.overflow = previousBodyOverflow
+      previousFocus?.focus()
+    }
+  }, [onClose])
+
+  const formattedOriginalScore =
+    typeof appeal.originalScore === 'number' && Number.isFinite(appeal.originalScore)
+      ? appeal.originalScore.toFixed(2)
+      : 'Chưa có dữ liệu'
+
+  return (
+    <div
+      className="fixed inset-0 z-[100] flex justify-end bg-[#102B4F]/40 backdrop-blur-[2px]"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose()
+      }}
+    >
+      <section
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="appeal-details-title"
+        tabIndex={-1}
+        className="flex h-full w-full max-w-2xl flex-col border-l border-[#B7CCE2] bg-white shadow-[-18px_0_48px_-22px_rgba(15,40,84,0.5)] outline-none"
+      >
+        <header className="flex shrink-0 items-start justify-between gap-4 border-b border-[#D6E4F2] bg-[#F4F9FD] px-5 py-4 sm:px-7">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold uppercase tracking-wide text-[#526D8F]">Chi tiết phúc khảo</p>
+            <h2 id="appeal-details-title" className="mt-1 text-lg font-bold text-[#0F2854]">
+              {appealNumber ? `Đơn #${appealNumber.number} / ${appealNumber.total}` : 'Đơn phúc khảo'}
+            </h2>
+            <p className="mt-1 truncate text-sm text-[#526D8F]">{sessionTitle || appeal.sessionTitle || 'Chưa rõ đợt thi'}</p>
+          </div>
+          <button
+            ref={closeButtonRef}
+            type="button"
+            aria-label="Đóng chi tiết đơn"
+            onClick={onClose}
+            className={cn(eoUi.btnOutline, 'size-10 shrink-0 px-0')}
+          >
+            <X className="size-4" aria-hidden="true" />
+          </button>
+        </header>
+
+        <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5 sm:px-7">
+          <span className={status.className}>{status.text}</span>
+
+          <section aria-labelledby="appeal-student-info-title" className="rounded-2xl border border-[#D6E4F2] bg-white p-4">
+            <h3 id="appeal-student-info-title" className="text-sm font-bold text-[#0F2854]">Thông tin sinh viên</h3>
+            <dl className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <dt className="text-xs text-[#526D8F]">Họ tên</dt>
+                <dd className="mt-0.5 text-sm font-semibold text-[#0F2854]">{appeal.studentName || 'Chưa có thông tin'}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-[#526D8F]">MSSV</dt>
+                <dd className="mt-0.5 font-mono text-sm font-semibold text-[#0F2854]">{appeal.studentCode || 'Chưa có thông tin'}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-[#526D8F]">Ngày gửi đơn</dt>
+                <dd className="mt-0.5 text-sm font-medium text-[#0F2854]">{formatAppealDateTime(appeal.createdAt)}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-[#526D8F]">Đợt thi</dt>
+                <dd className="mt-0.5 text-sm font-medium text-[#0F2854]">{sessionTitle || appeal.sessionTitle || 'Chưa có thông tin'}</dd>
+              </div>
+            </dl>
+          </section>
+
+          <section aria-labelledby="appeal-score-title" className="rounded-2xl border border-[#D6E4F2] bg-white p-4">
+            <h3 id="appeal-score-title" className="text-sm font-bold text-[#0F2854]">Thông tin điểm</h3>
+            <dl className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <dt className="text-xs text-[#526D8F]">Điểm gốc</dt>
+                <dd className="mt-0.5 text-lg font-bold tabular-nums text-[#0F2854]">{formattedOriginalScore}</dd>
+              </div>
+              {appeal.proposedScore !== null ? (
+                <div>
+                  <dt className="text-xs text-[#526D8F]">Điểm đề xuất</dt>
+                  <dd className="mt-0.5 text-lg font-bold tabular-nums text-[#0F2854]">{appeal.proposedScore.toFixed(2)}</dd>
+                </div>
+              ) : null}
+              {assignedLecturerName ? (
+                <div className="sm:col-span-2">
+                  <dt className="text-xs text-[#526D8F]">Giảng viên chấm lại</dt>
+                  <dd className="mt-0.5 text-sm font-semibold text-[#0F2854]">{assignedLecturerName}</dd>
+                </div>
+              ) : null}
+            </dl>
+          </section>
+
+          <section aria-labelledby="appeal-reason-title" className="rounded-2xl border border-[#D6E4F2] bg-white p-4">
+            <h3 id="appeal-reason-title" className="text-sm font-bold text-[#0F2854]">Lý do phúc khảo</h3>
+            <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-[#314D70]">{appeal.reason || 'Sinh viên chưa cung cấp lý do.'}</p>
+          </section>
+
+          {appeal.reviewNotes || appeal.decisionNotes ? (
+            <section aria-labelledby="appeal-review-title" className="rounded-2xl border border-[#D6E4F2] bg-[#F8FBFE] p-4">
+              <h3 id="appeal-review-title" className="text-sm font-bold text-[#0F2854]">Nhận xét và quyết định</h3>
+              {appeal.reviewNotes ? (
+                <div className="mt-2">
+                  <p className="text-xs font-semibold text-[#526D8F]">Nhận xét</p>
+                  <p className="mt-0.5 whitespace-pre-wrap break-words text-sm leading-6 text-[#314D70]">{appeal.reviewNotes}</p>
+                </div>
+              ) : null}
+              {appeal.decisionNotes ? (
+                <div className="mt-3">
+                  <p className="text-xs font-semibold text-[#526D8F]">Ghi chú quyết định</p>
+                  <p className="mt-0.5 whitespace-pre-wrap break-words text-sm leading-6 text-[#314D70]">{appeal.decisionNotes}</p>
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+        </div>
+
+        <footer className="flex shrink-0 justify-end border-t border-[#D6E4F2] bg-[#F8FBFE] px-5 py-3 sm:px-7">
+          <button type="button" className={eoUi.btnOutline} onClick={onClose}>Đóng</button>
+        </footer>
+      </section>
+    </div>
+  )
+}
+
 export function ExaminationOfficerCourseAppealsPage() {
   const { courseId = '' } = useParams<{ courseId: string }>()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -108,11 +348,13 @@ export function ExaminationOfficerCourseAppealsPage() {
   const [pageError, setPageError] = useState('')
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<AppealFilter>('ALL')
+  const [selectedAppealId, setSelectedAppealId] = useState('')
   const [draftAssignments, setDraftAssignments] = useState<Record<string, string>>({})
   const [reassigningAppealId, setReassigningAppealId] = useState('')
   const [reassignLecturerId, setReassignLecturerId] = useState('')
   const [busyAppealId, setBusyAppealId] = useState('')
   const [savingBatch, setSavingBatch] = useState(false)
+  const closeAppealDetails = useCallback(() => setSelectedAppealId(''), [])
   const loadVersion = useRef(0)
   const lastHighlightedId = useRef('')
   const hasLoaded = useRef(false)
@@ -268,6 +510,7 @@ export function ExaminationOfficerCourseAppealsPage() {
       if (!isActive) return
       if (scopeChanged) {
         setDraftAssignments({})
+        setSelectedAppealId('')
         setReassigningAppealId('')
         setReassignLecturerId('')
         setSearch('')
@@ -305,7 +548,7 @@ export function ExaminationOfficerCourseAppealsPage() {
     return [...data.appeals]
       .filter((appeal) => matchesFilter(appeal, filter))
       .filter((appeal) => !term || stripVietnameseDiacritics(`${appeal.studentName} ${appeal.studentCode}`).includes(term))
-      .sort((left, right) => left.studentName.localeCompare(right.studentName) || left.studentCode.localeCompare(right.studentCode))
+      .sort(compareAppealsByWorkflowPriority)
   }, [data.appeals, filter, search])
   const appealNumbers = useMemo(() => {
     const appealsByStudent = new Map<string, Appeal[]>()
@@ -433,6 +676,8 @@ export function ExaminationOfficerCourseAppealsPage() {
   const waitingAssignmentCount = data.appeals.filter((appeal) => normalizeAppealStatus(appeal.status) === 'SUBMITTED_TO_EXAM_OFFICE').length
   const waitingUpdateCount = data.appeals.filter((appeal) => normalizeAppealStatus(appeal.status) === 'REGRADED_BY_LECTURER').length
   const assignedCount = data.appeals.filter((appeal) => normalizeAppealStatus(appeal.status) === 'ASSIGNED_TO_LECTURER').length
+  const completedCount = data.appeals.filter((appeal) => ['APPROVED', 'REJECTED'].includes(normalizeAppealStatus(appeal.status))).length
+  const cancelledCount = data.appeals.filter((appeal) => normalizeAppealStatus(appeal.status) === 'CANCELLED').length
   const isAnySingleActionBusy = Boolean(busyAppealId)
   const pendingIds = new Set(data.appeals
     .filter((appeal) => normalizeAppealStatus(appeal.status) === 'SUBMITTED_TO_EXAM_OFFICE')
@@ -440,13 +685,32 @@ export function ExaminationOfficerCourseAppealsPage() {
   const validDraftEntries = Object.entries(draftAssignments)
     .filter(([appealId, lecturerId]) => pendingIds.has(appealId) && Boolean(lecturerId))
   const draftCount = validDraftEntries.length
-  const lecturerChips = data.lecturers.map((lecturer) => ({
-    ...lecturer,
-    courseStudentCount: loads.get(lecturer.lecturerId)?.size ?? 0,
-    globalDraftCount: draftCounts.get(lecturer.lecturerId) ?? 0,
-  }))
+  const selectedAppeal = data.appeals.find((appeal) => appeal.id === selectedAppealId)
+  const selectedAppealSession = selectedAppeal
+    ? data.sessions.find((session) => session.id === selectedAppeal.sessionId)
+    : undefined
+  const selectedAppealLecturer = selectedAppeal
+    ? data.lecturers.find((lecturer) => lecturer.lecturerId === selectedAppeal.assignedTo)
+    : undefined
 
   const displaySession = data.sessions.find((session) => session.semesterId === semesterId) ?? data.sessions[0]
+  const appealStatusTabs = ([
+    ['ALL', 'Tất cả', data.appeals.length],
+    ['UNASSIGNED', 'Chờ phân công', waitingAssignmentCount],
+    ['ASSIGNED', 'Đang chấm lại', assignedCount],
+    ...(waitingUpdateCount > 0 || filter === 'LEGACY'
+      ? ([['LEGACY', 'Đơn cũ chờ cập nhật', waitingUpdateCount]] as const)
+      : []),
+    ['DONE', 'Đã hoàn tất', completedCount],
+    ...(cancelledCount > 0 || filter === 'CANCELLED'
+      ? ([['CANCELLED', 'Đã hủy', cancelledCount]] as const)
+      : []),
+  ] as const).map(([value, label, count]) => ({
+    value,
+    label,
+    count,
+    dotClass: APPEAL_STATUS_TAB_DOT_CLASSES[value],
+  }))
   const pageTitle = courseGroup
     ? `${courseGroup.courseCode} · ${courseGroup.courseName}`
     : displaySession
@@ -500,8 +764,9 @@ export function ExaminationOfficerCourseAppealsPage() {
           {semesterId ? <p className={eoUi.pageSubtitle}>Học kỳ {courseGroup?.semesterCode || getReadableSemester(semesterId, data.semesters)}</p> : null}
         </div>
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-          <span className={eoUi.bannerPill}>Chờ phân: {waitingAssignmentCount}</span>
-          <span className={eoUi.bannerPill}>Đã giao: {assignedCount}</span>
+          <span className={eoUi.bannerPill}>Chờ phân công: {waitingAssignmentCount}</span>
+          <span className={eoUi.bannerPill}>Đang chấm lại: {assignedCount}</span>
+          {waitingUpdateCount > 0 ? <span className={eoUi.bannerPill}>Đơn cũ chờ cập nhật: {waitingUpdateCount}</span> : null}
           {waitingAssignmentCount > 0 ? (
             <button type="button" className={eoUi.bannerBtnPrimary} onClick={suggestAssignments} disabled={loading || refreshing || savingBatch || isAnySingleActionBusy || data.loadErrors.length > 0 || data.lecturers.length === 0}>
               <Sparkles className="size-3.5" aria-hidden="true" />
@@ -552,52 +817,19 @@ export function ExaminationOfficerCourseAppealsPage() {
             </div>
           ) : null}
 
-          <section aria-label="Tải giảng viên trong môn" className={cn(eoUi.card, 'p-4')}>
-            <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-[#0F2854]">
-              <Users className="size-4 text-[#1C4D8D]" aria-hidden="true" />
-              Tải giảng viên · {courseGroup?.semesterCode || getReadableSemester(semesterId, data.semesters)} · tối đa 12 SV/GV
-            </div>
-            {lecturerChips.length > 0 ? (
-              <div className="flex flex-wrap gap-2">
-              {lecturerChips.map((lecturer) => {
-                  const tone = lecturer.courseStudentCount >= 12 ? 'border-rose-300 bg-rose-50 text-rose-800' : lecturer.courseStudentCount >= 10 ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-[#7EAAD6] bg-[#EEF6FD] text-[#153A6B]'
-                  const globalActiveCount = (lecturer.existingActiveCount
-                    ?? MAX_ACTIVE_APPEALS_PER_LECTURER - remainingGlobalQuota(lecturer)) + lecturer.globalDraftCount
-                  return (
-                    <span key={lecturer.lecturerId} className={cn('inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold tabular-nums', tone)}>
-                      <UserRound className="size-3.5" aria-hidden="true" />
-                      {lecturer.lecturerName} · {lecturer.courseStudentCount}/12 SV
-                      {globalActiveCount >= 18 ? <span className="font-normal">· toàn hệ thống {globalActiveCount}/24</span> : null}
-                    </span>
-                  )
-                })}
-              </div>
-            ) : (
-              <p className="text-sm text-[#314D70]">Chưa có giảng viên trong danh sách môn học.</p>
-            )}
-          </section>
-
           <section aria-label="Tìm và lọc đơn phúc khảo" className={cn(eoUi.card, 'flex flex-col gap-3 p-3.5 lg:flex-row lg:items-center lg:justify-between sm:p-4')}>
             <label className="relative min-w-0 flex-1 lg:max-w-sm">
               <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#314D70]" aria-hidden="true" />
               <span className="sr-only">Tìm tên sinh viên hoặc mã sinh viên</span>
-              <input className={cn(eoUi.inputField, 'pl-9')} value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tìm tên sinh viên..." />
+              <input className={cn(eoUi.inputField, 'pl-9')} value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tìm theo tên sinh viên hoặc MSSV..." />
             </label>
-            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Lọc trạng thái đơn">
-              {([
-                ['ALL', 'Tất cả', data.appeals.length],
-                ['UNASSIGNED', 'Chờ phân', waitingAssignmentCount],
-                ['ASSIGNED', 'Đã giao', assignedCount],
-                ...(waitingUpdateCount > 0 || filter === 'LEGACY'
-                  ? ([['LEGACY', 'Chờ cập nhật', waitingUpdateCount]] as const)
-                  : []),
-                ['DONE', 'Hoàn tất', data.appeals.filter((appeal) => ['APPROVED', 'REJECTED', 'CANCELLED'].includes(normalizeAppealStatus(appeal.status))).length],
-              ] as const).map(([value, label, count]) => (
-                <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)} className={cn('min-h-9 rounded-full border px-3 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]', filter === value ? 'border-[#1C4D8D] bg-[#E4F2FC] text-[#0F2854]' : 'border-[#7EAAD6] bg-white text-[#2B476B] hover:border-[#1C4D8D] hover:bg-[#F3F8FD]')}>
-                  {label} <span className="ml-1 tabular-nums">{count}</span>
-                </button>
-              ))}
-            </div>
+            <StatusTabs
+              label="Lọc trạng thái đơn"
+              value={filter}
+              options={appealStatusTabs}
+              onChange={setFilter}
+              variant="tabs"
+            />
           </section>
 
           {refreshing ? <p role="status" className="sr-only">Đang làm mới dữ liệu…</p> : null}
@@ -605,10 +837,13 @@ export function ExaminationOfficerCourseAppealsPage() {
             <EmptyState icon={Users} title={data.appeals.length === 0 ? 'Chưa có đơn trong học kỳ này' : 'Không tìm thấy đơn phù hợp'} description={data.appeals.length === 0 ? 'Đơn của sinh viên sẽ xuất hiện tại đây khi được gửi.' : 'Thử đổi từ khóa hoặc bộ lọc trạng thái.'} compact />
           ) : (
             <section aria-label="Danh sách sinh viên phúc khảo" className={eoUi.card}>
-              <div role="table" aria-label="Sinh viên và giảng viên chấm lại">
-                <div role="rowgroup" className="hidden bg-[#E3F0FC] sm:block">
-                  <div role="row" className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] border-b-[1.5px] border-[#78A5D4] px-5 py-3 text-xs font-semibold uppercase tracking-wide text-[#153661]">
+              <div role="table" aria-label="Danh sách đơn phúc khảo">
+                <div role="rowgroup" className="hidden bg-[#E3F0FC] xl:block">
+                  <div role="row" className={cn('grid border-b-[1.5px] border-[#78A5D4] px-5 py-3 text-xs font-semibold uppercase tracking-wide text-[#153661]', APPEAL_TABLE_COLUMNS)}>
                     <div role="columnheader">Sinh viên</div>
+                    <div role="columnheader">Đơn phúc khảo</div>
+                    <div role="columnheader">Điểm gốc</div>
+                    <div role="columnheader">Trạng thái</div>
                     <div role="columnheader">Giảng viên chấm lại</div>
                   </div>
                 </div>
@@ -625,45 +860,72 @@ export function ExaminationOfficerCourseAppealsPage() {
                 const assignmentUnavailable = data.loadErrors.length > 0 || !proposalsAvailable
                 const busy = busyAppealId === appeal.id
                 const appealNumber = appealNumbers.get(appeal.id)
+                const appealDateTime = formatAppealDateTimeParts(appeal.createdAt)
                 return (
                   <div
                     role="row"
                     key={appeal.id}
                     id={`appeal-${appeal.id}`}
                     data-appeal-id={appeal.id}
-                    className={cn(
-                      eoUi.subCard,
-                      'grid grid-cols-1 gap-3 bg-white p-3.5 transition-[border-color,background-color,box-shadow] sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] sm:items-center sm:rounded-none sm:border-0 sm:border-b sm:border-[#D6E4F2] sm:px-5 sm:py-3.5 sm:shadow-none sm:last:border-b-0',
-                    )}
+                    className={cn(eoUi.subCard, 'grid grid-cols-1 items-center gap-3 bg-white p-3.5 transition-[border-color,background-color,box-shadow] xl:rounded-none xl:border-0 xl:border-b xl:border-[#D6E4F2] xl:px-5 xl:py-3.5 xl:shadow-none xl:last:border-b-0', APPEAL_TABLE_COLUMNS)}
                   >
                     <div role="cell" className="min-w-0">
+                      <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-[#526D8F] xl:hidden">Sinh viên</p>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <p className="truncate text-sm font-bold text-[#0F2854]">{appeal.studentName}</p>
-                        {appealNumber ? <span className="rounded-full border border-[#9BBCE0] bg-[#E2EEF9] px-2 py-0.5 text-[11px] font-semibold text-[#153A6B]">Đơn #{appealNumber.number}</span> : null}
                       </div>
                       <p className="mt-0.5 font-mono text-xs font-medium text-[#314D70]">{appeal.studentCode || 'Chưa có MSSV'}</p>
                     </div>
-                    <div role="cell" className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
+                    <div role="cell" className="min-w-0">
+                      <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-[#526D8F] xl:hidden">Đơn phúc khảo</p>
+                      <div className="grid min-w-0 grid-cols-[minmax(0,10ch)_max-content] items-center justify-start gap-3 text-xs">
+                        <div className="min-w-0 [overflow-wrap:anywhere]">
+                          <time dateTime={appeal.createdAt} className="block text-xs font-semibold text-[#1E3A5F] tabular-nums">
+                            {appealDateTime.date}
+                          </time>
+                          {appealDateTime.time ? (
+                            <span className="mt-0.5 block text-xs font-medium text-[#526D8F] tabular-nums">
+                              {appealDateTime.time}
+                            </span>
+                          ) : null}
+                          {appealNumber ? <span className="mt-1 block text-[11px] font-medium text-[#526D8F]">Đơn #{appealNumber.number}/{appealNumber.total}</span> : null}
+                        </div>
+                        <button
+                          type="button"
+                          className={cn(eoUi.btnOutline, 'h-9 whitespace-nowrap border-[#B8D2EA] bg-[#F4F9FE] px-2.5 text-xs text-[#1C4D8D] enabled:hover:translate-y-0 enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#1C4D8D] enabled:hover:text-white')}
+                          aria-label={`Xem chi tiết đơn phúc khảo của ${appeal.studentName}`}
+                          onClick={() => setSelectedAppealId(appeal.id)}
+                        >
+                          <FileText className="size-3.5" aria-hidden="true" /> Chi tiết
+                        </button>
+                      </div>
+                    </div>
+                    <div role="cell" className="min-w-0">
+                      <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-[#526D8F] xl:hidden">Điểm gốc</p>
+                      <p className="text-sm font-semibold tabular-nums text-[#0F2854]">
+                        {typeof appeal.originalScore === 'number' && Number.isFinite(appeal.originalScore)
+                          ? appeal.originalScore.toFixed(2)
+                          : 'Chưa có dữ liệu'}
+                      </p>
+                    </div>
+                    <div role="cell" className="min-w-0">
+                      <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-[#526D8F] xl:hidden">Trạng thái</p>
+                      <span className={appealStatusLabel(appeal).className}>{appealStatusLabel(appeal).text}</span>
+                    </div>
+                    <div role="cell" className="flex min-w-0 flex-col gap-2">
+                      <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-[#526D8F] xl:hidden">Giảng viên chấm lại</p>
                       {isPending ? (
                         <>
-                          <label className="min-w-0 flex-1">
-                            <span className="sr-only">Chọn giảng viên chấm lại cho {appeal.studentName}</span>
-                            <select
-                              className={eoUi.selectField}
-                              value={effectiveLecturerId}
-                              disabled={assignmentUnavailable || isAnySingleActionBusy || savingBatch || refreshing}
-                              onChange={(event) => {
-                                const selectedLecturerId = event.currentTarget.value
-                                setDraftAssignments((current) => {
-                                const next = { ...current }
-                                if (selectedLecturerId) next[appeal.id] = selectedLecturerId
-                                else delete next[appeal.id]
-                                return next
-                                })
-                              }}
-                            >
-                              <option value="">Chọn giảng viên chấm lại...</option>
-                              {data.lecturers.map((lecturer) => {
+                          <FilterDropMenu
+                            label={`Chọn giảng viên chấm lại cho ${appeal.studentName}`}
+                            value={effectiveLecturerId}
+                            className="min-w-0 flex-1"
+                            buttonClassName="h-9"
+                            menuMinWidth={280}
+                            disabled={assignmentUnavailable || isAnySingleActionBusy || savingBatch || refreshing}
+                            options={[
+                              { value: '', label: 'Chọn giảng viên chấm lại...' },
+                              ...data.lecturers.map((lecturer) => {
                                 const allowed = isLecturerEligibleForAppeal(appeal, lecturer.lecturerId, data.proposalsByAppeal)
                                 const currentStudentSet = loads.get(lecturer.lecturerId) ?? new Set<string>()
                                 const courseFull = !currentStudentSet.has(appeal.studentId) && currentStudentSet.size >= MAX_STUDENTS_PER_COURSE
@@ -671,11 +933,30 @@ export function ExaminationOfficerCourseAppealsPage() {
                                 const otherDraftCount = selectedDraftCount - (effectiveLecturerId === lecturer.lecturerId ? 1 : 0)
                                 const globalFull = remainingGlobalQuota(lecturer) <= otherDraftCount
                                 const disabled = !allowed || courseFull || globalFull
-                                const reason = !allowed ? ' · Giám khảo đầu/không đủ điều kiện' : courseFull ? ' · Đủ 12/12 SV' : globalFull ? ' · Đủ tải hệ thống 24 đơn' : ''
-                                return <option key={lecturer.lecturerId} value={lecturer.lecturerId} disabled={disabled}>{lecturer.lecturerName} ({currentStudentSet.size}/12 SV){reason}</option>
-                              })}
-                            </select>
-                          </label>
+                                const description = !allowed
+                                  ? 'Không đủ điều kiện chấm lại đơn này'
+                                  : courseFull
+                                    ? 'Đã đủ số sinh viên tối đa của môn'
+                                    : globalFull
+                                      ? 'Đã đủ tải chấm lại hiện tại'
+                                      : undefined
+                                return {
+                                  value: lecturer.lecturerId,
+                                  label: `${lecturer.lecturerName} · ${currentStudentSet.size}/${MAX_STUDENTS_PER_COURSE} SV`,
+                                  disabled,
+                                  description,
+                                }
+                              }),
+                            ]}
+                            onChange={(selectedLecturerId) => {
+                              setDraftAssignments((current) => {
+                                const next = { ...current }
+                                if (selectedLecturerId) next[appeal.id] = selectedLecturerId
+                                else delete next[appeal.id]
+                                return next
+                              })
+                            }}
+                          />
                           <button type="button" className={cn(eoUi.btnPrimary, 'w-full shrink-0 sm:w-auto')} disabled={!effectiveLecturerId || assignmentUnavailable || isAnySingleActionBusy || savingBatch || refreshing} onClick={() => void submitAssignment(appeal, effectiveLecturerId)}>
                             {busy ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : <Check className="size-4" aria-hidden="true" />}
                             Phân công
@@ -683,16 +964,16 @@ export function ExaminationOfficerCourseAppealsPage() {
                         </>
                       ) : isReassigning ? (
                         <>
-                          <label className="min-w-0 flex-1">
-                            <span className="sr-only">Đổi giảng viên chấm lại cho {appeal.studentName}</span>
-                            <select
-                              className={eoUi.selectField}
-                              value={reassignLecturerId}
-                              disabled={isAnySingleActionBusy || savingBatch || refreshing}
-                              onChange={(event) => setReassignLecturerId(event.currentTarget.value)}
-                            >
-                              <option value="">Chọn giảng viên thay thế...</option>
-                              {data.lecturers.map((lecturer) => {
+                          <FilterDropMenu
+                            label={`Đổi giảng viên chấm lại cho ${appeal.studentName}`}
+                            value={reassignLecturerId}
+                            className="min-w-0 flex-1"
+                            buttonClassName="h-9"
+                            menuMinWidth={280}
+                            disabled={isAnySingleActionBusy || savingBatch || refreshing}
+                            options={[
+                              { value: '', label: 'Chọn giảng viên thay thế...' },
+                              ...data.lecturers.map((lecturer) => {
                                 const isCurrent = lecturer.lecturerId === appeal.assignedTo
                                 const isInitialGrader =
                                   (Boolean(appeal.initialExaminerUserId) && lecturer.lecturerId === appeal.initialExaminerUserId)
@@ -702,23 +983,25 @@ export function ExaminationOfficerCourseAppealsPage() {
                                 const selectedDraftCount = draftCounts.get(lecturer.lecturerId) ?? 0
                                 const globalFull = !isCurrent && remainingGlobalQuota(lecturer) <= selectedDraftCount
                                 const disabled = isCurrent || isInitialGrader || courseFull || globalFull
-                                const reason = isCurrent
-                                  ? ' · Đang phụ trách'
+                                const description = isCurrent
+                                  ? 'Đang phụ trách đơn này'
                                   : isInitialGrader
-                                    ? ' · Giám khảo đầu/hậu kiểm'
+                                    ? 'Là giám khảo của bài thi gốc'
                                     : courseFull
-                                      ? ' · Đủ 12/12 SV'
+                                      ? 'Đã đủ số sinh viên tối đa của môn'
                                       : globalFull
-                                        ? ' · Đủ tải hệ thống 24 đơn'
-                                        : ''
-                                return (
-                                  <option key={lecturer.lecturerId} value={lecturer.lecturerId} disabled={disabled}>
-                                    {lecturer.lecturerName} ({currentStudentSet.size}/12 SV){reason}
-                                  </option>
-                                )
-                              })}
-                            </select>
-                          </label>
+                                        ? 'Đã đủ tải chấm lại hiện tại'
+                                        : undefined
+                                return {
+                                  value: lecturer.lecturerId,
+                                  label: `${lecturer.lecturerName} · ${currentStudentSet.size}/${MAX_STUDENTS_PER_COURSE} SV`,
+                                  disabled,
+                                  description,
+                                }
+                              }),
+                            ]}
+                            onChange={setReassignLecturerId}
+                          />
                           <div className="flex shrink-0 items-center gap-2">
                             <button
                               type="button"
@@ -743,20 +1026,19 @@ export function ExaminationOfficerCourseAppealsPage() {
                           </div>
                         </>
                       ) : (
-                        <div className="flex min-w-0 flex-wrap items-center gap-2">
-                          <span className="truncate text-sm font-semibold text-[#244B76]">{appeal.assignedToName || assignedLecturer?.lecturerName || 'Chưa rõ giảng viên'}</span>
-                          <span className={appealStatusLabel(appeal).className}>{appealStatusLabel(appeal).text}</span>
+                        <div className={cn('min-w-0 items-center gap-2', isAssigned ? 'grid grid-cols-[minmax(0,1fr)_auto]' : 'flex flex-wrap')}>
+                          <span className="min-w-0 text-sm font-semibold text-[#244B76] [overflow-wrap:anywhere]">{appeal.assignedToName || assignedLecturer?.lecturerName || 'Chưa rõ giảng viên'}</span>
                           {isAssigned && data.lecturers.length > 1 && data.loadErrors.length === 0 ? (
                             <button
                               type="button"
-                              className={cn(eoUi.btnOutline, 'h-9 text-xs')}
+                              className={cn(eoUi.btnOutline, 'h-9 whitespace-nowrap text-xs')}
                               disabled={isAnySingleActionBusy || savingBatch || refreshing}
                               onClick={() => {
                                 setReassigningAppealId(appeal.id)
                                 setReassignLecturerId('')
                               }}
                             >
-                              Đổi GV
+                              Đổi giảng viên
                             </button>
                           ) : null}
                           {isLegacy ? (
@@ -778,16 +1060,16 @@ export function ExaminationOfficerCourseAppealsPage() {
                 )
               })}
                   {visibleAppeals.length === 0 ? (
-                    <div role="row" className="grid grid-cols-1 border-b border-[#D6E4F2] px-3.5 py-3.5 text-sm text-[#526D8F] sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] sm:px-5">
-                      <div role="cell" aria-colspan={2} className="sm:col-span-2">Không tìm thấy đơn phù hợp với bộ lọc hiện tại.</div>
+                    <div role="row" className={cn('grid grid-cols-1 border-b border-[#D6E4F2] px-3.5 py-3.5 text-sm text-[#526D8F] sm:px-5', APPEAL_TABLE_COLUMNS)}>
+                      <div role="cell" aria-colspan={5} className="xl:col-span-5">Không tìm thấy đơn phù hợp với bộ lọc hiện tại.</div>
                     </div>
                   ) : null}
                   {draftCount > 0 ? (
-                    <div role="row" className={cn(eoUi.subCard, 'grid grid-cols-1 gap-3 border-[#9BC2E6] bg-[#E6F3FE] p-3.5 sm:-mt-px sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] sm:items-center sm:rounded-none sm:border-0 sm:border-t sm:border-[#9BC2E6] sm:px-5 sm:py-3.5 sm:shadow-none')}>
+                    <div role="row" className={cn(eoUi.subCard, 'grid grid-cols-1 gap-3 border-[#9BC2E6] bg-[#E6F3FE] p-3.5 xl:-mt-px xl:rounded-none xl:border-0 xl:border-t xl:px-5 xl:py-3.5 xl:shadow-none', APPEAL_TABLE_COLUMNS)}>
                       <div role="cell" className="min-w-0">
                         <p className="text-sm font-semibold text-[#0F172A]">Đã chọn giảng viên cho {draftCount} đơn</p>
                       </div>
-                      <div role="cell" className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+                      <div role="cell" className="flex min-w-0 flex-wrap items-center gap-2 xl:col-span-4 xl:justify-end">
                         <button type="button" className={eoUi.btnOutline} onClick={() => setDraftAssignments({})} disabled={savingBatch || isAnySingleActionBusy || refreshing}>Hủy chọn</button>
                         <button type="button" className={eoUi.btnPrimary} onClick={() => void submitBatch()} disabled={savingBatch || isAnySingleActionBusy || refreshing}>
                           {savingBatch ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : null}
@@ -805,6 +1087,15 @@ export function ExaminationOfficerCourseAppealsPage() {
       ) : null}
 
       {loading && data.appeals.length === 0 ? <div role="status" className="rounded-xl border border-[#B4C9DF] bg-white px-4 py-6 text-center text-sm text-[#526D8F]">Đang tải đơn phúc khảo…</div> : null}
+      {selectedAppeal ? (
+        <AppealDetailsDrawer
+          appeal={selectedAppeal}
+          appealNumber={appealNumbers.get(selectedAppeal.id)}
+          sessionTitle={selectedAppealSession?.title || selectedAppeal.sessionTitle || ''}
+          assignedLecturerName={selectedAppeal.assignedToName || selectedAppealLecturer?.lecturerName || ''}
+          onClose={closeAppealDetails}
+        />
+      ) : null}
     </div>
   )
 }

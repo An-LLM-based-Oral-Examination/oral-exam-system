@@ -10,6 +10,8 @@ import { userMessage } from '@/lib/userMessage'
 
 const MIN_UNLOCK_REASON_LENGTH = 10
 const MAX_UNLOCK_REASON_LENGTH = 500
+const RECONCILIATION_REQUIRED_ERROR =
+  'Vui lòng xác nhận đã đối soát dữ liệu trên máy cũ trước khi mở khóa đổi thiết bị.'
 
 export interface UnlockDeviceTarget {
   ticketId: string
@@ -18,6 +20,16 @@ export interface UnlockDeviceTarget {
   seatNumber: number
   deviceId?: string | null
   deviceUnlockCount?: number
+  hasStartedExam?: boolean
+  examStartedAt?: string | null
+  ticketStatus?: string | null
+  resumeState?: string | null
+}
+
+function resolveDefaultRequireDeviceChange(target: UnlockDeviceTarget): boolean {
+  const normalizedStatus = (target.ticketStatus ?? '').trim().toUpperCase()
+  const normalizedResumeState = (target.resumeState ?? '').trim().toUpperCase()
+  return !(normalizedStatus === 'LOCKED' && normalizedResumeState !== 'BLOCKED')
 }
 
 interface UnlockDeviceDialogProps {
@@ -46,7 +58,11 @@ function UnlockDeviceDialogContent({
   onClose,
   onUnlocked,
 }: Omit<UnlockDeviceDialogProps, 'target'> & { target: UnlockDeviceTarget }) {
+  const [requireDeviceChange, setRequireDeviceChange] = useState<boolean>(() =>
+    resolveDefaultRequireDeviceChange(target),
+  )
   const [reason, setReason] = useState('')
+  const [reconciliationConfirmed, setReconciliationConfirmed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const pendingRef = useRef(false)
@@ -54,10 +70,16 @@ function UnlockDeviceDialogContent({
   const trimmedLength = reason.trim().length
   const isLengthInvalid =
     trimmedLength < MIN_UNLOCK_REASON_LENGTH || trimmedLength > MAX_UNLOCK_REASON_LENGTH
+  const requiresReconciliation = Boolean(
+    target.hasStartedExam || target.examStartedAt?.trim(),
+  )
+  const isReconciliationError = error === RECONCILIATION_REQUIRED_ERROR
 
   const handleClose = () => {
     if (pendingRef.current || busy) return
+    setRequireDeviceChange(resolveDefaultRequireDeviceChange(target))
     setReason('')
+    setReconciliationConfirmed(false)
     setError('')
     onClose()
   }
@@ -74,16 +96,26 @@ function UnlockDeviceDialogContent({
       setError(`Lý do mở khóa thiết bị không được vượt quá ${MAX_UNLOCK_REASON_LENGTH} ký tự.`)
       return
     }
+    if (requiresReconciliation && !reconciliationConfirmed) {
+      setError(RECONCILIATION_REQUIRED_ERROR)
+      return
+    }
 
     pendingRef.current = true
     setBusy(true)
     setError('')
     try {
-      const result = await officialExamService.unlockTicketDevice(target.ticketId, trimmed)
+      const result = await officialExamService.unlockTicketDevice(
+        target.ticketId,
+        trimmed,
+        requiresReconciliation ? reconciliationConfirmed : false,
+        requireDeviceChange,
+      )
       toast.success(
         `Đã mở khóa thiết bị cho ${result.studentCode || target.studentCode} (lần mở khóa #${result.deviceUnlockCount}).`,
       )
       setReason('')
+      setReconciliationConfirmed(false)
       await Promise.resolve(onUnlocked(result))
       onClose()
     } catch (submitError) {
@@ -106,7 +138,7 @@ function UnlockDeviceDialogContent({
       variant="calm"
       icon={KeyRound}
       eyebrow="MỞ KHÓA THIẾT BỊ DỰ THI"
-      title="Mở khóa đổi thiết bị cho thí sinh"
+      title="Mở khóa thiết bị cho thí sinh"
       busy={busy}
       onClose={handleClose}
       footer={
@@ -148,10 +180,94 @@ function UnlockDeviceDialogContent({
           </p>
           <p className="mt-2 flex items-start gap-1.5 text-[11px] text-[#475569]">
             <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
-            Thao tác chỉ áp dụng khi vé chưa nộp bài và chưa khóa điểm. Phiên trên máy cũ sẽ được
-            ngắt tức thì và lưu lại trong lịch sử thao tác.
+            {requireDeviceChange
+              ? 'Thao tác chỉ áp dụng khi vé chưa nộp bài và chưa khóa điểm. Phiên trên máy cũ sẽ bị ngắt tức thì, chặn kết nối lại và lưu vào lịch sử thao tác.'
+              : 'Thao tác chỉ áp dụng khi vé chưa nộp bài và chưa khóa điểm. Hệ thống gỡ khóa để thí sinh tiếp tục bài thi trên thiết bị hiện tại và lưu vào lịch sử thao tác.'}
           </p>
         </div>
+
+        <fieldset className="space-y-2" disabled={busy}>
+          <legend className="text-xs font-semibold text-[#334155]">
+            Chế độ mở khóa thiết bị *
+          </legend>
+          <div className="grid gap-2">
+            <div
+              className={cn(
+                'flex items-start gap-2.5 rounded-xl border p-3 text-xs transition-colors',
+                requireDeviceChange
+                  ? 'border-[#1C4D8D] bg-[#EAF5FC] text-[#0F2854] ring-1 ring-[#4988C4]/30'
+                  : 'border-[#CBD8E6] bg-white text-[#1E3A5F] hover:border-[#4988C4] hover:bg-[#F8FBFD]',
+                busy && 'opacity-60',
+              )}
+            >
+              <input
+                id="unlock-mode-change-device"
+                type="radio"
+                name="unlock-device-mode"
+                checked={requireDeviceChange}
+                disabled={busy}
+                aria-describedby="unlock-mode-change-device-hint"
+                onChange={() => {
+                  setRequireDeviceChange(true)
+                  if (error) setError('')
+                }}
+                className="mt-0.5 size-4 shrink-0 cursor-pointer accent-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed"
+              />
+              <div className="min-w-0 space-y-0.5">
+                <label
+                  htmlFor="unlock-mode-change-device"
+                  className="block cursor-pointer font-semibold leading-snug text-[#0F2854]"
+                >
+                  Đổi sang thiết bị mới (chặn thiết bị cũ kết nối lại)
+                </label>
+                <p
+                  id="unlock-mode-change-device-hint"
+                  className="text-[11px] leading-relaxed text-[#475569]"
+                >
+                  Dùng khi thiết bị cũ gặp sự cố cần chuyển thí sinh sang máy dự phòng khác.
+                </p>
+              </div>
+            </div>
+
+            <div
+              className={cn(
+                'flex items-start gap-2.5 rounded-xl border p-3 text-xs transition-colors',
+                !requireDeviceChange
+                  ? 'border-[#1C4D8D] bg-[#EAF5FC] text-[#0F2854] ring-1 ring-[#4988C4]/30'
+                  : 'border-[#CBD8E6] bg-white text-[#1E3A5F] hover:border-[#4988C4] hover:bg-[#F8FBFD]',
+                busy && 'opacity-60',
+              )}
+            >
+              <input
+                id="unlock-mode-same-device"
+                type="radio"
+                name="unlock-device-mode"
+                checked={!requireDeviceChange}
+                disabled={busy}
+                aria-describedby="unlock-mode-same-device-hint"
+                onChange={() => {
+                  setRequireDeviceChange(false)
+                  if (error) setError('')
+                }}
+                className="mt-0.5 size-4 shrink-0 cursor-pointer accent-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed"
+              />
+              <div className="min-w-0 space-y-0.5">
+                <label
+                  htmlFor="unlock-mode-same-device"
+                  className="block cursor-pointer font-semibold leading-snug text-[#0F2854]"
+                >
+                  Mở khóa tiếp tục thi trên thiết bị hiện tại
+                </label>
+                <p
+                  id="unlock-mode-same-device-hint"
+                  className="text-[11px] leading-relaxed text-[#475569]"
+                >
+                  Dùng khi máy bị Kiosk tự khóa và cho phép thí sinh tiếp tục trên chính máy này.
+                </p>
+              </div>
+            </div>
+          </div>
+        </fieldset>
 
         {error ? (
           <div
@@ -181,7 +297,7 @@ function UnlockDeviceDialogContent({
             className={cn(
               eoUi.textareaField,
               'min-h-24 py-2',
-              error && 'border-rose-400 focus:border-rose-600',
+              Boolean(error) && !isReconciliationError && 'border-rose-400 focus:border-rose-600',
             )}
             placeholder="Ví dụ: Laptop cá nhân của thí sinh bị treo nguồn, Giám thị xác nhận chuyển sang máy dự phòng Lab 301."
             value={reason}
@@ -189,9 +305,48 @@ function UnlockDeviceDialogContent({
               setReason(event.target.value)
               if (error) setError('')
             }}
-            aria-invalid={Boolean(error)}
+            aria-invalid={Boolean(error) && !isReconciliationError}
           />
         </label>
+
+        {requiresReconciliation ? (
+          <div
+            className={cn(
+              'rounded-xl border p-3.5 text-xs',
+              isReconciliationError ? eoUi.focusDanger : eoUi.focusWarn,
+            )}
+          >
+            <div className="flex items-start gap-2.5">
+              <input
+                id="unlock-device-reconciliation"
+                type="checkbox"
+                checked={reconciliationConfirmed}
+                disabled={busy}
+                onChange={(event) => {
+                  setReconciliationConfirmed(event.target.checked)
+                  if (error) setError('')
+                }}
+                aria-invalid={isReconciliationError}
+                aria-describedby="unlock-device-reconciliation-hint"
+                className="mt-0.5 size-4 shrink-0 cursor-pointer rounded border-[#9EB7D2] accent-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-60"
+              />
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="unlock-device-reconciliation"
+                  className="block cursor-pointer font-semibold leading-snug text-[#0F2854]"
+                >
+                  Tôi xác nhận đã đối soát dữ liệu bài làm trên thiết bị cũ cùng Giám thị trước khi mở khóa đổi máy.
+                </label>
+                <p
+                  id="unlock-device-reconciliation-hint"
+                  className="leading-relaxed text-[#7A4F0B]"
+                >
+                  Lưu ý: Số câu chờ đồng bộ bằng 0 có thể là báo cáo cũ trước lúc máy mất mạng; cần đối chiếu trực tiếp với Giám thị và máy cũ trước khi xác nhận.
+                </p>
+              </div>
+            </div>
+          </div>
+        ) : null}
       </form>
     </FormDialog>
   )

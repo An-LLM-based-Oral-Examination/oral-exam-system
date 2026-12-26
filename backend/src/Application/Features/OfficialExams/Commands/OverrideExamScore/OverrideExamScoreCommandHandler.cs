@@ -144,7 +144,7 @@ public sealed class OverrideExamScoreCommandHandler
         {
             if (shift is not null
                 && ExamShiftWindow.IsOpenStatus(shift.Status)
-                && ExamShiftWindow.ContainsWithSubmissionGrace(shift, DateTime.UtcNow))
+                && ExamShiftWindow.ContainsWithSubmissionGrace(shift, DateTime.UtcNow, ExamShiftWindow.EndFor(ticket, shift)))
             {
                 return Result<OverrideExamScoreResponseDto>.Failure(
                     "CONFLICT: Ca thi đang diễn ra và vé thi đang bị Kiosk tự khóa do vi phạm. Vui lòng để Cán bộ Khảo thí mở khóa thiết bị hoặc đình chỉ thi trước khi hậu kiểm.");
@@ -165,9 +165,10 @@ public sealed class OverrideExamScoreCommandHandler
                     "CONFLICT: Ca thi chưa diễn ra, không thể hậu kiểm hoặc chỉnh sửa điểm.");
             }
 
+            var effectiveShiftEnd = ExamShiftWindow.EndFor(ticket, shift);
             if (string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
-                && shift.EndTime != default
-                && DateTime.UtcNow < NormalizeUtc(shift.EndTime).Add(ExamShiftWindow.SubmissionGracePeriod))
+                && effectiveShiftEnd != default
+                && DateTime.UtcNow < NormalizeUtc(effectiveShiftEnd).Add(ExamShiftWindow.SubmissionGracePeriod))
             {
                 return Result<OverrideExamScoreResponseDto>.Failure(
                     "CONFLICT: Ca thi chưa kết thúc (bao gồm thời gian ân hạn nộp bài), không thể hậu kiểm hoặc chỉnh sửa điểm.");

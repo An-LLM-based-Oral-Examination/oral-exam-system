@@ -4,6 +4,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Common.Models;
 
@@ -26,31 +27,41 @@ public static class SpeechCourseLanguage
 
     public const string EnglishProgramCode = "ENT";
 
-    private static readonly Regex EnglishProgramCodeRegex = new(
-        @"^(ENT|PEN)[0-9]*$",
+    private static readonly Regex EnglishAcademicCourseCodeRegex = new(
+        @"^(?:ENT|PEN|ENG)(?:$|[_-]|\d{3}(?!\d))",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled,
         TimeSpan.FromMilliseconds(100));
 
     /// <summary>
-    /// Chương trình học tiếng Anh (ENT, ENT27, PEN, PEN27...) dùng STT tiếng Anh; khớp ExamDistributionModes.Resolve.
+    /// Chương trình hoặc môn học tiếng Anh (ENT, ENT403, PEN, PEN401...) dùng STT tiếng Anh; khớp ExamDistributionModes.
     /// </summary>
-    public static bool UsesEnglishStt(string? academicProgramCode)
-    {
-        if (string.IsNullOrWhiteSpace(academicProgramCode))
-        {
-            return false;
-        }
-
-        return EnglishProgramCodeRegex.IsMatch(academicProgramCode.Trim());
-    }
+    public static bool UsesEnglishStt(string? academicProgramCode) =>
+        ExamDistributionModes.IsEnglishDistributionCode(academicProgramCode);
 
     /// <summary>
-    /// Kiểm tra ngôn ngữ STT tiếng Anh theo mã chương trình học; chỉ fallback sang mã môn học khi chưa gắn AcademicProgram.
+    /// Kiểm tra ngôn ngữ STT tiếng Anh theo cả mã chương trình học lẫn mã môn học (nhất quán với ExamDistributionModes.IsEnglishCourse).
     /// </summary>
     public static bool UsesEnglishStt(string? academicProgramCode, string? courseCode) =>
-        !string.IsNullOrWhiteSpace(academicProgramCode)
-            ? UsesEnglishStt(academicProgramCode)
-            : UsesEnglishStt(courseCode);
+        ExamDistributionModes.IsEnglishCourse(academicProgramCode, courseCode);
+
+    /// <summary>
+    /// Nhận diện môn Tiếng Anh cho luồng soạn đề/ngân hàng (khớp ExamDistributionModes.IsEnglishCourse và regex ranh giới từ FE isLanguageCourse: ENT/PEN/ENG + 3 chữ số hoặc hậu tố _/-, loại ENW492/ENTERPRISE101/ENT12).
+    /// </summary>
+    public static bool IsEnglishAcademicCourse(string? academicProgramCode, string? courseCode)
+    {
+        if (!string.IsNullOrWhiteSpace(academicProgramCode))
+        {
+            var trimmedProgram = academicProgramCode.Trim();
+            if (ExamDistributionModes.IsEnglishDistributionCode(trimmedProgram)
+                || EnglishAcademicCourseCodeRegex.IsMatch(trimmedProgram))
+            {
+                return true;
+            }
+        }
+
+        return !string.IsNullOrWhiteSpace(courseCode)
+            && EnglishAcademicCourseCodeRegex.IsMatch(courseCode.Trim());
+    }
 
     public static bool IsEnglishHint(string? vocabularyHint) =>
         string.Equals(vocabularyHint?.Trim(), EnglishHint, StringComparison.OrdinalIgnoreCase);
@@ -773,27 +784,27 @@ public static class SpeechVocabularyHintSanitizer
     private static readonly Regex SafeHintAllowlistRegex = new(
         @"^[A-Za-z0-9 ,._:/-]{1,80}$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant,
-        TimeSpan.FromMilliseconds(100));
+        TimeSpan.FromMilliseconds(500));
 
     private static readonly Regex SafeTechnicalContextAllowlistRegex = new(
         @"^[\p{L}\p{N} ,._:/&()+#-]{1,200}$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant,
-        TimeSpan.FromMilliseconds(100));
+        TimeSpan.FromMilliseconds(500));
 
     private static readonly Regex CourseCodePrefixRegex = new(
         @"^([A-Za-z]{2,6}\d{2,4}[A-Za-z]?)(?:\s*-\s*.+)?$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant,
-        TimeSpan.FromMilliseconds(100));
+        TimeSpan.FromMilliseconds(500));
 
     private static readonly Regex HardPromptInjectionRegex = new(
         @"(?<![A-Za-z])(?:ignore|previous|instructions?|prompt|assistant)(?![A-Za-z])",
         RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant,
-        TimeSpan.FromMilliseconds(100));
+        TimeSpan.FromMilliseconds(500));
 
     private static readonly Regex InjectionKeywordRegex = new(
         @"(?<![A-Za-z])(?:ignore|previous|instructions?|system|prompt|assistant|return|output|translate|answer|explain|write)(?![A-Za-z])",
         RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant,
-        TimeSpan.FromMilliseconds(100));
+        TimeSpan.FromMilliseconds(500));
 
     /// <summary>
     /// Kiểm tra nhanh chuỗi có chứa từ khóa tiêm lệnh (prompt injection) đáng ngờ hay không.

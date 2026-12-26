@@ -20,6 +20,8 @@ import type { OfficialExamSession, ExamShift } from '@/types/officialExam.types'
 import type { Appeal } from '@/types/appeal.types'
 import type { DeadLetterQueueTask } from '@/types/deadLetterQueue.types'
 import { eoUi } from '@/components/examination-officer/eoUi'
+import { coloredCardTones } from '@/design/coloredCardTones'
+import { BannerFact, PageBanner } from '@/design/ui'
 import {
   AnimatedNumber,
   TableRowsSkeleton,
@@ -30,7 +32,6 @@ import { EmptyState } from '@/components/common/EmptyState'
 import {
   formatDlqStatusLabel,
   formatDlqTaskTypeLabel,
-  formatEoTimeRange,
   formatRoomLabLabel,
   getShiftStatusMeta,
 } from '@/components/examination-officer/eoFormatters'
@@ -38,7 +39,7 @@ import {
 interface MetricCardProps {
   to: string
   label: string
-  value: number
+  value: number | string
   helper: string
   icon: LucideIcon
   iconTone?: 'brand' | 'emerald' | 'amber' | 'rose'
@@ -47,17 +48,17 @@ interface MetricCardProps {
 }
 
 const METRIC_ICON_TONES: Record<NonNullable<MetricCardProps['iconTone']>, string> = {
-  brand: 'bg-[#E7F3FB] text-[#1C4D8D]',
-  emerald: 'bg-[#e8f8f1] text-[#14765e]',
-  amber: 'bg-[#FFF5DE] text-[#885008]',
-  rose: 'bg-[#fdecec] text-[#b8344b]',
+  brand: 'bg-[#1C4D8D] text-white',
+  emerald: 'bg-[#16836a] text-white',
+  amber: 'bg-[#c26a12] text-white',
+  rose: 'bg-[#c2415b] text-white',
 }
 
 const METRIC_SURFACE_TONES: Record<NonNullable<MetricCardProps['iconTone']>, string> = {
-  brand: '',
-  emerald: 'border-emerald-500 bg-emerald-50/80',
-  amber: 'border-amber-500 bg-amber-50/85',
-  rose: 'border-rose-500 bg-rose-50/85',
+  brand: coloredCardTones.blue,
+  emerald: coloredCardTones.green,
+  amber: coloredCardTones.amber,
+  rose: coloredCardTones.rose,
 }
 
 function MetricCard({
@@ -76,12 +77,24 @@ function MetricCard({
       className={cn(
         eoUi.statCard,
         METRIC_SURFACE_TONES[iconTone],
-        'flex-row items-center justify-between gap-3 px-4 py-3.5',
+        'relative isolate flex-row items-center gap-4 overflow-hidden rounded-[22px] px-4 py-4',
       )}
     >
-      <div className="min-w-0 flex-1">
+      <span className={eoUi.softCardAccentWrap} aria-hidden="true">
+        <span className={eoUi.softCardAccentGlow} />
+        <span className={eoUi.softCardAccentLine} />
+      </span>
+      <span
+        className={cn(
+          'relative z-10 grid size-12 shrink-0 place-items-center rounded-2xl',
+          METRIC_ICON_TONES[iconTone],
+        )}
+      >
+        <Icon className="size-5" strokeWidth={2} aria-hidden="true" />
+      </span>
+      <div className="relative z-10 min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
-          <span className="truncate text-xs font-bold tracking-[0.02em] text-[#153661] uppercase">
+          <span className="truncate text-[11px] font-bold tracking-[0.06em] text-[#1E3A5F] uppercase">
             {label}
           </span>
           {signal ? (
@@ -96,26 +109,18 @@ function MetricCard({
             />
           ) : null}
         </div>
-        <div className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+        <div className="mt-0.5">
           <strong
             className={cn(
-              'text-[28px] leading-none font-extrabold tracking-[-0.03em] text-[#0F2854] tabular-nums',
+              'block text-[1.65rem] leading-none font-black tracking-[-0.04em] text-[#0F2854] tabular-nums',
               valueClassName,
             )}
           >
-            <AnimatedNumber value={value} />
+            {typeof value === 'number' ? <AnimatedNumber value={value} /> : value}
           </strong>
-          <span className="truncate text-xs font-semibold text-[#1E3A5F]">{helper}</span>
+          <span className="mt-1 block truncate text-xs font-semibold text-[#1E3A5F]">{helper}</span>
         </div>
       </div>
-      <span
-        className={cn(
-          'grid size-10 shrink-0 place-items-center rounded-xl',
-          METRIC_ICON_TONES[iconTone],
-        )}
-      >
-        <Icon className="size-4.5" strokeWidth={2} aria-hidden="true" />
-      </span>
     </Link>
   )
 }
@@ -135,6 +140,37 @@ function isExpiredInProgressShift(shift: ExamShift, nowMs: number) {
   return Number.isFinite(endMs) && endMs <= nowMs
 }
 
+function formatDashboardShiftSchedule(startTime: string, endTime: string) {
+  const start = new Date(startTime)
+  if (Number.isNaN(start.getTime())) {
+    return { dateLabel: 'Chưa có lịch', timeLabel: '' }
+  }
+
+  const dateFormatter = new Intl.DateTimeFormat('vi-VN', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  })
+  const timeFormatter = new Intl.DateTimeFormat('vi-VN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+  const startDateLabel = dateFormatter.format(start)
+  const startTimeLabel = timeFormatter.format(start)
+  const end = new Date(endTime)
+  if (Number.isNaN(end.getTime())) {
+    return { dateLabel: startDateLabel, timeLabel: startTimeLabel }
+  }
+
+  const endDateLabel = dateFormatter.format(end)
+  return {
+    dateLabel:
+      endDateLabel === startDateLabel ? startDateLabel : `${startDateLabel} – ${endDateLabel}`,
+    timeLabel: `${startTimeLabel} – ${timeFormatter.format(end)}`,
+  }
+}
+
 export function ExaminationOfficerDashboardPage() {
   const { user } = useAuth()
   const [sessions, setSessions] = useState<OfficialExamSession[]>([])
@@ -144,6 +180,11 @@ export function ExaminationOfficerDashboardPage() {
   const [isLoading, setIsLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [error, setError] = useState('')
+  const [sourceLoadErrors, setSourceLoadErrors] = useState({
+    shifts: false,
+    appeals: false,
+    dlq: false,
+  })
   const [showAllShifts, setShowAllShifts] = useState(false)
   const [showAllUrgentShifts, setShowAllUrgentShifts] = useState(false)
   const [showAllUrgentAppeals, setShowAllUrgentAppeals] = useState(false)
@@ -170,6 +211,11 @@ export function ExaminationOfficerDashboardPage() {
     if (shiftResult.status === 'fulfilled') setShifts(shiftResult.value)
     if (appealResult.status === 'fulfilled') setAppeals(appealResult.value)
     if (dlqResult.status === 'fulfilled') setDlqTasks(dlqResult.value)
+    setSourceLoadErrors({
+      shifts: shiftResult.status === 'rejected',
+      appeals: appealResult.status === 'rejected',
+      dlq: dlqResult.status === 'rejected',
+    })
     if (failed) {
       setError('Một số dữ liệu tổng quan chưa tải được. Bạn có thể thử làm mới.')
     }
@@ -193,32 +239,45 @@ export function ExaminationOfficerDashboardPage() {
     [sessions],
   )
 
-  const todayShifts = useMemo(() => shifts.filter((shift) => isToday(shift.startTime)), [shifts])
+  const trackableShifts = useMemo(
+    () =>
+      shifts.filter((shift) => {
+        const status = shift.status.trim().toLowerCase()
+        return status !== 'cancelled' && !(status === 'completed' && shift.isGradesPublished)
+      }),
+    [shifts],
+  )
+  const todayShifts = useMemo(
+    () => trackableShifts.filter((shift) => isToday(shift.startTime)),
+    [trackableShifts],
+  )
 
   const prioritizedShifts = useMemo(() => {
     const rank = (shift: ExamShift) => {
-      const st = shift.status.toLowerCase()
+      const st = shift.status.trim().toLowerCase()
       if (st === 'in_progress') return 0
-      if (st === 'completed' && !shift.isGradesPublished) return 1
+      if (st === 'completed') return 1
       if (isToday(shift.startTime) && st === 'scheduled') return 2
       if (st === 'scheduled') return 3
       return 4
     }
-    return [...shifts]
+    return [...trackableShifts]
       .sort((a, b) => {
         const diff = rank(a) - rank(b)
         if (diff !== 0) return diff
         return (Date.parse(a.startTime) || 0) - (Date.parse(b.startTime) || 0)
       })
       .slice(0, 8)
-  }, [shifts])
+  }, [trackableShifts])
 
   const shiftsAwaitingPublish = useMemo(
     () =>
       shifts
         .filter(
           (shift) =>
-            (shift.status.toLowerCase() === 'completed' && shift.gradingFinalizedAt && !shift.isGradesPublished) ||
+            (shift.status.trim().toLowerCase() === 'completed' &&
+              Boolean(shift.gradingFinalizedAt) &&
+              !shift.isGradesPublished) ||
             isExpiredInProgressShift(shift, referenceNowMs),
         )
         .sort((a, b) => {
@@ -240,13 +299,6 @@ export function ExaminationOfficerDashboardPage() {
       ),
     [appeals],
   )
-  const pendingAssignments = useMemo(
-    () =>
-      pendingAppeals.filter(
-        (appeal) => appeal.status.toUpperCase() === 'SUBMITTED_TO_EXAM_OFFICE' || !appeal.assignedTo,
-      ),
-    [pendingAppeals],
-  )
   const appealsAwaitingOfficer = useMemo(
     () =>
       pendingAppeals.filter((appeal) => {
@@ -255,6 +307,18 @@ export function ExaminationOfficerDashboardPage() {
           statusUpper === 'SUBMITTED_TO_EXAM_OFFICE' ||
           statusUpper === 'REGRADED_BY_LECTURER' ||
           !appeal.assignedTo
+        )
+      }),
+    [pendingAppeals],
+  )
+  const appealsForFollowUp = useMemo(
+    () =>
+      pendingAppeals.filter((appeal) => {
+        const statusUpper = appeal.status.toUpperCase()
+        return (
+          Boolean(appeal.assignedTo) &&
+          statusUpper !== 'SUBMITTED_TO_EXAM_OFFICE' &&
+          statusUpper !== 'REGRADED_BY_LECTURER'
         )
       }),
     [pendingAppeals],
@@ -280,13 +344,13 @@ export function ExaminationOfficerDashboardPage() {
     0,
     Math.min(appealsAwaitingOfficer.length, 5) - DEFAULT_VISIBLE_URGENT,
   )
-  const visibleBottomAppeals = pendingAppeals.slice(
+  const visibleBottomAppeals = appealsForFollowUp.slice(
     0,
     showAllBottomAppeals ? 6 : DEFAULT_VISIBLE_SHIFTS,
   )
   const hiddenBottomAppealCount = Math.max(
     0,
-    Math.min(pendingAppeals.length, 6) - DEFAULT_VISIBLE_SHIFTS,
+    Math.min(appealsForFollowUp.length, 6) - DEFAULT_VISIBLE_SHIFTS,
   )
   const visibleBottomDlq = dlqTasks.slice(
     0,
@@ -299,42 +363,42 @@ export function ExaminationOfficerDashboardPage() {
 
   return (
     <div className={eoUi.page}>
-      <header className={eoUi.pageHeader}>
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className={eoUi.pageTitle}>
-              Xin chào, {user?.fullName ?? 'Cán bộ Khảo thí'}
-            </h2>
+      <PageBanner
+        compact
+        icon={ScanSearch}
+        eyebrow="Tổng quan Khảo thí"
+        title={
+          <>
+            Xin chào, <span className="text-[#BDE8F5]">{user?.fullName ?? 'Cán bộ Khảo thí'}</span>
+          </>
+        }
+        description="Điều phối đợt thi, giám sát phòng thi, công bố điểm và phân công phúc khảo."
+        extras={
+          <>
             {!isLoading && todayShifts.length > 0 ? (
-              <span className={eoUi.bannerPill}>
-                <span aria-hidden="true" className="eo-live-ring size-1.5 rounded-full bg-emerald-300 text-emerald-300" />
+              <BannerFact icon={CalendarDays} tone="green">
                 {todayShifts.length} ca hôm nay
-              </span>
+              </BannerFact>
             ) : null}
             {!isLoading && totalUrgentActions > 0 ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-[#FEF3C7] px-2.5 py-0.5 text-xs font-bold text-[#78350F] shadow-2xs tabular-nums">
-                {totalUrgentActions} việc cần xử lý
-              </span>
+              <BannerFact icon={AlertTriangle} tone="amber">
+                {totalUrgentActions} việc cần xử lý ngay
+              </BannerFact>
             ) : null}
-          </div>
-          <p className={eoUi.pageSubtitle}>
-            Điều phối đợt thi, giám sát phòng thi, công bố điểm và phân công phúc khảo.
-          </p>
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void loadDashboard()}
-            disabled={isRefreshing}
-            className={eoUi.bannerBtnOutline}
-          >
-            <RefreshCw className={cn('size-4', isRefreshing && 'animate-spin')} /> Làm mới
-          </button>
-          <Link to="/examination-officer/exams" className={cn(eoUi.bannerBtnPrimary, 'group')}>
-            Tổ chức kỳ thi <ArrowRight className={cn('size-4', eoUi.arrowGlide)} />
-          </Link>
-        </div>
-      </header>
+            <button
+              type="button"
+              onClick={() => void loadDashboard()}
+              disabled={isRefreshing}
+              className={eoUi.bannerBtnOutline}
+            >
+              <RefreshCw className={cn('size-4', isRefreshing && 'animate-spin')} /> Làm mới
+            </button>
+            <Link to="/examination-officer/exams" className={cn(eoUi.bannerBtnPrimary, 'group')}>
+              Tổ chức kỳ thi <ArrowRight className={cn('size-4', eoUi.arrowGlide)} />
+            </Link>
+          </>
+        }
+      />
 
       {error ? (
         <div
@@ -360,100 +424,62 @@ export function ExaminationOfficerDashboardPage() {
         <MetricCard
           to="/examination-officer/monitor"
           label="Ca thi hôm nay"
-          value={todayShifts.length}
-          helper={`Tổng ${shifts.length} ca thi`}
+          value={isLoading || sourceLoadErrors.shifts ? '—' : todayShifts.length}
+          helper={
+            isLoading
+              ? 'Đang tải…'
+              : sourceLoadErrors.shifts
+                ? 'Chưa tải được'
+                : `Tổng ${trackableShifts.length} ca thi`
+          }
           icon={ScanSearch}
-          iconTone={todayShifts.length > 0 ? 'emerald' : 'brand'}
-          signal={todayShifts.length > 0 ? 'live' : undefined}
-          valueClassName={todayShifts.length > 0 ? 'text-[#065F46]' : undefined}
+          iconTone={!isLoading && !sourceLoadErrors.shifts && todayShifts.length > 0 ? 'emerald' : 'brand'}
+          signal={!isLoading && !sourceLoadErrors.shifts && todayShifts.length > 0 ? 'live' : undefined}
+          valueClassName={
+            !isLoading && !sourceLoadErrors.shifts && todayShifts.length > 0
+              ? 'text-[#065F46]'
+              : undefined
+          }
         />
         <MetricCard
           to="/examination-officer/appeals"
-          label="Phúc khảo chờ xử lý"
-          value={pendingAppeals.length}
-          helper={`${pendingAssignments.length} đơn chưa phân công`}
+          label="Phúc khảo đang xử lý"
+          value={isLoading || sourceLoadErrors.appeals ? '—' : pendingAppeals.length}
+          helper={
+            isLoading
+              ? 'Đang tải…'
+              : sourceLoadErrors.appeals
+                ? 'Chưa tải được'
+                : `${appealsAwaitingOfficer.length} đơn cần bạn xử lý`
+          }
           icon={ClipboardCheck}
-          iconTone={pendingAppeals.length > 0 ? 'amber' : 'brand'}
-          valueClassName={pendingAppeals.length > 0 ? 'text-[#92400E]' : undefined}
+          iconTone={!isLoading && !sourceLoadErrors.appeals && appealsAwaitingOfficer.length > 0 ? 'amber' : 'brand'}
+          valueClassName={
+            !isLoading && !sourceLoadErrors.appeals && appealsAwaitingOfficer.length > 0
+              ? 'text-[#92400E]'
+              : undefined
+          }
         />
         <MetricCard
           to="/examination-officer/dlq"
           label="Bài chấm cần xử lý"
-          value={dlqTasks.length}
-          helper="Bài thi chờ chấm lại"
+          value={isLoading || sourceLoadErrors.dlq ? '—' : dlqTasks.length}
+          helper={
+            isLoading
+              ? 'Đang tải…'
+              : sourceLoadErrors.dlq
+                ? 'Chưa tải được'
+                : 'Bài thi chờ chấm lại'
+          }
           icon={AlertTriangle}
-          iconTone={dlqTasks.length > 0 ? 'rose' : 'brand'}
-          signal={dlqTasks.length > 0 ? 'alert' : undefined}
-          valueClassName={dlqTasks.length > 0 ? 'text-[#9F1239]' : undefined}
+          iconTone={!isLoading && !sourceLoadErrors.dlq && dlqTasks.length > 0 ? 'rose' : 'brand'}
+          signal={!isLoading && !sourceLoadErrors.dlq && dlqTasks.length > 0 ? 'alert' : undefined}
+          valueClassName={
+            !isLoading && !sourceLoadErrors.dlq && dlqTasks.length > 0
+              ? 'text-[#9F1239]'
+              : undefined
+          }
         />
-      </section>
-
-      <section
-        aria-label="Lối tắt nghiệp vụ"
-        className="rounded-2xl border border-[#4F80B5] bg-[linear-gradient(180deg,#D2E5F6_0%,#E3F0FB_100%)] p-2.5 shadow-[inset_0_1px_3px_rgba(15,40,84,0.06)]"
-      >
-        <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
-          {[
-            {
-              to: '/examination-officer/exams',
-              title: 'Kỳ thi chính thức',
-              desc: 'Tổ chức kỳ thi, nhập DSSV & xếp ca',
-              icon: CalendarDays,
-              iconClass: 'bg-[#E7F3FB] text-[#1C4D8D]',
-            },
-            {
-              to: '/examination-officer/monitor',
-              title: 'Giám sát phòng thi',
-              desc: 'Điểm danh, mở khóa BYOD & cảnh báo',
-              icon: ScanSearch,
-              iconClass: 'bg-[#E7F3FB] text-[#1C4D8D]',
-            },
-            {
-              to: '/examination-officer/grades',
-              title: 'Công bố điểm',
-              desc: 'Khóa điểm chính thức & xuất biên bản',
-              icon: FileBarChart2,
-              iconClass: 'bg-[#e8f8f1] text-[#14765e]',
-            },
-            {
-              to: '/examination-officer/appeals',
-              title: 'Phúc khảo',
-              desc: 'Phân công giảng viên & theo dõi chấm lại',
-              icon: ClipboardCheck,
-              iconClass:
-                'bg-[linear-gradient(135deg,#D97706_0%,#F59E0B_100%)] text-white shadow-[0_4px_10px_-3px_rgba(217,119,6,0.36)]',
-            },
-          ].map(({ to, title, desc, icon: Icon, iconClass }) => (
-            <Link
-              key={to}
-              to={to}
-              className={cn(
-                eoUi.subCardInteractive,
-                'group flex min-w-0 items-center justify-between gap-2.5 px-3.5 py-2.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]',
-              )}
-            >
-              <div className="flex min-w-0 items-center gap-2.5">
-                <span
-                  className={cn(
-                    'flex size-8 shrink-0 items-center justify-center rounded-lg',
-                    iconClass,
-                  )}
-                >
-                  <Icon className="size-4" strokeWidth={2} aria-hidden="true" />
-                </span>
-                <div className="min-w-0">
-                  <strong className="block truncate text-[13.5px] font-bold text-[#0F2854] group-hover:text-[#1C4D8D]">
-                    {title}
-                  </strong>
-                  <span className="mt-0.5 block truncate text-xs font-medium text-[#2B476B]">{desc}</span>
-                </div>
-              </div>
-              <ArrowRight
-                className={cn('size-4 shrink-0 text-[#1C4D8D]', eoUi.arrowGlide)}
-              />
-            </Link>
-          ))}
-        </div>
       </section>
 
       <section
@@ -491,6 +517,13 @@ export function ExaminationOfficerDashboardPage() {
         </div>
         {isLoading && totalUrgentActions === 0 ? (
           <UrgentListSkeleton label="Đang kiểm tra đầu việc cần xử lý…" />
+        ) : totalUrgentActions === 0 && (sourceLoadErrors.shifts || sourceLoadErrors.appeals) ? (
+          <div role="alert" className="flex items-center justify-between gap-3 bg-amber-50 px-5 py-3.5 text-sm font-semibold text-[#78350F]">
+            <span>Chưa tải được danh sách ca thi hoặc phúc khảo, nên số liệu có thể chưa đầy đủ.</span>
+            <button type="button" onClick={() => void loadDashboard()} disabled={isRefreshing} className={cn(eoUi.btnOutline, 'h-8 shrink-0 px-3 text-xs')}>
+              Thử lại
+            </button>
+          </div>
         ) : totalUrgentActions === 0 ? (
           <div className="flex items-center gap-3 bg-[linear-gradient(135deg,#ECFDF5_0%,#E2F8EE_100%)] px-5 py-3.5 text-sm font-semibold text-[#065F46]">
             <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white shadow-[0_4px_10px_-2px_rgba(5,150,105,0.45)]">
@@ -518,7 +551,9 @@ export function ExaminationOfficerDashboardPage() {
                       <FileBarChart2 className="size-3.5" aria-hidden="true" />
                     </span>
                     <h3 className="truncate text-xs font-bold tracking-[0.02em] text-[#0F2854] uppercase">
-                      Ca chờ công bố điểm ({shiftsAwaitingPublish.length})
+                      {shiftsAwaitingPublish.some((s) => isExpiredInProgressShift(s, referenceNowMs))
+                        ? `Ca chờ chốt / công bố điểm (${shiftsAwaitingPublish.length})`
+                        : `Ca chờ công bố điểm (${shiftsAwaitingPublish.length})`}
                     </h3>
                   </div>
                   {shiftsAwaitingPublish.length > 5 ? (
@@ -610,7 +645,7 @@ export function ExaminationOfficerDashboardPage() {
                       <ClipboardCheck className="size-3.5" aria-hidden="true" />
                     </span>
                     <h3 className="truncate text-xs font-bold tracking-[0.02em] text-[#78350F] uppercase">
-                      Phúc khảo cần thao tác ({appealsAwaitingOfficer.length})
+                      Phúc khảo cần bạn xử lý ({appealsAwaitingOfficer.length})
                     </h3>
                   </div>
                   {appealsAwaitingOfficer.length > 5 ? (
@@ -624,7 +659,10 @@ export function ExaminationOfficerDashboardPage() {
                 </div>
                 <ul className="space-y-2">
                   {visibleUrgentAppeals.map((appeal) => {
-                    const isReadyForApproval = appeal.status.toUpperCase() === 'REGRADED_BY_LECTURER'
+                    const statusUpper = appeal.status.toUpperCase()
+                    const isReadyForApproval = statusUpper === 'REGRADED_BY_LECTURER'
+                    const isUnassigned =
+                      statusUpper === 'SUBMITTED_TO_EXAM_OFFICE' || !appeal.assignedTo
                     return (
                       <li
                         key={appeal.id}
@@ -647,7 +685,11 @@ export function ExaminationOfficerDashboardPage() {
                               {appeal.sessionTitle ? ` · ${appeal.sessionTitle}` : ''}
                             </p>
                             <span className={isReadyForApproval ? eoUi.pillBrand : eoUi.pillWarning}>
-                              {isReadyForApproval ? 'Chờ cập nhật điểm' : 'Chờ phân công GV'}
+                              {isReadyForApproval
+                                ? 'Chờ cập nhật điểm'
+                                : isUnassigned
+                                  ? 'Chờ phân công'
+                                  : 'Cần xử lý'}
                             </span>
                           </div>
                           <p className="mt-0.5 truncate text-xs font-semibold text-[#2B476B]">
@@ -707,8 +749,15 @@ export function ExaminationOfficerDashboardPage() {
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className={eoUi.cardTitle}>Ca thi cần theo dõi</h2>
-                <span className={todayShifts.length > 0 ? eoUi.pillSuccess : eoUi.pillNeutral}>
-                  {isLoading ? '…' : `${todayShifts.length} ca hôm nay`}
+                <span
+                  title="Số ca trong danh sách theo dõi"
+                  className={prioritizedShifts.length > 0 ? eoUi.pillBrand : eoUi.pillNeutral}
+                >
+                  {isLoading
+                    ? '…'
+                    : sourceLoadErrors.shifts
+                      ? 'Chưa tải được'
+                      : `${visibleShifts.length} ca đang xem`}
                 </span>
               </div>
               <p className={eoUi.cardHint}>
@@ -717,9 +766,17 @@ export function ExaminationOfficerDashboardPage() {
             </div>
           </div>
           <Link to="/examination-officer/monitor" className={cn(eoUi.btnOutline, 'h-9 shrink-0 px-3 text-xs')}>
-            Tất cả phòng
+            Xem tất cả ca thi
           </Link>
         </div>
+        {sourceLoadErrors.shifts ? (
+          <div role="alert" className="flex items-center justify-between gap-3 border-b border-amber-300 bg-amber-50 px-5 py-2.5 text-sm font-semibold text-[#78350F]">
+            <span>Không tải được danh sách ca thi mới nhất.</span>
+            <button type="button" onClick={() => void loadDashboard()} disabled={isRefreshing} className={cn(eoUi.btnOutline, 'h-8 px-3 text-xs')}>
+              Thử lại
+            </button>
+          </div>
+        ) : null}
         <div className="overflow-x-auto">
           <table className="w-full min-w-[760px] text-left text-sm">
             <thead className={eoUi.tableHead}>
@@ -756,8 +813,18 @@ export function ExaminationOfficerDashboardPage() {
                         ({shift.assignedTicketsCount ?? 0}/{shift.maxSeats ?? 24} SV)
                       </span>
                     </td>
-                    <td className="px-5 py-3.5 whitespace-nowrap text-xs font-semibold text-[#1E3A5F] tabular-nums">
-                      {formatEoTimeRange(shift.startTime, shift.endTime)}
+                    <td className="px-5 py-3.5 text-xs font-semibold text-[#1E3A5F] tabular-nums">
+                      {(() => {
+                        const schedule = formatDashboardShiftSchedule(shift.startTime, shift.endTime)
+                        return (
+                          <>
+                            <span className="block whitespace-nowrap">{schedule.dateLabel}</span>
+                            {schedule.timeLabel ? (
+                              <span className="mt-0.5 block whitespace-nowrap">{schedule.timeLabel}</span>
+                            ) : null}
+                          </>
+                        )
+                      })()}
                     </td>
                     <td className="px-5 py-3.5 whitespace-nowrap">
                       {isExpiredInProgressShift(shift, referenceNowMs) ? (
@@ -823,7 +890,7 @@ export function ExaminationOfficerDashboardPage() {
         ) : null}
         {isLoading && prioritizedShifts.length === 0 ? (
           <TableRowsSkeleton rows={4} label="Đang tải danh sách ca thi…" />
-        ) : !isLoading && prioritizedShifts.length === 0 ? (
+        ) : !isLoading && !sourceLoadErrors.shifts && prioritizedShifts.length === 0 ? (
           <div className="p-5">
             <EmptyState
               compact
@@ -837,44 +904,30 @@ export function ExaminationOfficerDashboardPage() {
 
       <section className="grid gap-4 lg:grid-cols-2">
         <section className={cn(eoUi.card, 'flex flex-col')}>
-          <div
-            className={cn(
-              'border-b px-5 py-3.5',
-              pendingAppeals.length > 0
-                ? 'border-[#D98A1A] bg-[linear-gradient(180deg,#FDECC2_0%,#FFF9EA_100%)]'
-                : 'border-[#6E9AC8] bg-[linear-gradient(180deg,#C7E1F8_0%,#E2F0FC_100%)]',
-            )}
-          >
+          <div className="border-b border-[#6E9AC8] bg-[linear-gradient(180deg,#C7E1F8_0%,#E2F0FC_100%)] px-5 py-3.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
-                <span
-                  className={cn(
-                    'flex size-7 shrink-0 items-center justify-center rounded-lg text-white shadow-xs',
-                    pendingAppeals.length > 0 ? 'bg-amber-600' : 'bg-[#1C4D8D]',
-                  )}
-                >
+                <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-[#1C4D8D] text-white shadow-xs">
                   <ClipboardCheck className="size-4" aria-hidden="true" />
                 </span>
-                <h2 className={eoUi.cardTitle}>Phúc khảo cần xử lý</h2>
-                <span className={pendingAppeals.length > 0 ? eoUi.pillWarning : eoUi.pillNeutral}>
-                  {pendingAppeals.length} đơn
+                <h2 className={eoUi.cardTitle}>Theo dõi phúc khảo</h2>
+                <span className={eoUi.pillNeutral}>
+                  {isLoading || sourceLoadErrors.appeals ? '—' : appealsForFollowUp.length} đơn đã phân công
                 </span>
               </div>
-              {pendingAppeals.length > 0 ? (
-                <Link
-                  to="/examination-officer/appeals"
-                  className="text-xs font-bold text-[#1C4D8D] hover:underline"
-                >
-                  Xem tất cả
-                </Link>
-              ) : null}
+              <Link
+                to="/examination-officer/appeals"
+                className="shrink-0 text-xs font-bold text-[#1C4D8D] hover:underline"
+              >
+                Xem tất cả
+              </Link>
             </div>
             <p className="mt-1 text-xs font-medium text-[#2B476B]">
-              Đơn phúc khảo đang chờ phân công hoặc đang chấm lại.
+              Các đơn đã giao giảng viên, theo dõi tiến độ tại đây.
             </p>
           </div>
           <div className={cn(eoUi.cardGridWell, 'flex-1 space-y-2.5')}>
-            {isLoading && pendingAppeals.length === 0 ? (
+            {isLoading && appeals.length === 0 ? (
               <div role="status" aria-live="polite" className="space-y-2.5">
                 <span className="sr-only">Đang tải đơn phúc khảo…</span>
                 {[0, 1, 2].map((row) => (
@@ -891,39 +944,42 @@ export function ExaminationOfficerDashboardPage() {
                   </div>
                 ))}
               </div>
+            ) : sourceLoadErrors.appeals ? (
+              <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-semibold text-[#78350F]">
+                <span>Không tải được danh sách phúc khảo.</span>
+                <button type="button" onClick={() => void loadDashboard()} disabled={isRefreshing} className={cn(eoUi.btnOutline, 'h-8 shrink-0 px-3 text-xs')}>
+                  Thử lại
+                </button>
+              </div>
             ) : (
               <>
                 {visibleBottomAppeals.map((appeal) => {
-                  const statusUpper = appeal.status.toUpperCase()
-                  const isUnassigned =
-                    statusUpper === 'SUBMITTED_TO_EXAM_OFFICE' || !appeal.assignedTo
-                  const appealStageLabel = isUnassigned
-                    ? 'Chưa phân công'
-                    : statusUpper === 'REGRADED_BY_LECTURER'
-                      ? 'Chờ cập nhật điểm'
-                      : 'Đã phân công'
+                  const statusLabel =
+                    appeal.status.toUpperCase() === 'ASSIGNED_TO_LECTURER'
+                      ? 'Đã phân công'
+                      : 'Đang xử lý'
+                  const courseLabel = appeal.courseCode || appeal.courseName || appeal.sessionTitle
                   return (
                     <Link
                       key={appeal.id}
                       to={`/examination-officer/appeals/${appeal.id}`}
                       className={cn(
                         eoUi.subCardInteractive,
-                        'group flex items-center justify-between gap-3 px-3.5 py-3',
+                        'group flex min-w-0 items-center justify-between gap-3 px-3.5 py-3',
                       )}
                     >
-                      <span className="min-w-0">
-                        <strong className="flex items-center gap-2 truncate text-sm font-bold text-[#0F2854] group-hover:text-[#1C4D8D]">
-                          <span
-                            aria-hidden="true"
-                            className={cn(
-                              'size-2 shrink-0 rounded-full',
-                              isUnassigned ? 'bg-amber-500' : 'bg-[#1C4D8D]',
-                            )}
-                          />
-                          <span className="truncate">{appeal.studentCode || appeal.studentName}</span>
-                        </strong>
-                        <span className="mt-0.5 block truncate text-xs font-medium text-[#2B476B]">
-                          {appeal.reason || 'Đơn phúc khảo'} · {appealStageLabel}
+                      <span className="min-w-0 flex-1">
+                        <span className="flex min-w-0 items-center justify-between gap-3">
+                          <strong className="truncate text-sm font-bold text-[#0F2854] group-hover:text-[#1C4D8D]">
+                            {appeal.studentCode || appeal.studentName || 'Thí sinh'}
+                          </strong>
+                          <span className={cn(eoUi.pillBrand, 'shrink-0')}>{statusLabel}</span>
+                        </span>
+                        <span className="mt-1 flex min-w-0 gap-2 text-xs font-medium text-[#2B476B]">
+                          {courseLabel ? <span className="truncate">{courseLabel}</span> : null}
+                          {appeal.studentCode && appeal.studentName ? (
+                            <span className="truncate">{appeal.studentName}</span>
+                          ) : null}
                         </span>
                       </span>
                       <ArrowRight className={cn('size-4 shrink-0 text-[#1C4D8D]', eoUi.arrowGlide)} />
@@ -951,10 +1007,10 @@ export function ExaminationOfficerDashboardPage() {
                     />
                   </button>
                 ) : null}
-                {!isLoading && pendingAppeals.length === 0 ? (
-                  <div className="flex items-center gap-3 rounded-xl border border-emerald-300 bg-emerald-50/85 px-4 py-3 text-xs font-semibold text-[#065F46]">
-                    <CheckCircle2 className="size-4.5 shrink-0 text-emerald-600" aria-hidden="true" />
-                    <span>Không có đơn phúc khảo tồn đọng.</span>
+                {!isLoading && appealsForFollowUp.length === 0 ? (
+                  <div className="flex items-center gap-3 rounded-xl border border-[#AFC7DE] bg-white px-4 py-3 text-xs font-semibold text-[#1E3A5F]">
+                    <CheckCircle2 className="size-4.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                    <span>Không có đơn đã phân công đang chờ giảng viên xử lý.</span>
                   </div>
                 ) : null}
               </>
@@ -966,9 +1022,11 @@ export function ExaminationOfficerDashboardPage() {
           <div
             className={cn(
               'border-b px-5 py-3.5',
-              dlqTasks.length > 0
-                ? 'border-[#CC3B5B] bg-[linear-gradient(180deg,#FCD9E1_0%,#FFF1F4_100%)]'
-                : 'border-[#158A67] bg-[linear-gradient(180deg,#D5F5E7_0%,#ECFDF5_100%)]',
+              sourceLoadErrors.dlq
+                ? 'border-[#6E9AC8] bg-[linear-gradient(180deg,#C7E1F8_0%,#E2F0FC_100%)]'
+                : dlqTasks.length > 0
+                  ? 'border-[#CC3B5B] bg-[linear-gradient(180deg,#FCD9E1_0%,#FFF1F4_100%)]'
+                  : 'border-[#158A67] bg-[linear-gradient(180deg,#D5F5E7_0%,#ECFDF5_100%)]',
             )}
           >
             <div className="flex items-center justify-between gap-2">
@@ -976,31 +1034,39 @@ export function ExaminationOfficerDashboardPage() {
                 <span
                   className={cn(
                     'flex size-7 shrink-0 items-center justify-center rounded-lg text-white shadow-xs',
-                    dlqTasks.length > 0 ? 'bg-[#BE123C]' : 'bg-emerald-600',
+                    sourceLoadErrors.dlq ? 'bg-[#1C4D8D]' : dlqTasks.length > 0 ? 'bg-[#BE123C]' : 'bg-emerald-600',
                   )}
                 >
-                  {dlqTasks.length > 0 ? (
+                  {sourceLoadErrors.dlq ? (
+                    <AlertTriangle className="size-4" aria-hidden="true" />
+                  ) : dlqTasks.length > 0 ? (
                     <AlertTriangle className="size-4" aria-hidden="true" />
                   ) : (
                     <CheckCircle2 className="size-4" aria-hidden="true" />
                   )}
                 </span>
                 <h2 className={eoUi.cardTitle}>Bài chấm cần xử lý</h2>
-                <span className={dlqTasks.length > 0 ? eoUi.pillDanger : eoUi.pillSuccess}>
-                  {dlqTasks.length} bài
+                <span
+                  className={
+                    isLoading || sourceLoadErrors.dlq
+                      ? eoUi.pillNeutral
+                      : dlqTasks.length > 0
+                        ? eoUi.pillDanger
+                        : eoUi.pillSuccess
+                  }
+                >
+                  {isLoading || sourceLoadErrors.dlq ? '—' : dlqTasks.length} bài
                 </span>
               </div>
-              {dlqTasks.length > 0 ? (
-                <Link
-                  to="/examination-officer/dlq"
-                  className="text-xs font-bold text-[#9F1239] hover:underline"
-                >
-                  Xem tất cả
-                </Link>
-              ) : null}
+              <Link
+                to="/examination-officer/dlq"
+                className="shrink-0 text-xs font-bold text-[#1C4D8D] hover:underline"
+              >
+                Xem tất cả
+              </Link>
             </div>
             <p className="mt-1 text-xs font-medium text-[#2B476B]">
-              Bài thi chính thức gặp gián đoạn khi chấm tự động cần Khảo thí kiểm tra.
+              Bài thi gặp lỗi khi chấm tự động cần Khảo thí kiểm tra.
             </p>
           </div>
           <div className={cn(eoUi.cardGridWell, 'flex-1 space-y-2.5')}>
@@ -1020,6 +1086,13 @@ export function ExaminationOfficerDashboardPage() {
                     <div className="size-4 shrink-0 animate-pulse rounded bg-[#DCEBF7]" />
                   </div>
                 ))}
+              </div>
+            ) : sourceLoadErrors.dlq ? (
+              <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-semibold text-[#78350F]">
+                <span>Không tải được danh sách bài chấm.</span>
+                <button type="button" onClick={() => void loadDashboard()} disabled={isRefreshing} className={cn(eoUi.btnOutline, 'h-8 shrink-0 px-3 text-xs')}>
+                  Thử lại
+                </button>
               </div>
             ) : (
               <>
@@ -1069,7 +1142,7 @@ export function ExaminationOfficerDashboardPage() {
                 {!isLoading && dlqTasks.length === 0 ? (
                   <div className="flex items-center gap-3 rounded-xl border border-emerald-300 bg-emerald-50/85 px-4 py-3 text-xs font-semibold text-[#065F46]">
                     <CheckCircle2 className="size-4.5 shrink-0 text-emerald-600" aria-hidden="true" />
-                    <span>Không có bài chấm tồn đọng — tất cả bài thi chính thức đang chấm ổn định.</span>
+                    <span>Không có bài chấm cần xử lý.</span>
                   </div>
                 ) : null}
               </>

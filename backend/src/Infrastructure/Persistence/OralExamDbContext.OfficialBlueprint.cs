@@ -97,14 +97,15 @@ public partial class OralExamDbContext
 
             entity.HasIndex(e => new { e.CourseId, e.StructureKind, e.IsActive })
                 .HasDatabaseName("ix_exam_structures_course_kind_active");
+            entity.Property(e => e.BlueprintGroupId).HasColumnName("blueprint_group_id");
             entity.HasIndex(e => e.CourseId)
                 .IsUnique()
                 .HasFilter("structure_kind = 'OFFICIAL' AND is_active = true")
                 .HasDatabaseName("uq_exam_structures_active_official_course");
-            entity.HasIndex(e => new { e.CourseId, e.Version })
+            entity.HasIndex(e => new { e.CourseId, e.BlueprintGroupId, e.Version })
                 .IsUnique()
                 .HasFilter("structure_kind = 'OFFICIAL'")
-                .HasDatabaseName("uq_exam_structures_official_course_version");
+                .HasDatabaseName("uq_exam_structures_official_group_version");
             entity.HasIndex(e => e.ParentStructureId)
                 .IsUnique()
                 .HasFilter("parent_structure_id IS NOT NULL")
@@ -140,14 +141,22 @@ public partial class OralExamDbContext
             entity.Property(e => e.AllowSlotCarryOver).HasColumnName("allow_slot_carry_over").HasDefaultValue(false).IsRequired();
             entity.Property(e => e.ScoringRuleNotes).HasColumnName("scoring_rule_notes").HasMaxLength(2000);
             entity.Property(e => e.AuthoringGuidelineNotes).HasColumnName("authoring_guideline_notes").HasMaxLength(2000);
+            entity.Property(e => e.RubricId).HasColumnName("rubric_id");
 
             entity.HasIndex(e => new { e.StructureId, e.OrderIndex })
                 .IsUnique()
                 .HasDatabaseName("uq_exam_structure_sections_order");
+            entity.HasIndex(e => e.RubricId)
+                .HasDatabaseName("ix_exam_structure_sections_rubric");
 
             entity.HasOne(e => e.Structure)
                 .WithMany(s => s.Sections)
                 .HasForeignKey(e => e.StructureId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne(e => e.Rubric)
+                .WithMany()
+                .HasForeignKey(e => e.RubricId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
@@ -230,6 +239,7 @@ public partial class OralExamDbContext
                 .IsRequired();
             entity.Property(e => e.ScoringRuleNotes).HasColumnName("scoring_rule_notes").HasMaxLength(2000);
             entity.Property(e => e.AuthoringGuidelineNotes).HasColumnName("authoring_guideline_notes").HasMaxLength(2000);
+            entity.Property(e => e.RubricId).HasColumnName("rubric_id");
 
             entity.HasIndex(e => new { e.SectionId, e.SlotOrderInSection })
                 .IsUnique()
@@ -239,6 +249,7 @@ public partial class OralExamDbContext
                 .HasDatabaseName("uq_exam_structure_slots_global_order");
             entity.HasIndex(e => e.QuestionTypeId).HasDatabaseName("ix_exam_structure_slots_question_type");
             entity.HasIndex(e => e.CloId).HasDatabaseName("ix_exam_structure_slots_clo");
+            entity.HasIndex(e => e.RubricId).HasDatabaseName("ix_exam_structure_slots_rubric");
             entity.HasIndex(e => new { e.ContextSourceSlotId, e.StructureId })
                 .HasFilter("context_source_slot_id IS NOT NULL")
                 .HasDatabaseName("ix_exam_structure_slots_context_source");
@@ -273,6 +284,11 @@ public partial class OralExamDbContext
             entity.HasOne(e => e.Clo)
                 .WithMany()
                 .HasForeignKey(e => e.CloId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne(e => e.Rubric)
+                .WithMany()
+                .HasForeignKey(e => e.RubricId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
@@ -894,6 +910,18 @@ public partial class OralExamDbContext
 
     private bool _allowOfficialBlueprintActivationSwitch;
 
+    public async Task DisableOfficialBlueprintAsync(Guid structureId, CancellationToken ct)
+    {
+        _allowOfficialBlueprintActivationSwitch = true;
+        try
+        {
+            var target = await ExamStructures.SingleAsync(s => s.Id == structureId, ct);
+            target.IsActive = false;
+            await SaveChangesAsync(ct);
+        }
+        finally { _allowOfficialBlueprintActivationSwitch = false; }
+    }
+
     public async Task<List<Guid>> SwitchActiveOfficialBlueprintVersionAsync(
         Guid courseId,
         Guid targetStructureId,
@@ -916,7 +944,7 @@ public partial class OralExamDbContext
                 {
                     other.IsActive = false;
                 }
-                // Lưu tắt bản cũ trước để không vi phạm partial unique index uq_exam_structures_active_official_course trên PostgreSQL.
+                // Lưu tắt tất cả bản cũ trước để không vi phạm partial unique index uq_exam_structures_active_official_course trên PostgreSQL.
                 await SaveChangesAsync(cancellationToken);
             }
 

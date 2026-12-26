@@ -81,8 +81,6 @@ public interface IApplicationDbContext
     /// </summary>
     Task<IAsyncDisposable?> BeginShiftAllocationLockScopeAsync(Guid shiftId, CancellationToken cancellationToken = default);
 
-    Task LockRecordingQuotaAsync(Guid sessionId, Guid studentId, CancellationToken ct) => Task.CompletedTask;
-
     Task<T> ExecuteTicketDecisionAsync<T>(Guid ticketId, Func<CancellationToken, Task<T>> decision, CancellationToken cancellationToken = default);
     /// <summary>Serialize and atomically persist a mock start for one student/course/Vietnam day.</summary>
     Task<T> ExecuteMockExamStartAsync<T>(Guid studentId, Guid courseId, DateOnly quotaDate, Func<CancellationToken, Task<T>> start, CancellationToken cancellationToken = default);
@@ -221,6 +219,14 @@ public interface IApplicationDbContext
     /// <summary>Acquire the per-token advisory lock inside the rotation execution strategy.</summary>
     Task<IRefreshTokenLockScope> BeginRefreshTokenLockScopeAsync(string tokenHash, CancellationToken cancellationToken = default);
 
+    /// <summary>Serialize per-user authentication/session mutations (ChangePassword vs RefreshToken) via PostgreSQL advisory lock.</summary>
+    Task<T> ExecuteUserAuthMutationAsync<T>(Guid userId, Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default) =>
+        action(cancellationToken);
+
+    /// <summary>Acquire a per-user authentication lock inside an active refresh-token lock scope.</summary>
+    Task<IAsyncDisposable?> AcquireUserAuthLockScopeAsync(Guid userId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IAsyncDisposable?>(null);
+
     /// <summary>
     /// Đánh dấu toàn bộ thông báo chưa đọc của người dùng sang đã đọc (ExecuteUpdateAsync trên PostgreSQL,
     /// fallback SaveChanges trên InMemory/proxy test).
@@ -325,6 +331,13 @@ public interface IApplicationDbContext
     /// Chuyển phiên bản hoạt động (is_active) giữa các Khung đề thi thật (OFFICIAL) đã tồn tại trong cùng một môn học.
     /// Phải được gọi bên trong ExecuteCourseBlueprintLockAsync để đảm bảo tuần tự hóa và toàn vẹn partial unique index.
     /// </summary>
+    async Task DisableOfficialBlueprintAsync(Guid structureId, CancellationToken ct)
+    {
+        var target = await ExamStructures.SingleAsync(s => s.Id == structureId, ct);
+        target.IsActive = false;
+        await SaveChangesAsync(ct);
+    }
+
     async Task<List<Guid>> SwitchActiveOfficialBlueprintVersionAsync(
         Guid courseId,
         Guid targetStructureId,

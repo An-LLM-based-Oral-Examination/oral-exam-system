@@ -768,6 +768,23 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
             }
         }
 
+        foreach (var entry in context.ChangeTracker.Entries<ExamRecoveryIncident>().Where(IsAddedModifiedOrDeleted))
+        {
+            plan.CandidateTicketIds.Add(entry.Entity.TicketId);
+            if (entry.State is EntityState.Modified or EntityState.Deleted)
+            {
+                if (entry.Property(nameof(ExamRecoveryIncident.TicketId)).OriginalValue is Guid originalIncidentTicketId)
+                {
+                    plan.CandidateTicketIds.Add(originalIncidentTicketId);
+                }
+
+                if (entry.Entity.Id != Guid.Empty)
+                {
+                    plan.MutatedRecoveryIncidentIds.Add(entry.Entity.Id);
+                }
+            }
+        }
+
         foreach (var entry in context.ChangeTracker.Entries<ExamQuestionSubmission>().Where(IsAddedModifiedOrDeleted))
         {
             if (entry.State == EntityState.Modified)
@@ -1396,6 +1413,17 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
             plan.CandidateTicketIds.UnionWith(antiCheatTicketIds);
         }
 
+        if (plan.MutatedRecoveryIncidentIds.Count > 0)
+        {
+            var ids = plan.MutatedRecoveryIncidentIds.ToList();
+            var incidentTicketIds = context.Set<ExamRecoveryIncident>()
+                .AsNoTracking()
+                .Where(incident => ids.Contains(incident.Id))
+                .Select(incident => incident.TicketId)
+                .ToList();
+            plan.CandidateTicketIds.UnionWith(incidentTicketIds);
+        }
+
         if (plan.CandidateTicketIds.Count > 0)
         {
             var ticketIds = plan.CandidateTicketIds.ToList();
@@ -1799,6 +1827,17 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
                 .Select(log => log.TicketId)
                 .ToListAsync(cancellationToken);
             plan.CandidateTicketIds.UnionWith(antiCheatTicketIds);
+        }
+
+        if (plan.MutatedRecoveryIncidentIds.Count > 0)
+        {
+            var ids = plan.MutatedRecoveryIncidentIds.ToList();
+            var incidentTicketIds = await context.Set<ExamRecoveryIncident>()
+                .AsNoTracking()
+                .Where(incident => ids.Contains(incident.Id))
+                .Select(incident => incident.TicketId)
+                .ToListAsync(cancellationToken);
+            plan.CandidateTicketIds.UnionWith(incidentTicketIds);
         }
 
         if (plan.CandidateTicketIds.Count > 0)
@@ -2248,6 +2287,7 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
         public HashSet<Guid> MutatedTicketSectionStateIds { get; } = [];
         public HashSet<Guid> MutatedTicketSlotStateIds { get; } = [];
         public HashSet<Guid> MutatedAntiCheatLogIds { get; } = [];
+        public HashSet<Guid> MutatedRecoveryIncidentIds { get; } = [];
         public HashSet<Guid> CandidateEvaluationIds { get; } = [];
         public HashSet<Guid> MutatedAiEvaluationIds { get; } = [];
         public HashSet<Guid> MutatedAiEvaluationDetailIds { get; } = [];

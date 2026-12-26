@@ -5,7 +5,6 @@ import {
   BookOpenCheck,
   Check,
   Clock3,
-  FileCheck2,
   FilePenLine,
   Layers,
   Plus,
@@ -24,7 +23,7 @@ import { FormDialog, DialogFooter } from '@/design/overlays'
 import { cn } from '@/lib/utils'
 import { BackLink } from '@/components/common/BackLink'
 import { StatusTabs } from '@/components/common/StatusTabs'
-import { ListPagination } from '@/components/common/ListPagination'
+import { RowListPagination } from '@/components/common/ListPagination'
 import { EmptyState } from '@/components/common/EmptyState'
 import { LoadingState } from '@/components/common/LoadingState'
 import { ProgressBar } from '@/components/common/ProgressBar'
@@ -34,7 +33,6 @@ import { ExamPaperRows } from '@/components/official-exams/ExamPreparationLists'
 import { ExamPaperReviewDrawer } from '@/components/official-exams/ExamPaperReviewDrawer'
 import { ExamPaperAuthoringDialog } from '@/components/official-exams/ExamPaperAuthoringDialog'
 import { ExamBlueprintDialog } from '@/components/official-exams/ExamPreparationDialogs'
-import { SamplePaperViewerDialog } from '@/components/official-exams/SamplePaperDialogs'
 import {
   DIFFICULTY_LABELS,
   getHandedOverSetIds,
@@ -69,7 +67,6 @@ export function ExamAuthoringDetailPage() {
   const [selectedId, setSelectedId] = useState<string>()
   const [editing, setEditing] = useState<string | null>()
   const [showBlueprint, setShowBlueprint] = useState(false)
-  const [showSample, setShowSample] = useState(false)
   const [checkedIds, setCheckedIds] = useState<string[]>([])
   const [submitIds, setSubmitIds] = useState<string[]>()
   const [submitError, setSubmitError] = useState('')
@@ -84,7 +81,8 @@ export function ExamAuthoringDetailPage() {
     scopeKey: string
     officialBlueprint: OfficialBlueprintDto | null
     questionTypes: CourseQuestionTypeDto[]
-  }>({ scopeKey: '', officialBlueprint: null, questionTypes: [] })
+    blueprintError: string
+  }>({ scopeKey: '', officialBlueprint: null, questionTypes: [], blueprintError: '' })
   const pending = useRef(false)
   const loadedCourseId = data?.preparation?.courseId
   const loadedAssignment = data?.preparation
@@ -96,16 +94,24 @@ export function ExamAuthoringDetailPage() {
   const metaLoading = Boolean(metaScopeKey) && metaState.scopeKey !== metaScopeKey
   const officialBlueprint =
     metaScopeKey && metaState.scopeKey === metaScopeKey ? metaState.officialBlueprint : null
+  const blueprintFetchError =
+    metaScopeKey && metaState.scopeKey === metaScopeKey ? metaState.blueprintError : ''
   const questionTypes =
     metaScopeKey && metaState.scopeKey === metaScopeKey ? metaState.questionTypes : []
   useEffect(() => {
     if (!loadedCourseId || !loadedStructureId || !metaScopeKey) return
     const controller = new AbortController()
+    let blueprintError = ''
     void Promise.all([
       typeof officialBlueprintService.getVersion === 'function'
         ? officialBlueprintService
             .getVersion(loadedCourseId, loadedStructureId, controller.signal)
-            .catch(() => null)
+            .catch((err: unknown) => {
+              if (!controller.signal.aborted) {
+                blueprintError = preparationError(err)
+              }
+              return null
+            })
         : Promise.resolve(null),
       typeof courseQuestionTypeService.list === 'function'
         ? courseQuestionTypeService.list(loadedCourseId, false, controller.signal).catch(() => [])
@@ -116,6 +122,7 @@ export function ExamAuthoringDetailPage() {
           scopeKey: metaScopeKey,
           officialBlueprint: bp,
           questionTypes: qts.filter((qt) => qt.isActive),
+          blueprintError,
         })
       }
     })
@@ -186,7 +193,7 @@ export function ExamAuthoringDetailPage() {
           {loading ? (
             <SectionListLoading label="Đang tải phân công…" />
           ) : (
-            <SectionListError />
+            <SectionListError title="Không tải được chi tiết phân công" onRetry={refresh} />
           )}
         </section>
       </div>
@@ -221,19 +228,15 @@ export function ExamAuthoringDetailPage() {
   const locked =
     data.session?.status !== 'scheduled' ||
     (prep.status === 'HANDED_OVER' && approved >= assignment.setCount)
-  const samplePaper = data.papers.find(
-    (p) =>
-      Boolean(p.isSampleSet) &&
-      p.structureId === assignment.structureId &&
-      p.isActive &&
-      p.status !== 'REJECTED',
-  )
   const committed = papers.filter(
     (p) =>
       ['OFFICIAL', 'SUBMITTED_FOR_REVIEW'].includes(p.status) ||
       isPaperHandedOver(p, handedOverSetIds),
   ).length
-  const isEnglishCourse = isEnglishCourseCode(officialBlueprint?.courseCode ?? prep.courseCode)
+  const isEnglishCourse = isEnglishCourseCode(
+    officialBlueprint?.courseCode ?? prep.courseCode,
+    officialBlueprint?.academicProgramCode ?? prep.academicProgramCode,
+  )
   const ready = papers.filter(
     (p) => p.status === 'DRAFT' && paperReady(p, blueprint, clos, officialBlueprint, prep.courseCode),
   )
@@ -387,16 +390,6 @@ export function ExamAuthoringDetailPage() {
             </div>
             <div className="flex w-full max-w-xs flex-col gap-3 lg:w-56">
               <div className="flex flex-wrap justify-end gap-2">
-                {samplePaper && (
-                  <button
-                    type="button"
-                    className={ds.outlineButton}
-                    onClick={() => setShowSample(true)}
-                  >
-                    <FileCheck2 className="size-4" />
-                    Xem đề mẫu tham khảo
-                  </button>
-                )}
                 <button
                   type="button"
                   className={ds.outlineButton}
@@ -501,7 +494,7 @@ export function ExamAuthoringDetailPage() {
               value,
               label: value ? PAPER_LABELS[value] : 'Tất cả',
               count: papers.filter((p) => matchesStatusTab(p, value)).length,
-              dotClass: ['OFFICIAL', 'HANDED_OVER'].includes(value)
+              dotClass: !value ? 'bg-[#4988C4]' : ['OFFICIAL', 'HANDED_OVER'].includes(value)
                 ? 'bg-[#16836a]'
                 : ['NEEDS_REVISION', 'REJECTED'].includes(value)
                   ? 'bg-[#c2415b]'
@@ -588,7 +581,20 @@ export function ExamAuthoringDetailPage() {
             </div>
           </div>
         )}
-        {!loading && error && <SectionListError />}
+        {!loading && error && <SectionListError title="Không tải được danh sách bộ đề" onRetry={refresh} />}
+
+        {!loading && !metaLoading && blueprintFetchError && (
+          <div
+            role="status"
+            className="mx-5 mt-3 flex items-start gap-2.5 rounded-xl border border-[#efd092] bg-[#fff7e6] px-4 py-3 text-xs leading-relaxed text-[#94600e]"
+          >
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <div>
+              <strong>Không tải được chi tiết Khung đề thi thật theo Phần/Slot:</strong>{' '}
+              {blueprintFetchError}
+            </div>
+          </div>
+        )}
         {loading ? (
           <SectionListLoading label="Đang tải bộ đề…" />
         ) : !filtered.length ? (
@@ -651,12 +657,14 @@ export function ExamAuthoringDetailPage() {
                   : undefined
               }
             />
-            <ListPagination compact
-              label="Phân trang bộ đề"
-              page={currentPage}
-              pageCount={pageCount}
-              onPageChange={setPage}
-            />
+            {pageCount > 1 && (
+              <RowListPagination
+                label="Phân trang bộ đề"
+                page={currentPage}
+                pageCount={pageCount}
+                onPageChange={setPage}
+              />
+            )}
           </>
         )}
       </section>
@@ -738,7 +746,7 @@ export function ExamAuthoringDetailPage() {
                         {sec.authoringGuidelineNotes}
                       </p>
                     )}
-                    <div className="mt-2 divide-y divide-[#EEF3F8]">
+                    <div className={cn(ds.dividedRows, 'mt-2')}>
                       {sec.slots.map((slot) => {
                         const slotArchetype = normalizeQuestionArchetype(slot.archetypeCode)
                         const slotMeta = getArchetypeMeta(slotArchetype)
@@ -829,6 +837,16 @@ export function ExamAuthoringDetailPage() {
               </div>
             </div>
           </FormDialog>
+        ) : blueprintFetchError ? (
+          <FormDialog
+            title={`Khung đề: ${blueprint.name}`}
+            eyebrow={prep.courseCode}
+            icon={Layers}
+            size="lg"
+            onClose={() => setShowBlueprint(false)}
+          >
+            <ExamLoadError message={`Không tải được chi tiết Khung đề: ${blueprintFetchError}`} />
+          </FormDialog>
         ) : (
           <ExamBlueprintDialog
             sessionId={sessionId}
@@ -851,6 +869,18 @@ export function ExamAuthoringDetailPage() {
           >
             <LoadingState label="Đang tải Khung đề thi và danh sách loại câu hỏi…" />
           </FormDialog>
+        ) : blueprintFetchError ? (
+          <FormDialog
+            title={editing ? 'Chỉnh sửa bộ đề' : 'Tạo bộ đề mới'}
+            eyebrow={prep.courseCode}
+            icon={FilePenLine}
+            size="md"
+            onClose={() => setEditing(undefined)}
+          >
+            <ExamLoadError
+              message={`Không tải được chi tiết Khung đề thi thật: ${blueprintFetchError}`}
+            />
+          </FormDialog>
         ) : (
           <ExamPaperAuthoringDialog
             key={`${editing ?? 'new'}-${officialBlueprint?.id ?? 'legacy'}`}
@@ -870,6 +900,8 @@ export function ExamAuthoringDetailPage() {
         <ExamPaperReviewDrawer
           key={selected.id}
           paper={selected}
+          position={selectedIndex >= 0 ? (selectedIndex + 1) + "/" + filtered.length : undefined}
+          sidePanel
           courseCode={prep.courseCode}
           author={user?.fullName ?? 'Bạn'}
           clos={data.clos}
@@ -986,13 +1018,13 @@ export function ExamAuthoringDetailPage() {
               ? `Bạn có ${ready.length} bản nháp hoàn chỉnh (chỉ tiêu còn thiếu ${neededCount} bộ đề). Chọn đúng các bộ đề muốn gửi; các bản nháp còn lại vẫn được giữ ở trạng thái nháp.`
               : 'Chọn bộ đề để gửi trưởng bộ môn duyệt.'}
           </p>
-          <div className="divide-y divide-[#CBD8E6] overflow-hidden rounded-xl border border-[#9EB7D2] bg-white">
+          <div className={cn(ds.dividedRows, 'overflow-hidden rounded-xl border border-[#9EB7D2] bg-white')}>
             {ready.map((p) => (
               <label
                 key={p.id}
                 className={cn(
                   'flex cursor-pointer items-center gap-3 p-3 transition-colors',
-                  submitIds.includes(p.id) ? 'bg-[#E7F3FB]' : 'bg-white hover:bg-[#F4FBFD]',
+                  submitIds.includes(p.id) ? 'bg-[#E7F3FB]' : cn('bg-white', ds.listRowHover),
                   busy && 'cursor-wait',
                 )}
               >
@@ -1077,13 +1109,6 @@ export function ExamAuthoringDetailPage() {
             </div>
           )}
         </FormDialog>
-      )}
-      {showSample && samplePaper && (
-        <SamplePaperViewerDialog
-          paper={samplePaper}
-          clos={data.clos}
-          onClose={() => setShowSample(false)}
-        />
       )}
       {deletingPaper && (
         <FormDialog

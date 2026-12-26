@@ -295,7 +295,7 @@ describe('Package 1 + Package 3 — CreatePracticeQuestionForm', () => {
       target: { value: QT_SE_CASE.id },
     })
     expect(screen.getByText(/^Tệp âm thanh/i)).toBeInTheDocument()
-    expect(screen.getByText('Tùy chọn')).toBeInTheDocument()
+    expect(screen.getByText(/^Tệp âm thanh/i).parentElement?.parentElement).toHaveTextContent('Tùy chọn')
 
     // Switch to ENT303
     fireEvent.change(screen.getByRole('combobox', { name: 'Chọn môn học' }), {
@@ -310,7 +310,7 @@ describe('Package 1 + Package 3 — CreatePracticeQuestionForm', () => {
       target: { value: QT_ENT_STANDARD.id },
     })
     expect(screen.getByText(/^Tệp âm thanh/i)).toBeInTheDocument()
-    expect(screen.getByText('Tùy chọn')).toBeInTheDocument()
+    expect(screen.getByText(/^Tệp âm thanh/i).parentElement?.parentElement).toHaveTextContent('Tùy chọn')
 
     // ENT STIMULUS_MULTI_ORAL -> shown & optional, supports uploading stimulus audio
     fireEvent.change(screen.getByRole('combobox', { name: 'Chọn Loại câu hỏi thi thật' }), {
@@ -463,7 +463,7 @@ describe('Package 1 — EditQuestionDraftDialog ENT vs SE Audio', () => {
     await waitFor(() =>
       expect(screen.getByText(/^Tệp âm thanh/i)).toBeInTheDocument(),
     )
-    expect(screen.getByText('Tùy chọn')).toBeInTheDocument()
+    expect(screen.getByText(/^Tệp âm thanh/i).parentElement?.parentElement).toHaveTextContent('Tùy chọn')
   })
 })
 

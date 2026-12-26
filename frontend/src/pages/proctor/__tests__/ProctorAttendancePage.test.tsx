@@ -8,7 +8,11 @@ import type { ProctorSeatItem } from '@/types/proctor.types'
 import { useAuth } from '@/hooks/useAuth'
 import { useAntiCheatHub } from '@/hooks/useAntiCheatHub'
 
-vi.mock('@/services/examRecovery.service', () => ({ readRecovery: async () => [] }))
+import { toast } from '@/components/common/toastStore'
+import { readRecovery } from '@/services/examRecovery.service'
+
+vi.mock('@/services/examRecovery.service', () => ({ readRecovery: vi.fn(async () => []) }))
+vi.mock('@/services/incidentCenter.service', () => ({ roomReviews: async () => [] }))
 
 vi.mock('@/services/proctor.service', () => ({
   proctorService: {
@@ -37,6 +41,7 @@ vi.mock('@/hooks/useAntiCheatHub', () => ({
 const getShiftAttendance = vi.mocked(proctorService.getShiftAttendance)
 const updateTicketAttendance = vi.mocked(proctorService.updateTicketAttendance)
 const getShifts = vi.mocked(officialExamService.getShifts)
+const mockReadRecovery = vi.mocked(readRecovery)
 const mockUseAuth = vi.mocked(useAuth)
 const mockUseAntiCheatHub = vi.mocked(useAntiCheatHub)
 
@@ -89,6 +94,7 @@ function createSeats(totalSeats: number) {
 describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockReadRecovery.mockResolvedValue([])
     window.history.replaceState({}, '', '/')
     mockUseAuth.mockReturnValue({
       user: {
@@ -147,14 +153,28 @@ describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts',
         },
       ],
       latestAlert: null,
+      incidentRevision: 0,
       reconnectVersion: 0,
       lastError: null,
       clearAlerts: vi.fn(),
     })
   })
 
+  it('only warns on an interrupted live connection and has no sound controls', () => {
+    const hub = mockUseAntiCheatHub(null)
+    const { rerender } = render(<ProctorAttendancePage />, { wrapper: BrowserRouter })
+    expect(screen.queryByText(/Giám sát trực tiếp/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Âm báo/ })).not.toBeInTheDocument()
+    for (const status of ['offline', 'reconnecting', 'connected'] as const) {
+      mockUseAntiCheatHub.mockReturnValue({ ...hub, status, isConnected: status === 'connected' })
+      rerender(<ProctorAttendancePage />)
+      expect(Boolean(screen.queryByText('Giám sát trực tiếp gián đoạn'))).toBe(
+        status !== 'connected',
+      )
+    }
+  })
   it.each([24, 30, 40])(
-    'opens the assigned room and renders %i seats, device details and live alerts',
+    'opens the assigned room and renders %i seats, live alerts without technical identifiers',
     async (totalSeats) => {
       window.history.replaceState({}, '', '/proctor/attendance?shiftId=shift-cap')
       getShiftAttendance.mockResolvedValue({
@@ -179,10 +199,10 @@ describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts',
       const seats = await screen.findByRole('region', { name: 'Sơ đồ phòng thi' })
       expect(screen.queryByRole('heading', { name: 'Sơ đồ phòng thi' })).not.toBeInTheDocument()
       expect(getShiftAttendance).toHaveBeenCalledWith('shift-cap')
-      expect(await screen.findByText('PRN231-FA26-01')).toBeInTheDocument()
+      expect(screen.queryByText('PRN231-FA26-01')).not.toBeInTheDocument()
       expect(screen.queryByText(/BANK-ABCDEF1234567890/)).not.toBeInTheDocument()
-      expect(screen.getByText('BYOD-WIN-01')).toBeInTheDocument()
-      expect(within(seats).getByText('VP: 2')).toBeInTheDocument()
+      expect(screen.queryByText('BYOD-WIN-01')).not.toBeInTheDocument()
+      expect(within(seats).getByLabelText('Cảnh báo mới')).toBeInTheDocument()
       expect(screen.getByText(/Mất tiêu điểm màn hình Kiosk/)).toBeInTheDocument()
       expect(screen.getByText(`#${String(totalSeats).padStart(2, '0')}`)).toBeInTheDocument()
       if (totalSeats < 40) {
@@ -280,6 +300,49 @@ describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts',
     expect(getShifts).toHaveBeenCalledTimes(2)
   })
 
+  it.each([false, true])(
+    'registers a report with suspension requested only when selected (%s)',
+    async (requestSuspension) => {
+      window.history.replaceState({}, '', '/proctor/attendance?shiftId=shift-24')
+      getShiftAttendance.mockResolvedValue({
+        shiftId: 'shift-24',
+        shiftName: 'Ca sáng',
+        roomLab: 'Lab 202',
+        shiftStatus: 'IN_PROGRESS',
+        startTime: '2026-11-20T10:00:00.000Z',
+        endTime: '2026-11-20T11:30:00.000Z',
+        totalSeats: 1,
+        assignedTicketsCount: 1,
+        checkedInCount: 1,
+        inProgressCount: 1,
+        submittedCount: 0,
+        suspendedCount: 0,
+        seats: [{ ...createSeats(1)[0], status: 'IN_PROGRESS', isCheckedIn: true }],
+      })
+      render(<ProctorAttendancePage />, { wrapper: BrowserRouter })
+      fireEvent.click(await screen.findByRole('button', { name: /#01/i }))
+      fireEvent.click(screen.getByRole('button', { name: 'Lập biên bản' }))
+      expect(screen.getByRole('radio', { name: 'Chỉ ghi nhận biên bản' })).toBeChecked()
+      if (requestSuspension)
+        fireEvent.click(screen.getByRole('radio', { name: /Đề nghị Khảo thí/ }))
+      fireEvent.change(screen.getByRole('textbox', { name: /Nội dung biên bản/ }), {
+        target: { value: 'Sử dụng điện thoại' },
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Gửi biên bản' }))
+      await waitFor(() =>
+        expect(proctorService.recordViolation).toHaveBeenCalledWith(
+          'shift-24',
+          expect.objectContaining({
+            requestSuspension,
+            ticketId: 'ticket-1',
+            details: 'Sử dụng điện thoại',
+          }),
+        ),
+      )
+      expect(proctorService.suspendTicket).not.toHaveBeenCalled()
+    },
+  )
+
   it('shows only violation report after check-in, including SUBMITTED tickets', async () => {
     window.history.replaceState({}, '', '/proctor/attendance?shiftId=shift-24')
     const seats: ProctorSeatItem[] = createSeats(24).map((seat) =>
@@ -305,7 +368,7 @@ describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts',
     fireEvent.click(await screen.findByRole('button', { name: /#01/i }))
     expect(screen.queryByRole('button', { name: /Có mặt/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Ghi vắng/i })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Báo cáo vi phạm' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Lập biên bản' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Đổi ghế/i })).not.toBeInTheDocument()
   })
 
@@ -336,7 +399,7 @@ describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts',
     fireEvent.click(await screen.findByRole('button', { name: /#01/i }))
     expect(screen.getByRole('button', { name: /Có mặt/i })).toBeEnabled()
     expect(screen.getByRole('button', { name: /Báo vắng/i })).toBeEnabled()
-    expect(screen.queryByRole('button', { name: 'Báo cáo vi phạm' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Lập biên bản' })).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Số ghế mới')).not.toBeInTheDocument()
   })
 
@@ -436,10 +499,37 @@ describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts',
     render(<ProctorAttendancePage />, { wrapper: BrowserRouter })
 
     const room = await screen.findByRole('region', { name: 'Sơ đồ phòng thi' })
-    expect(within(room).getByText('Chờ vào thi')).toBeInTheDocument()
-    expect(within(room).getByText('Đang làm bài')).toBeInTheDocument()
-    expect(screen.getByText((_, element) => element?.textContent === 'Đang chờ 1')).toBeInTheDocument()
-    expect(screen.getByText((_, element) => element?.textContent === 'Đang làm bài 1')).toBeInTheDocument()
+    expect(within(room).getByText('Đã điểm danh')).toBeInTheDocument()
+    expect(within(room).getByText('Đang thi')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Đang thi 2' })).toBeInTheDocument()
+    const search = within(room).getByRole('searchbox')
+    const before = within(room)
+      .getAllByRole('button')
+      .map((b) => b.textContent)
+    const matched = () =>
+      within(room)
+        .getAllByRole('button')
+        .filter((b) => b.dataset.match === 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Đang thi 2' }))
+    fireEvent.change(search, { target: { value: '#01' } })
+    expect(matched()).toHaveLength(1)
+    expect(matched()[0]).toHaveTextContent('Đã điểm danh')
+    fireEvent.click(screen.getByRole('button', { name: 'Đã điểm danh 1/1' }))
+    expect(matched()).toHaveLength(1)
+    fireEvent.change(search, { target: { value: 'sinh vien da bat dau' } })
+    expect(matched()[0]).toHaveTextContent('SE170002')
+    fireEvent.click(screen.getByRole('button', { name: 'Chưa điểm danh 0' }))
+    expect(matched()).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Xóa lọc' }))
+    expect(matched()).toHaveLength(2)
+    fireEvent.change(search, { target: { value: 'no match' } })
+    expect(within(room).getByText(/Không tìm thấy ghế/)).toBeInTheDocument()
+    expect(
+      within(room)
+        .getAllByRole('button')
+        .filter((b) => b.dataset.match === 'false')
+        .map((b) => b.textContent),
+    ).toEqual(before)
   })
 
   it('uses the system dialog to confirm direct identity verification', async () => {
@@ -474,7 +564,9 @@ describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts',
     expect(within(room).getByText('Cần đối chiếu')).toBeInTheDocument()
     fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận đã đối chiếu' }))
     const dialog = await screen.findByRole('dialog', { name: 'Xác nhận đối chiếu trực tiếp' })
-    expect(within(dialog).getByText(/Chỉ xác nhận sau khi đã đối chiếu đúng sinh viên/)).toBeInTheDocument()
+    expect(
+      within(dialog).getByText(/Chỉ xác nhận sau khi đã đối chiếu đúng sinh viên/),
+    ).toBeInTheDocument()
     fireEvent.change(within(dialog).getByLabelText('Ghi chú đối chiếu (không bắt buộc)'), {
       target: { value: 'Đã đối chiếu thẻ sinh viên trực tiếp.' },
     })
@@ -547,7 +639,7 @@ describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts',
       render(<ProctorAttendancePage />, { wrapper: BrowserRouter })
       fireEvent.click(await screen.findByRole('button', { name: /#01/i }))
 
-      expect(screen.getByRole('button', { name: 'Báo cáo vi phạm' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Lập biên bản' })).toBeDisabled()
     },
   )
 
@@ -575,7 +667,7 @@ describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts',
     render(<ProctorAttendancePage />, { wrapper: BrowserRouter })
     fireEvent.click(await screen.findByRole('button', { name: /#01/i }))
 
-    expect(screen.getByRole('button', { name: 'Báo cáo vi phạm' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Lập biên bản' })).toBeEnabled()
   })
 
   it('shows Hoàn tác điểm danh for IN_PROGRESS unbound ticket without examStartedAt and hides it when deviceId is bound', async () => {
@@ -688,4 +780,85 @@ describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts',
     fireEvent.click(await screen.findByRole('button', { name: /#01/i }))
     expect(screen.getByRole('button', { name: /Xác nhận đã đối chiếu/i })).toBeDisabled()
   })
+
+  it.each([
+    { role: 'examination_officer', expectOfficer: true },
+    { role: 'ExaminationOfficer', expectOfficer: true },
+    { role: 'proctor', expectOfficer: false },
+  ])(
+    'B7: passes normalized officer=$expectOfficer to ExamRecoveryPanel when user.role is "$role"',
+    async ({ role, expectOfficer }) => {
+      const toastInfoSpy = vi.spyOn(toast, 'info')
+      window.history.replaceState({}, '', '/proctor/attendance?shiftId=shift-b7')
+      mockUseAuth.mockReturnValue({
+        user: {
+          id: 'actor-b7',
+          email: 'actor@fpt.edu.vn',
+          fullName: 'Người dùng kiểm thử',
+          role,
+        },
+        isAuthenticated: true,
+      } as never)
+      getShiftAttendance.mockResolvedValue({
+        shiftId: 'shift-b7',
+        shiftName: 'Ca kiểm thử B7',
+        roomLab: 'Lab 205',
+        shiftStatus: 'IN_PROGRESS',
+        startTime: '2026-11-20T08:00:00.000Z',
+        endTime: '2026-11-20T09:30:00.000Z',
+        totalSeats: 1,
+        assignedTicketsCount: 1,
+        checkedInCount: 1,
+        inProgressCount: 1,
+        submittedCount: 0,
+        suspendedCount: 0,
+        seats: [{ ...createSeats(1)[0], status: 'IN_PROGRESS', isCheckedIn: true }],
+      })
+      mockReadRecovery
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([
+          {
+            ticketId: 'ticket-1',
+            seatNumber: 1,
+            studentId: 'student-1',
+            status: 'IN_PROGRESS',
+            resumeState: 'HOLD',
+            pendingCount: 0,
+            lastSyncAt: '2026-11-20T08:15:00.000Z',
+            incidents: [
+              {
+                id: 'inc-forwarded-1',
+                kind: 'SESSION_INTERRUPTED',
+                detectedAt: '2026-11-20T08:14:00.000Z',
+                reportedAt: '2026-11-20T08:14:10.000Z',
+                status: 'FORWARDED',
+                history: [
+                  {
+                    actorId: 'proctor-1',
+                    at: '2026-11-20T08:14:20.000Z',
+                    reason: 'Mất kết nối mạng phòng thi',
+                    action: 'FORWARD',
+                  },
+                ],
+              },
+            ],
+          },
+        ])
+
+      render(<ProctorAttendancePage />, { wrapper: BrowserRouter })
+      await waitFor(() => expect(mockReadRecovery).toHaveBeenCalledTimes(1))
+
+      fireEvent.click(screen.getByRole('button', { name: /Làm mới/i }))
+      await waitFor(() => expect(mockReadRecovery).toHaveBeenCalledTimes(2))
+
+      if (expectOfficer) {
+        await waitFor(() =>
+          expect(toastInfoSpy).toHaveBeenCalledWith('Có yêu cầu mới từ Giám thị.'),
+        )
+      } else {
+        expect(toastInfoSpy).not.toHaveBeenCalledWith('Có yêu cầu mới từ Giám thị.')
+      }
+      toastInfoSpy.mockRestore()
+    },
+  )
 })

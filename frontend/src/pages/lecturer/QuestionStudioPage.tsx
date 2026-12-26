@@ -1,3 +1,6 @@
+import { ErrorState } from '@/components/common/ErrorState'
+import { drawerButtons } from '@/design/drawerButtons'
+import { FilterSwitch } from '@/components/common/FilterSwitch'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { DialogScope } from '@/design/DialogContext'
 import { StatusTabs } from '@/components/common/StatusTabs'
@@ -8,19 +11,19 @@ import { QuestionDrawer } from '@/components/question/QuestionDrawer'
 import { DividedList } from '@/components/common/DividedList'
 import { SearchField } from '@/components/common/SearchField'
 import { SentReviewRequestsDialog } from '@/components/question/SentReviewRequestsDialog'
-import { QuestionManagementTabs } from '@/pages/department-head/QuestionManagementTabs'
+import { useWorkspaceNavigation } from '@/components/layout/WorkspaceNavigation'
 import { useSearchInput } from '@/hooks/useSearchInput'
-import { ListPagination } from '@/components/common/ListPagination'
+import { RowListPagination } from '@/components/common/ListPagination'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import {
-  AlertCircle,
   Check,
   CheckCircle2,
   CircleDashed,
   Eye,
   History,
   Library,
+  ShieldCheck,
   LoaderCircle,
   PencilLine,
   Plus,
@@ -28,7 +31,6 @@ import {
   RefreshCw,
   Search,
   Send,
-  ShieldCheck,
   Sparkles,
   Trash2,
   UserRound,
@@ -74,44 +76,37 @@ const LECTURER_QUESTION_PAGE_SIZE = 10
 const MY_STATUS_TABS: Array<{
   value: QuestionApprovalStatus | ''
   label: string
-  countIdleClass: string
   dotClass: string
 }> = [
   {
     value: '',
     label: 'Tất cả',
-    countIdleClass: 'bg-[#e8eef6] text-[#1C4D8D]',
-    dotClass: 'bg-[#1C4D8D]',
+    dotClass: 'bg-[#4988C4]',
   },
   {
     value: 'DRAFT',
     label: 'Bản nháp',
-    countIdleClass: 'bg-[#eef1f5] text-[#1E3A5F]',
     dotClass: 'bg-[#7a8aa0]',
   },
   {
     value: 'SUBMITTED_FOR_REVIEW',
     label: 'Chờ duyệt',
-    countIdleClass: 'bg-[#fff4df] text-[#8d6118]',
-    dotClass: 'bg-[#d4a017]',
+    dotClass: 'bg-[#d99a10]',
   },
   {
     value: 'NEEDS_REVISION',
     label: 'Cần chỉnh sửa',
-    countIdleClass: 'bg-[#fff0f1] text-[#a93d48]',
-    dotClass: 'bg-[#c94a55]',
+    dotClass: 'bg-[#c2415b]',
   },
   {
     value: 'APPROVED',
     label: 'Đã duyệt',
-    countIdleClass: 'bg-[#e8f7f1] text-[#197158]',
-    dotClass: 'bg-[#1a9a72]',
+    dotClass: 'bg-[#16836a]',
   },
   {
     value: 'REJECTED',
     label: 'Từ chối',
-    countIdleClass: 'bg-[#fceef4] text-[#963b66]',
-    dotClass: 'bg-[#b04a78]',
+    dotClass: 'bg-[#a84070]',
   },
 ]
 
@@ -268,33 +263,42 @@ export function QuestionStudioPage() {
   const navigate = useNavigate()
   const canReviewQuestions = canonicalRole(user?.role) === 'DepartmentHead'
 
+  const navigation = useWorkspaceNavigation()
+  const bankRoute = location.pathname === ROUTE_PATHS.departmentHead.questionBank
+  const lecturerBank = new URLSearchParams(location.search).get('view') === 'bank'
   const [workspace, setWorkspace] = useState<WorkspaceTab>(() =>
-    location.pathname === ROUTE_PATHS.departmentHead.questionBank
+    bankRoute || lecturerBank
       ? 'bank'
       : canReviewQuestions
         ? 'review'
         : 'mine',
   )
   const userSwitchedWorkspaceRef = useRef(false)
-  const [reviewQueueCount, setReviewQueueCount] = useState<number | null>(null)
   const [selectedReviewIds, setSelectedReviewIds] = useState<Set<string>>(new Set())
   const [statusTab, setStatusTab] = useState<QuestionApprovalStatus | ''>('')
   const [statusCounts, setStatusCounts] = useState<Record<string, number>>({})
   const [questions, setQuestions] = useState<QuestionSummary[]>([])
   const [totalCount, setTotalCount] = useState(0)
   const [totalPages, setTotalPages] = useState(1)
-  const [pageNumber, setPageNumber] = useState(1)
-  const searchInput = useSearchInput(() => setPageNumber(1))
-  const [isBankSearchOpen, setIsBankSearchOpen] = useState(false)
-  const [approvedByMe, setApprovedByMe] = useState(false)
+  const [initialBank] = useState(() => bankRoute ? navigation?.bankView : undefined)
+  const [tabFilters, setTabFilters] = useState<Partial<Record<WorkspaceTab, {
+    filters: QuestionFilters
+    status: QuestionApprovalStatus | ''
+    page: number
+    keyword: string
+  }>>>({})
+  const [pageNumber, setPageNumber] = useState(initialBank?.page ?? 1)
+  const searchInput = useSearchInput(() => setPageNumber(1), initialBank?.keyword ?? tabFilters[workspace]?.keyword ?? '')
+  const [isBankSearchOpen, setIsBankSearchOpen] = useState(Boolean(initialBank?.keyword))
+  const [approvedByMe, setApprovedByMe] = useState(initialBank?.approvedByMe ?? false)
   const [isSentHistoryOpen, setIsSentHistoryOpen] = useState(false)
   const appliedSearch = workspace === 'mine' ? '' : searchInput.query
-  const [filters, setFilters] = useState<QuestionFilters>({
+  const [filters, setFilters] = useState<QuestionFilters>(initialBank?.filters ?? {
     pageNumber: 1,
     pageSize: 12,
     usageScope: 'practice',
   })
-  const canCreateInSelectedScope = !canReviewQuestions || filters.usageScope !== 'exam'
+  const canCreateInSelectedScope = (filters.usageScope ?? 'practice') === 'practice'
   const [courses, setCourses] = useState<Array<{ id: string; code: string; name: string }>>([])
   const [coursesReady, setCoursesReady] = useState(false)
   const [isCreateOpen, setIsCreateOpen] = useState(false)
@@ -434,9 +438,6 @@ export function QuestionStudioPage() {
         setQuestions(items)
         setTotalCount(assignedItems ? assignedItems.length : (result?.totalCount ?? 0))
         setTotalPages(pageCount)
-        if (workspace === 'review') {
-          setReviewQueueCount(result?.totalCount ?? items.length)
-        }
         const visibleDraftIds = new Set(
           items
             .filter(
@@ -487,43 +488,6 @@ export function QuestionStudioPage() {
     statusTab,
     user?.id,
     user?.role,
-    workspace,
-  ])
-
-  useEffect(() => {
-    if (!canReviewQuestions) {
-      return scheduleUi(() => setReviewQueueCount(null))
-    }
-    if (workspace === 'review') return
-
-    let isActive = true
-    void questionService
-      .getQuestions({
-        usageScope: filters.usageScope ?? 'practice',
-        approvalStatus: 'SUBMITTED_FOR_REVIEW',
-        courseId: filters.courseId,
-        bloomLevel: filters.bloomLevel,
-        search: appliedSearch.trim() || undefined,
-        pageNumber: 1,
-        pageSize: 1,
-      })
-      .then((result) => {
-        if (isActive) setReviewQueueCount(result.totalCount)
-      })
-      .catch(() => {
-        if (isActive) setReviewQueueCount(null)
-      })
-
-    return () => {
-      isActive = false
-    }
-  }, [
-    appliedSearch,
-    canReviewQuestions,
-    filters.bloomLevel,
-    filters.courseId,
-    filters.usageScope,
-    reloadKey,
     workspace,
   ])
 
@@ -624,15 +588,32 @@ export function QuestionStudioPage() {
     setSelectedReviewIds(new Set())
   }
 
-  const switchWorkspace = (next: WorkspaceTab) => {
+  const saveBank = navigation?.setBankView
+  useEffect(() => {
+    if (bankRoute) saveBank?.({ filters, page: pageNumber, keyword: searchInput.draft, approvedByMe })
+  }, [bankRoute, saveBank, filters, pageNumber, searchInput.draft, approvedByMe])
+
+  useEffect(() => {
+    if (isDepartmentWorkspace || canReviewQuestions) return
+    const next = lecturerBank ? 'bank' : 'mine'
     if (next === workspace) return
-    userSwitchedWorkspaceRef.current = true
-    setWorkspace(next)
-    setPageNumber(1)
-    setSelectedIds(new Set())
-    setSelectedReviewIds(new Set())
-    setStatusTab('')
-  }
+    return scheduleUi(() => {
+      userSwitchedWorkspaceRef.current = true
+      setTabFilters(current => ({
+        ...current,
+        [workspace]: { filters, status: statusTab, page: pageNumber, keyword: searchInput.draft },
+      }))
+      const saved = tabFilters[next]
+      setWorkspace(next)
+      setFilters(saved?.filters ?? { pageNumber: 1, pageSize: 12, usageScope: 'practice' })
+      setPageNumber(saved?.page ?? 1)
+      searchInput.reset(saved?.keyword)
+      setSelectedIds(new Set())
+      setSelectedReviewIds(new Set())
+      setStatusTab(saved?.status ?? '')
+      setSelectedQuestion(null)
+    })
+  }, [isDepartmentWorkspace, canReviewQuestions, lecturerBank, workspace, filters, statusTab, pageNumber, searchInput, tabFilters])
 
   const switchStatusTab = (next: QuestionApprovalStatus | '') => {
     if (next === statusTab) return
@@ -1042,7 +1023,7 @@ export function QuestionStudioPage() {
 
   return (
     <DialogScope name={workspace === 'mine' ? 'Câu hỏi của tôi' : 'Ngân hàng câu hỏi'}>
-      <div lang="vi" className={cn(ds.page)}>
+      <div lang="vi" className="space-y-4">
       {isSentHistoryOpen && <SentReviewRequestsDialog courses={courseFilterOptions}
         onClose={() => setIsSentHistoryOpen(false)}
         onRevise={(courseId) => {
@@ -1054,98 +1035,7 @@ export function QuestionStudioPage() {
           switchStatusTab('NEEDS_REVISION')
         }} />}
       <section className={cn(ds.section, 'overflow-hidden')}>
-        {/* Header section: tab cấp 1 + tiêu đề/lọc — một khối liền */}
-        <div className={cn(ds.sectionHeader, 'space-y-3')}>
-          {location.pathname === ROUTE_PATHS.departmentHead.questionBank && <QuestionManagementTabs />}
-          {!isDepartmentWorkspace && (
-          <div
-            className={cn(
-              'grid w-full gap-1 rounded-2xl border border-[#9EB7D2] bg-white p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]',
-              canReviewQuestions ? 'grid-cols-3' : 'grid-cols-2',
-            )}
-            role="tablist"
-            aria-label="Không gian làm việc câu hỏi"
-          >
-            {canReviewQuestions && (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={workspace === 'review'}
-                onClick={() => switchWorkspace('review')}
-                className={cn(
-                  'group inline-flex h-10 items-center justify-center gap-2 rounded-[14px] px-3 py-2 text-[15px] font-bold transition duration-200',
-                  workspace === 'review'
-                    ? 'bg-[#1C4D8D] text-white shadow-[0_8px_18px_rgba(28,77,141,0.28)]'
-                    : 'text-[#1E3A5F] hover:bg-[#F4FBFD] hover:text-[#0F2854]',
-                )}
-              >
-                <ShieldCheck
-                  className={cn(
-                    'size-4 shrink-0 transition',
-                    workspace === 'review' ? 'text-[#BDE8F5]' : 'text-[#1E3A5F] group-hover:text-[#1C4D8D]',
-                  )}
-                  aria-hidden="true"
-                />
-                <span className="truncate">Chờ phê duyệt</span>
-                {typeof reviewQueueCount === 'number' && (
-                  <span
-                    className={cn(
-                      'rounded-full px-1.5 py-0.5 text-[12px] font-bold tabular-nums',
-                      workspace === 'review'
-                        ? 'bg-white/20 text-white'
-                        : 'bg-[#fff4df] text-[#8d6118]',
-                    )}
-                  >
-                    {reviewQueueCount}
-                  </span>
-                )}
-              </button>
-            )}
-            <button
-              type="button"
-              role="tab"
-              aria-selected={workspace === 'mine'}
-              onClick={() => switchWorkspace('mine')}
-              className={cn(
-                'group inline-flex h-10 items-center justify-center gap-2 rounded-[14px] px-3 py-2 text-[15px] font-bold transition duration-200',
-                workspace === 'mine'
-                  ? 'bg-[#1C4D8D] text-white shadow-[0_8px_18px_rgba(28,77,141,0.28)]'
-                  : 'text-[#1E3A5F] hover:bg-[#F4FBFD] hover:text-[#0F2854]',
-              )}
-            >
-              <UserRound
-                className={cn(
-                  'size-4 shrink-0 transition',
-                  workspace === 'mine' ? 'text-[#BDE8F5]' : 'text-[#1E3A5F] group-hover:text-[#1C4D8D]',
-                )}
-                aria-hidden="true"
-              />
-              <span className="truncate">Câu hỏi của tôi</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={workspace === 'bank'}
-              onClick={() => switchWorkspace('bank')}
-              className={cn(
-                'group inline-flex h-10 items-center justify-center gap-2 rounded-[14px] px-3 py-2 text-[15px] font-bold transition duration-200',
-                workspace === 'bank'
-                  ? 'bg-[#1C4D8D] text-white shadow-[0_8px_18px_rgba(28,77,141,0.28)]'
-                  : 'text-[#1E3A5F] hover:bg-[#F4FBFD] hover:text-[#0F2854]',
-              )}
-            >
-              <Library
-                className={cn(
-                  'size-4 shrink-0 transition',
-                  workspace === 'bank' ? 'text-[#BDE8F5]' : 'text-[#1E3A5F] group-hover:text-[#1C4D8D]',
-                )}
-                aria-hidden="true"
-              />
-              <span className="truncate">Ngân hàng câu hỏi</span>
-            </button>
-          </div>
-          )}
-
+        <div className={ds.sectionHeader}>
           <div className={cn(
             'grid min-w-0 grid-cols-1 items-center gap-3 sm:grid-cols-[minmax(0,1fr)_auto]',
             workspace === 'mine'
@@ -1199,28 +1089,26 @@ export function QuestionStudioPage() {
             )}
             <div className="col-span-full grid min-w-0 grid-cols-2 items-center gap-2 py-1 sm:flex sm:flex-wrap sm:justify-end xl:order-2 xl:col-span-1">
               {workspace === 'bank' && isDepartmentWorkspace && canReviewQuestions && (
-                <button type="button" role="switch" aria-checked={approvedByMe}
+                <FilterSwitch
+                  checked={approvedByMe}
+                  label="Của tôi duyệt"
                   title="Chỉ hiển thị câu hỏi do bạn phê duyệt"
-                  onClick={() => { setApprovedByMe((value) => !value); setPageNumber(1) }}
-                  className={cn('inline-flex h-10 shrink-0 items-center justify-center gap-2.5 whitespace-nowrap rounded-full border px-3 text-sm font-semibold text-[#1C4D8D] transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]',
-                    approvedByMe ? 'border-[#1C4D8D] bg-[#E7F3FB]' : 'border-[#7290B0] bg-white hover:border-[#1C4D8D]')}>
-                  <span aria-hidden="true" className={cn('relative h-5 w-9 shrink-0 rounded-full transition-colors', approvedByMe ? 'bg-[#1C4D8D]' : 'bg-[#64748b]')}>
-                    <span className={cn('absolute top-0.5 left-0.5 size-4 rounded-full bg-white shadow-sm transition-transform motion-reduce:transition-none', approvedByMe && 'translate-x-4')} />
-                  </span>
-                  Của tôi duyệt
-                </button>
+                  onChange={(checked) => { setApprovedByMe(checked); setPageNumber(1) }}
+                />
               )}
-              <FilterDropMenu
-                label="Lọc loại ngân hàng câu hỏi"
-                value={filters.usageScope ?? 'practice'}
-                onChange={(value) => updateFilter('usageScope', value)}
-                options={[
-                  { value: 'practice', label: 'Câu luyện tập' },
-                  { value: 'exam', label: 'Câu chính thức' },
-                ]}
-                className={ds.filterFlow}
-                menuMinWidth={ds.filterMenuMinWidth}
-              />
+              {workspace !== 'mine' && (
+                <FilterDropMenu
+                  label="Lọc loại ngân hàng câu hỏi"
+                  value={filters.usageScope ?? 'practice'}
+                  onChange={(value) => updateFilter('usageScope', value)}
+                  options={[
+                    { value: 'practice', label: 'Câu luyện tập' },
+                    { value: 'exam', label: 'Câu chính thức' },
+                  ]}
+                  className={ds.filterFlow}
+                  menuMinWidth={ds.filterMenuMinWidth}
+                />
+              )}
               <FilterDropMenu
                 label="Lọc theo môn học"
                 value={filters.courseId ?? ''}
@@ -1293,10 +1181,10 @@ export function QuestionStudioPage() {
         {/* Tab trạng thái (folder style) và thao tác chọn câu hỏi */}
         <div className="bg-white">
           {workspace === 'mine' && (
-            <div className={isDepartmentWorkspace ? 'px-4 pt-3 sm:px-6' : ds.listFilters}>
-              <div className="flex flex-wrap items-end justify-between gap-x-3 border-b-2 border-[#1C4D8D]">
+            <div className={ds.listFilters}>
+              <div className="flex flex-wrap items-end justify-between gap-x-3">
                 <StatusTabs
-                  className="border-b-0"
+                  className="order-last w-full xl:order-none xl:w-auto xl:flex-1"
                   label="Lọc theo trạng thái thẩm định"
                   value={statusTab}
                   options={MY_STATUS_TABS.map((tab) => ({ ...tab, count: statusCounts[tab.value || 'ALL'] }))}
@@ -1393,7 +1281,7 @@ export function QuestionStudioPage() {
             </div>
           ) : <SectionListLoading label="Đang tải ngân hàng câu hỏi..." />
         ) : loadError ? (
-          <SectionListError />
+          <SectionListError title="Không tải được danh sách câu hỏi" onRetry={() => setReloadKey((key) => key + 1)} />
         ) : questions.length === 0 ? (
           <div className={ds.listState}>
             <EmptyState
@@ -1405,7 +1293,7 @@ export function QuestionStudioPage() {
                   : workspace === 'mine'
                     ? canCreateInSelectedScope
                       ? 'Tạo bản nháp đầu tiên cho môn học bạn phụ trách.'
-                      : 'Câu hỏi thi thật do gảng vgichyiên soạn; Trưởng bộ môn xem và duyệt câu hỏi đã gửi.'
+                      : 'Để tạo câu hỏi thi chính thức, hãy vào Soạn đề thi.'
                     : 'Chưa có câu hỏi đã duyệt cho môn được phân công với bộ lọc hiện tại.'
               }
               action={
@@ -1421,7 +1309,7 @@ export function QuestionStudioPage() {
         ) : (
           <DividedList
             as="div"
-            className={isDepartmentWorkspace ? undefined : ds.dividedList}
+            className={ds.rowList}
           >
             {questions.map((question) => {
               const selfSubmitted = isSelfSubmitted(question.submittedBy, user?.id)
@@ -1464,7 +1352,7 @@ export function QuestionStudioPage() {
                       ? ds.listRowViewing
                       : isSelected
                         ? ds.listRowSelected
-                        : 'hover:bg-[#F4FBFD]',
+                        : ds.listRowHover,
                   )}
                 >
                   {isViewing && (
@@ -1567,9 +1455,8 @@ export function QuestionStudioPage() {
           </DividedList>
         )}
 
-        {!isLoading && questions.length > 0 && (
-          <ListPagination
-              compact={!isDepartmentWorkspace}
+        {!isLoading && questions.length > 0 && totalPages > 1 && (
+          <RowListPagination
               label="Phân trang câu hỏi luyện tập"
               page={pageNumber}
               pageCount={totalPages}
@@ -1698,7 +1585,7 @@ export function QuestionStudioPage() {
                         type="button"
                         disabled={isSubmitting || isMutatingQuestion}
                         onClick={() => setIsEditOpen(true)}
-                        className={cn(ds.outlineButton, 'whitespace-nowrap px-2.5 sm:px-4')}
+                        className={drawerButtons.secondary}
                       >
                         <PencilLine className="size-3.5 shrink-0" />
                         Chỉnh sửa
@@ -1709,7 +1596,7 @@ export function QuestionStudioPage() {
                           type="button"
                           disabled={isSubmitting || isMutatingQuestion}
                           onClick={() => setIsDeleteConfirmOpen(true)}
-                          className={cn(ds.dangerOutlineButton, 'whitespace-nowrap px-2.5 sm:px-4')}
+                          className={drawerButtons.danger}
                         >
                           <Trash2 className="size-3.5 shrink-0" />
                           Thu hồi
@@ -1725,7 +1612,7 @@ export function QuestionStudioPage() {
                       type="button"
                       disabled={isSubmitting || isMutatingQuestion}
                       onClick={() => void handleSubmitSingleFromDrawer()}
-                      className={cn(ds.primaryButton, 'whitespace-nowrap px-2.5 sm:px-4')}
+                      className={drawerButtons.primary}
                     >
                       {isSubmitting ? (
                         <LoaderCircle className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
@@ -1812,7 +1699,7 @@ export function QuestionStudioPage() {
             </div>
           ) : detailLoadFailed && !selectedQuestion ? (
             <div className="m-5">
-              <EmptyState compact icon={AlertCircle} title="Không thể tải chi tiết câu hỏi" />
+              <ErrorState compact title="Không thể tải chi tiết câu hỏi" onRetry={() => { if (viewingQuestionId) void openDetail(viewingQuestionId) }} />
             </div>
           ) : selectedQuestion ? (
             <div className="space-y-4 px-4 pt-4 pb-6 sm:px-5 sm:pt-5">
@@ -1881,7 +1768,6 @@ export function QuestionStudioPage() {
 
       <CreatePracticeQuestionDialog
         open={isCreateOpen}
-        initialUsageScope={canCreateInSelectedScope && filters.usageScope === 'exam' ? 'exam' : 'practice'}
         onClose={() => setIsCreateOpen(false)}
         onCreated={() => {
           userSwitchedWorkspaceRef.current = true
@@ -1892,6 +1778,8 @@ export function QuestionStudioPage() {
             toast.success('Đã lưu và duyệt thẳng câu hỏi vào ngân hàng luyện tập.')
           } else {
             setWorkspace('mine')
+            setFilters((current) => ({ ...current, usageScope: 'practice', pageNumber: 1 }))
+            setPageNumber(1)
             setStatusTab('DRAFT')
             toast.success('Đã lưu bản nháp câu hỏi. Chọn câu hỏi rồi gửi Trưởng Bộ môn duyệt.')
           }

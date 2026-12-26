@@ -120,7 +120,7 @@ public sealed class ResumeInClassShiftCommandHandler(
                 TimedOut: false));
         }
 
-        if (InClassShiftLifecycle.IsPersonalExamTimeExpired(participant, shift, utcNow))
+        if (InClassShiftLifecycle.IsPersonalExamAnswerWindowExpired(participant, shift, utcNow))
         {
             await InClassShiftAutoSubmit.FinalizeParticipantAsync(
                 context,

@@ -1,9 +1,15 @@
+import { useState } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import apiClient from '@/services/api.client'
 import { SlotRulesEditor } from '@/components/official-exams/SlotRulesEditor'
 import { RoomStudentsModal } from '@/components/examination-officer/RoomStudentsModal'
 import { BatchShiftCreatorModal } from '@/components/examination-officer/BatchShiftCreatorModal'
 import { ExamPaperAuthoringDialog } from '@/components/official-exams/ExamPaperAuthoringDialog'
+import { ClozePassagesEditor } from '@/components/official-exams/ClozePassagesEditor'
+import { computeDefaultRequiredExamSets } from '@/components/examination-officer/eoFormatters'
+import { createEmptySubItems, emptyQuestion, questionErrors } from '@/lib/examPaperAuthoring'
+import { clarifyToastText, userMessage } from '@/lib/userMessage'
 import { officialExamService } from '@/services/officialExam.service'
 import { proctorService } from '@/services/proctor.service'
 import { examPreparationService } from '@/services/examPreparation.service'
@@ -71,7 +77,7 @@ describe('MF-04 Prep & Setup Audit Regressions (FE)', () => {
         onRoles={vi.fn()}
       />,
     )
-    expect(screen.getByText(/Bắt buộc vai sinh viên và vai giám khảo AI/i)).toBeInTheDocument()
+    expect(screen.getByText(/Bắt buộc phân vai/i)).toBeInTheDocument()
 
     rerender(
       <SlotRulesEditor
@@ -217,7 +223,7 @@ describe('MF-04 Prep & Setup Audit Regressions (FE)', () => {
     expect(screen.queryByRole('button', { name: /^Gỡ$/i })).not.toBeInTheDocument()
   })
 
-  it('#217-🟡7: BatchShiftCreatorModal blocks submitting when shift duration is shorter than blueprintDurationMinutes', async () => {
+  it('#217-🟡7: BatchShiftCreatorModal blocks submitting under 45 minutes and shows advisory warning when shorter than blueprintDurationMinutes', async () => {
     render(
       <BatchShiftCreatorModal
         open
@@ -233,13 +239,22 @@ describe('MF-04 Prep & Setup Audit Regressions (FE)', () => {
     )
 
     const preset30Btn = screen.getByRole('button', { name: /30\s*phút|30p/i })
-    fireEvent.click(preset30Btn)
+    expect(preset30Btn).toBeDisabled()
 
-    const submitButton = screen.getByRole('button', { name: /Mở \d+ phòng thi/i })
+    const preset45Btn = screen.getByRole('button', { name: /45\s*phút|45p/i })
+    fireEvent.click(preset45Btn)
+    expect(
+      screen.getByText(/Khung đề hiện tại của môn là 60 phút/i),
+    ).toBeInTheDocument()
+
+    const endTimeInput = screen.getByLabelText(/Giờ kết thúc nhóm ca/i)
+    fireEvent.change(endTimeInput, { target: { value: '2099-11-20T08:30' } })
+
+    const submitButton = screen.getByRole('button', { name: /Tạo Ca \d+ và \d+ phòng/i })
     fireEvent.click(submitButton)
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      /ngắn hơn thời lượng Khung đề thi \(60 phút\)/i,
+      /tối thiểu 45 phút/i,
     )
     expect(officialExamService.batchOpenShifts).not.toHaveBeenCalled()
     expect(officialExamService.createShift).not.toHaveBeenCalled()
@@ -444,5 +459,165 @@ describe('MF-04 Prep & Setup Audit Regressions (FE)', () => {
     expect(
       screen.queryByText(/Vị trí này yêu cầu đính kèm tệp âm thanh bài nghe \(Audio R2\)\./i),
     ).not.toBeInTheDocument()
+  })
+
+  it('P2-B17: BatchShiftCreatorModal clamps initial duration to at least 45 minutes when blueprintDurationMinutes < 45', () => {
+    render(
+      <BatchShiftCreatorModal
+        open
+        sessionId="session-1"
+        defaultExamDate="2099-11-20"
+        recommendedRooms={1}
+        blueprintDurationMinutes={30}
+        proctors={[{ userId: 'p-1', fullName: 'Giám thị 1' }]}
+        examiners={[{ userId: 'e-1', fullName: 'Giám khảo 1' }]}
+        onClose={vi.fn()}
+        onCreated={vi.fn()}
+      />,
+    )
+
+    const startInput = screen.getByLabelText(/Giờ bắt đầu nhóm ca/i) as HTMLInputElement
+    const endInput = screen.getByLabelText(/Giờ kết thúc nhóm ca/i) as HTMLInputElement
+    const diffMinutes = (Date.parse(endInput.value) - Date.parse(startInput.value)) / 60_000
+    expect(diffMinutes).toBe(45)
+    expect(screen.queryByText(/phải tối thiểu 45 phút/i)).not.toBeInTheDocument()
+  })
+
+  it('P2-B16: normalizeEligibleCourse maps activeExamStructureDurationMinutes', async () => {
+    const actual = await vi.importActual<typeof import('@/services/officialExam.service')>(
+      '@/services/officialExam.service',
+    )
+    const getSpy = vi.spyOn(apiClient, 'get').mockResolvedValueOnce({
+      data: [
+        {
+          courseId: 'c-1',
+          courseCode: 'PEN401',
+          courseName: 'Tiếng Anh',
+          semesterId: 'sem-1',
+          semesterCode: 'FA26',
+          activeClassCount: 2,
+          eligibleStudentCount: 40,
+          maxStudentsPerRoom: 24,
+          recommendedRoomCount: 2,
+          activeExamStructureId: 'bp-1',
+          activeExamStructureName: 'PEN401 Blueprint',
+          activeExamStructureDurationMinutes: 35,
+          handedOverExamSetCount: 0,
+          hasFollowUp: false,
+          maxFollowUpQuestions: 0,
+          existingSessionId: null,
+          existingSessionTitle: null,
+          existingSessionStatus: null,
+          feSession: null,
+          reSession: null,
+        },
+      ],
+    })
+    const courses = await actual.officialExamService.getEligibleCourses('sem-1')
+    expect(courses[0].activeExamStructureDurationMinutes).toBe(35)
+    getSpy.mockRestore()
+  })
+
+  it('P2-C09: computeDefaultRequiredExamSets matches BE SetDemand when rooms have pre-assigned tickets', () => {
+    const slot1 = {
+      startTime: '2027-01-12T08:00:00Z',
+      endTime: '2027-01-12T09:00:00Z',
+      status: 'scheduled',
+    }
+    const slot2 = {
+      startTime: '2027-01-12T10:00:00Z',
+      endTime: '2027-01-12T11:00:00Z',
+      status: 'scheduled',
+    }
+    // 10 candidates total, 6 already assigned in slot1 (room1=6/24, room2=0/24), remaining 4 fill room2 -> peak=6
+    expect(
+      computeDefaultRequiredExamSets({
+        mode: 'UNIQUE_PER_STUDENT',
+        shifts: [
+          { ...slot1, maxSeats: 24, assignedTicketsCount: 6 },
+          { ...slot1, maxSeats: 24, assignedTicketsCount: 0 },
+        ],
+        eligibleStudentCount: 10,
+      }),
+    ).toBe(6)
+    // 30 candidates, 20 assigned in slot1 (1 room x 24), remaining 10 fill slot2 (1 room x 24) -> 20 + 10 = 30
+    expect(
+      computeDefaultRequiredExamSets({
+        mode: 'UNIQUE_PER_STUDENT',
+        shifts: [
+          { ...slot1, maxSeats: 24, assignedTicketsCount: 20 },
+          { ...slot2, maxSeats: 24, assignedTicketsCount: 0 },
+        ],
+        eligibleStudentCount: 30,
+      }),
+    ).toBe(30)
+  })
+
+  it.each([
+    ['INCIDENT_NOT_OPEN', 'Sự cố này đã được xử lý'],
+    ['SYNC_WINDOW_ACTIVE', 'trong thời gian đồng bộ hợp lệ'],
+    ['SESSION_RESUME_REQUIRED', 'chờ xác nhận vào lại'],
+    ['SESSION_SYNC_ONLY', 'chế độ chỉ đồng bộ bài đã làm'],
+    ['EXAM_ENDED', 'Thời gian làm bài'],
+    ['SECTION_CLOSED', 'Phần thi này đã kết thúc'],
+    ['RESUME_NOT_APPROVED', 'chưa được Khảo thí phê duyệt'],
+    ['PENDING_ANSWER_SYNC', 'chưa đồng bộ xong về máy chủ'],
+    ['UNRESOLVED_EXAM_INCIDENT', 'còn sự cố phiên thi hoặc đồng bộ'],
+  ])('P2-C06: userMessage maps %s cleanly to Vietnamese', (code, expectedSnippet) => {
+    expect(userMessage({ detail: code }, 'Lỗi mặc định.')).toContain(expectedSnippet)
+    expect(userMessage({ code }, 'Lỗi mặc định.')).toContain(expectedSnippet)
+    expect(clarifyToastText(code)).toContain(expectedSnippet)
+  })
+
+  it('P2-C08: ClozePassagesEditor removes blanks by index and questionErrors rejects invalid markers', () => {
+    function Harness() {
+      const [content, setContent] = useState('First [1:_____] and [2:____].')
+      const [items, setItems] = useState([
+        { ...createEmptySubItems(1)[0], orderIndex: 1, promptText: 'local', expectedAnswer: 'local' },
+        { ...createEmptySubItems(1)[0], orderIndex: 2, promptText: 'norm', expectedAnswer: 'norm' },
+      ])
+      return (
+        <>
+          <ClozePassagesEditor
+            passages={1}
+            total={2}
+            content={content}
+            items={items}
+            disabled={false}
+            onChange={(nextContent, nextItems) => {
+              setContent(nextContent)
+              setItems(nextItems)
+            }}
+          />
+          <output data-testid="cloze-out">{content}</output>
+        </>
+      )
+    }
+
+    render(<Harness />)
+    fireEvent.click(screen.getByRole('button', { name: 'Bỏ chỗ khuyết 2' }))
+    expect(screen.getByTestId('cloze-out')).toHaveTextContent('First [1:_____] and norm.')
+
+    const q = {
+      ...emptyQuestion('clo-1', { isEnglishCourse: true, archetypeCode: 'ORAL_CLOZE_READ_ALOUD' }),
+      title: 'Cloze',
+      content: 'Bad [0:word]',
+      sampleAnswer: 'A'.repeat(60),
+      items: [
+        { ...createEmptySubItems(1)[0], orderIndex: 1, promptText: 'word', expectedAnswer: 'word' },
+      ],
+    }
+    const errors = questionErrors(
+      q,
+      [],
+      null,
+      null,
+      {
+        archetypeCode: 'ORAL_CLOZE_READ_ALOUD',
+        itemGroups: [{ code: 'CLOZE', label: 'Đọc từ khuyết', passageCount: 1, count: 1, weight: 1 }],
+      },
+      { isEnglishCourse: true },
+    )
+    expect(errors.content).toBeTruthy()
   })
 })

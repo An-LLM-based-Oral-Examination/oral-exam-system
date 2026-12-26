@@ -5,8 +5,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.OfficialExams.OfficialBlueprints;
 using OralExamination.Application.Features.QuestionBank.DTOs;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
@@ -67,10 +69,22 @@ public sealed class UpdateRubricCommandHandler(IApplicationDbContext context)
                 "VALIDATION: Tên Barem Rubric không được để trống và tối đa 200 ký tự.");
         }
 
+        if (request.Description is not null && request.Description.Trim().Length > 500)
+        {
+            return Result<CreateRubricResponseDto>.Failure(
+                "VALIDATION: Mô tả Barem Rubric không được vượt quá 500 ký tự.");
+        }
+
         if (request.Criteria is null || request.Criteria.Count < 2)
         {
             return Result<CreateRubricResponseDto>.Failure(
                 "INVARIANT: Barem Rubric phải có tối thiểu 2 tiêu chí đánh giá con.");
+        }
+
+        if (request.Criteria.Count > 10)
+        {
+            return Result<CreateRubricResponseDto>.Failure(
+                "VALIDATION: Barem Rubric chỉ hỗ trợ tối đa 10 tiêu chí đánh giá con.");
         }
 
         if (request.Criteria.Any(c => c is null || string.IsNullOrWhiteSpace(c.CriterionName)))
@@ -83,6 +97,12 @@ public sealed class UpdateRubricCommandHandler(IApplicationDbContext context)
         {
             return Result<CreateRubricResponseDto>.Failure(
                 "VALIDATION: Tên từng tiêu chí đánh giá con không được vượt quá 200 ký tự.");
+        }
+
+        if (request.Criteria.Any(c => c.Description is not null && c.Description.Trim().Length > 500))
+        {
+            return Result<CreateRubricResponseDto>.Failure(
+                "VALIDATION: Mô tả từng tiêu chí đánh giá con không được vượt quá 500 ký tự.");
         }
 
         if (request.Criteria.Any(c => c.MaxScore <= 0m))
@@ -98,8 +118,16 @@ public sealed class UpdateRubricCommandHandler(IApplicationDbContext context)
         }
 
         var canonicalCriterionBlooms = new string?[request.Criteria.Count];
+        var normalizedBandJsons = new string?[request.Criteria.Count];
         for (var i = 0; i < request.Criteria.Count; i++)
         {
+            var (normalizedBandsJson, bandErr) = RubricBandDescriptorHelper.NormalizeRawJson(request.Criteria[i].BandDescriptorsJson);
+            if (bandErr is not null)
+            {
+                return Result<CreateRubricResponseDto>.Failure($"VALIDATION: {bandErr}");
+            }
+            normalizedBandJsons[i] = normalizedBandsJson;
+
             var rawBloom = request.Criteria[i].BloomLevel;
             if (string.IsNullOrWhiteSpace(rawBloom))
             {
@@ -212,6 +240,36 @@ public sealed class UpdateRubricCommandHandler(IApplicationDbContext context)
             }
         }
 
+        // 2b. Chặn chỉnh sửa nếu rubric đang gắn trên Khung đề thi thật (GV bị cấm tuyệt đối; TBM bị chặn nếu Khung đề đã tham chiếu)
+        var blueprintStructureIds = await _context.ExamStructureSections
+            .AsNoTracking()
+            .Where(sec => sec.RubricId == rubric.Id)
+            .Select(sec => sec.StructureId)
+            .Union(_context.ExamStructureSlots
+                .AsNoTracking()
+                .Where(sl => sl.RubricId == rubric.Id)
+                .Select(sl => sl.StructureId))
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
+        if (blueprintStructureIds.Count > 0)
+        {
+            if (string.Equals(actor.Role, UserRole.Lecturer, StringComparison.OrdinalIgnoreCase))
+            {
+                return Result<CreateRubricResponseDto>.Failure(
+                    "FORBIDDEN: Giảng viên không có quyền chỉnh sửa Barem Rubric đang gắn trên Khung đề thi thật.");
+            }
+
+            foreach (var structureId in blueprintStructureIds)
+            {
+                if (await OfficialBlueprintHelpers.IsReferencedAsync(_context, structureId, cancellationToken))
+                {
+                    return Result<CreateRubricResponseDto>.Failure(
+                        "CONFLICT: Không thể chỉnh sửa Barem Rubric đang gắn với Khung đề thi thật đã được tham chiếu.");
+                }
+            }
+        }
+
         // 3. Chống GV sửa rubric của GV khác hoặc lách quy trình TBM duyệt barem (Taboo #4):
         // chặn GV sửa rubric đang gắn với câu hỏi của GV khác (FORBIDDEN) hoặc câu hỏi SUBMITTED_FOR_REVIEW / APPROVED (CONFLICT)
         if (string.Equals(actor.Role, UserRole.Lecturer, StringComparison.OrdinalIgnoreCase))
@@ -247,7 +305,7 @@ public sealed class UpdateRubricCommandHandler(IApplicationDbContext context)
         }
 
         rubric.Name = request.Name.Trim();
-        rubric.Description = request.Description;
+        rubric.Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
         rubric.TotalMaxScore = 10.00m;
 
         var newCriteria = new List<RubricCriterion>(request.Criteria.Count);
@@ -261,11 +319,12 @@ public sealed class UpdateRubricCommandHandler(IApplicationDbContext context)
                 Id = Guid.NewGuid(),
                 RubricId = rubric.Id,
                 CriterionName = c.CriterionName.Trim(),
-                Description = c.Description,
+                Description = string.IsNullOrWhiteSpace(c.Description) ? null : c.Description.Trim(),
                 MaxScore = c.MaxScore,
                 Weight = normalizedWeight,
                 BloomLevel = canonicalCriterionBlooms[idx],
                 OrderIndex = c.OrderIndex > 0 ? c.OrderIndex : idx + 1,
+                BandDescriptorsJson = normalizedBandJsons[idx],
                 CreatedAt = now
             };
 
@@ -309,7 +368,8 @@ public sealed class UpdateRubricCommandHandler(IApplicationDbContext context)
                 c.MaxScore,
                 c.Weight,
                 c.BloomLevel,
-                c.OrderIndex))
+                c.OrderIndex,
+                RubricBandDescriptorHelper.Parse(c.BandDescriptorsJson)))
             .ToList();
 
         return Result<CreateRubricResponseDto>.Success(new CreateRubricResponseDto(

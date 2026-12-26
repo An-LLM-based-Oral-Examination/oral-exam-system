@@ -180,6 +180,13 @@ function EmergencyExitChallengeDialogContent({
             >
               Cấp mã mới
             </button>
+            <button
+              type="button"
+              className={eoUi.btnPrimary}
+              onClick={handleClose}
+            >
+              Đóng
+            </button>
           </DialogFooter>
         ) : (
           <DialogFooter variant="calm">

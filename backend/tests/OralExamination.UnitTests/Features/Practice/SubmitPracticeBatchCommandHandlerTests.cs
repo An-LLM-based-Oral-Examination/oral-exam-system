@@ -154,8 +154,8 @@ public class SubmitPracticeBatchCommandHandlerTests
         result.Error.Should().StartWith("CONFLICT:");
     }
 
-    [Fact(DisplayName = "SubmitPracticeBatch: Trả về CONFLICT khi nộp trùng QuestionId đã trả lời trước đó qua /answers")]
-    public async Task Handle_WhenQuestionAlreadyAnswered_ReturnsConflict()
+    [Fact(DisplayName = "SubmitPracticeBatch: Xử lý lũy đẳng (idempotent) khi retry batch chứa QuestionId đã trả lời trước đó qua /answers")]
+    public async Task Handle_WhenQuestionAlreadyAnswered_TreatsCommittedItemIdempotently()
     {
         using var context = CreateDbContext();
         var (_, student, session, questions) = await SeedFullSessionAsync(context);
@@ -179,9 +179,11 @@ public class SubmitPracticeBatchCommandHandlerTests
             new SubmitPracticeBatchCommand(session.Id, student.Id, [new(questions[0].Id, "Nộp lại", false, null)]),
             CancellationToken.None);
 
-        result.IsSuccess.Should().BeFalse();
-        result.Error.Should().StartWith("CONFLICT:");
-        queueMock.Verify(q => q.EnqueueAsync(It.IsAny<GradingTask>(), It.IsAny<CancellationToken>()), Times.Never);
+        result.IsSuccess.Should().BeTrue(result.Error);
+        var q0Answer = await context.PracticeAnswers.SingleAsync(a => a.SessionId == session.Id && a.QuestionId == questions[0].Id);
+        q0Answer.AnswerText.Should().Be("Đã trả lời trước");
+        (await context.PracticeAnswers.CountAsync(a => a.SessionId == session.Id)).Should().Be(3);
+        queueMock.Verify(q => q.EnqueueAsync(It.Is<GradingTask>(t => t.QuestionId == questions[0].Id), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact(DisplayName = "SubmitPracticeBatch: Batch một phần sau /answers bỏ qua câu đã nộp, bảo toàn TotalScore == null và gắn StudentId cho AiEvaluation bỏ qua")]

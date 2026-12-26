@@ -92,7 +92,8 @@ public sealed class GetShiftOverviewQueryHandler(
         var canAccess = actor.Role switch
         {
             UserRole.ExaminationOfficer => true,
-            UserRole.Lecturer => shift.ExaminerUserId.HasValue && shift.ExaminerUserId.Value == actor.Id,
+            UserRole.Lecturer => (shift.ExaminerUserId.HasValue && shift.ExaminerUserId.Value == actor.Id)
+                || (shift.ProctorUserId.HasValue && shift.ProctorUserId.Value == actor.Id),
             UserRole.DepartmentHead => await OfficialExamAuthorization.OwnsShiftCourseAsync(context, shift, actor.Id, cancellationToken),
             UserRole.Proctor => shift.ProctorUserId.HasValue && shift.ProctorUserId.Value == actor.Id,
             _ => false
@@ -195,7 +196,11 @@ public sealed class GetShiftOverviewQueryHandler(
             .Select(a => a.User!.FullName)
             .FirstOrDefaultAsync(cancellationToken);
 
-        var isProctor = string.Equals(actor.Role, UserRole.Proctor, StringComparison.OrdinalIgnoreCase);
+        var isProctor = string.Equals(actor.Role, UserRole.Proctor, StringComparison.OrdinalIgnoreCase)
+            || (string.Equals(actor.Role, UserRole.Lecturer, StringComparison.OrdinalIgnoreCase)
+                && shift.ProctorUserId.HasValue
+                && shift.ProctorUserId.Value == actor.Id
+                && (!shift.ExaminerUserId.HasValue || shift.ExaminerUserId.Value != actor.Id));
 
         var studentDtos = new List<ShiftOverviewStudentDto>(tickets.Count);
         foreach (var ticket in tickets)

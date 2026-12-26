@@ -69,6 +69,23 @@ async function renderRoute(path: string, role: UserRole, overrides: Partial<Auth
 }
 
 describe('appRoutes integration RBAC', () => {
+  it('routes legacy student exam links to history without opening a kiosk session', async () => {
+    const apiGetSpy = vi.spyOn(apiClient, 'get').mockResolvedValue({ data: { officialExamTickets: [] } })
+    vi.spyOn(appealsService, 'list').mockResolvedValue([])
+    vi.spyOn(notificationService, 'list').mockResolvedValue({
+      items: [],
+      page: 1,
+      pageSize: 20,
+      totalCount: 0,
+      unreadCount: 0,
+    })
+    const router = await renderRoute('/student/official-exam?ticketId=old', 'Student')
+    await waitFor(() => expect(router.state.location.pathname).toBe('/exam'))
+    expect(router.state.location.search).toBe('')
+    expect(await screen.findByText('Bài thi được thực hiện trên ứng dụng desktop.')).toBeInTheDocument()
+    expect(apiGetSpy).not.toHaveBeenCalledWith(expect.stringContaining('/official-exams/tickets'))
+  })
+
   const forbiddenCases: Array<[UserRole, string]> = [
     ['Instructor', '/department-head/dashboard'],
     ['Instructor', '/examination-officer/dashboard'],
@@ -328,5 +345,54 @@ describe('appRoutes integration RBAC', () => {
     expect(router.state.location.pathname).toBe('/unauthorized')
     expect(listAppeals).not.toHaveBeenCalled()
     listAppeals.mockRestore()
+  })
+
+  it('allows DepartmentHead to open /department-head/audit and /department-head/audit/:shiftId without examinerUserId filter, and blocks Student', async () => {
+    const shiftId = 'shift-dh-1'
+    const getShifts = vi.spyOn(officialExamService, 'getShifts').mockResolvedValue([
+      {
+        id: shiftId,
+        sessionId: 'sess-dh-1',
+        shiftName: 'Ca 1 · PEN401',
+        roomLab: 'Lab 201',
+        startTime: '2026-12-20T08:00:00Z',
+        endTime: '2026-12-20T09:00:00Z',
+        status: 'completed',
+        isExamPublished: true,
+        isGradesPublished: false,
+      } as never,
+    ])
+    const getSessions = vi.spyOn(officialExamService, 'getSessions').mockResolvedValue([])
+    const getAuditEvidence = vi.spyOn(officialExamService, 'getAuditEvidence').mockResolvedValue([])
+    const listAppeals = vi.spyOn(appealsService, 'list').mockResolvedValue([])
+    const notifSpy = vi.spyOn(notificationService, 'list').mockResolvedValue({
+      items: [],
+      page: 1,
+      pageSize: 20,
+      totalCount: 0,
+      unreadCount: 0,
+    })
+
+    const dhRouter = await renderRoute('/department-head/audit', 'DepartmentHead')
+    expect(dhRouter.state.location.pathname).toBe('/department-head/audit')
+    await waitFor(() => {
+      expect(getShifts).toHaveBeenCalledWith({}, expect.any(AbortSignal))
+    })
+    expect(listAppeals).not.toHaveBeenCalled()
+
+    const shiftLink = await screen.findByRole('link', { name: /Ca 1 · PEN401/i })
+    expect(shiftLink).toHaveAttribute('href', `/department-head/audit/${shiftId}`)
+
+    const dhDetailRouter = await renderRoute(`/department-head/audit/${shiftId}`, 'DepartmentHead')
+    expect(dhDetailRouter.state.location.pathname).toBe(`/department-head/audit/${shiftId}`)
+
+    const studentRouter = await renderRoute('/department-head/audit', 'Student')
+    expect(studentRouter.state.location.pathname).toBe('/unauthorized')
+
+    getShifts.mockRestore()
+    getSessions.mockRestore()
+    getAuditEvidence.mockRestore()
+    listAppeals.mockRestore()
+    notifSpy.mockRestore()
   })
 })

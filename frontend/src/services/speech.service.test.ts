@@ -149,7 +149,7 @@ describe('playNaturalSpeech', () => {
       },
       expect.objectContaining({
         responseType: 'blob',
-        timeout: 30000,
+        timeout: 120000,
         signal: expect.any(AbortSignal),
       }),
     )

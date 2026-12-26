@@ -326,9 +326,17 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
 
         var enterMutationIdx = events.IndexOf($"LOCK:ShiftMutation:Enter:{shift.Id}:False");
         var exitMutationIdx = events.IndexOf($"LOCK:ShiftMutation:Exit:{shift.Id}:False");
-        var enterAutoSubmitIdx = events.IndexOf($"LOCK:InClassSubmission:Enter:{shift.Id}:{student.Id}");
         enterMutationIdx.Should().BeGreaterThanOrEqualTo(0);
         exitMutationIdx.Should().BeGreaterThan(enterMutationIdx);
+        // P0-16: Đóng ca thủ công tôn trọng grace window 2 phút -> không tự nộp trống ngay lập tức.
+        events.IndexOf($"LOCK:InClassSubmission:Enter:{shift.Id}:{student.Id}").Should().Be(-1);
+
+        // Sau khi quá grace window 2 phút, AutoSubmit chạy ngoài ExecuteShiftMutationAsync dưới khóa InClassSubmission.
+        shift.UpdatedAt = DateTime.UtcNow - InClassShiftLifecycle.ClosedAnswerGrace - TimeSpan.FromSeconds(5);
+        await db.SaveChangesAsync();
+        await InClassShiftAutoSubmit.SubmitMissingAsync(proxy, queue.Object, CancellationToken.None, shift.Id, respectClosedGrace: true);
+
+        var enterAutoSubmitIdx = events.IndexOf($"LOCK:InClassSubmission:Enter:{shift.Id}:{student.Id}");
         enterAutoSubmitIdx.Should().BeGreaterThan(exitMutationIdx, "AutoSubmit phải chạy SAU KHI ExecuteShiftMutationAsync thoát để không lồng giao dịch");
 
         // Chấm điểm xong submission để đủ điều kiện finalize
@@ -1046,11 +1054,13 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
         proctorOverlap.IsSuccess.Should().BeFalse();
         proctorOverlap.Error.Should().StartWith("CONFLICT:");
 
-        // 4. Trùng giám khảo -> CONFLICT
+        // 4. Dùng chung giám khảo ở phòng/giám thị khác -> CHO PHÉP (giám khảo chấm hậu kiểm bất đồng bộ)
+        var proctor3 = new User { Id = Guid.NewGuid(), Email = "pr3-p109a@fpt.edu.vn", FullName = "Proctor 3", Role = UserRole.Proctor, IsActive = true };
+        db.Users.Add(proctor3);
+        await db.SaveChangesAsync();
         var examinerOverlap = await openHandler.Handle(new OpenExamShiftCommand(
-            officer.Id, session.Id, "Ca trùng GK", "Lab 302", baseStart.AddMinutes(30), baseEnd.AddMinutes(30), proctor2.Id, examiner1.Id, 24), CancellationToken.None);
-        examinerOverlap.IsSuccess.Should().BeFalse();
-        examinerOverlap.Error.Should().StartWith("CONFLICT:");
+            officer.Id, session.Id, "Ca chung GK", "Lab 303", baseStart.AddMinutes(30), baseEnd.AddMinutes(30), proctor3.Id, examiner1.Id, 24), CancellationToken.None);
+        examinerOverlap.IsSuccess.Should().BeTrue(examinerOverlap.Error);
 
         // 5. Mở ca thứ 2 hợp lệ ở phòng/người khác
         var secondOpen = await openHandler.Handle(new OpenExamShiftCommand(
@@ -1146,7 +1156,7 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
         audit.NewValues.Should().Contain("\"isExamPublished\":true");
 
         // 2. Chặn hủy ca có vé IN_PROGRESS
-        var cancelInProgress = await handler.Handle(new UpdateExamShiftStatusCommand(officer.Id, officer.Role, lockedShift.Id, ExamShiftWindow.Cancelled), CancellationToken.None);
+        var cancelInProgress = await handler.Handle(new UpdateExamShiftStatusCommand(officer.Id, officer.Role, lockedShift.Id, ExamShiftWindow.Cancelled, "Hủy ca kiểm tra khóa vé đang thi"), CancellationToken.None);
         cancelInProgress.IsSuccess.Should().BeFalse();
         cancelInProgress.Error.Should().StartWith("CONFLICT:");
 
@@ -1156,7 +1166,7 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
         ticket.IsLocked = true;
         await db.SaveChangesAsync();
 
-        var cancelLocked = await handler.Handle(new UpdateExamShiftStatusCommand(officer.Id, officer.Role, lockedShift.Id, ExamShiftWindow.Cancelled), CancellationToken.None);
+        var cancelLocked = await handler.Handle(new UpdateExamShiftStatusCommand(officer.Id, officer.Role, lockedShift.Id, ExamShiftWindow.Cancelled, "Hủy ca kiểm tra khóa vé đã chốt"), CancellationToken.None);
         cancelLocked.IsSuccess.Should().BeFalse();
         cancelLocked.Error.Should().StartWith("CONFLICT:");
     }
@@ -1767,7 +1777,7 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
 
         // 3b. Hủy ca scheduled chưa công bố (scheduled -> cancelled) KHÔNG tự ép IsExamPublished = true
         var cancelled = await handler.Handle(
-            new UpdateExamShiftStatusCommand(officer.Id, officer.Role, shift2Unpublished.Id, ExamShiftWindow.Cancelled),
+            new UpdateExamShiftStatusCommand(officer.Id, officer.Role, shift2Unpublished.Id, ExamShiftWindow.Cancelled, "Hủy ca chưa công bố đề"),
             CancellationToken.None);
         cancelled.IsSuccess.Should().BeTrue();
         var shift2AfterCancel = await db.RealExamSessionShifts.AsNoTracking().SingleAsync(s => s.Id == shift2Unpublished.Id);

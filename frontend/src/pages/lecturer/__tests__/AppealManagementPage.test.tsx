@@ -1,3 +1,5 @@
+import { Sidebar } from '@/components/layout/Sidebar'
+import { WorkspaceNavigation } from '@/components/layout/WorkspaceNavigation'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -170,14 +172,16 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
 
     render(
       <MemoryRouter initialEntries={['/lecturer/appeals/appeal-assigned-2']}>
+        <WorkspaceNavigation>
+        <Sidebar collapsed={false} mobileOpen={false} onCollapse={vi.fn()} onMobileClose={vi.fn()} />
         <Routes>
           <Route path="/lecturer/audit/:shiftId?" element={<LecturerExamReviewPage />} />
           <Route path="/lecturer/appeals/:appealId?" element={<LecturerExamReviewPage />} />
         </Routes>
+        </WorkspaceNavigation>
       </MemoryRouter>,
     )
 
-    const workTabs = screen.getByRole('tablist', { name: 'Hậu kiểm và phúc khảo' })
     const appealDrawer = await screen.findByRole('dialog', { name: 'SE170002 - Tran Thi B' })
     expect(within(appealDrawer).getByRole('button', { name: 'Nhập kết quả chấm lại' })).toBeInTheDocument()
     expect(within(appealDrawer).getByText('Điểm gốc toàn bài')).toBeInTheDocument()
@@ -185,8 +189,8 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     expect(await within(appealDrawer).findByText('Nhận xét của AI')).toBeInTheDocument()
     expect(within(appealDrawer).getByText('Câu trả lời')).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: /Chờ chấm lại/ })).toHaveAttribute('aria-selected', 'true')
-    expect(await within(workTabs).findByRole('tab', { name: /Chấm phúc khảo\s*1/ })).toHaveAttribute('aria-selected', 'true')
-    const auditTab = await within(workTabs).findByRole('tab', { name: /Hậu kiểm theo ca\s*1/ })
+    expect(await screen.findByRole('link', { name: /Chấm phúc khảo\s*1/ })).toHaveAttribute('aria-current', 'page')
+    const auditTab = await screen.findByRole('link', { name: /Hậu kiểm theo ca\s*1/ })
     fireEvent.click(within(appealDrawer).getByRole('button', { name: 'Đóng' }))
     expect(screen.queryByRole('dialog', { name: 'SE170002 - Tran Thi B' })).not.toBeInTheDocument()
     fireEvent.click(auditTab)
@@ -217,7 +221,7 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     expect(screen.queryByRole('button', { name: 'Đề xuất phân bổ tự động' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Phê duyệt quyết định cuối' })).not.toBeInTheDocument()
 
-    fireEvent.change(screen.getByLabelText(/Điểm đề xuất/i), { target: { value: '8.5' } })
+    fireEvent.change(screen.getByLabelText(/Điểm chấm lại/i), { target: { value: '8.5' } })
     fireEvent.change(screen.getByLabelText('Ghi chú xử lý'), {
       target: { value: 'Nghe lại bản ghi xác nhận câu trả lời đạt chuẩn CLO2.' },
     })
@@ -629,6 +633,7 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
       </MemoryRouter>,
     )
 
+    fireEvent.click(await screen.findByRole('tab', { name: /^Tất cả.*1/ }))
     expect(await screen.findByText(/Biên bản chuyên môn của Giảng viên chấm lại\./)).toBeInTheDocument()
     expect(screen.getByText(/Quyết định cuối của Cán bộ Khảo thí\./)).toBeInTheDocument()
     expect(screen.queryByText(/Tên giám khảo cũ không được hiển thị/)).not.toBeInTheDocument()
@@ -929,7 +934,7 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     expect(await screen.findByText('Phúc khảo riêng Câu 2 — thang 10')).toBeInTheDocument()
     expect(screen.getByText('Lời nói câu 2 bị phúc khảo')).toBeInTheDocument()
     expect(screen.getByText(/Giải thích thêm cơ chế Outbox\?/)).toBeInTheDocument()
-    expect(screen.getByLabelText(/Điểm đề xuất \/ chấm lại \(Câu 2 — thang 10\)/i)).toBeInTheDocument()
+    expect(screen.getByLabelText(/Điểm chấm lại \(Câu 2 — thang 10\)/i)).toBeInTheDocument()
     unmount()
 
     // Kiểm tra phía EO khi chọn REJECTED: ConfirmDialog không hiện "Điểm đề xuất:"
@@ -1363,7 +1368,7 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     )
   })
 
-  it('resets search, session, and status filters atomically when clicking Xóa bộ lọc in EmptyState', async () => {
+  it('allows clearing filters from the toolbar without duplicate empty state actions', async () => {
     const appealPrn: Appeal = {
       ...submittedAppeal,
       id: 'appeal-clear-prn',
@@ -1404,8 +1409,11 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     fireEvent.change(searchInput, { target: { value: 'KHONG_TON_TAI' } })
 
     expect(await screen.findByText('Chưa có đơn phúc khảo')).toBeInTheDocument()
-    const clearButton = screen.getByRole('button', { name: 'Xóa bộ lọc' })
-    fireEvent.click(clearButton)
+    expect(screen.queryByRole('button', { name: 'Xóa bộ lọc' })).toBeNull()
+    fireEvent.change(searchInput, { target: { value: '' } })
+    fireEvent.change(statusSelect, { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Lọc theo môn / kỳ thi' }))
+    fireEvent.click(await screen.findByRole('option', { name: /Tất cả môn/ }))
 
     expect(searchInput.value).toBe('')
     expect(statusSelect.value).toBe('')
@@ -1491,11 +1499,12 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     const standaloneRender = render(
       <MemoryRouter initialEntries={['/lecturer/appeals']}>
         <Routes>
-          <Route path="/lecturer/appeals" element={<AppealManagementPage />} />
+          <Route path="/lecturer/appeals/:appealId?" element={<AppealManagementPage />} />
         </Routes>
       </MemoryRouter>,
     )
 
+    fireEvent.click(await screen.findByRole('tab', { name: /^Tất cả.*1/ }))
     expect(await screen.findByText('Biên bản chấm lại của Giảng viên:')).toBeInTheDocument()
     expect(screen.queryByText('Kết quả / nhận xét phúc khảo:')).not.toBeInTheDocument()
     expect(screen.getAllByText(duplicateNoteText)).toHaveLength(1)
@@ -1544,7 +1553,7 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     )
 
     expect(await screen.findByText('SE170002')).toBeInTheDocument()
-    fireEvent.change(screen.getByLabelText(/Điểm đề xuất/i), { target: { value: '11' } })
+    fireEvent.change(screen.getByLabelText(/Điểm chấm lại/i), { target: { value: '11' } })
     fireEvent.change(screen.getByLabelText('Ghi chú xử lý'), {
       target: { value: 'Kiểm tra giới hạn điểm tối đa theo quy chế chấm lại.' },
     })
@@ -1552,5 +1561,66 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
 
     expect(await screen.findByText('Điểm phải nằm trong khoảng 0 – 10.')).toBeInTheDocument()
     expect(screen.queryByText(/0 – null/i)).not.toBeInTheDocument()
+  })
+
+  it('disables initialAuditorUserId alongside initialExaminerUserId in single-assign lecturer dropdown', async () => {
+    mocks.role = 'ExaminationOfficer'
+    mocks.userId = 'eo-1'
+    mocks.list.mockResolvedValue([
+      {
+        ...submittedAppeal,
+        id: 'appeal-auditor-guard',
+        initialExaminerUserId: 'lecturer-initial',
+        initialAuditorUserId: 'lecturer-auditor',
+      },
+    ])
+    mocks.getAllocationProposal.mockResolvedValue({
+      ...sampleProposal,
+      lecturerSummaries: [
+        { lecturerId: 'lecturer-initial', lecturerName: 'Giám Khảo Đầu', email: 'gk@fpt.edu.vn', assignedCount: 0, existingActiveCount: 0, remainingQuota: 24 },
+        { lecturerId: 'lecturer-auditor', lecturerName: 'Giảng Viên Hậu Kiểm Đầu', email: 'hk@fpt.edu.vn', assignedCount: 0, existingActiveCount: 0, remainingQuota: 24 },
+        { lecturerId: 'lecturer-clean', lecturerName: 'Giảng Viên Độc Lập', email: 'dl@fpt.edu.vn', assignedCount: 0, existingActiveCount: 0, remainingQuota: 24 },
+      ],
+      items: [
+        {
+          appealId: 'appeal-auditor-guard',
+          ticketId: 'ticket-1',
+          studentCode: 'SE170001',
+          studentName: 'Nguyen Van A',
+          sessionId: 'session-1',
+          sessionTitle: 'PRN231 · FE',
+          initialExaminerUserId: 'lecturer-initial',
+          initialExaminerName: 'Giám Khảo Đầu',
+          proposedLecturerId: 'lecturer-clean',
+          proposedLecturerName: 'Giảng Viên Độc Lập',
+          originalScore: 6.5,
+          reason: 'Xin chấm lại.',
+        },
+      ],
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/appeals']}>
+        <Routes>
+          <Route path="/examination-officer/appeals" element={<AppealManagementPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    const select = (await screen.findByLabelText('Chọn giảng viên chấm lại độc lập')) as HTMLSelectElement
+    await waitFor(() => {
+      const auditorOption = within(select).getByRole('option', {
+        name: /Giảng Viên Hậu Kiểm Đầu.*Giảng viên hậu kiểm đầu/i,
+      }) as HTMLOptionElement
+      expect(auditorOption.disabled).toBe(true)
+    })
+    const examinerOption = within(select).getByRole('option', {
+      name: /Giám Khảo Đầu.*Giám khảo đầu/i,
+    }) as HTMLOptionElement
+    const cleanOption = within(select).getByRole('option', {
+      name: /Giảng Viên Độc Lập/i,
+    }) as HTMLOptionElement
+    expect(examinerOption.disabled).toBe(true)
+    expect(cleanOption.disabled).toBe(false)
   })
 })

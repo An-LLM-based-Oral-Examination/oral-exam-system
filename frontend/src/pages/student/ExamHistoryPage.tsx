@@ -1,3 +1,5 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
+import { ErrorState } from '@/components/common/ErrorState'
 import { countWords } from '@/lib/mf04V4Archetypes'
 import { StatusTabs } from '@/components/common/StatusTabs'
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
@@ -25,9 +27,11 @@ import { useAuth } from '@/hooks/useAuth'
 import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
 import { isPublishedOfficialTicket } from '@/lib/officialExamStatus'
+import { officialTicketStatus, readOfficialTickets, SUBMITTED_OR_FINISHED_TICKET_STATUSES, type LiveOfficialExamSummary } from '@/lib/studentExamSchedule'
 import {
   resolveSubItemMaxPointsFromGroup,
 } from '@/lib/mf04V4Archetypes'
+import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { DialogFooter, FormDialog } from '@/design/overlays'
 import { CompactPagination } from '@/components/common/CompactPagination'
 import { ListPagination } from '@/components/common/ListPagination'
@@ -45,44 +49,6 @@ import type {
   StudentOfficialExamQuestionScorecard,
 } from '@/types/officialExam.types'
 
-interface LiveOfficialExamSummary {
-  ticketId: string
-  shiftId: string
-  courseCode: string
-  courseName: string
-  sessionTitle: string
-  shiftName: string
-  roomLab: string
-  examDate: string
-  startTime: string
-  endTime: string
-  seatNumber: number
-  status: string
-  shiftStatus?: string
-  submittedAt?: string | null
-  isAbsent?: boolean
-  isSuspended?: boolean
-  suspensionReason?: string | null
-  hasNoAnswers?: boolean
-  finalScore: number | null
-  isLocked: boolean
-  isGradesPublished?: boolean
-  gradesPublishedAt?: string | null
-  studentAcknowledgementStatus: string
-}
-
-/**
- * The official-grade endpoint deliberately rejects every state before publication.
- * Keep those tickets in the exam workspace, not in this published-results view.
- */
-function unwrapDashboardPayload<T>(payload: unknown): T {
-  if (payload && typeof payload === 'object') {
-    const record = payload as Record<string, unknown>
-    return (record.value ?? record.Value ?? record.data ?? record.Data ?? payload) as T
-  }
-  return payload as T
-}
-
 function extractErrorMessage(error: unknown, fallback = 'Không thể tải dữ liệu lịch sử.') {
   return userMessage(error, fallback)
 }
@@ -91,7 +57,7 @@ function formatDateTime(value: string | null) {
   if (!value) return 'Chưa ghi nhận'
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
-  return new Intl.DateTimeFormat('vi-VN', {
+  return formatViDateTime(date, {
     hour: '2-digit',
     minute: '2-digit',
     day: '2-digit',
@@ -99,7 +65,7 @@ function formatDateTime(value: string | null) {
     year: 'numeric',
     hour12: false,
     timeZone: 'Asia/Ho_Chi_Minh',
-  }).format(date).replace(/^(\d{2}:\d{2})\s+(?=\d)/, '$1 · ')
+  })
 }
 
 function formatRoomLabel(roomLab?: string | null) {
@@ -144,6 +110,66 @@ function buildScorecardRowKey(
   idx: number,
 ): string {
   return `${question.questionId}-${question.questionItemId ?? 'main'}-${idx}`
+}
+
+function matchesAppealToScorecardRow(
+  item: Appeal,
+  row: StudentOfficialExamQuestionScorecard,
+  submissionId: string | null,
+): boolean {
+  if (submissionId && item.submissionId) {
+    return item.submissionId === submissionId
+  }
+  if (item.targetQuestionId) {
+    return (
+      item.targetQuestionId === row.questionId &&
+      (item.targetItemId ?? null) === (row.questionItemId ?? null)
+    )
+  }
+  return false
+}
+
+function resolveScorecardAppealScopeState(
+  scorecard: readonly StudentOfficialExamQuestionScorecard[],
+  nonCancelledTicketAppeals: readonly Appeal[],
+  requestedScope: string,
+) {
+  const hasWholeTicketAppeal = nonCancelledTicketAppeals.some(
+    (item) => !item.submissionId && !item.targetQuestionId && !item.targetItemId,
+  )
+  const hasPriorScopedAppeal = nonCancelledTicketAppeals.length > 0 && !hasWholeTicketAppeal
+
+  const scopedRows = scorecard.map((q, idx) => {
+    const submissionId = readOptionalScorecardSubmissionId(q)
+    const isAlreadyResolved = nonCancelledTicketAppeals.some((item) => {
+      const status = item.status.trim().toUpperCase()
+      if (status !== 'APPROVED' && status !== 'REJECTED') return false
+      return matchesAppealToScorecardRow(item, q, submissionId)
+    })
+    return {
+      value: submissionId ? `sub:${submissionId}` : `q:${idx}`,
+      disabled: isAlreadyResolved,
+    }
+  })
+
+  const availableValues: Array<{ value: string; disabled: boolean }> = hasWholeTicketAppeal
+    ? []
+    : hasPriorScopedAppeal
+      ? scopedRows
+      : [{ value: 'whole', disabled: false }, ...scopedRows]
+
+  const effectiveAppealScope = availableValues.some(
+    (option) => !option.disabled && option.value === requestedScope,
+  )
+    ? requestedScope
+    : (availableValues.find((option) => !option.disabled)?.value ?? '')
+
+  return {
+    hasWholeTicketAppeal,
+    hasPriorScopedAppeal,
+    scopedRows,
+    effectiveAppealScope,
+  }
 }
 
 const officialWarningChip = cn(ds.infoChip, 'border-[#ead39a] bg-[#fff7e2] text-[#80540c]')
@@ -321,7 +347,7 @@ export function OfficialExamScorecardView({
   appealReasonError: string
   onChangeAppealReason: (next: string) => void
   onAcknowledge?: () => void
-  onCreateAppeal: () => void
+  onCreateAppeal: (scope?: string) => void
   busy: boolean
 }) {
   const [appealOpen, setAppealOpen] = useState(focusAppeal)
@@ -493,15 +519,23 @@ export function OfficialExamScorecardView({
   const hasNoAnswers = Boolean(ticket.hasNoAnswers || grade.hasNoAnswers)
   const suspensionReason = grade.suspensionReason?.trim() || ticket.suspensionReason?.trim() || null
 
-  const hasWholeTicketAppeal = nonCancelledTicketAppeals.some(
-    (item) => !item.submissionId && !item.targetQuestionId,
+  const {
+    hasPriorScopedAppeal,
+    scopedRows,
+    effectiveAppealScope,
+  } = useMemo(
+    () =>
+      resolveScorecardAppealScopeState(
+        grade.detailedScorecard,
+        nonCancelledTicketAppeals,
+        appealScope,
+      ),
+    [appealScope, grade.detailedScorecard, nonCancelledTicketAppeals],
   )
-  const hasPriorScopedAppeal = nonCancelledTicketAppeals.length > 0 && !hasWholeTicketAppeal
 
   const scopedAppealOptions = useMemo(
     () =>
       grade.detailedScorecard.map((q, idx) => {
-        const submissionId = readOptionalScorecardSubmissionId(q)
         const parentNumber = questionNumberById.get(q.questionId) ?? idx + 1
         const prefix = isSubItemScorecardRow(q)
           ? `Câu ${parentNumber} · Ý ${q.questionItemOrderIndex}`
@@ -512,28 +546,16 @@ export function OfficialExamScorecardView({
           resolved && resolved.maxPoints != null && resolved.weightedScore != null
             ? `${resolved.weightedScore.toFixed(2)}/${resolved.maxPoints.toFixed(2)} đ`
             : `${q.score.toFixed(1)}/10`
-        const isAlreadyResolved = nonCancelledTicketAppeals.some((item) => {
-          const status = item.status.trim().toUpperCase()
-          if (status !== 'APPROVED' && status !== 'REJECTED') return false
-          if (submissionId && item.submissionId) {
-            return item.submissionId === submissionId
-          }
-          if (!submissionId && !item.submissionId && item.targetQuestionId) {
-            return (
-              item.targetQuestionId === q.questionId &&
-              (item.targetItemId ?? null) === (q.questionItemId ?? null)
-            )
-          }
-          return false
-        })
+        const rowState = scopedRows[idx]
+        const isAlreadyResolved = Boolean(rowState?.disabled)
         return {
-          value: submissionId ? `sub:${submissionId}` : `q:${idx}`,
+          value: rowState?.value ?? `q:${idx}`,
           label: title ? `${prefix}: ${title}` : prefix,
           description: isAlreadyResolved ? `Điểm: ${scoreText} · Đã phúc khảo` : `Điểm: ${scoreText}`,
           disabled: isAlreadyResolved,
         }
       }),
-    [grade.detailedScorecard, nonCancelledTicketAppeals, questionNumberById, resolvedScorecardWeights],
+    [grade.detailedScorecard, questionNumberById, resolvedScorecardWeights, scopedRows],
   )
 
   const remainingScopedOptions = scopedAppealOptions.filter((option) => !option.disabled)
@@ -553,11 +575,9 @@ export function OfficialExamScorecardView({
     ? scopedAppealOptions
     : [{ value: 'whole', label: 'Toàn bộ bài thi', disabled: false }, ...scopedAppealOptions]
 
-  const effectiveAppealScope = appealDropdownOptions.some(
-    (option) => !option.disabled && option.value === appealScope,
-  )
-    ? appealScope
-    : (appealDropdownOptions.find((option) => !option.disabled)?.value ?? appealScope)
+  const resolvedSubmissionScope = grade.internalAppeal.wholeTicketOnly
+    ? 'whole'
+    : effectiveAppealScope
 
   const handleOpenAppealDialog = () => {
     if (hasPriorScopedAppeal && remainingScopedOptions.length > 0 && onChangeAppealScope) {
@@ -863,9 +883,9 @@ export function OfficialExamScorecardView({
                                           {criterion.score.toFixed(1)}/{criterion.maxScore.toFixed(1)}
                                         </p>
                                       </div>
-                                      <div className="mt-2 h-1 overflow-hidden rounded-full bg-[#EEF2F7]">
+                                      <div className="mt-2 overflow-hidden rounded-full progress-track">
                                         <div
-                                          className="h-full rounded-full bg-[#4988C4]"
+                                          className="h-full rounded-full progress-fill"
                                           style={{ width: `${ratio}%` }}
                                         />
                                       </div>
@@ -909,7 +929,12 @@ export function OfficialExamScorecardView({
         footer={(
           <DialogFooter className="flex-row flex-wrap items-center justify-end bg-white">
             {showCreateAppealForm && (
-              <button type="button" className={ds.primaryButton} disabled={busy || !canAppeal} onClick={onCreateAppeal}>
+              <button
+                type="button"
+                className={ds.primaryButton}
+                disabled={busy || !canAppeal || !resolvedSubmissionScope}
+                onClick={() => onCreateAppeal(resolvedSubmissionScope)}
+              >
                 Gửi đơn phúc khảo
               </button>
             )}
@@ -1043,37 +1068,13 @@ function OfficialExamLists({
     const timer = window.setInterval(() => setNow(Date.now()), 30_000)
     return () => window.clearInterval(timer)
   }, [])
-  const SUBMITTED_OR_FINISHED_TICKET_STATUSES = new Set([
-    'SUBMITTED',
-    'AI_GRADED',
-    'AUDITED',
-    'LOCKED',
-    'PUBLISHED',
-  ])
-  const statusOf = (ticket: LiveOfficialExamSummary) => {
-    if (isPublishedOfficialTicket(ticket.status, ticket)) return 'published'
-    const shiftStatus = (ticket.shiftStatus ?? '').trim().toLowerCase()
-    const ticketStatus = ticket.status.trim().toUpperCase()
-    if (shiftStatus === 'cancelled') {
-      return 'cancelled'
-    }
-    if (shiftStatus === 'completed' || shiftStatus === 'closed') {
-      return 'awaiting'
-    }
-    if (Boolean(ticket.submittedAt) || SUBMITTED_OR_FINISHED_TICKET_STATUSES.has(ticketStatus)) {
-      return 'awaiting'
-    }
-    if (Date.parse(ticket.endTime) <= now) return 'awaiting'
-    if (shiftStatus === 'in_progress' || ticketStatus === 'IN_PROGRESS') return 'live'
-    if (shiftStatus === 'scheduled') return 'upcoming'
-    return Date.parse(ticket.startTime) <= now ? 'live' : 'upcoming'
-  }
+  const statusOf = (ticket: LiveOfficialExamSummary) => officialTicketStatus(ticket, now)
   const filters = [
-    { value: 'all', label: 'Tất cả', count: tickets.length },
-    { value: 'upcoming', label: 'Sắp tới', count: tickets.filter((ticket) => statusOf(ticket) === 'upcoming').length },
-    { value: 'live', label: 'Đang diễn ra', count: tickets.filter((ticket) => statusOf(ticket) === 'live').length },
-    { value: 'awaiting', label: 'Chờ công bố điểm', count: tickets.filter((ticket) => statusOf(ticket) === 'awaiting').length },
-    { value: 'published', label: 'Đã có điểm', count: tickets.filter((ticket) => statusOf(ticket) === 'published').length },
+    { value: 'all', label: 'Tất cả', dotClass: 'bg-[#4988C4]', count: tickets.length },
+    { value: 'upcoming', label: 'Sắp tới', dotClass: 'bg-[#d99a10]', count: tickets.filter((ticket) => statusOf(ticket) === 'upcoming').length },
+    { value: 'live', label: 'Đang diễn ra', dotClass: 'bg-[#4988C4]', count: tickets.filter((ticket) => statusOf(ticket) === 'live').length },
+    { value: 'awaiting', label: 'Chờ công bố điểm', dotClass: 'bg-[#d99a10]', count: tickets.filter((ticket) => statusOf(ticket) === 'awaiting').length },
+    { value: 'published', label: 'Đã có điểm', dotClass: 'bg-[#16836a]', count: tickets.filter((ticket) => statusOf(ticket) === 'published').length },
   ] as const
   const latestByTicket = new Map<string, Appeal>()
   for (const appeal of appeals) {
@@ -1280,87 +1281,32 @@ export function StudentOfficialExamsPage() {
   const [appealScope, setAppealScope] = useState<string>('whole')
   const [appealReason, setAppealReason] = useState('')
   const [actionBusy, setActionBusy] = useState(false)
+  const [acknowledgeConfirmTicketId, setAcknowledgeConfirmTicketId] = useState<string | null>(null)
   const historyEpochRef = useRef(0)
   const modalEpochRef = useRef(0)
   const actionBusyRef = useRef(false)
 
-  const loadAllHistories = useCallback(async () => {
+  const loadAllHistories = useCallback(async (only?: 'appeals' | 'results') => {
     const requestEpoch = ++historyEpochRef.current
     setLoading(true)
-    setError(null)
-    setOfficialGrades({})
+    if (only !== 'appeals') setError(null)
 
     const [dashboardRes, appealsRes] = await Promise.allSettled([
-      apiClient.get<unknown>('/student/dashboard'),
-      appealsService.list(),
+      only === 'appeals' ? null : apiClient.get<unknown>('/student/dashboard'),
+      only === 'results' ? null : appealsService.list(),
     ])
     if (historyEpochRef.current !== requestEpoch) return
 
-    if (dashboardRes.status === 'fulfilled') {
-      const dashboard = unwrapDashboardPayload<Record<string, unknown>>(dashboardRes.value.data)
-      const raw = dashboard.officialExamTickets ?? dashboard.OfficialExamTickets
-      const list = Array.isArray(raw) ? raw : []
-      setOfficialItems(
-        list
-          .map((value) => {
-            const record = value as Record<string, unknown>
-            const read = (key: string) =>
-              record[key] ?? record[key.charAt(0).toUpperCase() + key.slice(1)]
-            const rawIsGradesPublished = read('isGradesPublished')
-            const rawGradesPublishedAt = read('gradesPublishedAt')
-            return {
-              ticketId: String(read('ticketId') ?? ''),
-              shiftId: String(read('shiftId') ?? ''),
-              courseCode: String(read('courseCode') ?? ''),
-              courseName: String(read('courseName') ?? ''),
-              sessionTitle: String(read('sessionTitle') ?? ''),
-              shiftName: String(read('shiftName') ?? ''),
-              roomLab: String(read('roomLab') ?? ''),
-              examDate: String(read('examDate') ?? ''),
-              startTime: String(read('startTime') ?? ''),
-              endTime: String(read('endTime') ?? ''),
-              seatNumber: Number(read('seatNumber') ?? 0),
-              status: String(read('status') ?? ''),
-              shiftStatus: typeof read('shiftStatus') === 'string' ? String(read('shiftStatus')) : undefined,
-              submittedAt: typeof read('submittedAt') === 'string' ? String(read('submittedAt')) : null,
-              isAbsent: read('isAbsent') === true,
-              isSuspended: read('isSuspended') === true,
-              suspensionReason:
-                typeof read('suspensionReason') === 'string'
-                  ? String(read('suspensionReason'))
-                  : null,
-              hasNoAnswers:
-                typeof read('hasNoAnswers') === 'boolean' ? Boolean(read('hasNoAnswers')) : undefined,
-              finalScore:
-                typeof read('finalScore') === 'number' ? Number(read('finalScore')) : null,
-              isLocked: Boolean(read('isLocked')),
-              isGradesPublished:
-                typeof rawIsGradesPublished === 'boolean' ? rawIsGradesPublished : undefined,
-              gradesPublishedAt:
-                typeof rawGradesPublishedAt === 'string'
-                  ? rawGradesPublishedAt
-                  : rawGradesPublishedAt === null
-                    ? null
-                    : undefined,
-              studentAcknowledgementStatus: String(
-                read('studentAcknowledgementStatus') ?? 'PENDING',
-              ),
-            }
-          })
-          .filter((item) => item.ticketId),
-      )
-    } else {
-      setOfficialItems([])
+    if (dashboardRes.status === 'rejected') {
+      setError(extractErrorMessage(dashboardRes.reason))
+    } else if (dashboardRes.value) {
+      setOfficialGrades({})
+      setOfficialItems(readOfficialTickets(dashboardRes.value.data))
     }
-
-    setAppealsUnavailable(appealsRes.status === 'rejected')
-    if (appealsRes.status === 'fulfilled') {
-      setAppeals(appealsRes.value)
-    } else {
-      setAppeals([])
+    if (only !== 'results') {
+      setAppealsUnavailable(appealsRes.status === 'rejected')
+      if (appealsRes.status === 'fulfilled') setAppeals(appealsRes.value ?? [])
     }
-
-    if (dashboardRes.status === 'rejected') setError(extractErrorMessage(dashboardRes.reason))
     setLoading(false)
   }, [])
 
@@ -1412,6 +1358,16 @@ export function StudentOfficialExamsPage() {
     return () => window.clearTimeout(timer)
   }, [searchParams])
 
+  const closeAppealsDialog = () => {
+    setAppealsDialogOpen(false)
+    if (searchParams.get('section') === 'appeal') {
+      const next = new URLSearchParams(searchParams)
+      next.delete('section')
+      next.delete('id')
+      setSearchParams(next, { replace: true })
+    }
+  }
+
   const closeDetailModal = () => {
     modalEpochRef.current += 1
     setActiveModal(null)
@@ -1461,7 +1417,7 @@ export function StudentOfficialExamsPage() {
     }
   }
 
-  const createOfficialAppeal = async (ticketId: string) => {
+  const createOfficialAppeal = async (ticketId: string, requestedScope?: string) => {
     if (actionBusyRef.current) return
     const trimmedReason = appealReason.trim()
     if (trimmedReason.length < 10) {
@@ -1470,7 +1426,23 @@ export function StudentOfficialExamsPage() {
     }
     let resolvedSubmissionId: string | null = null
     const grade = officialGrades[ticketId]
-    const scope = grade?.internalAppeal.wholeTicketOnly ? 'whole' : appealScope
+    const nonCancelledTicketAppeals = appeals.filter(
+      (item) => item.ticketId === ticketId && item.status.trim().toUpperCase() !== 'CANCELLED',
+    )
+    const scopeState = resolveScorecardAppealScopeState(
+      grade?.detailedScorecard ?? [],
+      nonCancelledTicketAppeals,
+      requestedScope ?? appealScope,
+    )
+    const scope = grade?.internalAppeal.wholeTicketOnly
+      ? scopeState.hasWholeTicketAppeal
+        ? ''
+        : 'whole'
+      : scopeState.effectiveAppealScope
+    if (!scope || (scopeState.hasPriorScopedAppeal && scope === 'whole')) {
+      setAppealReasonError('Tất cả các câu hỏi đủ điều kiện đều đã được phúc khảo.')
+      return
+    }
     let target: { targetQuestionId: string; targetItemId: string | null } | undefined
     if (scope.startsWith('sub:')) {
       resolvedSubmissionId = scope.slice(4)
@@ -1545,7 +1517,7 @@ export function StudentOfficialExamsPage() {
         {loading ? (
           <SectionListLoading label="Đang tải thông tin thi…" />
         ) : error ? (
-          <SectionListError />
+          <SectionListError title="Không tải được lịch sử thi" onRetry={() => void loadAllHistories('results')} />
         ) : (
           <OfficialExamLists tickets={officialItems} appeals={appeals} onOpen={(id) => void openDetailModal(id)} />
         )}
@@ -1562,7 +1534,7 @@ export function StudentOfficialExamsPage() {
           size="3xl"
           align="center"
           maxHeight="max-h-[min(88vh,720px)]"
-          onClose={() => setAppealsDialogOpen(false)}
+          onClose={closeAppealsDialog}
           footer={!loading && !appealsUnavailable && appeals.length > 0 ? (
             <DialogFooter className="justify-center bg-white sm:justify-center">
               <CompactPagination
@@ -1578,7 +1550,7 @@ export function StudentOfficialExamsPage() {
             {loading ? (
               <p role="status" className="px-4 py-8 text-sm text-[#1E3A5F]">Đang tải đơn phúc khảo…</p>
             ) : appealsUnavailable ? (
-              <EmptyState className="my-3.5" icon={FileText} title="Không tải được danh sách đơn phúc khảo" />
+              <ErrorState className="my-3.5" title="Không tải được danh sách đơn phúc khảo" onRetry={() => void loadAllHistories('appeals')} />
             ) : appeals.length === 0 ? (
               <EmptyState
                 className="my-3.5"
@@ -1631,7 +1603,7 @@ export function StudentOfficialExamsPage() {
                 {!appeals.some((item) => item.ticketId === activeModal.id && item.status.trim().toUpperCase() !== 'CANCELLED') && <OfficialGradeConfirmButton
                   grade={officialGrades[activeModal.id]}
                   busy={actionBusy}
-                  onClick={() => void acknowledgeOfficialGrade(activeModal.id)}
+                  onClick={() => setAcknowledgeConfirmTicketId(activeModal.id)}
                 />}
               </DialogFooter>
             ) : undefined}
@@ -1685,12 +1657,32 @@ export function StudentOfficialExamsPage() {
                 setAppealReason(next)
                 setAppealReasonError('')
               }}
-              onCreateAppeal={() => void createOfficialAppeal(activeModal.id)}
+              onCreateAppeal={(scope) => void createOfficialAppeal(activeModal.id, scope)}
               busy={actionBusy}
               footerActions={resultFooterActions}
             />
           ) : null}
         </FormDialog>
+      )}
+
+      {acknowledgeConfirmTicketId && (
+        <ConfirmDialog
+          tone="warning"
+          icon={CheckCircle2}
+          title="Xác nhận đồng ý điểm thi chính thức?"
+          message="Sau khi xác nhận đồng ý điểm, bạn sẽ không thể gửi đơn phúc khảo cho bài thi này nữa. Hành động này không thể hoàn tác."
+          confirmLabel="Xác nhận đồng ý điểm"
+          cancelLabel="Quay lại"
+          pending={actionBusy}
+          onCancel={() => {
+            if (!actionBusy) setAcknowledgeConfirmTicketId(null)
+          }}
+          onConfirm={() => {
+            const targetId = acknowledgeConfirmTicketId
+            setAcknowledgeConfirmTicketId(null)
+            void acknowledgeOfficialGrade(targetId)
+          }}
+        />
       )}
     </div>
   )

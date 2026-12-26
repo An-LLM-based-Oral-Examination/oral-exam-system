@@ -1,7 +1,7 @@
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { DateField, ClockField } from '@/components/common/DateTimeFields'
 import { StatusTabs } from '@/components/common/StatusTabs'
-import { ListPagination } from '@/components/common/ListPagination'
+import { RowListPagination } from '@/components/common/ListPagination'
 import { SectionListError, SectionListLoading } from '@/components/common/SectionListState'
 import { SearchField } from '@/components/common/SearchField'
 import { useSearchInput } from '@/hooks/useSearchInput'
@@ -63,38 +63,32 @@ type StatusFilter = 'ALL' | InClassShiftStatus
 const STATUS_FILTERS: Array<{
   value: StatusFilter
   label: string
-  countIdleClass: string
   dotClass: string
 }> = [
   {
     value: 'ALL',
     label: 'Tất cả',
-    countIdleClass: 'bg-[#e8eef6] text-[#1C4D8D]',
-    dotClass: 'bg-[#1C4D8D]',
+    dotClass: 'bg-[#4988C4]',
   },
   {
     value: 'SCHEDULED',
     label: 'Chờ kích hoạt',
-    countIdleClass: 'bg-[#fff4df] text-[#8d6118]',
-    dotClass: 'bg-[#d4a017]',
+    dotClass: 'bg-[#d99a10]',
   },
   {
     value: 'ACTIVE',
     label: 'Đang diễn ra',
-    countIdleClass: 'bg-[#e8f7f1] text-[#197158]',
-    dotClass: 'bg-[#1a9a72]',
+    dotClass: 'bg-[#4988C4]',
   },
   {
     value: 'CLOSED',
     label: 'Đã kết thúc',
-    countIdleClass: 'bg-[#fff4df] text-[#8d6118]',
-    dotClass: 'bg-[#d4a017]',
+    dotClass: 'bg-[#7a8aa0]',
   },
   {
     value: 'FINALIZED',
     label: 'Đã chốt',
-    countIdleClass: 'bg-[#eef1f5] text-[#1E3A5F]',
-    dotClass: 'bg-[#7a8aa0]',
+    dotClass: 'bg-[#16836a]',
   },
 ]
 
@@ -278,6 +272,7 @@ function CreateInClassShiftDialog({
   const [hasFollowUp, setHasFollowUp] = useState(false)
   const [maxFollowUpQuestions, setMaxFollowUpQuestions] = useState(2)
   const [poolMode, setPoolMode] = useState<InClassCreatePoolMode>('ALL_COURSE_BANK')
+  const [legacyPoolPendingChoice, setLegacyPoolPendingChoice] = useState(false)
   const [selectedDifficulties, setSelectedDifficulties] = useState<InClassDifficulty[]>([
     'easy',
     'medium',
@@ -329,6 +324,7 @@ function CreateInClassShiftDialog({
       setPoolMode(
         editingShift?.questionPoolMode === 'SELECTED_CLOS' ? 'SELECTED_CLOS' : 'ALL_COURSE_BANK',
       )
+      setLegacyPoolPendingChoice(editingShift?.questionPoolMode === 'SELECTED_POOL')
       setSelectedDifficulties(
         editingShift?.selectedDifficulties?.length
           ? editingShift.selectedDifficulties
@@ -498,7 +494,10 @@ function CreateInClassShiftDialog({
     if (selectedDifficulties.length === 0) {
       next.difficulties = 'Vui lòng chọn ít nhất một mức độ câu hỏi (Dễ, Trung bình hoặc Khó).'
     }
-    if (poolLoadError) {
+    if (legacyPoolPendingChoice) {
+      next.pool =
+        'Ca cũ đang dùng chế độ chọn câu thủ công (SELECTED_POOL). Vui lòng chọn rõ Toàn bộ ngân hàng môn hoặc Theo chuẩn đầu ra (CLO) trước khi lưu.'
+    } else if (poolLoadError) {
       next.pool = 'Chưa tải được thống kê ngân hàng câu hỏi của môn. Hãy tải lại trước khi tạo ca.'
     } else if (!poolStats) {
       next.pool = 'Đang kiểm tra ngân hàng câu hỏi hợp lệ. Vui lòng đợi trong giây lát.'
@@ -657,15 +656,30 @@ function CreateInClassShiftDialog({
     { id: 2 as const, title: 'Cấu hình đề' },
   ]
 
+  const cloExceedsQuestionCount =
+    poolMode === 'SELECTED_CLOS' &&
+    Number.isInteger(parsedQuestionCount) &&
+    parsedQuestionCount >= 1 &&
+    selectedCloIds.length > parsedQuestionCount
+
   const canSubmitStep2 =
     !busy &&
     !poolLoading &&
     !poolLoadError &&
     Boolean(poolStats) &&
-    (poolMode === 'SELECTED_CLOS' || (poolEvaluation.isValid && examMinutesValid))
+    examMinutesValid &&
+    (legacyPoolPendingChoice
+      ? true
+      : poolMode === 'SELECTED_CLOS'
+        ? !cloExceedsQuestionCount
+        : poolEvaluation.isValid)
 
-  const showPoolErrors = poolMode !== 'SELECTED_CLOS' || Boolean(fieldErrors.pool)
-  const hasCloError = poolMode === 'SELECTED_CLOS' && Boolean(fieldErrors.pool)
+  const showPoolErrors =
+    poolMode !== 'SELECTED_CLOS' ||
+    Boolean(fieldErrors.pool) ||
+    cloExceedsQuestionCount
+  const hasCloError =
+    poolMode === 'SELECTED_CLOS' && (Boolean(fieldErrors.pool) || cloExceedsQuestionCount)
 
   const questionCountInvalid =
     Boolean(fieldErrors.questionCount) ||
@@ -684,6 +698,19 @@ function CreateInClassShiftDialog({
     .filter((item) => item.availableInSelectedDifficulties === 0)
     .map((item) => item.cloCode)
   const uniqueDraftCloCount = new Set(draftCloIds).size
+  const cloPoolReasonSummary = [
+    draftCloEvaluation.totalAvailable < parsedQuestionCount
+      ? `Chỉ có ${draftCloEvaluation.totalAvailable}/${parsedQuestionCount} câu phù hợp`
+      : '',
+    missingCloDifficulties.length > 0
+      ? `thiếu câu mức ${missingCloDifficulties.join(', ')}`
+      : emptySelectedClos.length > 0
+        ? `${emptySelectedClos.join(', ')} chưa có câu phù hợp`
+        : '',
+  ]
+    .filter(Boolean)
+    .join('; ')
+    .replace(/^./, (letter) => letter.toUpperCase())
   const cloSelectionWarning = draftCloEvaluation.isValid
     ? ''
     : uniqueDraftCloCount === 0
@@ -692,16 +719,11 @@ function CreateInClassShiftDialog({
         ? 'Vui lòng chọn độ khó trong cấu hình đề trước.'
         : questionCountInvalid
           ? 'Số câu mỗi đề phải từ 1 đến 10.'
-          : [
-              draftCloEvaluation.totalAvailable < parsedQuestionCount
-                ? `Chỉ có ${draftCloEvaluation.totalAvailable}/${parsedQuestionCount} câu phù hợp`
-                : '',
-              missingCloDifficulties.length > 0
-                ? `thiếu câu mức ${missingCloDifficulties.join(', ')}`
-                : emptySelectedClos.length > 0
-                  ? `${emptySelectedClos.join(', ')} chưa có câu phù hợp`
-                  : '',
-            ].filter(Boolean).join('; ').replace(/^./, (letter) => letter.toUpperCase()) + '.'
+          : uniqueDraftCloCount > parsedQuestionCount
+            ? `Số CLO đã chọn (${uniqueDraftCloCount}) không được vượt quá tổng số câu hỏi mỗi sinh viên (${parsedQuestionCount}).`
+            : cloPoolReasonSummary
+              ? `${cloPoolReasonSummary}.`
+              : draftCloEvaluation.errors[0] ?? 'Cấu hình CLO chưa hợp lệ.'
   const renderCloList = () => (
     <ul className="space-y-2 p-3.5">
       {poolStats?.clos.map((clo) => {
@@ -951,7 +973,7 @@ function CreateInClassShiftDialog({
                   {selectedClass?.name || 'Chưa chọn lớp'}
                   {selectedClass?.courseCode ? ` · ${selectedClass.courseCode}` : ''}
                   {timeValid
-                    ? ` · ${startClock} ${startDateKey.split('-').reverse().join('/')} – ${endClock} ${endDateKey.split('-').reverse().join('/')}`
+                    ? ` · ${startClock} · ${startDateKey.split('-').reverse().join('/')} – ${endClock} · ${endDateKey.split('-').reverse().join('/')}`
                     : ''}
                 </p>
               </div>
@@ -1164,9 +1186,20 @@ function CreateInClassShiftDialog({
               </div>
 
               <div className="border-t border-[#CBD8E6] pt-2.5 mb-0">
-                <span className={fieldLabelClass(false)}>
+                <span className={fieldLabelClass(Boolean(fieldErrors.pool && legacyPoolPendingChoice))}>
                   Nguồn câu hỏi <span className="text-[#9f1239]">*</span>
                 </span>
+                {legacyPoolPendingChoice && (
+                  <div
+                    role="status"
+                    className="mt-2 rounded-xl border border-[#efd092] bg-[#fff7e6] px-3 py-2 text-xs leading-relaxed text-[#94600e]"
+                  >
+                    Ca kiểm tra này đang dùng nguồn câu hỏi chọn thủ công kiểu cũ (
+                    <strong>SELECTED_POOL</strong> — không còn hỗ trợ khi lưu cập nhật). Hãy chọn
+                    rõ <strong>Toàn bộ ngân hàng môn</strong> hoặc{' '}
+                    <strong>Theo chuẩn đầu ra (CLO)</strong> bên dưới trước khi lưu.
+                  </div>
+                )}
                 <div
                   role="radiogroup"
                   aria-label="Nguồn câu hỏi"
@@ -1175,7 +1208,7 @@ function CreateInClassShiftDialog({
                   <label
                     className={cn(
                       'flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 transition motion-reduce:transition-none',
-                      poolMode === 'ALL_COURSE_BANK'
+                      !legacyPoolPendingChoice && poolMode === 'ALL_COURSE_BANK'
                         ? 'border-[#1C4D8D] bg-[#1C4D8D]/5'
                         : 'border-[#7290B0] bg-white hover:border-[#4988C4]',
                     )}
@@ -1184,8 +1217,9 @@ function CreateInClassShiftDialog({
                       type="radio"
                       name="questionPoolMode"
                       value="ALL_COURSE_BANK"
-                      checked={poolMode === 'ALL_COURSE_BANK'}
+                      checked={!legacyPoolPendingChoice && poolMode === 'ALL_COURSE_BANK'}
                       onChange={() => {
+                        setLegacyPoolPendingChoice(false)
                         setPoolMode('ALL_COURSE_BANK')
                         clearFieldError('pool')
                       }}
@@ -1204,7 +1238,7 @@ function CreateInClassShiftDialog({
                   <label
                     className={cn(
                       'flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 transition motion-reduce:transition-none',
-                      poolMode === 'SELECTED_CLOS'
+                      !legacyPoolPendingChoice && poolMode === 'SELECTED_CLOS'
                         ? 'border-[#1C4D8D] bg-[#1C4D8D]/5'
                         : 'border-[#7290B0] bg-white hover:border-[#4988C4]',
                     )}
@@ -1213,8 +1247,9 @@ function CreateInClassShiftDialog({
                       type="radio"
                       name="questionPoolMode"
                       value="SELECTED_CLOS"
-                      checked={poolMode === 'SELECTED_CLOS'}
+                      checked={!legacyPoolPendingChoice && poolMode === 'SELECTED_CLOS'}
                       onChange={() => {
+                        setLegacyPoolPendingChoice(false)
                         setPoolMode('SELECTED_CLOS')
                         clearFieldError('pool')
                       }}
@@ -1260,7 +1295,7 @@ function CreateInClassShiftDialog({
                 </div>
               ) : poolStats ? (
                 <div>
-                  {poolMode === 'SELECTED_CLOS' && (
+                  {!legacyPoolPendingChoice && poolMode === 'SELECTED_CLOS' && (
                     <section aria-labelledby="shift-clo-heading" aria-describedby={hasCloError && poolEvaluation.errors.length > 0 ? 'shift-pool-errors' : undefined}
                       aria-invalid={hasCloError || undefined}
                       className={cn('rounded-xl border bg-[#F4FBFD] p-4', hasCloError ? 'border-[#c2415b]' : 'border-[#9EB7D2]')}>
@@ -1567,7 +1602,7 @@ export function InClassShiftHubPage({
         </div>
 
         <div className={embedded ? undefined : ds.sectionBody}>
-          {!loading && loadError && <SectionListError />}
+          {!loading && loadError && <SectionListError title="Không tải được danh sách ca kiểm tra" onRetry={() => setReloadKey((key) => key + 1)} />}
           {loading ? (
             <SectionListLoading label="Đang tải danh sách ca..." />
           ) : loadError && filtered.length === 0 ? null : filtered.length === 0 ? (
@@ -1587,13 +1622,13 @@ export function InClassShiftHubPage({
           ) : (
             <ul
               aria-label="Danh sách ca kiểm tra"
-              className={embedded ? ds.dividedList : 'divide-y divide-[#CBD8E6] overflow-hidden rounded-2xl border border-[#9EB7D2]'}
+              className={embedded ? ds.rowList : cn(ds.dividedRows, 'overflow-hidden rounded-2xl border border-[#9EB7D2]')}
             >
               {visibleShifts.map((shift) => {
                 const start = formatShiftPoint(shift.startTime)
                 const end = formatShiftPoint(shift.endTime)
                 const endLabel = start && end && toDateKey(end) !== toDateKey(start)
-                  ? `${formatShiftDate(end)} ${formatShiftClock(end)}`
+                  ? `${formatShiftDate(end)} · ${formatShiftClock(end)}`
                   : end
                     ? formatShiftClock(end)
                     : ''
@@ -1618,9 +1653,10 @@ export function InClassShiftHubPage({
                   }}
                   className={cn(
                     'cursor-pointer',
+                    ds.listRowHover,
                     embedded
                       ? cn(ds.dividedListRow, 'grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 xl:grid-cols-[auto_minmax(0,1fr)_auto] xl:items-center xl:gap-6')
-                      : 'flex flex-col gap-3 bg-white px-4 py-4 transition hover:bg-[#EBF5FC] sm:flex-row sm:items-center sm:justify-between sm:px-5',
+                      : 'flex flex-col gap-3 bg-white px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5',
                   )}
                 >
                   {embedded && (
@@ -1763,8 +1799,8 @@ export function InClassShiftHubPage({
             </ul>
           )}
         </div>
-        {embedded && !loading && filtered.length > 0 && (
-          <ListPagination compact
+        {embedded && !loading && filtered.length > 0 && pageCount > 1 && (
+          <RowListPagination
               label="Phân trang danh sách ca kiểm tra"
               page={currentPage}
               pageCount={pageCount}

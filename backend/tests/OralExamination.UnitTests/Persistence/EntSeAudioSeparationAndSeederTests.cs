@@ -207,7 +207,7 @@ public class EntSeAudioSeparationAndSeederTests
         lecturerUpload.Value!.AudioObjectKey.Should().StartWith($"exam-media/questions/{entCourse.Id:D}/");
         lecturerUpload.Value.AudioObjectKey.Should().EndWith(".mp3");
 
-        // 2. Trưởng BM môn ENT001 tải audio thành công
+        // 2. Trưởng BM môn ENT001 (headent) tải audio thành công, còn Trưởng BM SE (headse) bị chặn FORBIDDEN
         using var headStream = new MemoryStream(validMp3Bytes);
         var headUpload = await uploadHandler.Handle(
             new UploadQuestionAudioCommand(
@@ -216,11 +216,26 @@ public class EntSeAudioSeparationAndSeederTests
                 "audio/mpeg",
                 validMp3Bytes.Length,
                 entCourse.Id,
-                DevelopmentDataSeeder.DepartmentHeadUserId,
+                DevelopmentDataSeeder.DepartmentHeadEntUserId,
                 UserRole.DepartmentHead),
             CancellationToken.None);
 
         headUpload.IsSuccess.Should().BeTrue($"Lỗi upload Trưởng BM ENT: {headUpload.Error}");
+
+        using var seHeadStream = new MemoryStream(validMp3Bytes);
+        var seHeadUpload = await uploadHandler.Handle(
+            new UploadQuestionAudioCommand(
+                seHeadStream,
+                "se-head-forbidden.mp3",
+                "audio/mpeg",
+                validMp3Bytes.Length,
+                entCourse.Id,
+                DevelopmentDataSeeder.DepartmentHeadUserId,
+                UserRole.DepartmentHead),
+            CancellationToken.None);
+
+        seHeadUpload.IsSuccess.Should().BeFalse("Trưởng BM SE không được upload audio vào môn thuộc khối ENT");
+        seHeadUpload.Error.Should().StartWith("FORBIDDEN:");
 
         // 3. Giảng viên ENT soạn câu hỏi exam cho STIMULUS_MULTI_ORAL, AUDIO_PROMPT_ORAL và ORAL_STANDARD đều gắn audioObjectKey hợp lệ
         var createHandler = new CreateDraftQuestionCommandHandler(context);
@@ -289,6 +304,7 @@ public class EntSeAudioSeparationAndSeederTests
         var legacyStruct = new ExamStructure
         {
             Id = DevelopmentDataSeeder.StructureEnt104Id,
+            BlueprintGroupId = legacyCourse.Id,
             CourseId = legacyCourse.Id,
             Name = "ENT104 Official Legacy",
             StructureKind = ExamStructureKind.Official,

@@ -44,6 +44,7 @@ using OralExamination.Application.Features.OfficialExams.Commands.ImportExamRost
 using OralExamination.Application.Features.OfficialExams.Commands.ImportSessionCandidates;
 using OralExamination.Application.Features.OfficialExams.Commands.BatchCreateOfficialExamSessions;
 using OralExamination.Application.Features.OfficialExams.Commands.BatchOpenExamShifts;
+using OralExamination.Application.Features.OfficialExams.Commands.ReorganizeSessionShifts;
 using OralExamination.Application.Features.OfficialExams.Commands.AutoAllocateSessionStudents;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Application.Features.OfficialExams.Commands.StartExamTicket;
@@ -57,6 +58,7 @@ using OralExamination.Application.Features.OfficialExams.Queries.GetExamSets;
 using OralExamination.Application.Features.OfficialExams.Queries.GetExamShifts;
 using OralExamination.Application.Features.OfficialExams.Queries.GetOfficialExamEnrollmentEstimate;
 using OralExamination.Application.Features.OfficialExams.Queries.GetOfficialExamSessions;
+using OralExamination.Application.Features.OfficialExams.Queries.GetOfficialExamBusySchedules;
 using OralExamination.Application.Features.OfficialExams.Queries.GetOfficialExamShiftStaff;
 using OralExamination.Application.Features.OfficialExams.Queries.GetOfficialExamTicketState;
 using OralExamination.Application.Features.OfficialExams.Queries.GetSemesterEligibleExamCourses;
@@ -92,22 +94,25 @@ public class OfficialExamsController : ControllerBase
     private readonly ISender _sender;
     private readonly IExamRosterFileParser? _rosterParser;
     private readonly ICandidateRosterFileParser? _candidateRosterParser;
+    private readonly KioskSecurityOptions _kioskSecurityOptions;
 
     public OfficialExamsController(
         ISender sender,
         IExamRosterFileParser? rosterParser = null,
-        ICandidateRosterFileParser? candidateRosterParser = null)
+        ICandidateRosterFileParser? candidateRosterParser = null,
+        KioskSecurityOptions? kioskSecurityOptions = null)
     {
         _sender = sender;
         _rosterParser = rosterParser;
         _candidateRosterParser = candidateRosterParser;
+        _kioskSecurityOptions = kioskSecurityOptions ?? new KioskSecurityOptions();
     }
 
     private Guid GetCurrentUserId() => GetActorId() ?? Guid.Empty;
     private Guid GetAuthenticatedUserId() => GetCurrentUserId();
 
     [HttpGet("shifts/{shiftId:guid}/kiosk-environment-policy")]
-    [Authorize(Roles = "student,proctor,examination_officer")]
+    [Authorize(Roles = "student,proctor,lecturer,examination_officer")]
     [ProducesResponseType(typeof(KioskEnvironmentPolicyResponse), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetKioskEnvironmentPolicy(
         Guid shiftId,
@@ -298,6 +303,7 @@ public class OfficialExamsController : ControllerBase
                 var err when err.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status403Forbidden,
                 var err when err.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status404NotFound,
                 var err when err.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status409Conflict,
+                var err when err.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status422UnprocessableEntity,
                 _ => StatusCodes.Status400BadRequest
             };
 
@@ -310,6 +316,7 @@ public class OfficialExamsController : ControllerBase
                     StatusCodes.Status403Forbidden => "Thao tác bị từ chối.",
                     StatusCodes.Status404NotFound => "Không tìm thấy vé thi.",
                     StatusCodes.Status409Conflict => "Xung đột trạng thái hậu kiểm.",
+                    StatusCodes.Status422UnprocessableEntity => "Dữ liệu hậu kiểm không thể xử lý.",
                     _ => "Dữ liệu hậu kiểm không hợp lệ."
                 },
                 Detail = cleanDetail,
@@ -600,6 +607,32 @@ public class OfficialExamsController : ControllerBase
 
         var result = await _sender.Send(
             new GetOfficialExamShiftStaffQuery(actorId.Value, courseId, semesterId),
+            cancellationToken);
+
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
+    }
+
+    /// <summary>
+    /// Lấy danh sách các ca thi chưa hủy xuyên môn học (gồm cả ca đã kết thúc để giữ khoảng đệm 15 phút và cộng thời gian bù giờ + 2 phút ân hạn cho ca đang hoạt động) để cảnh báo đụng lịch phòng/Giám thị và hiển thị tải Giám khảo.
+    /// </summary>
+    [HttpGet("busy-schedules")]
+    [Authorize(Roles = "examination_officer")]
+    [ProducesResponseType(typeof(List<BusyScheduleShiftDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> GetBusySchedules(
+        [FromQuery] Guid? semesterId = null,
+        [FromQuery] Guid? excludeSessionId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null)
+        {
+            return Unauthorized();
+        }
+
+        var result = await _sender.Send(
+            new GetOfficialExamBusySchedulesQuery(actorId.Value, GetActorRole(), semesterId, excludeSessionId),
             cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
@@ -954,6 +987,57 @@ public class OfficialExamsController : ControllerBase
     }
 
     /// <summary>
+    /// Tổ chức lại nguyên tử các phòng/ca thi chưa mở đề trong đợt thi (Tách sang ca mới, Dồn về ca khác, hoặc Giải tán / Xóa ca kèm xem trước DryRun).
+    /// </summary>
+    [HttpPost("sessions/{sessionId:guid}/shifts/reorganize")]
+    [HttpPost("seasons/{sessionId:guid}/shifts/reorganize")]
+    [Authorize(Roles = "examination_officer")]
+    [ProducesResponseType(typeof(ReorganizeSessionShiftsResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> ReorganizeSessionShifts(
+        Guid sessionId,
+        [FromBody] ReorganizeSessionShiftsRequest? request,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null)
+        {
+            return Unauthorized();
+        }
+
+        if (request is null)
+        {
+            return OfficialExamWorkflowProblem("BAD_REQUEST: Nội dung yêu cầu tổ chức lại ca thi không được để trống.");
+        }
+
+        var result = await _sender.Send(
+            new ReorganizeSessionShiftsCommand(
+                actorId.Value,
+                GetActorRole(),
+                sessionId,
+                request.Operation,
+                request.DryRun,
+                request.SourceShiftIds ?? [],
+                request.TargetShiftGroupName,
+                request.TargetStartTime,
+                request.TargetEndTime,
+                request.RoomOverrides,
+                request.DissolveStudentMode,
+                request.RecipientShiftIds,
+                request.ExpandRecipientMaxSeatsUpTo,
+                request.CancelReason,
+                request.RenumberPreOpenShifts),
+            cancellationToken);
+
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
+    }
+
+    /// <summary>
     /// Bước 0.5: Phân bổ ngẫu nhiên (CSPRNG) sinh viên enrolled chưa có vé vào các phòng thi và tự động cân bằng đều sĩ số ở ca thi cuối cùng (chênh lệch &lt;= 1 SV/phòng).
     /// </summary>
     [HttpPost("sessions/{sessionId:guid}/auto-allocate-students")]
@@ -1074,7 +1158,8 @@ public class OfficialExamsController : ControllerBase
     public async Task<IActionResult> DeleteSession(
         Guid id,
         CancellationToken cancellationToken = default,
-        [FromQuery] bool clearUnallocatedCandidates = false)
+        [FromQuery] bool clearUnallocatedCandidates = false,
+        [FromQuery] bool forceCleanDraftSession = false)
     {
         var actorId = GetActorId();
         if (actorId is null)
@@ -1083,7 +1168,12 @@ public class OfficialExamsController : ControllerBase
         }
 
         var result = await _sender.Send(
-            new DeleteOfficialExamSessionCommand(actorId.Value, GetActorRole(), id, clearUnallocatedCandidates),
+            new DeleteOfficialExamSessionCommand(
+                actorId.Value,
+                GetActorRole(),
+                id,
+                clearUnallocatedCandidates,
+                forceCleanDraftSession),
             cancellationToken);
 
         return result.IsSuccess ? NoContent() : OfficialExamWorkflowProblem(result.Error);
@@ -1243,7 +1333,8 @@ public class OfficialExamsController : ControllerBase
             request.ShiftName, request.RoomLab, request.StartTime, request.EndTime,
             request.ProctorUserId, request.ExaminerUserId, request.MaxSeats,
             request.CheckInPhotoPolicy, request.AllowMultipleDisplays,
-            request.EnforceUniqueDevice, request.EnableKeyboardLockdown, request.EnableFocusMonitoring), cancellationToken);
+            request.EnforceUniqueDevice, request.EnableKeyboardLockdown, request.EnableFocusMonitoring,
+            request.EvictOverflowToWaitingList), cancellationToken);
         return result.IsSuccess ? NoContent() : ShiftMutationProblem.Create(result.Error);
     }
 
@@ -1257,13 +1348,12 @@ public class OfficialExamsController : ControllerBase
     public async Task<IActionResult> DeleteShift(
         Guid id,
         [FromQuery] bool revokeUnusedTickets = false,
-        [FromQuery] bool allowPastStartIfUnopened = false,
         CancellationToken cancellationToken = default)
     {
         var actorId = GetActorId();
         if (actorId is null) return Unauthorized();
         var result = await _sender.Send(
-            new DeleteExamShiftCommand(actorId.Value, GetActorRole(), id, revokeUnusedTickets, allowPastStartIfUnopened),
+            new DeleteExamShiftCommand(actorId.Value, GetActorRole(), id, revokeUnusedTickets),
             cancellationToken);
         return result.IsSuccess ? NoContent() : ShiftMutationProblem.Create(result.Error);
     }
@@ -1523,6 +1613,7 @@ public class OfficialExamsController : ControllerBase
     /// ip_address chỉ dùng cho kiểm toán.
     /// </summary>
     [HttpPost("tickets/{ticketId:guid}/check-in")]
+    [DesktopExam]
     [Authorize(Roles = "student")]
     public async Task<IActionResult> CheckInTicket(
         [FromRoute] Guid ticketId,
@@ -1553,6 +1644,7 @@ public class OfficialExamsController : ControllerBase
     /// Khởi chạy đồng hồ bài thi sau khi Giám thị đã điểm danh và Kiosk đã gắn thiết bị.
     /// </summary>
     [HttpPost("tickets/{ticketId:guid}/start")]
+    [DesktopExam]
     [Authorize(Roles = "student")]
     public async Task<IActionResult> StartTicket(
         [FromRoute] Guid ticketId,
@@ -1568,12 +1660,13 @@ public class OfficialExamsController : ControllerBase
             ResolveDeviceId(),
             ResolveKioskSessionToken(),
             ResolveKioskVersion(),
-            Request.Headers["X-Kiosk-Recovery"].ToString() is "1" or "2", RequireApproval: true), cancellationToken);
+            Request.Headers["X-Kiosk-Recovery"].ToString() is "1" or "2", RequireApproval: Request.Headers["X-Kiosk-Recovery"].ToString() == "2"), cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
     }
 
     [HttpPost("tickets/{ticketId:guid}/direct-check-in-verification/request")]
+    [DesktopExam]
     [Authorize(Roles = "student")]
     [ProducesResponseType(typeof(DirectCheckInVerificationResponse), StatusCodes.Status200OK)]
     public async Task<IActionResult> RequestDirectCheckInVerification(
@@ -1619,7 +1712,13 @@ public class OfficialExamsController : ControllerBase
         }
 
         var result = await _sender.Send(
-            new UnlockExamTicketDeviceCommand(actorId.Value, ticketId, request.Reason ?? string.Empty),
+            new UnlockExamTicketDeviceCommand(
+                actorId.Value,
+                ticketId,
+                request.Reason ?? string.Empty,
+                request.DataReconciliationConfirmed || request.ReconciliationConfirmed,
+                request.ReconciliationNote,
+                request.RequireDeviceChange),
             cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
@@ -1720,11 +1819,12 @@ public class OfficialExamsController : ControllerBase
     /// <summary>
     /// Sinh viên tại máy trạm/BYOD Kiosk lấy thông tin vé thi hiện tại (xác thực X-Device-Id & X-Kiosk-Session-Token; ip_address chỉ ghi kiểm toán).
     /// </summary>
+    [DesktopExam]
     [HttpGet("tickets/current")]
     [HttpGet("my-workstation-ticket")]
     [HttpGet("tickets/my-workstation")]
     [HttpGet("workstation/ticket")]
-    [Authorize(Roles = "student,proctor,lecturer,department_head")]
+    [Authorize(Roles = "student")]
     public async Task<IActionResult> GetMyWorkstationTicket(CancellationToken cancellationToken)
     {
         var actorId = GetActorId();
@@ -1733,13 +1833,19 @@ public class OfficialExamsController : ControllerBase
             return Unauthorized();
         }
 
+        if (CheckMinimumKioskVersion() is IActionResult versionError)
+        {
+            return versionError;
+        }
+
         var remoteIp = ResolveRemoteIpAddress();
         var result = await _sender.Send(new OralExamination.Application.Features.OfficialExams.Queries.GetMyWorkstationTicket.GetMyWorkstationTicketQuery(
             actorId.Value,
             remoteIp,
             DateTime.UtcNow,
             ResolveDeviceId(),
-            ResolveKioskSessionToken()), cancellationToken);
+            ResolveKioskSessionToken(),
+            ResolveKioskVersion()), cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
     }
@@ -1749,6 +1855,7 @@ public class OfficialExamsController : ControllerBase
     /// </summary>
     [HttpGet("tickets/{ticketId:guid}")]
     [HttpGet("tickets/{ticketId:guid}/state")]
+    [DesktopExam]
     [Authorize(Roles = "student")]
     [ProducesResponseType(typeof(OfficialExamTicketStateResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -1765,12 +1872,18 @@ public class OfficialExamsController : ControllerBase
             return Unauthorized();
         }
 
+        if (CheckMinimumKioskVersion() is IActionResult versionError)
+        {
+            return versionError;
+        }
+
         var result = await _sender.Send(
             new GetOfficialExamTicketStateQuery(
                 actorId.Value,
                 ticketId,
                 ResolveDeviceId(),
-                ResolveKioskSessionToken()),
+                ResolveKioskSessionToken(),
+                ResolveKioskVersion()),
             cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
@@ -1818,7 +1931,7 @@ public class OfficialExamsController : ControllerBase
         if (actorId is null) return Unauthorized();
         var actorRole = GetActorRole();
         var result = await _sender.Send(new UpdateExamShiftStatusCommand(
-            actorId.Value, actorRole, id, request?.Status ?? string.Empty), cancellationToken);
+            actorId.Value, actorRole, id, request?.Status ?? string.Empty, request?.Reason), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
     }
 
@@ -1851,13 +1964,19 @@ public class OfficialExamsController : ControllerBase
     /// Ghi nhận sự kiện vi phạm an ninh phòng thi từ Kiosk Desktop App.
     /// </summary>
     [HttpPost("anti-cheat/log")]
-    [Authorize(Roles = "student,proctor,examination_officer,department_head")]
+    [Authorize(Roles = "student,proctor,lecturer,examination_officer,department_head")]
     public async Task<IActionResult> LogAntiCheat([FromBody] LogAntiCheatEventRequest request, CancellationToken cancellationToken = default)
     {
         var actorId = GetActorId();
         if (actorId is null)
         {
             return Unauthorized();
+        }
+
+        if (User.IsInRole(UserRole.Student)
+            && !User.HasClaim(OralExamination.Application.Common.Auth.AuthTokenDefaults.DesktopClaim, "true"))
+        {
+            return Forbid();
         }
 
         var resolvedStudentId = request.StudentId is { } requestedStudentId && requestedStudentId != Guid.Empty
@@ -1998,11 +2117,12 @@ public class OfficialExamsController : ControllerBase
     [HttpPost("exam-sets/{id:guid}/submit-review")]
     [Authorize(Roles = "lecturer,department_head")]
     public async Task<IActionResult> SubmitExamSetReview(Guid id, CancellationToken cancellationToken = default,
-        [FromQuery] bool changeAssignment = false, [FromQuery] Guid? assignmentId = null)
+        [FromQuery] bool changeAssignment = false, [FromQuery] Guid? assignmentId = null,
+        [FromQuery] Guid? submissionBatchId = null)
     {
         var actorId = GetActorId() ?? Guid.Empty;
         var actorRole = GetActorRole();
-        var command = new SubmitExamSetForReviewCommand(id, actorId, actorRole, changeAssignment, assignmentId);
+        var command = new SubmitExamSetForReviewCommand(id, actorId, actorRole, changeAssignment, assignmentId, submissionBatchId);
         var result = await _sender.Send(command, cancellationToken);
 
         return result.IsSuccess ? Ok(new { success = true, examSetId = id }) : OfficialExamProblem(result.Error);
@@ -2089,6 +2209,22 @@ public class OfficialExamsController : ControllerBase
         }
 
         return string.IsNullOrWhiteSpace(bodyVersion) ? null : bodyVersion.Trim();
+    }
+
+    private IActionResult? CheckMinimumKioskVersion(string? bodyVersion = null)
+    {
+        if (!_kioskSecurityOptions.EnforceMinimumVersion)
+        {
+            return null;
+        }
+
+        var version = ResolveKioskVersion(bodyVersion);
+        if (!KioskVersionPolicy.IsSupported(version, _kioskSecurityOptions.MinimumSupportedVersion))
+        {
+            return OfficialExamProblem(KioskVersionPolicy.UpgradeRequiredError(_kioskSecurityOptions.MinimumSupportedVersion));
+        }
+
+        return null;
     }
 
     private Guid? GetActorId()

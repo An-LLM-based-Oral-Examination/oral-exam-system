@@ -134,7 +134,7 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
             && s.SlotDefinitions == "[]");
     }
 
-    [Fact(DisplayName = "PR4-02: Đề mẫu (IsSampleSet) chỉ TBM tạo tối đa 1 bộ/cấu trúc, ẩn khỏi available-questions và chặn ghép vào đề thi thật")]
+    [Fact(DisplayName = "PR4-02: Chặn tạo đề mẫu mới và bảo vệ dữ liệu mẫu cũ")]
     public async Task SampleSet_OnlyDepartmentHeadCanCreateOne_HiddenFromPool_AndBlockedInOfficialSets()
     {
         await using var db = CreateDbContext();
@@ -165,30 +165,26 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         lecSampleAttempt.IsSuccess.Should().BeFalse();
         lecSampleAttempt.Error.Should().StartWith("FORBIDDEN:");
 
-        // TBM tạo đề mẫu thành công
         var headSample = await createHandler.Handle(new CreateExamSetCommand(
             structure.Id, course.Id, null, "PRN231-SAMPLE", [qSample.Id], head.Id, UserRole.DepartmentHead, IsSampleSet: true), CancellationToken.None);
-        headSample.IsSuccess.Should().BeTrue(because: headSample.Error);
-        headSample.Value.IsSampleSet.Should().BeTrue();
-
-        // Không được tạo đề mẫu thứ 2 cho cùng cấu trúc -> CONFLICT
-        var secondSample = await createHandler.Handle(new CreateExamSetCommand(
-            structure.Id, course.Id, null, "PRN231-SAMPLE-2", [qRegular.Id], head.Id, UserRole.DepartmentHead, IsSampleSet: true), CancellationToken.None);
-        secondSample.IsSuccess.Should().BeFalse();
-        secondSample.Error.Should().StartWith("CONFLICT:");
+        headSample.IsSuccess.Should().BeFalse();
+        var legacy = new ExamSet { Id = Guid.NewGuid(), StructureId = structure.Id, CourseId = course.Id, CreatedBy = head.Id, SetCode = "LEGACY", Status = ExamSetStatus.Draft, IsSampleSet = true, IsActive = true };
+        legacy.ExamSetQuestions.Add(new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = legacy.Id, ExamQuestionId = qSample.Id, SourceQuestionId = qSample.Id, OrderIndex = 1 });
+        db.ExamSets.Add(legacy);
+        await db.SaveChangesAsync();
 
         // Không thể gửi duyệt hoặc bàn giao đề mẫu
         var submitSample = await new SubmitExamSetForReviewCommandHandler(db).Handle(
-            new SubmitExamSetForReviewCommand(headSample.Value.Id, head.Id, UserRole.DepartmentHead), CancellationToken.None);
+            new SubmitExamSetForReviewCommand(legacy.Id, head.Id, UserRole.DepartmentHead), CancellationToken.None);
         submitSample.IsSuccess.Should().BeFalse();
         submitSample.Error.Should().StartWith("UNPROCESSABLE:").And.Contain("Bộ đề mẫu");
 
-        var storedSample = await db.ExamSets.FirstAsync(es => es.Id == headSample.Value.Id);
+        var storedSample = legacy;
         storedSample.Status = ExamSetStatus.Official;
         await db.SaveChangesAsync();
 
         var handOverSample = await new HandOverExamSetCommandHandler(db).Handle(
-            new HandOverExamSetCommand(headSample.Value.Id, head.Id, UserRole.DepartmentHead), CancellationToken.None);
+            new HandOverExamSetCommand(legacy.Id, head.Id, UserRole.DepartmentHead), CancellationToken.None);
         handOverSample.IsSuccess.Should().BeFalse();
         handOverSample.Error.Should().StartWith("UNPROCESSABLE:");
 
@@ -865,7 +861,7 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         // TBM tạo bộ Đề mẫu active
         var sampleSet = await createHandler.Handle(new CreateExamSetCommand(
             structure.Id, course.Id, null, "SWD-SAMPLE", [qSample.Id], head.Id, UserRole.DepartmentHead, IsSampleSet: true), CancellationToken.None);
-        sampleSet.IsSuccess.Should().BeTrue(because: sampleSet.Error);
+        sampleSet.IsSuccess.Should().BeFalse();
 
         // GV A và GV B cùng tạo DRAFT chứa q1 trước khi có bộ đề nào được duyệt
         var setA = await createHandler.Handle(new CreateExamSetCommand(
@@ -886,7 +882,7 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         var lecBSets = await getSetsHandler.Handle(
             new GetExamSetsQuery(course.Id, null, null, lecB.Id, UserRole.Lecturer), CancellationToken.None);
         lecBSets.IsSuccess.Should().BeTrue();
-        lecBSets.Value.Should().Contain(s => s.Id == sampleSet.Value.Id && s.IsSampleSet);
+        lecBSets.Value.Should().NotContain(s => s.IsSampleSet);
         var lecBDraftDto = lecBSets.Value.Single(s => s.Id == setBDraft.Value.Id);
         lecBDraftDto.OverlapSeverity.Should().Be("RED_APPROVED");
         lecBDraftDto.RedOverlapQuestionCount.Should().Be(1);

@@ -1,3 +1,5 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
+import { drawerButtons } from '@/design/drawerButtons'
 import { ViewSubmissionButton } from './ViewSubmissionButton'
 import { DialogScope } from '@/design/DialogContext'
 import { StatusTabs } from '@/components/common/StatusTabs'
@@ -34,7 +36,7 @@ import { lockBodyScroll } from '@/design/bodyScrollLock'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { DialogFooter, FormDialog } from '@/design/overlays'
 import { ds, overlay, SECTION_LIST_PAGE_SIZE } from '@/design/system'
-import { ListPagination } from '@/components/common/ListPagination'
+import { RowListPagination } from '@/components/common/ListPagination'
 import { SectionListError, SectionListLoading } from '@/components/common/SectionListState'
 import { scheduleUi } from '@/lib/scheduleUi'
 import { cn } from '@/lib/utils'
@@ -53,43 +55,43 @@ type SubmissionFilter = 'ALL' | 'PENDING' | 'GRADING' | 'AI' | 'OVERRIDE' | 'LOC
 const SUBMISSION_TABS: Array<{
   value: SubmissionFilter
   label: string
-  countIdleClass: string
   dotClass: string
+  countIdleClass?: string
 }> = [
   {
     value: 'ALL',
     label: 'Tất cả',
-    countIdleClass: 'bg-[#e8eef6] text-[#1C4D8D]',
-    dotClass: 'bg-[#1C4D8D]',
+    dotClass: 'bg-[#4988C4]',
   },
   {
     value: 'PENDING',
     label: 'Chưa nộp',
-    countIdleClass: 'bg-[#fff4df] text-[#8d6118]',
-    dotClass: 'bg-[#d4a017]',
+    dotClass: 'bg-[#d99a10]',
   },
   {
     value: 'GRADING',
     label: 'Đang chấm AI',
-    countIdleClass: 'bg-[#eaf3fc] text-[#1C4D8D]',
     dotClass: 'bg-[#4988C4]',
   },
   {
     value: 'AI',
     label: 'Đã chấm AI',
-    countIdleClass: 'bg-[#e8f7f1] text-[#197158]',
-    dotClass: 'bg-[#1a9a72]',
+    dotClass: 'bg-[#16836a]',
   },
   {
     value: 'OVERRIDE',
     label: 'Đã hậu kiểm',
-    countIdleClass: 'bg-[#eef1f5] text-[#52647d]',
-    dotClass: 'bg-[#7a8aa0]',
+    dotClass: 'bg-[#16836a]',
+  },
+  {
+    value: 'LOCKED',
+    label: 'Đã chốt',
+    countIdleClass: 'bg-[#eef3f8] text-[#42556f]',
+    dotClass: 'bg-[#1C4D8D]',
   },
   {
     value: 'ABSENT',
     label: 'Vắng mặt',
-    countIdleClass: 'bg-[#fdecec] text-[#a43c47]',
     dotClass: 'bg-[#c2415b]',
   },
 ]
@@ -223,7 +225,7 @@ function formatStamp(value?: string | null) {
   if (!value) return ''
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return ''
-  return date.toLocaleString('vi-VN', {
+  return formatViDateTime(date, {
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
@@ -247,12 +249,12 @@ function shiftWindow(shift: InClassShift) {
   if (!validStart) return 'Chưa có giờ'
   const date = validStart.toLocaleDateString('vi-VN')
   const startClock = formatClock(shift.startTime)
-  if (!validEnd) return `${date} ${startClock}`
+  if (!validEnd) return `${date} · ${startClock}`
   const endClock = formatClock(shift.endTime)
   const sameDay = validEnd.toDateString() === validStart.toDateString()
   return sameDay
-    ? `${date} ${startClock} – ${endClock}`
-    : `${date} ${startClock} – ${validEnd.toLocaleDateString('vi-VN')} ${endClock}`
+    ? `${date} · ${startClock} – ${endClock}`
+    : `${date} · ${startClock} – ${validEnd.toLocaleDateString('vi-VN')} · ${endClock}`
 }
 
 function formatExamDuration(minutes: number) {
@@ -398,6 +400,7 @@ export function InClassShiftResultsPage() {
     connection.on('InClassSubmissionGraded', refresh)
     connection.on('ReceiveGradingResult', refresh)
     connection.on('InClassShiftGradesFinalized', refresh)
+    connection.on('InClassShiftClosed', refresh)
     connection.onreconnected(() => {
       reconnectAttempt = 0
       if (!disposed) {
@@ -424,6 +427,7 @@ export function InClassShiftResultsPage() {
       connection.off('InClassSubmissionGraded', refresh)
       connection.off('ReceiveGradingResult', refresh)
       connection.off('InClassShiftGradesFinalized', refresh)
+      connection.off('InClassShiftClosed', refresh)
       void connection.stop().catch(() => undefined)
     }
   }, [load, shiftId])
@@ -956,10 +960,10 @@ export function InClassShiftResultsPage() {
           </div>
         </div>
         <div className={ds.listFilters}>
-          <div className="flex flex-wrap items-end justify-between gap-x-3 border-b-2 border-[#1C4D8D]">
+          <div className="flex flex-wrap items-end justify-between gap-x-3">
           <StatusTabs
             label="Lọc trạng thái bài làm"
-            className="border-b-0"
+            className="order-last w-full xl:order-none xl:w-auto xl:flex-1"
             value={filter}
             options={SUBMISSION_TABS.map((tab) => ({ ...tab, count: filterCounts[tab.value] }))}
             onChange={(status) => {
@@ -979,7 +983,7 @@ export function InClassShiftResultsPage() {
           </div>
           </div>
         </div>
-        {!loading && loadError && <SectionListError />}
+        {!loading && loadError && <SectionListError title="Không tải được kết quả kiểm tra" onRetry={() => void load()} />}
         {loading ? (
           <SectionListLoading label="Đang tải bài nộp..." />
         ) : loadError && filtered.length === 0 ? null : filtered.length === 0 ? (
@@ -991,7 +995,7 @@ export function InClassShiftResultsPage() {
             />
           </div>
         ) : (
-          <div className={ds.dividedList}>
+          <div className={ds.rowList}>
             {visibleSubmissions.map((item) => {
               const viewing = reviewOpen && item.id === selectedId
               const inProgress = isInProgress(item.status)
@@ -1022,7 +1026,7 @@ export function InClassShiftResultsPage() {
                     'relative grid cursor-pointer gap-3 transition xl:grid-cols-[minmax(0,1fr)_7rem_minmax(8rem,1fr)_6rem_6rem_auto] xl:items-center xl:gap-6',
                     viewing
                       ? 'bg-[#D7F1F8] shadow-[inset_4px_0_0_0_#1C4D8D] ring-1 ring-inset ring-[#4988C4]/55'
-                      : 'hover:bg-[#F4FBFD]',
+                      : ds.listRowHover,
                   )}
                 >
                   {viewing && (
@@ -1107,8 +1111,8 @@ export function InClassShiftResultsPage() {
             })}
           </div>
         )}
-        {!loading && filtered.length > 0 && (
-          <ListPagination compact label="Phân trang bài làm" page={currentPage} pageCount={pageCount} onPageChange={setPage} />
+        {!loading && filtered.length > 0 && pageCount > 1 && (
+          <RowListPagination label="Phân trang bài làm" page={currentPage} pageCount={pageCount} onPageChange={setPage} />
         )}
       </section>
       </div>
@@ -1145,7 +1149,7 @@ export function InClassShiftResultsPage() {
                         type="button"
                         disabled={!hasPrevReview}
                         onClick={() => openAdjacentReview(-1)}
-                        className="flex size-9 items-center justify-center rounded-xl border border-[#4988C4] bg-white text-[#1C4D8D] transition enabled:hover:bg-[#F4FBFD] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-35"
+                        className={drawerButtons.icon}
                         aria-label="Sinh viên trước"
                         title="Sinh viên trước (←)"
                       >
@@ -1155,7 +1159,7 @@ export function InClassShiftResultsPage() {
                         type="button"
                         disabled={!hasNextReview}
                         onClick={() => openAdjacentReview(1)}
-                        className="flex size-9 items-center justify-center rounded-xl border border-[#4988C4] bg-white text-[#1C4D8D] transition enabled:hover:bg-[#F4FBFD] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-35"
+                        className={drawerButtons.icon}
                         aria-label="Sinh viên tiếp"
                         title="Sinh viên tiếp (→)"
                       >
@@ -1165,7 +1169,7 @@ export function InClassShiftResultsPage() {
                         ref={closeReviewButtonRef}
                         type="button"
                         onClick={closeReview}
-                        className={overlay.close}
+                        className={drawerButtons.icon}
                         aria-label="Đóng bảng chi tiết"
                       >
                         <X className="size-4" />
@@ -1394,9 +1398,9 @@ export function InClassShiftResultsPage() {
                 </div>
 
                 {!viewingInProgress && !viewingAbsent && (
-                  <div className={cn(overlay.footer, 'bg-white')}>
+                  <div className={drawerButtons.footer}>
                     {!locked ? (
-                      <div className="flex w-full flex-col items-end justify-end gap-2 sm:flex-row sm:items-center">
+                      <div className="flex w-full flex-wrap items-center justify-end gap-2">
                         <button
                           type="button"
                           disabled={
@@ -1405,7 +1409,7 @@ export function InClassShiftResultsPage() {
                             activeAnswer.answerId.startsWith('pending-')
                           }
                           onClick={() => openGradeDialog('answer')}
-                          className={cn(ds.primaryButton, 'w-fit')}
+                          className={drawerButtons.primary}
                         >
                           <Pencil className="size-3.5" />
                           Chỉnh điểm câu này
@@ -1413,7 +1417,7 @@ export function InClassShiftResultsPage() {
                         <button
                           type="button"
                           onClick={() => openGradeDialog('exam')}
-                          className={cn(ds.outlineButton, 'sm:shrink-0')}
+                          className={drawerButtons.secondary}
                         >
                           <Pencil className="size-3.5" />
                           Chỉnh điểm cả bài
@@ -1641,7 +1645,7 @@ export function InClassShiftResultsPage() {
               />
             </div>
           ) : (
-            <ul className="mt-3 max-h-80 divide-y divide-[#CBD8E6] overflow-y-auto rounded-xl border border-[#9EB7D2] bg-white">
+            <ul className={cn(ds.dividedRows, 'mt-3 max-h-80 overflow-y-auto rounded-xl border border-[#9EB7D2] bg-white')}>
               {rosterAbsentCandidates.map((student) => (
                 <li
                   key={student.studentId}
@@ -1711,7 +1715,7 @@ export function InClassShiftResultsPage() {
         <ConfirmDialog
           tone="warning"
           icon={Lock}
-          title="Chốt One-Way Lock?"
+          title="Khóa bảng điểm vĩnh viễn?"
           message="Sau khi chốt, bảng điểm thành phần của ca này không thể chỉnh sửa. Hành động không hoàn tác."
           confirmLabel="Xác nhận chốt"
           cancelLabel="Hủy"

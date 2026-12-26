@@ -149,6 +149,7 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         ticket.LastSyncAt = fx.StartUtc.AddSeconds(10);
         var deadline = fx.StartUtc.AddSeconds(45);
         ticket.ExamDeadlineUtc = ticket.Shift.EndTime = deadline;
+        db.AuditLogs.Add(RecoveryEvidenceFixture.Fault(ticket, clock.GetUtcNow().UtcDateTime));
         await db.SaveChangesAsync();
         var incident = new IncidentReport(Guid.NewGuid(), "SESSION_INTERRUPTED", clock.GetUtcNow());
         var report = new RecoveryRequest(fx.Student.Id, ticket.Id, new SyncReport(0, incident),
@@ -192,7 +193,7 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
     [Theory]
     [InlineData("RECORDING_INTERRUPTED")]
     [InlineData("RECORDING_REFUND")]
-    public async Task Recovery_BindsDeviceAndRoom_EnforcesCapAndAudits(string kind)
+    public async Task Recovery_BindsDeviceAndRoom_RejectsRetiredRecordingReports(string kind)
     {
         var fx = await SeedV4FixtureAsync(sec1StrictTimers: false);
         await using var db = fx.Db;
@@ -207,21 +208,8 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
             DeviceId: device, SessionToken: login.Value.ActiveSessionToken);
         (await handler.Handle(report with { DeviceId = "other-device-000003" }, default)).Error.Should().Be("FORBIDDEN");
         var first = await handler.Handle(report, default);
-        first.IsSuccess.Should().BeTrue(first.Error);
-        (await handler.Handle(report, default)).IsSuccess.Should().BeTrue();
-        (await db.ExamRecoveryIncidents.CountAsync()).Should().Be(1);
-        (await RecoveryGate.BlocksClose(db, fx.Shift.Id, default)).Should().BeTrue();
-        var decision = new RecoveryRequest(fx.Shift.ProctorUserId!.Value, incident.Id,
-            Decision: new RecoveryDecision("GRANT_RECORDING", "Verified"));
-        (await handler.Handle(decision with { ActorId = fx.Lecturer.Id }, default)).Error.Should().Be("FORBIDDEN");
-        var granted = await handler.Handle(decision, default);
-        granted.IsSuccess.Should().BeTrue(granted.Error);
-        (await handler.Handle(decision, default)).Error.Should().Be("INCIDENT_NOT_OPEN");
-        (await db.AuditLogs.CountAsync(l => l.EntityId == incident.Id)).Should().Be(1);
-        var second = incident with { Id = Guid.NewGuid(), CaptureId = "capture-2" };
-        (await handler.Handle(report with { Report = new SyncReport(1, second) }, default)).IsSuccess.Should().BeTrue();
-        (await handler.Handle(decision with { TargetId = second.Id }, default)).IsSuccess.Should().BeFalse();
-        (await handler.Handle(decision with { ActorId = fx.Officer.Id, TargetId = second.Id }, default)).IsSuccess.Should().BeTrue();
+        first.Error.Should().Be("INVALID_INCIDENT");
+        (await db.ExamRecoveryIncidents.AnyAsync()).Should().BeFalse();
     }
 
     [Fact]
@@ -984,7 +972,7 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
 
         // 3. Khảo thí mở khóa thiết bị BYOD & thí sinh đổi sang Device B sau khi Slot 1A quá hạn 66s -> Fast-Forward sang Slot 1B!
         var unlockRes = await new UnlockExamTicketDeviceCommandHandler(fx.Db, clock)
-            .Handle(new UnlockExamTicketDeviceCommand(fx.Officer.Id, fx.Ticket.Id, "Máy laptop sinh viên bị sập nguồn cần chuyển sang máy dự phòng."), default);
+            .Handle(new UnlockExamTicketDeviceCommand(fx.Officer.Id, fx.Ticket.Id, "Máy laptop sinh viên bị sập nguồn cần chuyển sang máy dự phòng.", ReconciliationConfirmed: true), default);
         unlockRes.IsSuccess.Should().BeTrue(unlockRes.Error);
 
         var rebindTime = fx.StartUtc.AddSeconds(70); // Slot 1A hết hạn tại +60s (> +65s grace) -> tua sang Slot 1B!
@@ -1348,6 +1336,121 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         pastGrace.Error.Should().Contain("SLOT_LOCKED");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LocalChoice_StoresOnlyFirstOfTwo_AndReplaysVerifiedReceiptAfterLeaseExpiry(bool late)
+    {
+        var fx = await SeedV4FixtureAsync(false, false, false, false);
+        await using var db = fx.Db;
+        fx.Slot1A.MaxReRecordings = 1;
+        await db.SaveChangesAsync();
+        var clock = new MutableTimeProvider(new DateTimeOffset(fx.StartUtc.AddSeconds(20), TimeSpan.Zero));
+        var storage = new StubStorageService(clock);
+        const string device = "BYOD-V4-SUB-0007";
+        var checkIn = await new CheckInExamTicketCommandHandler(db, new CheckInExamTicketCommandValidator(), storage)
+            .Handle(new CheckInExamTicketCommand(fx.Student.Id, fx.Ticket.Id, "127.0.0.1", fx.StartUtc, device, "4.1.0"), default);
+        var token = checkIn.Value.ActiveSessionToken!;
+        var q = fx.Q1StimulusMulti.Id;
+        var item = fx.Q1Item2.Id;
+        if (late)
+        {
+            clock.Set(new DateTimeOffset(fx.Shift.EndTime.AddHours(1), TimeSpan.Zero));
+            db.ExamRecoveryIncidents.Add(new ExamRecoveryIncident
+            {
+                Id = Guid.NewGuid(), TicketId = fx.Ticket.Id, QuestionId = q, QuestionItemId = item,
+                Kind = "SYNC_TIMEOUT", Status = "LATE_ALLOWED", CaptureId = ValidSha256Hex,
+                ReportedAt = fx.StartUtc, DetectedAt = fx.StartUtc
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var config = new Microsoft.Extensions.Configuration.ConfigurationManager();
+        config["Security:RecordingLeaseKey"] = Guid.NewGuid().ToString("N");
+        var protector = new OralExamination.Infrastructure.Authentication.AesGcmOfficialExamRecordingLeaseProtector(config);
+        var now = clock.GetUtcNow();
+        var auth = await new CreateQuestionAudioUploadAuthorizationCommandHandler(db, storage, protector, clock: clock)
+            .Handle(new CreateQuestionAudioUploadAuthorizationCommand(fx.Student.Id, fx.Ticket.Id, q, 0,
+                Convert.ToBase64String(Convert.FromHexString(ValidSha256Hex)), device, token, now.UtcDateTime, item), default);
+        auth.IsSuccess.Should().BeTrue(auth.Error);
+        db.PendingRecordingDeletions.Single().DeleteAfterUtc.Should().BeAfter(auth.Value.ExpiresAt);
+        if (late) auth.Value.ObjectKey.Should().Contain("_L");
+        var submit = new SubmitOfficialQuestionAnswerCommandHandler(db, storage, clock, protector);
+        var command = new SubmitOfficialQuestionAnswerCommand(fx.Student.Id, fx.Ticket.Id, q, 0, null,
+            auth.Value.ObjectKey, ValidSha256Hex, "recorded", "recorded", null, 3, false, device, token, item,
+            RecordingLeaseToken: auth.Value.RecordingLeaseToken, LocalRecordingCount: 2, ConfirmedTakeNumber: 1,
+            LocalTakeTimesUtc: new DateTimeOffset?[] { now.AddSeconds(-10), now.AddSeconds(-1) });
+        (await submit.Handle(command with { LocalTakeTimesUtc = [] }, default)).IsSuccess.Should().BeFalse();
+        (await submit.Handle(command with { ConfirmedTakeNumber = 3 }, default)).IsSuccess.Should().BeFalse();
+        (await submit.Handle(command with { EnableTakeSelection = true, LocalRecordingCount = null,
+            ConfirmedTakeNumber = null, LocalTakeTimesUtc = null }, default)).IsSuccess.Should().BeFalse();
+        var result = await submit.Handle(command, default);
+        result.IsSuccess.Should().BeTrue(result.Error);
+        clock.Set(now.AddHours(4));
+        var replay = await submit.Handle(command, default);
+        replay.IsSuccess.Should().BeTrue(replay.Error);
+        replay.Value.SubmissionId.Should().Be(result.Value.SubmissionId);
+        (await submit.Handle(command with { AudioHashSha256 = new string('a', 64) }, default)).IsSuccess.Should().BeFalse();
+        var saved = db.ExamQuestionSubmissions.Single();
+        saved.RecordingFinalized.Should().BeTrue();
+        saved.RecordingCount.Should().Be(2);
+        saved.SelectedTakeNumber.Should().Be(1);
+        db.Set<RecordingTake>().Should().BeEmpty();
+        db.PendingRecordingDeletions.Should().BeEmpty();
+        var receipt = db.AuditLogs.Single(a => a.Action == "KIOSK_RECORDING_ACCEPTED");
+        receipt.NewValues.Should().NotContain("recorded").And.NotContain(token);
+        using var json = System.Text.Json.JsonDocument.Parse(receipt.NewValues!);
+        json.RootElement.GetProperty("takes").GetArrayLength().Should().Be(2);
+        json.RootElement.GetProperty("selectedTakeNumber").GetInt32().Should().Be(1);
+        var history = new RecordingHistoryHandler(db);
+        var query = new RecordingHistoryQuery(fx.Officer.Id, fx.Shift.Id, fx.Ticket.Id);
+        (await history.Handle(query with { ActorId = fx.Student.Id }, default)).Error.Should().Be("FORBIDDEN");
+        (await history.Handle(query with { ShiftId = Guid.NewGuid() }, default)).Error.Should().Be("NOT_FOUND");
+        var entry = (await history.Handle(query, default)).Value.Single();
+        entry.ItemOrder.Should().Be(2);
+        entry.Takes[0].ClientRecordedAtUtc.Should().Be(now.AddSeconds(-10).UtcDateTime);
+        if (late) db.ExamRecoveryIncidents.Single().ConsumedAt.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task LegacyTicket_SelectFirstTakeAfterRestart_SealsAndQueuesOnlyDiscardedAudio()
+    {
+        var fx = await SeedV4FixtureAsync(false, false, false, false);
+        await using var db = fx.Db;
+        var clock = new MutableTimeProvider(new DateTimeOffset(fx.StartUtc.AddSeconds(20), TimeSpan.Zero));
+        const string device = "BYOD-V4-SUB-0007";
+        var checkIn = await new CheckInExamTicketCommandHandler(db, new CheckInExamTicketCommandValidator(), new StubStorageService(clock))
+            .Handle(new CheckInExamTicketCommand(fx.Student.Id, fx.Ticket.Id, "127.0.0.1", fx.StartUtc, device, "4.1.0"), default);
+        var part = db.TicketSectionStates.Single(s => s.SectionId == fx.Section1.Id);
+        var answer = new ExamQuestionSubmission
+        {
+            Id = Guid.NewGuid(), TicketId = fx.Ticket.Id, ExamQuestionId = fx.Q1StimulusMulti.Id,
+            QuestionItemId = fx.Q1Item2.Id, AudioVerifiedAt = fx.StartUtc, AudioObjectKey = "first.webm",
+            AudioHashSha256 = ValidSha256Hex, GradingStatus = "pending", SubmittedAt = fx.StartUtc,
+            RecordingCount = 1, SelectedTakeNumber = 1
+        };
+        answer.RecordingTakes.Add(RecordingTake.Capture(answer));
+        answer.RecordingCount = 2;
+        answer.SelectedTakeNumber = 2;
+        answer.AudioObjectKey = "second.webm";
+        answer.RecordingTakes.Add(RecordingTake.Capture(answer));
+        db.ExamQuestionSubmissions.Add(answer);
+        db.GradingJobs.Add(new GradingJob { Id = Guid.NewGuid(), Status = "pending", SubmissionId = answer.Id,
+            WaitForSectionStateId = part.Id, CreatedAt = fx.StartUtc, UpdatedAt = fx.StartUtc });
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var choose = new SelectRecordingCommandHandler(db, clock);
+        var cmd = new SelectRecordingCommand(fx.Student.Id, fx.Ticket.Id, device, checkIn.Value.ActiveSessionToken,
+            new RecordingSelectionRequest(answer.ExamQuestionId, answer.QuestionItemId, 2, 1, true));
+        var result = await choose.Handle(cmd, default);
+        result.IsSuccess.Should().BeTrue(result.Error);
+        (await choose.Handle(cmd, default)).IsSuccess.Should().BeTrue();
+        db.ExamQuestionSubmissions.Single().AudioObjectKey.Should().Be("first.webm");
+        db.Set<RecordingTake>().Should().BeEmpty();
+        db.PendingRecordingDeletions.Single().ObjectKey.Should().Be("second.webm");
+    }
+
     [Fact(DisplayName = "V4K-07: Nộp từng lượt (multi-item key _Q01_I02_F0, TEXT_RUBRIC không cần audio/R2), SubmitOfficialExam promote draft & đóng SlotStates, LockExamTicket đóng SlotStates")]
     public async Task Submissions_FinalizeAndLock_HandleMultiItemOral_TextRubricAndSlotClosure()
     {
@@ -1391,6 +1494,10 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
                 null, 25, false, deviceId, token, fx.Q1Item2.Id), default);
         submitItem2.IsSuccess.Should().BeTrue(submitItem2.Error);
         submitItem2.Value.QuestionItemId.Should().Be(fx.Q1Item2.Id);
+        var accepted = await fx.Db.ExamQuestionSubmissions.SingleAsync(s => s.Id == submitItem2.Value.SubmissionId);
+        accepted.RecordingFinalized.Should().BeTrue();
+        fx.Db.Set<RecordingTake>().Should().BeEmpty();
+        fx.Db.PendingRecordingDeletions.Any(x => x.ObjectKey == item2Auth.Value.ObjectKey).Should().BeFalse();
 
         // 3. TEXT_RUBRIC: tạo draft rồi nộp trực tiếp KHÔNG gọi R2 (AudioObjectKey = null) -> promote draft -> pending
         var draftSave = await new SaveWritingDraftCommandHandler(fx.Db, clock)

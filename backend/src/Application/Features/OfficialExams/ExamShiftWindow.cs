@@ -1,3 +1,7 @@
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore;
 using OralExamination.Domain.Entities;
 
 namespace OralExamination.Application.Features.OfficialExams;
@@ -13,6 +17,7 @@ public static class ExamShiftWindow
     public const string InProgress = "in_progress";
     public const string Completed = "completed";
     public const string Cancelled = "cancelled";
+    public static readonly TimeSpan PreShiftCheckInLeadTime = TimeSpan.FromMinutes(15);
     public static readonly TimeSpan SubmissionGracePeriod = TimeSpan.FromMinutes(2);
 
     public static bool IsOpenStatus(string? status)
@@ -25,6 +30,32 @@ public static class ExamShiftWindow
     {
         return string.Equals(shift.Status, InProgress, StringComparison.OrdinalIgnoreCase)
             && shift.IsExamPublished;
+    }
+
+    /// <summary>
+    /// Cửa sổ điểm danh / xác minh danh tính / vào Lobby cố định từ 15 phút trước StartTime đến trước EndTime,
+    /// tách biệt với quyền đọc đề và quyền bắt đầu làm bài (chỉ mở từ đúng StartTime khi đã mở đề).
+    /// </summary>
+    public static bool ContainsPreShiftCheckInWindow(RealExamSessionShift shift, DateTime atUtc)
+    {
+        if (!IsOpenStatus(shift.Status))
+        {
+            return false;
+        }
+
+        var at = AsUtc(atUtc);
+        if (shift.EndTime != default && at >= AsUtc(shift.EndTime))
+        {
+            return false;
+        }
+
+        if (shift.StartTime == default)
+        {
+            return true;
+        }
+
+        var earliestCheckIn = AsUtc(shift.StartTime).Subtract(PreShiftCheckInLeadTime);
+        return at >= earliestCheckIn;
     }
 
     public static bool Contains(RealExamSessionShift shift, DateTime atUtc)
@@ -45,8 +76,54 @@ public static class ExamShiftWindow
             ? deadline : (shift ?? ticket.Shift).EndTime;
 
     public static bool CanReconnect(StudentExamTicket ticket, DateTime atUtc) =>
-        ticket.ResumeState is "HOLD" or "RESUME_READY" or "BLOCKED" or "SYNC_ONLY" ||
+        ticket.ResumeState is "HOLD" or "RESUME_READY" or "BLOCKED" or "SYNC_ONLY" or "SEALED_SYNC" ||
+        (ticket.ResumeState == "ACTIVE" && ticket.ExamStartedAt.HasValue && IsOpenStatus(ticket.Shift.Status)) ||
         ContainsWithSubmissionGrace(ticket.Shift, atUtc, EndFor(ticket));
+
+    public static DateTime MaxEndForShift(RealExamSessionShift shift, IEnumerable<StudentExamTicket> tickets)
+    {
+        var maxEnd = AsUtc(shift.EndTime);
+        foreach (var ticket in tickets)
+        {
+            if (ticket.CompensatedSeconds <= 0 || !ticket.ExamDeadlineUtc.HasValue)
+            {
+                continue;
+            }
+
+            var ticketEnd = AsUtc(EndFor(ticket, shift));
+            if (ticketEnd > maxEnd)
+            {
+                maxEnd = ticketEnd;
+            }
+        }
+
+        return maxEnd;
+    }
+
+    public static async Task<DateTime> MaxEndForShiftAsync(
+        OralExamination.Application.Common.Interfaces.IApplicationDbContext context,
+        RealExamSessionShift shift,
+        CancellationToken ct)
+    {
+        var compensatedDeadlines = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.ToListAsync(
+            context.StudentExamTickets
+                .AsNoTracking()
+                .Where(t => t.ShiftId == shift.Id && t.CompensatedSeconds > 0 && t.ExamDeadlineUtc != null)
+                .Select(t => t.ExamDeadlineUtc!.Value),
+            ct);
+
+        var maxEnd = AsUtc(shift.EndTime);
+        foreach (var deadline in compensatedDeadlines)
+        {
+            var utcDeadline = AsUtc(deadline);
+            if (utcDeadline > maxEnd)
+            {
+                maxEnd = utcDeadline;
+            }
+        }
+
+        return maxEnd;
+    }
 
     public static bool ContainsWithSubmissionGrace(RealExamSessionShift shift, DateTime atUtc, DateTime? effectiveEnd = null)
     {
@@ -82,6 +159,11 @@ public static class ExamShiftWindow
         if (!string.Equals(shift.Status, InProgress, StringComparison.OrdinalIgnoreCase))
         {
             return "CONFLICT: Ca thi chưa mở sang trạng thái đang diễn ra (in_progress), không thể thực hiện thao tác làm bài.";
+        }
+
+        if (shift.StartTime != default && AsUtc(utcNow) < AsUtc(shift.StartTime) && ticket?.ExamStartedAt is null)
+        {
+            return OfficialExamErrors.ShiftNotOpen;
         }
 
         var end = ticket is null ? shift.EndTime : EndFor(ticket, shift);

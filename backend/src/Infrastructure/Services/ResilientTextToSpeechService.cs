@@ -6,6 +6,7 @@ using OralExamination.Application.Common.Models;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -36,6 +37,9 @@ public class ResilientTextToSpeechService : ITextToSpeechService
     public const string DefaultEnglishMaleVoice = "en-US-GuyNeural";
 
     private const string EdgeTrustedClientToken = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
+    private const string EdgeSecMsGecVersion = "1-143.0.3650.96";
+    private const string EdgeUserAgent =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0";
     private const string GeminiInteractionsApiUrl = "https://generativelanguage.googleapis.com/v1beta/interactions";
     public const string DefaultGeminiTtsModel = "gemini-3.8-flash-lite-tts";
     private const string FallbackGeminiTtsGenerateContentUrl =
@@ -48,6 +52,8 @@ public class ResilientTextToSpeechService : ITextToSpeechService
     private const int DefaultGeminiTtsCooldownSeconds = 60;
     private const int MaxGeminiTtsCooldownSeconds = 600;
     public const int MaxStylePromptLength = 200;
+    private static readonly TimeSpan OverallSynthesisRequestBudget = TimeSpan.FromSeconds(110);
+    private static readonly TimeSpan MinRemainingBudgetForSecondaryGeminiFallback = TimeSpan.FromSeconds(10);
 
     private static readonly IReadOnlyDictionary<string, string> StylePromptPresets =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -364,7 +370,7 @@ public class ResilientTextToSpeechService : ITextToSpeechService
         var useExpressiveMode = preferExpressive || !string.IsNullOrWhiteSpace(effectiveStylePrompt);
 
         var plainText = SeTerminologyNormalizer.PrepareTextForTts(text, preserveEmphasisForGemini: false);
-        if (string.IsNullOrWhiteSpace(plainText))
+        if (string.IsNullOrWhiteSpace(plainText) || !ContainsSpeakableCharacters(plainText))
         {
             throw new ArgumentException("Nội dung văn bản cần tổng hợp giọng nói không được để trống.", nameof(text));
         }
@@ -372,7 +378,7 @@ public class ResilientTextToSpeechService : ITextToSpeechService
         var geminiText = useExpressiveMode
             ? SeTerminologyNormalizer.PrepareTextForTts(text, preserveEmphasisForGemini: true)
             : plainText;
-        if (string.IsNullOrWhiteSpace(geminiText))
+        if (string.IsNullOrWhiteSpace(geminiText) || !ContainsSpeakableCharacters(geminiText))
         {
             geminiText = plainText;
         }
@@ -402,6 +408,9 @@ public class ResilientTextToSpeechService : ITextToSpeechService
         }
 
         var geminiApiKeys = GeminiApiKeyPriority.GetCandidates(_configuration);
+        using var totalBudgetCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        totalBudgetCts.CancelAfter(OverallSynthesisRequestBudget);
+        var requestStopwatch = Stopwatch.StartNew();
 
         // Production can restrict TTS to official Gemini endpoints when OfficialTtsOnly=true.
         if (string.Equals(_configuration["Speech:OfficialTtsOnly"], "true", StringComparison.OrdinalIgnoreCase))
@@ -411,7 +420,7 @@ public class ResilientTextToSpeechService : ITextToSpeechService
                 plainText,
                 resolvedVoice,
                 geminiApiKeys,
-                cancellationToken,
+                totalBudgetCts.Token,
                 respectCooldown: false,
                 stylePrompt: effectiveStylePrompt);
 
@@ -438,7 +447,7 @@ public class ResilientTextToSpeechService : ITextToSpeechService
                 plainText,
                 resolvedVoice,
                 geminiApiKeys,
-                cancellationToken,
+                totalBudgetCts.Token,
                 respectCooldown: true,
                 stylePrompt: effectiveStylePrompt);
 
@@ -470,11 +479,11 @@ public class ResilientTextToSpeechService : ITextToSpeechService
         var isEdgeInCooldown = _trackCooldown &&
             Interlocked.Read(ref _edgeCooldownUntilUtcTicks) > DateTimeOffset.UtcNow.UtcTicks;
 
-        if (!disablePrimary && !isEdgeInCooldown)
+        if (!disablePrimary && !isEdgeInCooldown && !totalBudgetCts.IsCancellationRequested)
         {
             try
             {
-                var edgeBytes = await _primaryEdgeSynthesizer(plainText, resolvedVoice, clampedRate, cancellationToken);
+                var edgeBytes = await _primaryEdgeSynthesizer(plainText, resolvedVoice, clampedRate, totalBudgetCts.Token);
                 if (edgeBytes is { Length: > 0 })
                 {
                     if (_trackCooldown && Interlocked.Read(ref _edgeCooldownUntilUtcTicks) > 0)
@@ -496,7 +505,7 @@ public class ResilientTextToSpeechService : ITextToSpeechService
 
                 primaryException = new InvalidOperationException("EdgeNeuralTts trả về dữ liệu âm thanh rỗng.");
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            catch (OperationCanceledException) when (totalBudgetCts.IsCancellationRequested)
             {
                 throw;
             }
@@ -524,10 +533,10 @@ public class ResilientTextToSpeechService : ITextToSpeechService
             _configuration["Speech:PreferGeminiTtsFallback"],
             "true",
             StringComparison.OrdinalIgnoreCase);
-        var triedGeminiFallback = triedGeminiPrimary;
+        var triedGeminiFallback = false;
 
-        // Nếu cấu hình ưu tiên Gemini TTS làm Fallback số 1 khi Edge Neural lỗi
-        if (!triedGeminiFallback && preferGeminiFallback && geminiApiKeys.Count > 0)
+        // Nếu cấu hình ưu tiên Gemini TTS làm Fallback số 1 khi Edge Neural lỗi (và chưa thử ở nhánh Primary)
+        if (!triedGeminiPrimary && !triedGeminiFallback && !totalBudgetCts.IsCancellationRequested && preferGeminiFallback && geminiApiKeys.Count > 0)
         {
             triedGeminiFallback = true;
             var geminiFirstResult = await TrySynthesizeWithGeminiCandidatesAsync(
@@ -535,7 +544,7 @@ public class ResilientTextToSpeechService : ITextToSpeechService
                 plainText,
                 resolvedVoice,
                 geminiApiKeys,
-                cancellationToken,
+                totalBudgetCts.Token,
                 respectCooldown: true,
                 stylePrompt: effectiveStylePrompt);
 
@@ -559,13 +568,15 @@ public class ResilientTextToSpeechService : ITextToSpeechService
         // Nhánh Giọng Nam Nội Bộ Windows (Microsoft An OneCore vi-VN) khi Edge Neural bị tắt hoặc lỗi
         // Đặt trước GoogleNeuralTranslateTts vì Google Translate TTS chỉ có giọng Nữ
         if (!_useCustomPrimarySynthesizer &&
+            !totalBudgetCts.IsCancellationRequested &&
             string.Equals(resolvedVoice, DefaultMaleVoice, StringComparison.OrdinalIgnoreCase) &&
             OperatingSystem.IsWindows())
         {
-            var maleWavBytes = TrySynthesizeWindowsOneCoreMaleVoice(plainText, clampedRate);
+            var maleWavBytes = TrySynthesizeWindowsOneCoreMaleVoice(plainText, clampedRate, totalBudgetCts.Token);
             if (maleWavBytes is { Length: > 0 })
             {
                 var isFallback = geminiPrimaryFailed || primaryException is not null || isEdgeInCooldown;
+                StoreInCache(cacheKey, maleWavBytes, "WindowsOneCoreMaleTts", usedFallback: isFallback, contentType: "audio/wav");
                 return new SpeechSynthesisResult(
                     AudioBytes: maleWavBytes,
                     ContentType: "audio/wav",
@@ -581,7 +592,8 @@ public class ResilientTextToSpeechService : ITextToSpeechService
         // Bước 2: Phương án 2 (Auto-Fallback) — Google Neural HTTP TTS (luôn dùng plainText)
         try
         {
-            var fallbackBytes = await SynthesizeWithGoogleTranslateTtsAsync(plainText, resolvedVoice, clampedRate, cancellationToken);
+            totalBudgetCts.Token.ThrowIfCancellationRequested();
+            var fallbackBytes = await SynthesizeWithGoogleTranslateTtsAsync(plainText, resolvedVoice, clampedRate, totalBudgetCts.Token);
             if (fallbackBytes is { Length: > 0 })
             {
                 StoreInCache(cacheKey, fallbackBytes, "GoogleNeuralTranslateTts", usedFallback: true, contentType: "audio/mpeg");
@@ -598,7 +610,7 @@ public class ResilientTextToSpeechService : ITextToSpeechService
 
             throw new InvalidOperationException("GoogleNeuralTranslateTts trả về mảng byte âm thanh rỗng.");
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (totalBudgetCts.IsCancellationRequested)
         {
             throw;
         }
@@ -608,16 +620,22 @@ public class ResilientTextToSpeechService : ITextToSpeechService
                 googleEx,
                 "Phương án 2A (GoogleNeuralTranslateTts) gặp sự cố. Kiểm tra nhánh Gemini TTS dự phòng.");
 
-            if (!triedGeminiFallback && geminiApiKeys.Count > 0)
+            var remainingBudget = OverallSynthesisRequestBudget - requestStopwatch.Elapsed;
+            if (!triedGeminiFallback &&
+                !totalBudgetCts.IsCancellationRequested &&
+                geminiApiKeys.Count > 0 &&
+                (!triedGeminiPrimary || remainingBudget >= MinRemainingBudgetForSecondaryGeminiFallback))
             {
+                triedGeminiFallback = true;
                 var geminiFallbackResult = await TrySynthesizeWithGeminiCandidatesAsync(
                     geminiText,
                     plainText,
                     resolvedVoice,
                     geminiApiKeys,
-                    cancellationToken,
+                    totalBudgetCts.Token,
                     respectCooldown: true,
-                    stylePrompt: effectiveStylePrompt);
+                    stylePrompt: effectiveStylePrompt,
+                    maxBudgetOverride: remainingBudget);
 
                 if (geminiFallbackResult is not null)
                 {
@@ -639,6 +657,19 @@ public class ResilientTextToSpeechService : ITextToSpeechService
                 $"Cả Phương án 1 (EdgeNeuralTts: {primaryException?.Message ?? "Disabled"}) và Phương án 2 (GoogleNeuralTranslateTts: {googleEx.Message}) đều thất bại khi tổng hợp giọng đọc.",
                 googleEx);
         }
+    }
+
+    private static bool ContainsSpeakableCharacters(string text)
+    {
+        foreach (var ch in text)
+        {
+            if (char.IsLetterOrDigit(ch))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public static bool ContainsVietnameseDiacritics(string? text)
@@ -748,15 +779,13 @@ public class ResilientTextToSpeechService : ITextToSpeechService
         var secMsGec = GenerateSecMsGec();
         var wsUri = new Uri(
             $"wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1" +
-            $"?TrustedClientToken={EdgeTrustedClientToken}&Sec-MS-GEC={secMsGec}&Sec-MS-GEC-Version=1-130.0.2849.68&ConnectionId={connectionId}");
+            $"?TrustedClientToken={EdgeTrustedClientToken}&Sec-MS-GEC={secMsGec}&Sec-MS-GEC-Version={EdgeSecMsGecVersion}&ConnectionId={connectionId}");
 
         using var webSocket = new ClientWebSocket();
         webSocket.Options.SetRequestHeader("Pragma", "no-cache");
         webSocket.Options.SetRequestHeader("Cache-Control", "no-cache");
         webSocket.Options.SetRequestHeader("Origin", "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold");
-        webSocket.Options.SetRequestHeader(
-            "User-Agent",
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0");
+        webSocket.Options.SetRequestHeader("User-Agent", EdgeUserAgent);
 
         await webSocket.ConnectAsync(wsUri, ct);
 
@@ -791,7 +820,7 @@ public class ResilientTextToSpeechService : ITextToSpeechService
         var ssmlMessage =
             $"X-RequestId:{requestId}\r\n" +
             "Content-Type:application/ssml+xml\r\n" +
-            $"X-Timestamp:{timestamp}Z\r\n" +
+            $"X-Timestamp:{timestamp}\r\n" +
             "Path:ssml\r\n\r\n" +
             ssml;
 
@@ -961,11 +990,26 @@ public class ResilientTextToSpeechService : ITextToSpeechService
     /// Tổng hợp giọng Nam tiếng Việt thật 100% (Microsoft An - MSTTS_V110_viVN_An) qua Windows Speech OneCore COM
     /// với tốc độ phản hồi cực nhanh (&lt; 80ms) và nhịp đọc dứt khoát chuẩn giám khảo vấn đáp.
     /// </summary>
-    private byte[] TrySynthesizeWindowsOneCoreMaleVoice(string cleanedText, double clampedRate)
+    private byte[] TrySynthesizeWindowsOneCoreMaleVoice(string cleanedText, double clampedRate, CancellationToken cancellationToken = default)
     {
-        if (!OperatingSystem.IsWindows())
+        if (!OperatingSystem.IsWindows() || cancellationToken.IsCancellationRequested)
         {
             return [];
+        }
+
+        static void ReleaseComObjectSafe(object? comObj)
+        {
+            if (OperatingSystem.IsWindows() && comObj is not null && System.Runtime.InteropServices.Marshal.IsComObject(comObj))
+            {
+                try
+                {
+                    System.Runtime.InteropServices.Marshal.ReleaseComObject(comObj);
+                }
+                catch
+                {
+                    // Bỏ qua lỗi giải phóng COM RCW.
+                }
+            }
         }
 
         var tempWavPath = Path.Combine(Path.GetTempPath(), $"oral_exam_male_{Guid.NewGuid():N}.wav");
@@ -973,6 +1017,11 @@ public class ResilientTextToSpeechService : ITextToSpeechService
         {
             lock (WindowsSapiSyncLock)
             {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    return [];
+                }
+
                 var voiceType = Type.GetTypeFromProgID("SAPI.SpVoice");
                 var catType = Type.GetTypeFromProgID("SAPI.SpObjectTokenCategory");
                 var streamType = Type.GetTypeFromProgID("SAPI.SpFileStream");
@@ -981,81 +1030,112 @@ public class ResilientTextToSpeechService : ITextToSpeechService
                     return [];
                 }
 
-                var spVoice = Activator.CreateInstance(voiceType);
-                var spCategory = Activator.CreateInstance(catType);
-                var spFileStream = Activator.CreateInstance(streamType);
-                if (spVoice is null || spCategory is null || spFileStream is null)
-                {
-                    return [];
-                }
-
-                const System.Reflection.BindingFlags invokeMethod = System.Reflection.BindingFlags.InvokeMethod;
-                const System.Reflection.BindingFlags setProperty = System.Reflection.BindingFlags.SetProperty;
-                const System.Reflection.BindingFlags getProperty = System.Reflection.BindingFlags.GetProperty;
-
-                catType.InvokeMember(
-                    "SetId",
-                    invokeMethod,
-                    null,
-                    spCategory,
-                    [@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech_OneCore\Voices", false]);
-
-                var tokens = catType.InvokeMember("EnumerateTokens", invokeMethod, null, spCategory, null);
-                if (tokens is null)
-                {
-                    return [];
-                }
-
-                var tokensType = tokens.GetType();
-                var countObj = tokensType.InvokeMember("Count", getProperty, null, tokens, null);
-                int count = countObj is int c ? c : Convert.ToInt32(countObj, CultureInfo.InvariantCulture);
-
+                object? spVoice = null;
+                object? spCategory = null;
+                object? spFileStream = null;
+                object? tokens = null;
                 object? maleToken = null;
-                for (int i = 0; i < count; i++)
-                {
-                    var token = tokensType.InvokeMember("Item", invokeMethod, null, tokens, [i]);
-                    if (token is null)
-                    {
-                        continue;
-                    }
-
-                    var tokenId = Convert.ToString(
-                        token.GetType().InvokeMember("Id", getProperty, null, token, null),
-                        CultureInfo.InvariantCulture) ?? string.Empty;
-
-                    if (tokenId.Contains("viVN_An", StringComparison.OrdinalIgnoreCase) ||
-                        tokenId.Contains("vi-VN", StringComparison.OrdinalIgnoreCase))
-                    {
-                        maleToken = token;
-                        if (tokenId.Contains("viVN_An", StringComparison.OrdinalIgnoreCase))
-                        {
-                            break;
-                        }
-                    }
-                }
-
-                if (maleToken is null)
-                {
-                    return [];
-                }
-
-                // Tốc độ đọc SAPI (-10..10): 0.85x -> 1, 1.0x -> 3 (nhanh dứt khoát), 1.15x -> 5
-                int sapiRate = Math.Clamp((int)Math.Round(3 + (clampedRate - 1.0) * 14.0), -2, 8);
-
-                voiceType.InvokeMember("Voice", setProperty, null, spVoice, [maleToken]);
-                voiceType.InvokeMember("Rate", setProperty, null, spVoice, [sapiRate]);
-                voiceType.InvokeMember("Volume", setProperty, null, spVoice, [100]);
-
-                // SSFMCreateForWrite = 3
-                streamType.InvokeMember("Open", invokeMethod, null, spFileStream, [tempWavPath, 3, false]);
                 try
                 {
-                    voiceType.InvokeMember("AudioOutputStream", setProperty, null, spVoice, [spFileStream]);
-                    voiceType.InvokeMember("Speak", invokeMethod, null, spVoice, [cleanedText, 0]);
+                    spVoice = Activator.CreateInstance(voiceType);
+                    spCategory = Activator.CreateInstance(catType);
+                    spFileStream = Activator.CreateInstance(streamType);
+                    if (spVoice is null || spCategory is null || spFileStream is null)
+                    {
+                        return [];
+                    }
+
+                    const System.Reflection.BindingFlags invokeMethod = System.Reflection.BindingFlags.InvokeMethod;
+                    const System.Reflection.BindingFlags setProperty = System.Reflection.BindingFlags.SetProperty;
+                    const System.Reflection.BindingFlags getProperty = System.Reflection.BindingFlags.GetProperty;
+
+                    catType.InvokeMember(
+                        "SetId",
+                        invokeMethod,
+                        null,
+                        spCategory,
+                        [@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech_OneCore\Voices", false]);
+
+                    tokens = catType.InvokeMember("EnumerateTokens", invokeMethod, null, spCategory, null);
+                    if (tokens is null)
+                    {
+                        return [];
+                    }
+
+                    var tokensType = tokens.GetType();
+                    var countObj = tokensType.InvokeMember("Count", getProperty, null, tokens, null);
+                    int count = countObj is int c ? c : Convert.ToInt32(countObj, CultureInfo.InvariantCulture);
+
+                    for (int i = 0; i < count; i++)
+                    {
+                        if (cancellationToken.IsCancellationRequested)
+                        {
+                            return [];
+                        }
+
+                        var token = tokensType.InvokeMember("Item", invokeMethod, null, tokens, [i]);
+                        if (token is null)
+                        {
+                            continue;
+                        }
+
+                        try
+                        {
+                            var tokenId = Convert.ToString(
+                                token.GetType().InvokeMember("Id", getProperty, null, token, null),
+                                CultureInfo.InvariantCulture) ?? string.Empty;
+
+                            if (tokenId.Contains("viVN_An", StringComparison.OrdinalIgnoreCase) ||
+                                tokenId.Contains("vi-VN", StringComparison.OrdinalIgnoreCase))
+                            {
+                                ReleaseComObjectSafe(maleToken);
+                                maleToken = token;
+                                if (tokenId.Contains("viVN_An", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    break;
+                                }
+                            }
+                        }
+                        finally
+                        {
+                            if (!ReferenceEquals(maleToken, token))
+                            {
+                                ReleaseComObjectSafe(token);
+                            }
+                        }
+                    }
+
+                    if (maleToken is null || cancellationToken.IsCancellationRequested)
+                    {
+                        return [];
+                    }
+
+                    // Tốc độ đọc SAPI (-10..10): 0.85x -> 1, 1.0x -> 3 (nhanh dứt khoát), 1.15x -> 5
+                    int sapiRate = Math.Clamp((int)Math.Round(3 + (clampedRate - 1.0) * 14.0), -2, 8);
+
+                    voiceType.InvokeMember("Voice", setProperty, null, spVoice, [maleToken]);
+                    voiceType.InvokeMember("Rate", setProperty, null, spVoice, [sapiRate]);
+                    voiceType.InvokeMember("Volume", setProperty, null, spVoice, [100]);
+
+                    // SSFMCreateForWrite = 3
+                    streamType.InvokeMember("Open", invokeMethod, null, spFileStream, [tempWavPath, 3, false]);
+                    try
+                    {
+                        voiceType.InvokeMember("AudioOutputStream", setProperty, null, spVoice, [spFileStream]);
+                        voiceType.InvokeMember("Speak", invokeMethod, null, spVoice, [cleanedText, 0]);
+                    }
+                    finally
+                    {
+                        streamType.InvokeMember("Close", invokeMethod, null, spFileStream, null);
+                    }
                 }
                 finally
                 {
-                    streamType.InvokeMember("Close", invokeMethod, null, spFileStream, null);
+                    ReleaseComObjectSafe(spFileStream);
+                    ReleaseComObjectSafe(maleToken);
+                    ReleaseComObjectSafe(tokens);
+                    ReleaseComObjectSafe(spCategory);
+                    ReleaseComObjectSafe(spVoice);
                 }
             }
 
@@ -1097,7 +1177,8 @@ public class ResilientTextToSpeechService : ITextToSpeechService
         IReadOnlyList<string> apiKeys,
         CancellationToken cancellationToken,
         bool respectCooldown = true,
-        string? stylePrompt = null)
+        string? stylePrompt = null,
+        TimeSpan? maxBudgetOverride = null)
     {
         if (_trackCooldown &&
             respectCooldown &&
@@ -1107,9 +1188,18 @@ public class ResilientTextToSpeechService : ITextToSpeechService
             return null;
         }
 
+        if (maxBudgetOverride is { } overrideBudget && overrideBudget <= TimeSpan.Zero)
+        {
+            return null;
+        }
+
+        var effectiveBudget = maxBudgetOverride is { } bounded && bounded < _geminiDefensiveTimeout
+            ? bounded
+            : _geminiDefensiveTimeout;
+
         var sawRateLimitOrOutage = false;
         using var multiKeyBudgetCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        multiKeyBudgetCts.CancelAfter(_geminiDefensiveTimeout);
+        multiKeyBudgetCts.CancelAfter(effectiveBudget);
 
         foreach (var apiKey in apiKeys)
         {
@@ -1145,7 +1235,7 @@ public class ResilientTextToSpeechService : ITextToSpeechService
             catch (OperationCanceledException)
             {
                 sawRateLimitOrOutage = true;
-                _logger?.LogWarning("Gemini TTS vượt tổng ngân sách thời gian qua danh sách khóa ({TimeoutSeconds}s).", (int)_geminiDefensiveTimeout.TotalSeconds);
+                _logger?.LogWarning("Gemini TTS vượt tổng ngân sách thời gian qua danh sách khóa ({TimeoutSeconds}s).", (int)effectiveBudget.TotalSeconds);
                 break;
             }
             catch (HttpRequestException ex)
@@ -1248,8 +1338,27 @@ public class ResilientTextToSpeechService : ITextToSpeechService
             };
         HttpRequestException? lastException = null;
 
+        static bool IsCooldownWorthyStatus(System.Net.HttpStatusCode? status) =>
+            status is System.Net.HttpStatusCode.TooManyRequests
+                or System.Net.HttpStatusCode.ServiceUnavailable
+                or System.Net.HttpStatusCode.RequestTimeout
+                or System.Net.HttpStatusCode.BadGateway
+                or System.Net.HttpStatusCode.GatewayTimeout;
+
+        void RecordCandidateFailure(HttpRequestException failure)
+        {
+            if (lastException is null ||
+                !IsCooldownWorthyStatus(lastException.StatusCode) ||
+                IsCooldownWorthyStatus(failure.StatusCode))
+            {
+                lastException = failure;
+            }
+        }
+
         foreach (var candidate in candidates)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             var serializedPayload = candidate.InteractionsModel is not null
                 ? JsonSerializer.Serialize(new
                 {
@@ -1287,17 +1396,14 @@ public class ResilientTextToSpeechService : ITextToSpeechService
 
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeoutCts.CancelAfter(_geminiDefensiveTimeout);
-            HttpResponseMessage response;
-            string body;
             try
             {
-                response = await _httpClient.SendAsync(request, timeoutCts.Token);
-                using var ownedResponse = response;
-                body = await response.Content.ReadAsStringAsync(timeoutCts.Token);
+                using var response = await _httpClient.SendAsync(request, timeoutCts.Token);
+                var body = await response.Content.ReadAsStringAsync(timeoutCts.Token);
 
                 if (!response.IsSuccessStatusCode)
                 {
-                    lastException = new HttpRequestException($"Gemini Audio TTS failed: {response.StatusCode}", null, response.StatusCode);
+                    RecordCandidateFailure(new HttpRequestException($"Gemini Audio TTS failed: {response.StatusCode}", null, response.StatusCode));
                     if (response.StatusCode is System.Net.HttpStatusCode.Unauthorized
                         or System.Net.HttpStatusCode.Forbidden
                         || (response.StatusCode == System.Net.HttpStatusCode.BadRequest
@@ -1308,19 +1414,30 @@ public class ResilientTextToSpeechService : ITextToSpeechService
                     }
                     continue;
                 }
+
+                if (TryExtractGeminiAudioPayload(body, out var rawAudioBytes, out var inlineMimeType))
+                {
+                    return NormalizeGeminiAudioOutput(rawAudioBytes, inlineMimeType);
+                }
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                lastException = new HttpRequestException(
+                RecordCandidateFailure(new HttpRequestException(
                     $"Gemini Audio TTS exceeded its timeout budget ({(int)_geminiDefensiveTimeout.TotalSeconds}s).",
                     null,
-                    System.Net.HttpStatusCode.RequestTimeout);
+                    System.Net.HttpStatusCode.RequestTimeout));
                 break;
             }
-
-            if (TryExtractGeminiAudioPayload(body, out var rawAudioBytes, out var inlineMimeType))
+            catch (HttpRequestException ex)
             {
-                return NormalizeGeminiAudioOutput(rawAudioBytes, inlineMimeType);
+                RecordCandidateFailure(ex);
+                if (ex.StatusCode is System.Net.HttpStatusCode.Unauthorized
+                    or System.Net.HttpStatusCode.Forbidden
+                    || ex.InnerException is Polly.CircuitBreaker.BrokenCircuitException)
+                {
+                    break;
+                }
+                continue;
             }
         }
 
@@ -1478,31 +1595,40 @@ public class ResilientTextToSpeechService : ITextToSpeechService
                 }
             }
 
-            // 3. Classic generateContent: candidates[0].content.parts[0].inlineData
+            // 3. Classic generateContent: candidates[*].content.parts[*].inlineData
             if (root.TryGetProperty("candidates", out var candidates) &&
-                candidates.ValueKind == JsonValueKind.Array &&
-                candidates.GetArrayLength() > 0)
+                candidates.ValueKind == JsonValueKind.Array)
             {
-                var first = candidates[0];
-                if (first.ValueKind == JsonValueKind.Object &&
-                    first.TryGetProperty("content", out var content) &&
-                    content.ValueKind == JsonValueKind.Object &&
-                    content.TryGetProperty("parts", out var parts) &&
-                    parts.ValueKind == JsonValueKind.Array &&
-                    parts.GetArrayLength() > 0)
+                foreach (var candidate in candidates.EnumerateArray())
                 {
-                    var part = parts[0];
-                    if (part.ValueKind == JsonValueKind.Object &&
-                        part.TryGetProperty("inlineData", out var inlineData) &&
-                        inlineData.ValueKind == JsonValueKind.Object &&
-                        inlineData.TryGetProperty("data", out var dataProp) &&
-                        dataProp.ValueKind == JsonValueKind.String &&
-                        TryDecodeBase64(dataProp.GetString(), out rawAudioBytes))
+                    if (candidate.ValueKind != JsonValueKind.Object ||
+                        !candidate.TryGetProperty("content", out var content) ||
+                        content.ValueKind != JsonValueKind.Object ||
+                        !content.TryGetProperty("parts", out var parts) ||
+                        parts.ValueKind != JsonValueKind.Array)
                     {
+                        continue;
+                    }
+
+                    foreach (var part in parts.EnumerateArray())
+                    {
+                        if (part.ValueKind != JsonValueKind.Object ||
+                            !part.TryGetProperty("inlineData", out var inlineData) ||
+                            inlineData.ValueKind != JsonValueKind.Object ||
+                            !inlineData.TryGetProperty("data", out var dataProp) ||
+                            dataProp.ValueKind != JsonValueKind.String ||
+                            !TryDecodeBase64(dataProp.GetString(), out rawAudioBytes))
+                        {
+                            continue;
+                        }
+
                         inlineMimeType = inlineData.TryGetProperty("mimeType", out var mimeProp) &&
                                          mimeProp.ValueKind == JsonValueKind.String
                             ? mimeProp.GetString()
-                            : null;
+                            : (inlineData.TryGetProperty("mime_type", out var snakeMimeProp) &&
+                               snakeMimeProp.ValueKind == JsonValueKind.String
+                                ? snakeMimeProp.GetString()
+                                : null);
                         return true;
                     }
                 }
@@ -1584,22 +1710,27 @@ public class ResilientTextToSpeechService : ITextToSpeechService
             return (rawAudioBytes, "audio/wav");
         }
 
-        // Nếu Gemini trả về audio/L16 hoặc audio/pcm (raw 24kHz 16-bit mono PCM), đóng gói vào 44-byte RIFF WAV header
-        if (!string.IsNullOrWhiteSpace(inlineMimeType) &&
-            (inlineMimeType.Contains("l16", StringComparison.OrdinalIgnoreCase) ||
-             inlineMimeType.Contains("pcm", StringComparison.OrdinalIgnoreCase)))
+        var normalizedMime = NormalizeAudioMimeType(inlineMimeType);
+
+        // Nếu Gemini trả về audio/L16, audio/pcm hoặc audio/raw (raw 24kHz 16-bit mono PCM), đóng gói vào 44-byte RIFF WAV header
+        if (normalizedMime is not null && IsRawPcmMimeType(normalizedMime))
         {
             return (WrapPcm16InWavHeader(rawAudioBytes, sampleRate: 24000, channels: 1, bitsPerSample: 16), "audio/wav");
         }
 
-        // Nếu là MP3 ("ID3" hoặc MPEG sync frame 0xFF 0xFB / 0xFF 0xF3)
-        if (!string.IsNullOrWhiteSpace(inlineMimeType) &&
-            (inlineMimeType.Contains("mpeg", StringComparison.OrdinalIgnoreCase) ||
-             inlineMimeType.Contains("mp3", StringComparison.OrdinalIgnoreCase)))
+        // Nếu là định dạng audio đã đóng gói (MP3, OGG, WAV, WebM, ...) -> giữ nguyên payload và MIME type thực tế, KHÔNG bọc nhầm WAV header
+        if (normalizedMime is not null && normalizedMime.StartsWith("audio/", StringComparison.OrdinalIgnoreCase))
         {
-            return (rawAudioBytes, "audio/mpeg");
+            var mappedContentType = normalizedMime.Equals("audio/mp3", StringComparison.OrdinalIgnoreCase)
+                ? "audio/mpeg"
+                : (normalizedMime.Equals("audio/x-wav", StringComparison.OrdinalIgnoreCase) ||
+                   normalizedMime.Equals("audio/wave", StringComparison.OrdinalIgnoreCase)
+                    ? "audio/wav"
+                    : normalizedMime);
+            return (rawAudioBytes, mappedContentType);
         }
 
+        // Nhận diện theo magic bytes khi inlineMimeType bị thiếu hoặc không rõ
         if (rawAudioBytes.Length >= 3 &&
             ((rawAudioBytes[0] == (byte)'I' && rawAudioBytes[1] == (byte)'D' && rawAudioBytes[2] == (byte)'3') ||
              (rawAudioBytes[0] == 0xFF && (rawAudioBytes[1] & 0xE0) == 0xE0)))
@@ -1607,9 +1738,53 @@ public class ResilientTextToSpeechService : ITextToSpeechService
             return (rawAudioBytes, "audio/mpeg");
         }
 
+        if (rawAudioBytes.Length >= 4 &&
+            rawAudioBytes[0] == (byte)'O' &&
+            rawAudioBytes[1] == (byte)'g' &&
+            rawAudioBytes[2] == (byte)'g' &&
+            rawAudioBytes[3] == (byte)'S')
+        {
+            return (rawAudioBytes, "audio/ogg");
+        }
+
+        if (rawAudioBytes.Length >= 4 &&
+            rawAudioBytes[0] == 0x1A &&
+            rawAudioBytes[1] == 0x45 &&
+            rawAudioBytes[2] == 0xDF &&
+            rawAudioBytes[3] == 0xA3)
+        {
+            return (rawAudioBytes, "audio/webm");
+        }
+
+        if (rawAudioBytes.Length >= 4 &&
+            rawAudioBytes[0] == (byte)'f' &&
+            rawAudioBytes[1] == (byte)'L' &&
+            rawAudioBytes[2] == (byte)'a' &&
+            rawAudioBytes[3] == (byte)'C')
+        {
+            return (rawAudioBytes, "audio/flac");
+        }
+
         // Mặc định Gemini TTS trả về PCM/WAV 24kHz 16-bit mono -> bọc RIFF WAV header để trình duyệt phát trực tiếp
         return (WrapPcm16InWavHeader(rawAudioBytes, sampleRate: 24000, channels: 1, bitsPerSample: 16), "audio/wav");
     }
+
+    private static string? NormalizeAudioMimeType(string? inlineMimeType)
+    {
+        if (string.IsNullOrWhiteSpace(inlineMimeType))
+        {
+            return null;
+        }
+
+        var semicolonIndex = inlineMimeType.IndexOf(';');
+        var baseMime = (semicolonIndex >= 0 ? inlineMimeType[..semicolonIndex] : inlineMimeType).Trim();
+        return string.IsNullOrWhiteSpace(baseMime) ? null : baseMime.ToLowerInvariant();
+    }
+
+    private static bool IsRawPcmMimeType(string baseMime) =>
+        baseMime.Contains("l16", StringComparison.OrdinalIgnoreCase) ||
+        baseMime.Contains("pcm", StringComparison.OrdinalIgnoreCase) ||
+        baseMime.Equals("audio/raw", StringComparison.OrdinalIgnoreCase);
 
     public static byte[] WrapPcm16InWavHeader(byte[] pcmBytes, int sampleRate = 24000, short channels = 1, short bitsPerSample = 16)
     {

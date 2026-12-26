@@ -44,6 +44,8 @@ public sealed class GradeCertificateVerificationDto
     public string CertificateHash { get; init; } = string.Empty;
     public string? CertificateThumbprint { get; init; }
     public DateTime? CertificateSignedAt { get; init; }
+    public string? SupersededByCertificateHash { get; init; }
+    public DateTime? SupersededAtUtc { get; init; }
     public bool IsTampered { get; init; }
     public bool IsValid => !IsTampered && string.Equals(Status, "VALID", StringComparison.OrdinalIgnoreCase);
     public Guid ShiftId { get; init; }
@@ -60,6 +62,7 @@ public sealed class GradeCertificateVerificationDto
     public int TotalStudents { get; init; }
     public int LockedTicketsCount { get; init; }
     public bool IsFullyLocked { get; init; }
+    public bool IsPiiRedacted { get; init; }
     public DateTime VerifiedAtUtc { get; init; }
     public List<VerifiedStudentScoreSummaryDto> StudentScores { get; init; } = new();
 }

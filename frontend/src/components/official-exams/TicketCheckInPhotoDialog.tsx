@@ -17,6 +17,7 @@ export interface TicketCheckInPhotoTarget {
 }
 
 interface TicketCheckInPhotoDialogProps {
+  showTechnicalDetails?: boolean
   open: boolean
   target: TicketCheckInPhotoTarget | null
   onClose: () => void
@@ -43,6 +44,7 @@ function resolvePhotoFetchError(error: unknown): string {
 }
 
 export function TicketCheckInPhotoDialog({
+  showTechnicalDetails = true,
   open,
   target,
   onClose,
@@ -121,12 +123,14 @@ export function TicketCheckInPhotoDialog({
       icon={Camera}
       eyebrow="ẢNH XÁC THỰC KHUÔN MẶT"
       title={displayName}
-      headerExtra={
-        seatLabel ? <span className={ds.infoChip}>{seatLabel}</span> : undefined
-      }
+      headerExtra={seatLabel ? <span className={ds.infoChip}>{seatLabel}</span> : undefined}
       footer={
         <DialogFooter variant="calm">
-          <RefreshButton label="Làm mới ảnh" onClick={() => setReloadNonce((n) => n + 1)} busy={loading} />
+          <RefreshButton
+            label="Làm mới ảnh"
+            onClick={() => setReloadNonce((n) => n + 1)}
+            busy={loading}
+          />
           <button type="button" onClick={onClose} className={ds.primaryButton}>
             Đóng
           </button>
@@ -207,16 +211,18 @@ export function TicketCheckInPhotoDialog({
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CBD8E6] bg-white px-3.5 py-2 text-[11px] text-[#1E3A5F]">
-              <span
-                className="inline-flex items-center gap-1.5 font-mono"
-                title={activePhoto.sha256 || undefined}
-              >
-                <ShieldCheck className="size-3.5 text-[#14765e]" aria-hidden="true" />
-                SHA-256: {formatShortSha256(activePhoto.sha256)}
-              </span>
-              <span>Liên kết bảo mật tạm thời (hết hạn sau 5 phút)</span>
-            </div>
+            {showTechnicalDetails && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CBD8E6] bg-white px-3.5 py-2 text-[11px] text-[#1E3A5F]">
+                <span
+                  className="inline-flex items-center gap-1.5 font-mono"
+                  title={activePhoto.sha256 || undefined}
+                >
+                  <ShieldCheck className="size-3.5 text-[#14765e]" aria-hidden="true" />
+                  SHA-256: {formatShortSha256(activePhoto.sha256)}
+                </span>
+                <span>Liên kết bảo mật tạm thời (hết hạn sau 5 phút)</span>
+              </div>
+            )}
           </div>
         ) : null}
       </div>

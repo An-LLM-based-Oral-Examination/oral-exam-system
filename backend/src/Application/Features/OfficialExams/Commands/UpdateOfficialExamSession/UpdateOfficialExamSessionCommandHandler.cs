@@ -142,7 +142,7 @@ public sealed class UpdateOfficialExamSessionCommandHandler(
                     structure => structure.Id == resolvedStructureId.Value
                         && structure.CourseId == session.CourseId
                         && structure.StructureKind == ExamStructureKind.Official
-                        && structure.IsActive,
+                        && (structure.IsActive || structure.Id == session.ExamStructureId),
                     cancellationToken);
 
             if (!structureMatchesCourse)

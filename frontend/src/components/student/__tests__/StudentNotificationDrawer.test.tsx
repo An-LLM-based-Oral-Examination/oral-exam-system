@@ -61,6 +61,15 @@ describe('StudentNotificationDrawer', () => {
     expect(props.onMarkAllRead).toHaveBeenCalledTimes(1)
   })
 
+  it('starts on the first status tab and supports keyboard filtering', () => {
+    render(<StudentNotificationDrawer {...createBaseProps()} useStatusTabs />)
+    const first = screen.getByRole('tab', { name: 'Tất cả' })
+    expect(first).toHaveAttribute('aria-selected', 'true')
+    fireEvent.keyDown(first, { key: 'ArrowRight' })
+    expect(screen.getByRole('tab', { name: /Chưa đọc/ })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByText('Yêu cầu đề SWT301')).not.toBeInTheDocument()
+  })
+
   it('filters unread items when switching to Chưa đọc tab and shows all-read empty state when none unread', () => {
     const props = createBaseProps()
     render(<StudentNotificationDrawer {...props} />)

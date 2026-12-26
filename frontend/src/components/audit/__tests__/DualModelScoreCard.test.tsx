@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { DualModelScoreCard } from '../DualModelScoreCard'
+import { DualModelScoreCard, JudgeScoreSummary } from '../DualModelScoreCard'
 import {
   parseDualModelGradingFromCotTrace,
   stripDualModelHeaderFromCotTrace,
@@ -38,6 +38,17 @@ describe('DualModelScoreCard & dual-model helpers', () => {
       judgeBReasoning: 'OpenAI nhận xét: Ví dụ thực tế mạch lạc.',
     }
 
+    const view = render(<JudgeScoreSummary summary={{ ...summary, judgeAFinalScore: 8, judgeBFinalScore: null }} maxPoints={2.5} />)
+    expect(screen.getByText('Gemini · 2.00 / 2.50 đ')).toBeVisible()
+    expect(screen.getByText('OpenAI · —')).toBeVisible()
+    expect(screen.getByText('Chi tiết').closest('details')).not.toHaveAttribute('open')
+    fireEvent.click(screen.getByText('Chi tiết'))
+    expect(screen.getByText(/Chỉ có điểm của Gemini/)).toBeVisible()
+    view.rerender(<JudgeScoreSummary summary={summary} maxPoints={2.5} />)
+    expect(screen.getByText('Điểm AI tổng hợp · 1.93 / 2.50 đ')).toBeVisible()
+    expect(screen.getByText(/Gemini đóng góp 55%, OpenAI đóng góp 45%/)).toBeVisible()
+    expect(screen.queryByTestId('dual-model-score-card')).toBeNull()
+    view.unmount()
     render(<DualModelScoreCard summary={summary} maxPoints={2.5} />)
 
     expect(screen.getByTestId('dual-model-score-card')).toBeInTheDocument()

@@ -110,6 +110,10 @@ describe('ExaminationOfficerAppealCoursesPage', () => {
 
     expect(await screen.findByRole('heading', { name: 'Phúc khảo theo môn học' })).toBeInTheDocument()
     expect(screen.getByText(/Có 1 đơn chưa đối chiếu được môn/)).toBeInTheDocument()
+    const semesterFilter = screen.getByRole('button', { name: 'Lọc theo học kỳ' })
+    expect(semesterFilter).toHaveTextContent('FA26 · Fall 2026')
+    fireEvent.click(semesterFilter)
+    fireEvent.click(await screen.findByRole('option', { name: 'Tất cả học kỳ' }))
     expect(screen.getAllByRole('link', { name: /SWD392/ })).toHaveLength(2)
     expect(screen.getByRole('link', { name: /PRN231/ })).toBeInTheDocument()
     expect(screen.queryByText('Student 1')).not.toBeInTheDocument()
@@ -134,14 +138,16 @@ describe('ExaminationOfficerAppealCoursesPage', () => {
     )
 
     const courseLinks = await screen.findAllByRole('link', { name: /SWD392|PRN231/ })
-    expect(courseLinks[0]).toHaveAccessibleName(/SWD392.*Chờ phân: 2/)
+    expect(courseLinks[0]).toHaveAccessibleName(/SWD392.*Chờ phân công.*2/)
 
-    fireEvent.change(screen.getByLabelText('Lọc theo học kỳ'), { target: { value: 'semester-sp' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Lọc theo học kỳ' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'SP26 · Spring 2026' }))
     expect(screen.getAllByRole('link', { name: /SWD392/ })).toHaveLength(1)
     expect(screen.queryByRole('link', { name: /PRN231/ })).not.toBeInTheDocument()
 
-    fireEvent.change(screen.getByLabelText('Lọc theo học kỳ'), { target: { value: 'ALL' } })
-    fireEvent.click(within(screen.getByRole('group', { name: 'Lọc trạng thái phúc khảo' })).getByRole('button', { name: /Chờ phân/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Lọc theo học kỳ' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Tất cả học kỳ' }))
+    fireEvent.click(within(screen.getByRole('tablist', { name: 'Lọc trạng thái phúc khảo' })).getByRole('tab', { name: /Chờ phân công/ }))
     expect(screen.getAllByRole('link', { name: /SWD392/ })).toHaveLength(1)
     expect(screen.getByRole('link', { name: /SWD392.*FA26/ })).toBeInTheDocument()
   })
@@ -164,9 +170,70 @@ describe('ExaminationOfficerAppealCoursesPage', () => {
     const courseCard = await screen.findByRole('link', { name: /PRN231.*Đã hủy: 1/ })
     expect(within(courseCard).getByText('1 đơn đã hủy')).toBeInTheDocument()
     expect(within(courseCard).queryByText(/0 \/ 0/)).not.toBeInTheDocument()
-    expect(screen.getByRole('option', { name: /Kỳ semester/ })).toHaveValue('semester-fa')
+    const semesterButton = screen.getByRole('button', { name: 'Lọc theo học kỳ' })
+    expect(semesterButton).toHaveTextContent('Tất cả học kỳ')
+    fireEvent.click(semesterButton)
+    expect(await screen.findByRole('option', { name: /Kỳ semester/ })).toBeInTheDocument()
+    fireEvent.click(semesterButton)
 
     fireEvent.change(screen.getByLabelText('Tìm mã môn hoặc tên môn'), { target: { value: 'Do an' } })
     expect(courseCard).toBeInTheDocument()
+    fireEvent.click(within(screen.getByRole('tablist', { name: 'Lọc trạng thái phúc khảo' })).getByRole('tab', { name: /^Đã hoàn tất\d+$/ }))
+    expect(screen.queryByRole('link', { name: /PRN231/ })).not.toBeInTheDocument()
+  })
+
+  it('shows final decisions as completed and keeps in-progress appeals out of the completed filter', async () => {
+    vi.mocked(appealsService.list).mockResolvedValue([
+      makeAppeal('assigned-1', 'session-fa-1', 'ASSIGNED_TO_LECTURER'),
+      makeAppeal('assigned-2', 'session-fa-1', 'ASSIGNED_TO_LECTURER'),
+      makeAppeal('done-1', 'session-fa-1', 'APPROVED'),
+      makeAppeal('done-2', 'session-done', 'REJECTED'),
+    ])
+    vi.mocked(officialExamService.getSessions).mockResolvedValue([
+      makeSession('session-fa-1', 'course-swd', 'SWD392', 'Software Architecture', 'semester-fa'),
+      makeSession('session-done', 'course-prn', 'PRN231', '.NET Backend', 'semester-fa'),
+    ])
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/appeals']}>
+        <ExaminationOfficerAppealCoursesPage />
+      </MemoryRouter>,
+    )
+
+    const swdCard = await screen.findByRole('link', { name: /SWD392.*Đang chấm lại: 2/ })
+    expect(within(swdCard).getByText('Đã hoàn tất 1 / 3 đơn')).toBeInTheDocument()
+    expect(within(swdCard).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '33')
+    expect(screen.getByRole('link', { name: /PRN231.*Đã hoàn tất/ })).toBeInTheDocument()
+
+    const statusTabs = screen.getByRole('tablist', { name: 'Lọc trạng thái phúc khảo' })
+    fireEvent.click(within(statusTabs).getByRole('tab', { name: /Đang chấm lại/ }))
+    expect(screen.getByRole('link', { name: /SWD392/ })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /PRN231/ })).not.toBeInTheDocument()
+
+    fireEvent.click(within(statusTabs).getByRole('tab', { name: /^Đã hoàn tất\d+$/ }))
+    expect(screen.getByRole('link', { name: /PRN231/ })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /SWD392/ })).not.toBeInTheDocument()
+  })
+
+  it('lists unmatched appeals cleanly without showing contradictory empty copy or confidential reasons', async () => {
+    vi.mocked(appealsService.list).mockResolvedValue([
+      makeAppeal('unmatched-1', 'session-missing', 'SUBMITTED_TO_EXAM_OFFICE'),
+    ])
+    vi.mocked(officialExamService.getSessions).mockResolvedValue([])
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/appeals']}>
+        <ExaminationOfficerAppealCoursesPage />
+      </MemoryRouter>,
+    )
+
+    expect(
+      await screen.findByText(/Có 1 đơn chưa đối chiếu được môn hoặc học kỳ/i),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/SE-unmatched-1 · Student unmatched-1/)).toBeInTheDocument()
+    expect(screen.getByText('Legacy title unmatched-1')).toBeInTheDocument()
+    expect(screen.queryByText(/Confidential reason/)).not.toBeInTheDocument()
+    expect(screen.queryByText('Chưa có đơn phúc khảo')).not.toBeInTheDocument()
+    expect(screen.getByText('Chưa có môn học nào khớp với đơn phúc khảo')).toBeInTheDocument()
   })
 })

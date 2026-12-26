@@ -1,3 +1,4 @@
+import { drawerButtons } from '@/design/drawerButtons'
 import { appealQuestionParts, questionParts, formatConfidence } from './reviewAnswerUtils'
 import { findReviewSubmission, reviewWeights } from './reviewWeights'
 import { ReviewScoreFields } from '@/components/rubric/ReviewScoreFields'
@@ -41,7 +42,7 @@ import { FilterDropMenu, type FilterDropMenuOption } from '@/components/common/F
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
 import { StatusTabs } from '@/components/common/StatusTabs'
-import { ListPagination } from '@/components/common/ListPagination'
+import { RowListPagination } from '@/components/common/ListPagination'
 import { reviewCourseFilter } from './reviewCourseFilter'
 import { ReviewHeaderFilters } from './ReviewListFilters'
 import { SectionHeader } from '@/design/ui'
@@ -52,7 +53,7 @@ import { ReviewTabs, ReviewAnswer, ReviewPoints, ReviewScopeHeader, CONFIDENCE_T
 import { isAbsentOverrideReason } from '@/components/examination-officer/eoFormatters'
 import { ExamReviewDetailSurface, ReviewNavigation } from './ExamReviewDetailSurface'
 import { WaveformPlayer, type WaveformSeekRequest } from '@/components/audio/WaveformPlayer'
-import { PronunciationAssessmentCard } from '@/components/audio/PronunciationAssessmentCard'
+import { PronunciationAssessmentPanel } from '@/components/audio/PronunciationAssessmentPanel'
 import { HighlightedTranscript } from '@/components/audio/HighlightedTranscript'
 import {
   resolveTranscriptHighlightTone,
@@ -585,6 +586,7 @@ function AppealManagementPageContent({
         statusFilterRef.current = ''
         setStatusFilter('')
       } else if (
+        !isInstructor &&
         !hasManualFilterRef.current &&
         effectiveFilter === 'ACTION_REQUIRED' &&
         actionableCount === 0 &&
@@ -769,10 +771,11 @@ function AppealManagementPageContent({
   useEffect(() => {
     if (!selected || selected.status !== 'SUBMITTED_TO_EXAM_OFFICE') return
     const suggested = selectedProposalItem?.proposedLecturerId ?? ''
-    const initialExaminerId = selectedProposalItem?.initialExaminerUserId ?? null
+    const initialExaminerId = selectedProposalItem?.initialExaminerUserId ?? selected.initialExaminerUserId ?? null
+    const initialAuditorId = selected.initialAuditorUserId ?? null
     const timer = window.setTimeout(() => {
       setLecturerId((current) => {
-        if (current && current !== initialExaminerId) return current
+        if (current && current !== initialExaminerId && current !== initialAuditorId) return current
         return suggested
       })
     }, 0)
@@ -861,21 +864,6 @@ function AppealManagementPageContent({
     [appeals, applySelectedAppeal, canManageAppeals, currentUserId, embedded, isInstructor],
   )
 
-  const resetAllFilters = useCallback(() => {
-    hasManualFilterRef.current = true
-    sessionFilterRef.current = 'ALL'
-    setSessionFilter('ALL')
-    statusFilterRef.current = ''
-    setStatusFilter('')
-    setSearchQuery('')
-    setCourse('ALL')
-    setAppealPage(1)
-    const currentSelected = selectedRef.current
-    if (!currentSelected || !appeals.some((item) => item.id === currentSelected.id)) {
-      applySelectedAppeal(appeals[0] ?? null, Boolean(appeals[0]))
-    }
-  }, [appeals, applySelectedAppeal])
-
   const appealTabOptions = useMemo(() => {
     const countOf = (filterValue: AppealFilterValue) =>
       sessionScopedAppeals.filter((item) =>
@@ -921,13 +909,13 @@ function AppealManagementPageContent({
         value: 'ACTION_REQUIRED' as const,
         label: embedded ? 'Chờ chấm lại' : 'Cần xử lý',
         count: countOf('ACTION_REQUIRED'),
-        dotClass: 'bg-amber-500',
+        dotClass: isInstructor ? 'bg-[#d99a10]' : 'bg-amber-500',
       },
       {
         value: embedded ? ('REGRADE_SENT' as const) : ('APPROVED' as const),
         label: embedded ? 'Đã chấm lại' : 'Đã chốt điểm',
         count: countOf(embedded ? 'REGRADE_SENT' : 'APPROVED'),
-        dotClass: 'bg-emerald-600',
+        dotClass: isInstructor ? 'bg-[#16836a]' : 'bg-emerald-600',
       },
       ...(!embedded && countOf('REGRADED_BY_LECTURER') > 0
         ? [
@@ -943,7 +931,7 @@ function AppealManagementPageContent({
         value: '' as const,
         label: 'Tất cả',
         count: sessionScopedAppeals.length,
-        dotClass: 'bg-[#314C70]',
+        dotClass: isInstructor ? 'bg-[#4988C4]' : 'bg-[#314C70]',
       },
     ]
   }, [canManageAppeals, currentUserId, embedded, isInstructor, sessionScopedAppeals])
@@ -1217,13 +1205,13 @@ function AppealManagementPageContent({
           </div>
           <h2 className={eoUi.pageTitle}>
             {canManageAppeals
-              ? 'Điều phối & Phê duyệt Phúc khảo'
+              ? 'Điều phối Phúc khảo (3 bước)'
               : 'Chấm lại đơn Phúc khảo được phân công'}
           </h2>
           <p className={eoUi.pageSubtitle}>
             {canManageAppeals
-              ? 'Phân công giảng viên đúng môn (≤ 12 SV/môn/kỳ & ≤ 24 đơn đang xử lý, loại trừ Giám khảo đầu) và phê duyệt bảng điểm.'
-              : 'Đối chiếu bản ghi âm, nhận xét AI và gửi biên bản chấm lại phúc khảo.'}
+              ? 'Phân công giảng viên độc lập đúng môn học & học kỳ (≤ 12 SV/môn/kỳ & ≤ 24 đơn đang xử lý toàn hệ thống, loại trừ Giám khảo đầu); giảng viên chấm lại sẽ chốt điểm trực tiếp.'
+              : 'Đối chiếu bản ghi âm, nhận xét AI và chấm & chốt điểm phúc khảo.'}
           </p>
         </div>
         <button
@@ -1236,8 +1224,8 @@ function AppealManagementPageContent({
         </button>
       </header>
 
-      {embedded && <StatusToast error={error} notice={notice} onDismiss={() => { setError(''); setNotice('') }} />}
-      {!embedded && (error || notice) && (
+      {embedded && !listFailed && <StatusToast error={error} notice={notice} onDismiss={() => { setError(''); setNotice('') }} />}
+      {!embedded && !listFailed && (error || notice) && (
         <div
           role={error ? 'alert' : 'status'}
           className={cn(
@@ -1262,9 +1250,9 @@ function AppealManagementPageContent({
             <div>
               <h3 className={eoUi.cardTitle}>Phân bổ tự động Giảng viên chấm phúc khảo theo môn</h3>
               <p className={eoUi.cardHint}>
-                Hệ thống tự động lọc giảng viên đúng môn học, cân bằng tải (tối đa{' '}
-                {MAX_APPEALS_PER_LECTURER} bài/GV) và loại trừ 100% Giám khảo đã chấm ca thi ban
-                đầu.
+                Hệ thống tự động lọc giảng viên đúng môn học & học kỳ, cân bằng tải (tối đa 12
+                SV/môn/kỳ & {MAX_APPEALS_PER_LECTURER} đơn đang xử lý/GV) và loại trừ 100% Giám khảo
+                đã chấm ca thi ban đầu.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -1337,11 +1325,11 @@ function AppealManagementPageContent({
                           {quota.remainingBeforeBatch})
                           {quota.proposedCount > 0 ? ` · Đề xuất +${quota.proposedCount}` : ''}
                         </p>
-                        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#DCEBF7]">
+                        <div className="mt-2 overflow-hidden rounded-full progress-track">
                           <div
                             className={cn(
                               'h-full rounded-full transition-all',
-                              isFull ? 'bg-rose-500' : 'bg-[#1C4D8D]',
+                              isFull ? 'bg-rose-500' : 'progress-fill',
                             )}
                             style={{ width: `${percent}%` }}
                           />
@@ -1393,9 +1381,14 @@ function AppealManagementPageContent({
                                 summary,
                                 getLecturerOverrideDelta(summary.lecturerId),
                               )
+                              const matchedAppeal = appeals.find((a) => a.id === item.appealId)
                               const isInitialExaminer =
                                 Boolean(item.initialExaminerUserId) &&
                                 summary.lecturerId === item.initialExaminerUserId
+                              const isInitialAuditor =
+                                !isInitialExaminer &&
+                                Boolean(matchedAppeal?.initialAuditorUserId) &&
+                                summary.lecturerId === matchedAppeal?.initialAuditorUserId
                               const isAtQuota =
                                 summary.lecturerId !== chosenId &&
                                 (quota.isAtExistingCap || quota.isFullWithBatch)
@@ -1403,16 +1396,18 @@ function AppealManagementPageContent({
                                 <option
                                   key={summary.lecturerId}
                                   value={summary.lecturerId}
-                                  disabled={isInitialExaminer || isAtQuota}
+                                  disabled={isInitialExaminer || isInitialAuditor || isAtQuota}
                                 >
                                   {summary.lecturerName} (Đang giữ {quota.existingActive}/
                                   {MAX_APPEALS_PER_LECTURER}, còn {quota.remainingBeforeBatch} ·{' '}
                                   {quota.totalLoad}/{MAX_APPEALS_PER_LECTURER})
                                   {isInitialExaminer
                                     ? ' · Giám khảo đầu'
-                                    : isAtQuota
-                                      ? ' · Đủ định mức'
-                                      : ''}
+                                    : isInitialAuditor
+                                      ? ' · Giảng viên hậu kiểm đầu'
+                                      : isAtQuota
+                                        ? ' · Đủ định mức'
+                                        : ''}
                                 </option>
                               )
                             })}
@@ -1458,9 +1453,9 @@ function AppealManagementPageContent({
               {!embedded && <p className={eoUi.cardHint}>Quy trình phúc khảo 3 bước</p>}
             </div>
           </div>
-          <div className="border-b-[1.5px] border-[#8AB4DC] bg-white px-3.5 py-2.5">
+          <div className={isInstructor ? ds.listFilters : 'border-b-[1.5px] border-[#8AB4DC] bg-white px-3.5 py-2.5'}>
             <StatusTabs
-              variant="pills"
+              variant={isInstructor ? 'tabs' : 'pills'}
               label="Nhóm trạng thái đơn phúc khảo"
               value={statusFilter}
               options={appealTabOptions}
@@ -1510,8 +1505,8 @@ function AppealManagementPageContent({
           </div>
           </>}
           {loading ? <SectionListLoading label="Đang tải danh sách đơn phúc khảo…" />
-            : embedded && listFailed ? <SectionListError /> : (
-            <div className={embedded ? (filteredAppeals.length ? ds.dividedList : ds.listState) : 'max-h-[640px] space-y-2.5 overflow-y-auto p-3.5'}>
+            : listFailed ? <SectionListError title="Không tải được danh sách đơn phúc khảo" onRetry={() => requestChange(() => void loadAppeals())} /> : (
+            <div className={embedded ? (filteredAppeals.length ? ds.rowList : ds.listState) : 'max-h-[640px] space-y-2.5 overflow-y-auto p-3.5'}>
               {visibleAppeals.map((appeal) => {
                 const isSelected = selected?.id === appeal.id
                 return (
@@ -1521,7 +1516,7 @@ function AppealManagementPageContent({
                     aria-pressed={embedded ? routeAppealId === appeal.id : undefined}
                     onClick={() => openAppeal(appeal)}
                     className={cn(
-                      embedded ? cn(ds.dividedListRow, '@container w-full text-left transition', isSelected && routeAppealId === appeal.id ? ds.listRowViewing : 'hover:bg-[#F4FBFD]') : 'w-full rounded-xl border-[1.5px] p-3.5 text-left transition-all duration-150 active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none motion-reduce:transition-none',
+                      embedded ? cn(ds.dividedListRow, '@container w-full text-left transition', isSelected && routeAppealId === appeal.id ? ds.listRowViewing : ds.listRowHover) : 'w-full rounded-xl border-[1.5px] p-3.5 text-left transition-all duration-150 active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none motion-reduce:transition-none',
                       !embedded && isSelected
                         ? 'border-[#1C4D8D] bg-[#E3F1FD] ring-2 ring-[#2463C9]/22'
                         : !embedded && 'border-[#6897C8] bg-white shadow-[0_2px_6px_rgba(15,40,84,0.06)] hover:border-[#1C4D8D] hover:bg-[#F4F9FD]',
@@ -1595,25 +1590,11 @@ function AppealManagementPageContent({
                   icon={Gavel}
                   title="Chưa có đơn phúc khảo"
                   description="Đơn mới hoặc đơn khớp bộ lọc sẽ xuất hiện tại đây."
-                  action={
-                    !embedded && appeals.length > 0 &&
-                    (selectedCourse !== 'ALL' || sessionFilter !== 'ALL' ||
-                      statusFilter !== '' ||
-                      searchQuery.trim() !== '') ? (
-                      <button
-                        type="button"
-                        onClick={resetAllFilters}
-                        className={eoUi.btnOutline}
-                      >
-                        Xóa bộ lọc
-                      </button>
-                    ) : undefined
-                  }
                 />
               )}
             </div>
           )}
-          {embedded && appealPageCount > 1 && <ListPagination compact label="Phân trang đơn phúc khảo"
+          {embedded && appealPageCount > 1 && <RowListPagination label="Phân trang đơn phúc khảo"
             page={currentAppealPage} pageCount={appealPageCount} onPageChange={setAppealPage} />}
         </div>
 
@@ -1631,7 +1612,7 @@ function AppealManagementPageContent({
               <div className="flex shrink-0 items-center gap-1.5">
                 <ReviewNavigation index={appealIndex} total={filteredAppeals.length}
                   onSelect={(index) => openAppeal(filteredAppeals[index])} />
-                <button type="button" onClick={closeReview} aria-label="Đóng" className={cn(overlay.close, 'size-9 sm:size-9')}><X className="size-4" /></button>
+                <button type="button" onClick={closeReview} aria-label="Đóng" className={drawerButtons.icon}><X className="size-4" /></button>
               </div>
             </div>
             <div className="mt-2 grid grid-cols-2 gap-2">
@@ -1650,8 +1631,8 @@ function AppealManagementPageContent({
             </div>
           </>}
           footer={embedded && canRegradeAppeal && (
-            <div className="flex shrink-0 justify-end border-t border-[#9EB7D2] bg-white px-4 py-3">
-              <button type="button" className={ds.primaryButton} disabled={busy || !scoreMaximum} onClick={() => setRegradeId(selected.id)}>
+            <div className={drawerButtons.footer}>
+              <button type="button" className={drawerButtons.primary} disabled={busy || !scoreMaximum} onClick={() => setRegradeId(selected.id)}>
                 <Gavel className="size-4" aria-hidden="true" /> Nhập kết quả chấm lại
               </button>
             </div>
@@ -1753,7 +1734,7 @@ function AppealManagementPageContent({
                       {scopedAppeal ? 'Điểm gốc (thang 10 câu):' : 'Điểm gốc (tổng bài):'}
                     </strong>{' '}
                     {selected.originalScore ?? '—'} ·{' '}
-                    <strong className="font-semibold text-[#0F2854]">Điểm đề xuất chấm lại:</strong>{' '}
+                    <strong className="font-semibold text-[#0F2854]">Điểm chấm lại:</strong>{' '}
                     <span
                       className={cn(
                         selected.proposedScore != null && 'font-bold text-[#126E57]',
@@ -1963,6 +1944,16 @@ function AppealManagementPageContent({
                       const handleInlineSeekHandled = (handledNonce: number) => {
                         setWaveformSeekState((prev) => (prev?.nonce === handledNonce ? null : prev))
                       }
+                      const activePaStatus = activeSub
+                        ? activeSub.pronunciationAssessmentStatus
+                        : !mainSubs.length
+                          ? evidence.pronunciationAssessmentStatus
+                          : null
+                      const activePaEvidence = activeSub
+                        ? activeSub.pronunciationAssessment
+                        : !mainSubs.length
+                          ? evidence.pronunciationAssessment
+                          : null
                       if (embedded) {
                         const confidence = activeSub ? activeSub.confidenceScore : evidence.confidenceScore
                         const scopedEvidence = appealedMainSub ? {
@@ -2171,10 +2162,13 @@ function AppealManagementPageContent({
                                 }
                                 onSeekHandled={handleInlineSeekHandled}
                               />
-                              {(activeSub?.pronunciationAssessment ?? (!mainSubs.length ? evidence.pronunciationAssessment : null)) && (
-                                <PronunciationAssessmentCard
+                              {(activePaEvidence ||
+                                (activePaStatus && activePaStatus !== 'NOT_ENABLED')) && (
+                                <PronunciationAssessmentPanel
                                   compact
-                                  assessment={(activeSub?.pronunciationAssessment ?? evidence.pronunciationAssessment)!}
+                                  assessment={activePaEvidence}
+                                  status={activePaStatus}
+                                  maxWordPoints={activeMaxPoints}
                                   onSeekToMs={
                                     activeAudioUrl
                                       ? (offsetMs) => {
@@ -2325,10 +2319,14 @@ function AppealManagementPageContent({
                                         />
                                       </div>
                                     ) : null}
-                                    {fu.pronunciationAssessment ? (
-                                      <PronunciationAssessmentCard
+                                    {fu.pronunciationAssessment ||
+                                    (fu.pronunciationAssessmentStatus &&
+                                      fu.pronunciationAssessmentStatus !== 'NOT_ENABLED') ? (
+                                      <PronunciationAssessmentPanel
                                         compact
                                         assessment={fu.pronunciationAssessment}
+                                        status={fu.pronunciationAssessmentStatus}
+                                        maxWordPoints={activeMaxPoints}
                                         onSeekToMs={
                                           fu.audioR2Url
                                             ? (offsetMs) => {
@@ -2393,9 +2391,9 @@ function AppealManagementPageContent({
                         <label className={fieldLabelClass(Boolean(scoreError))}>
                           {scopedAppeal
                             ? appealedItemLabel != null
-                              ? `Điểm đề xuất / chấm lại (${appealedItemLabel} — thang 10)`
-                              : 'Điểm đề xuất / chấm lại (riêng câu phúc khảo — thang 10)'
-                            : 'Điểm đề xuất / chấm lại (tổng điểm quy đổi 10.00)'}
+                              ? `Điểm chấm lại (${appealedItemLabel} — thang 10)`
+                              : 'Điểm chấm lại (riêng câu phúc khảo — thang 10)'
+                            : 'Điểm chấm lại (tổng điểm quy đổi 10.00)'}
                           <input
                             type="number"
                             min="0"
@@ -2482,9 +2480,17 @@ function AppealManagementPageContent({
                               </option>
                               {singleLecturerPool.map((summary) => {
                                 const quota = getLecturerQuotaInfo(summary)
+                                const initialExaminerId =
+                                  selectedProposalItem?.initialExaminerUserId ??
+                                  selected?.initialExaminerUserId ??
+                                  null
                                 const isInitialExaminer =
-                                  Boolean(selectedProposalItem?.initialExaminerUserId) &&
-                                  summary.lecturerId === selectedProposalItem?.initialExaminerUserId
+                                  Boolean(initialExaminerId) &&
+                                  summary.lecturerId === initialExaminerId
+                                const isInitialAuditor =
+                                  !isInitialExaminer &&
+                                  Boolean(selected?.initialAuditorUserId) &&
+                                  summary.lecturerId === selected?.initialAuditorUserId
                                 const isCourseStudentCapReached = summary.remainingCourseStudentQuota === 0
                                 const isAtQuota =
                                   isCourseStudentCapReached ||
@@ -2496,7 +2502,7 @@ function AppealManagementPageContent({
                                   <option
                                     key={summary.lecturerId}
                                     value={summary.lecturerId}
-                                    disabled={isInitialExaminer || isAtQuota}
+                                    disabled={isInitialExaminer || isInitialAuditor || isAtQuota}
                                   >
                                     {summary.lecturerName}
                                     {summary.email ? ` (${summary.email})` : ''}
@@ -2507,11 +2513,13 @@ function AppealManagementPageContent({
                                     {quota.remainingBeforeBatch})
                                     {isInitialExaminer
                                       ? ' · Giám khảo đầu'
-                                      : isCourseStudentCapReached
-                                        ? ' · Đủ 12/12 SV môn'
-                                        : isAtQuota
-                                          ? ' · Đủ định mức'
-                                          : ''}
+                                      : isInitialAuditor
+                                        ? ' · Giảng viên hậu kiểm đầu'
+                                        : isCourseStudentCapReached
+                                          ? ' · Đủ 12/12 SV môn'
+                                          : isAtQuota
+                                            ? ' · Đủ định mức'
+                                            : ''}
                                   </option>
                                 )
                               })}
@@ -2642,7 +2650,7 @@ function AppealManagementPageContent({
         <ConfirmDialog
           variant="calm"
           tone="info"
-          eyebrow="BƯỚC 3 · PHÂN CÔNG ĐỒNG LOẠT"
+          eyebrow="BƯỚC 2 · PHÂN CÔNG ĐỒNG LOẠT"
           title={`Phân công ${resolvedProposalAssignments.length} đơn phúc khảo cho giảng viên chấm lại?`}
           message={`Các giảng viên được chọn đều tuân thủ định mức kép (≤ 12 SV/môn/kỳ & ≤ ${MAX_APPEALS_PER_LECTURER} đơn đang xử lý) và loại trừ Giám khảo chấm ca ban đầu.`}
           confirmLabel="Xác nhận phân công hàng loạt"

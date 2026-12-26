@@ -88,14 +88,14 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
             {
                 if (!session.PreparationRequestedAt.HasValue || !session.RequiredSetCount.HasValue || !session.PreparationDeadline.HasValue)
                     return Fail("CONFLICT: Kỳ thi chưa có yêu cầu chuẩn bị đề.");
-                if (session.HandedOverAt.HasValue || await db.OfficialExamSessionSets.AnyAsync(x => x.SessionId == session.Id, ct))
-                    return Fail("CONFLICT: Không thể thay đổi số đề khi đã có bàn giao.");
+                if (session.HandedOverAt.HasValue || await db.OfficialExamSessionSets.AnyAsync(x => x.SessionId == session.Id && x.RevokedAt == null, ct))
+                    return Fail("CONFLICT: Không thể thay đổi số đề khi đang có bộ đề bàn giao. Hãy thu hồi bộ đề bàn giao trước khi điều chỉnh số lượng.");
                 if (session.RequiredSetCount > b.RequiredSetCount)
                 {
                     var usages = await ExamReuseRules.Counts(db, session.Id, ct);
                     var limit = ExamReuseRules.Limit(b.RequiredSetCount, session.ReusePercent);
                     if (usages.Values.Any(v => v > limit))
-                        return Fail("CONFLICT: Giảm số đề sẽ làm vượt giới hạn tái sử dụng câu hỏi hiện tại.");
+                        return Fail("CONFLICT: Giảm số đề sẽ làm vượt giới hạn tái sử dụng câu hỏi hiện tại. Vui lòng lưu trữ hoặc xóa bớt các bộ đề nháp thừa trước khi hạ số lượng.");
                 }
             }
             else
@@ -112,8 +112,19 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
             var candidateCount = await db.OfficialExamCandidates.AsNoTracking()
                 .CountAsync(x => x.SessionId == session.Id, ct);
             var demand = ExamPaperRules.SetDemand(session.ExamDistributionMode, rooms, candidateCount);
-            if (b.RequiredSetCount < demand.Minimum)
-                return Fail($"VALIDATION: Phải yêu cầu ít nhất {demand.Minimum} bộ đề cho các ca hiện tại.");
+            var requiredMinimum = session.ExamDistributionMode == ExamDistributionModes.UniquePerStudent && candidateCount > 0
+                ? Math.Max(demand.Minimum, demand.Suggested)
+                : demand.Minimum;
+            if (b.RequiredSetCount < requiredMinimum)
+                return Fail($"VALIDATION: Phải yêu cầu ít nhất {requiredMinimum} bộ đề cho các ca và danh sách thí sinh hiện tại.");
+
+            var maxAllowed = ExamPaperRules.MaxAllowedSets(session.ExamDistributionMode, rooms, candidateCount);
+            if (maxAllowed.HasValue && b.RequiredSetCount > maxAllowed.Value)
+            {
+                if (session.ExamDistributionMode == ExamDistributionModes.SharedPerShift && rooms.Count > 0)
+                    return Fail($"VALIDATION: Môn Tiếng Anh (SHARED_PER_SHIFT) dùng chung đúng 1 bộ đề cho mỗi ca thi. Hiện có {maxAllowed.Value} ca thi nên chỉ được yêu cầu đúng {maxAllowed.Value} bộ đề (muốn thêm bộ đề hãy tạo thêm ca thi khác khung giờ).");
+                return Fail($"VALIDATION: Số bộ đề yêu cầu ({b.RequiredSetCount}) vượt trần hợp lý ({maxAllowed.Value} bộ đề) theo sức chứa các ca thi hiện tại.");
+            }
 
             if (!updating && !session.ExamStructureId.HasValue)
             {
@@ -179,7 +190,8 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
                 SessionId = session.Id,
                 RequiredSetCount = session.RequiredSetCount.Value,
                 session.ExamDistributionMode,
-                MinimumRequiredSetCount = demand.Minimum,
+                MinimumRequiredSetCount = requiredMinimum,
+                MaximumRequiredSetCount = maxAllowed,
                 SuggestedRequiredSetCount = demand.Suggested,
                 IsSetCountEstimate = demand.IsEstimate,
                 Deadline = session.PreparationDeadline
@@ -360,7 +372,8 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
                 return Result<object>.Success(new { StructureId = activeOfficial.Id, UpdatedInPlace = true });
             }
 
-            var latestExisting = await db.ExamStructures.AsNoTracking()
+            var groupId = activeOfficial?.BlueprintGroupId ?? Guid.NewGuid();
+            var latestExisting = await db.ExamStructures.AsNoTracking().Where(s => s.BlueprintGroupId == groupId)
                 .Where(s => s.CourseId == session.CourseId && s.StructureKind == ExamStructureKind.Official)
                 .OrderByDescending(s => s.Version)
                 .Select(s => new { s.Id, s.Version })
@@ -377,6 +390,7 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
 
             var structure = new ExamStructure
             {
+                BlueprintGroupId = groupId,
                 Id = Guid.NewGuid(),
                 CourseId = session.CourseId,
                 CreatedBy = c.ActorId,
@@ -427,7 +441,46 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
                 return Fail("UNPROCESSABLE: BLUEPRINT_EMPTY: Phiên bản Khung đề chưa có Phần/Vị trí câu hỏi hợp lệ.");
             }
 
-            if (session.ExamStructureId == targetStructure.Id)
+            var needsActivation = !targetStructure.IsActive;
+            if (needsActivation)
+            {
+                var targetSlotRefs = await db.ExamStructureSlots.AsNoTracking()
+                    .Where(s => s.StructureId == targetStructure.Id)
+                    .Select(s => new
+                    {
+                        s.GlobalOrderIndex,
+                        s.QuestionTypeId,
+                        QuestionTypeName = s.QuestionType != null ? s.QuestionType.Name : null,
+                        QuestionTypeIsActive = s.QuestionType != null && s.QuestionType.IsActive,
+                        s.CloId,
+                        CloCode = s.Clo != null ? s.Clo.CloCode : null,
+                        CloIsActive = s.Clo == null || s.Clo.IsActive
+                    })
+                    .OrderBy(s => s.GlobalOrderIndex)
+                    .ToListAsync(ct);
+
+                var inactiveQuestionTypeSlot = targetSlotRefs.FirstOrDefault(s => !s.QuestionTypeIsActive);
+                if (inactiveQuestionTypeSlot is not null)
+                {
+                    var typeLabel = string.IsNullOrWhiteSpace(inactiveQuestionTypeSlot.QuestionTypeName)
+                        ? inactiveQuestionTypeSlot.QuestionTypeId.ToString()
+                        : inactiveQuestionTypeSlot.QuestionTypeName;
+                    return Fail(
+                        $"CONFLICT: BLUEPRINT_INACTIVE_QUESTION_TYPE: Không thể kích hoạt lại phiên bản Khung đề v{targetStructure.Version} vì vị trí #{inactiveQuestionTypeSlot.GlobalOrderIndex} đang tham chiếu loại câu hỏi '{typeLabel}' đã bị tắt. Hãy bật lại loại câu hỏi hoặc tạo phiên bản Khung đề mới.");
+                }
+
+                var inactiveCloSlot = targetSlotRefs.FirstOrDefault(s => s.CloId.HasValue && !s.CloIsActive);
+                if (inactiveCloSlot is not null)
+                {
+                    var cloLabel = string.IsNullOrWhiteSpace(inactiveCloSlot.CloCode)
+                        ? inactiveCloSlot.CloId!.Value.ToString()
+                        : inactiveCloSlot.CloCode;
+                    return Fail(
+                        $"CONFLICT: BLUEPRINT_INACTIVE_CLO: Không thể kích hoạt lại phiên bản Khung đề v{targetStructure.Version} vì vị trí #{inactiveCloSlot.GlobalOrderIndex} đang tham chiếu CLO '{cloLabel}' đã bị tắt. Hãy bật lại CLO hoặc tạo phiên bản Khung đề mới.");
+                }
+            }
+
+            if (session.ExamStructureId == targetStructure.Id && !needsActivation)
             {
                 return Result<object>.Success(new
                 {
@@ -452,6 +505,11 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
             if (hasPublishedShift || hasTickets)
             {
                 return Fail("CONFLICT: SESSION_ALREADY_PUBLISHED_OR_TICKETED: Kỳ thi đã mở ca hoặc phát vé thi, không thể đổi phiên bản Khung đề.");
+            }
+
+            if (needsActivation)
+            {
+                await db.SwitchActiveOfficialBlueprintVersionAsync(session.CourseId, targetStructure.Id, ct);
             }
 
             var oldStructureId = session.ExamStructureId;
@@ -825,9 +883,14 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
             var rooms = await ExamPaperRules.ActiveRooms(db, [session.Id]).ToListAsync(ct);
             if (rooms.Any(r => r.IsExamPublished))
                 return Fail("CONFLICT: Kỳ thi đã công bố đề.");
-            var demand = ExamPaperRules.SetDemand(session.ExamDistributionMode, rooms, 0);
-            if (requiredSetCount < demand.Minimum)
-                return Fail($"CONFLICT: Cần ít nhất {demand.Minimum} bộ đề. Khảo thí cần điều chỉnh yêu cầu trước khi bàn giao.");
+            var candidateCount = await db.OfficialExamCandidates.AsNoTracking()
+                .CountAsync(x => x.SessionId == session.Id, ct);
+            var demand = ExamPaperRules.SetDemand(session.ExamDistributionMode, rooms, candidateCount);
+            var requiredMinimum = session.ExamDistributionMode == ExamDistributionModes.UniquePerStudent && candidateCount > 0
+                ? Math.Max(demand.Minimum, demand.Suggested)
+                : demand.Minimum;
+            if (requiredSetCount < requiredMinimum)
+                return Fail($"CONFLICT: Cần ít nhất {requiredMinimum} bộ đề. Khảo thí cần điều chỉnh yêu cầu trước khi bàn giao.");
 
             var now = DateTime.UtcNow;
             session.ExamStructureId ??= sets[0].StructureId;
@@ -1025,7 +1088,10 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
         || await db.OfficialExamSessionSets.AsNoTracking().AnyAsync(ss => ss.StructureId == structureId, ct)
         || await db.OfficialExamSessions.AsNoTracking().AnyAsync(o => o.Id != currentSessionId && o.ExamStructureId == structureId, ct)
         || await db.ExamSetQuestions.AsNoTracking().AnyAsync(
-            esq => esq.StructureSlotId.HasValue && esq.StructureSlot != null && esq.StructureSlot.StructureId == structureId, ct)
+            esq => esq.StructureSlotId.HasValue
+                && esq.StructureSlot != null
+                && esq.StructureSlot.StructureId == structureId
+                && (esq.ExamSet == null || !esq.ExamSet.IsSampleSet), ct)
         || await db.TicketSectionStates.AsNoTracking().AnyAsync(
             tss => tss.Section != null && tss.Section.StructureId == structureId, ct)
         || await db.TicketSlotStates.AsNoTracking().AnyAsync(

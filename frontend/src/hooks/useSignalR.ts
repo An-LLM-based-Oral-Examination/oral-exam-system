@@ -110,6 +110,8 @@ export function useSignalR(
       }, 5_000)
     }
 
+    let hasConnectedOnce = false
+
     const joinSessionGroup = async (isReconnect: boolean) => {
       if (disposed || isJoiningGroup || connection.state !== HubConnectionState.Connected) {
         return
@@ -119,6 +121,7 @@ export function useSignalR(
       try {
         await connection.invoke('JoinSession', sessionId)
         if (!disposed) {
+          hasConnectedOnce = true
           setStatus('connected')
           if (isReconnect) setReconnectVersion((current) => current + 1)
         }
@@ -150,6 +153,7 @@ export function useSignalR(
     connection.onclose(() => {
       if (!disposed) {
         setStatus('offline')
+        setReconnectVersion((current) => current + 1)
         scheduleConnectionRestart()
       }
     })
@@ -194,7 +198,12 @@ export function useSignalR(
             return
           }
           await connection.invoke('JoinSession', sessionId)
+          const wasPreviouslyConnected = hasConnectedOnce
+          hasConnectedOnce = true
           setStatus('connected')
+          if (wasPreviouslyConnected) {
+            setReconnectVersion((current) => current + 1)
+          }
           isStarting = false
           return
         } catch (startError) {

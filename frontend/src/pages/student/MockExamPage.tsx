@@ -1,3 +1,5 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
+import { ErrorState } from '@/components/common/ErrorState'
 import { coloredCardTones } from '@/design/coloredCardTones'
 import { MicrophoneCheckPanel } from '@/components/common/MicrophoneCheckPanel'
 import { MICROPHONE_STATUS, useMicrophoneCheck } from '@/hooks/useMicrophoneCheck'
@@ -14,6 +16,7 @@ import {
   GraduationCap,
   History,
   LoaderCircle,
+  LockKeyhole,
   Mic2,
   Play,
   ShieldCheck,
@@ -24,6 +27,7 @@ import {
   PenLine,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { normalizeExamInputMode } from '@/lib/examInputMode'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { DialogFooter, FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
@@ -140,7 +144,7 @@ function courseCodeTone(code: string) {
 function formatExamDate(value: string) {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
-  return new Intl.DateTimeFormat('vi-VN', {
+  return formatViDateTime(date, {
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
@@ -148,7 +152,7 @@ function formatExamDate(value: string) {
     minute: '2-digit',
     hour12: false,
     timeZone: 'Asia/Ho_Chi_Minh',
-  }).format(date)
+  })
 }
 
 function formatClock(totalSeconds: number) {
@@ -483,7 +487,10 @@ export function MockExamPage() {
     setStartError('')
     try {
       const session = await mockExamService.startSession(modalCourse.id, hasFollowUp)
-      saveMockExamSession({ ...session, questions: session.questions, answers: [] })
+      const examInputMode = normalizeExamInputMode(
+        session.examInputMode ?? modalCourse.examInputMode,
+      )
+      saveMockExamSession({ ...session, examInputMode, questions: session.questions, answers: [] })
       setActiveSessionVersion((current) => current + 1)
       navigate(`/mock-exam/session?session=${encodeURIComponent(session.sessionId)}`)
     } catch (error) {
@@ -802,7 +809,7 @@ export function MockExamPage() {
                 Đang tải môn học…
               </div>
             ) : coursesError ? (
-              <EmptyState icon={GraduationCap} title="Không tải được danh sách môn học" />
+              <ErrorState title="Không tải được danh sách môn học" onRetry={() => void loadCourses()} />
             ) : courses.length === 0 ? (
               <EmptyState
                 icon={GraduationCap}
@@ -950,7 +957,7 @@ export function MockExamPage() {
                 Đang tải lịch sử…
               </div>
             ) : historyError && historyItems.length === 0 ? (
-              <EmptyState className="flex-1 justify-center" icon={History} title="Không tải được lịch sử thi thử" />
+              <ErrorState className="flex-1 justify-center" title="Không tải được lịch sử thi thử" onRetry={() => void loadHistory()} />
             ) : historyItems.length === 0 ? (
               <EmptyState
                 className="flex-1 justify-center"
@@ -1328,6 +1335,22 @@ export function MockExamPage() {
                     : 'Chỉ làm các câu chính trong đề. Thời gian theo cấu hình môn, thường 30 phút.'}
                 </p>
               </fieldset>
+
+              {modalCourse.examInputMode === 'VoiceOnly' && (
+                <div
+                  role="status"
+                  className="flex items-start gap-2 rounded-xl border border-[#9EB7D2] bg-[#E7F3FB] px-3.5 py-2.5 text-xs font-semibold leading-relaxed text-[#0F2854]"
+                >
+                  <LockKeyhole
+                    className="mt-0.5 size-4 shrink-0 text-[#1C4D8D]"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    Môn học áp dụng chế độ chỉ thu giọng nói — không cho phép chỉnh sửa văn bản
+                    bóc băng, vui lòng ghi âm lại nếu cần.
+                  </span>
+                </div>
+              )}
 
               <MicrophoneCheckPanel check={microphoneCheck} />
             </div>

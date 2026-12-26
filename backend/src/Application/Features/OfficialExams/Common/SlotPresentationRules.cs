@@ -6,18 +6,55 @@ using OralExamination.Application.Features.QuestionBank;
 
 namespace OralExamination.Application.Features.OfficialExams.Common;
 
-public sealed record ItemGroupRule(string Code, string Label, int Count, decimal Weight, int? PassageCount = null);
+public sealed record ItemGroupRule(
+    string Code,
+    string Label,
+    int Count,
+    decimal Weight,
+    int? PassageCount = null,
+    int? MissingEndingScorePercent = null,
+    int? FullCreditAccuracyThreshold = null,
+    bool AutoApproveClearMatches = false);
 public sealed record RoleplayRules(int MinCues, int MaxCues);
 
 public static class SlotPresentationRules
 {
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
 
-    public static IReadOnlyList<ItemGroupRule>? ReadGroups(string? json) =>
-        json is null ? null : JsonSerializer.Deserialize<ItemGroupRule[]>(json, Options);
+    public static IReadOnlyList<ItemGroupRule>? ReadGroups(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return null;
+        }
 
-    public static RoleplayRules? ReadRoleplay(string? json) =>
-        json is null ? null : JsonSerializer.Deserialize<RoleplayRules>(json, Options);
+        try
+        {
+            var deserialized = JsonSerializer.Deserialize<ItemGroupRule[]>(json, Options);
+            return deserialized?.Where(g => g is not null).ToArray() ?? Array.Empty<ItemGroupRule>();
+        }
+        catch (JsonException)
+        {
+            return Array.Empty<ItemGroupRule>();
+        }
+    }
+
+    public static RoleplayRules? ReadRoleplay(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<RoleplayRules>(json, Options);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 
     public static string? Serialize(object? value) =>
         value is null ? null : JsonSerializer.Serialize(value, Options);
@@ -45,8 +82,9 @@ public static class SlotPresentationRules
                     var (ordinal, hint) = blanks[n];
                     var prefix = hint.TrimEnd('_');
                     if (ordinal != n + 1 || rows[n].OrderIndex != ordinal || rows[n].InternalWeight != groups[0].Weight ||
-                        !Regex.IsMatch(word, @"^[A-Za-z'-]+$") || word != rows[n].ExpectedAnswer?.Trim() ||
-                        !word.StartsWith(prefix, StringComparison.Ordinal) || word.Length != hint.Length ||
+                        !Regex.IsMatch(word, @"^[A-Za-z'-]+$") ||
+                        !string.Equals(word, rows[n].ExpectedAnswer?.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                        !word.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || word.Length != hint.Length ||
                         !string.IsNullOrWhiteSpace(rows[n].PromptTtsAudioKey))
                         return error + $"Kiểm tra từ khuyết thứ {n + 1}.";
                 }
@@ -101,12 +139,27 @@ public static class SlotPresentationRules
         if (groups is not { Count: > 0 }) return null;
         if (groups.Any(g => g?.PassageCount != null))
         {
-            return (code == "READ_ALOUD_CLOZE" || archetype == QuestionArchetype.OralClozeReadAloud)
+            var isValidBase = (code == "READ_ALOUD_CLOZE" || archetype == QuestionArchetype.OralClozeReadAloud)
                 && groups.Count == 1 && groups[0] is { Code: "CLOZE", PassageCount: > 0, Weight: 1 }
                 && !string.IsNullOrWhiteSpace(groups[0].Label) && groups[0].Label.Length <= 100
                 && groups[0].PassageCount <= groups[0].Count && groups[0].Count == minSubItems
-                && minSubItems == maxSubItems && maxSubItems <= QuestionAuthoringV4Validator.MaxSubItemsPerQuestion
-                ? null : "Số đoạn phải từ 1 đến tổng số từ, tối đa 20 từ.";
+                && minSubItems == maxSubItems && maxSubItems <= QuestionAuthoringV4Validator.MaxSubItemsPerQuestion;
+            if (!isValidBase)
+            {
+                return "Số đoạn phải từ 1 đến tổng số từ, tối đa 20 từ.";
+            }
+
+            if (groups[0].MissingEndingScorePercent is not (null or 0 or 25 or 50 or 75))
+            {
+                return "Tỷ lệ điểm khi thiếu âm cuối (-s/-es/-ed) chỉ chấp nhận 0%, 25%, 50% hoặc 75%.";
+            }
+
+            if (groups[0].FullCreditAccuracyThreshold is not (null or 60 or 70 or 80))
+            {
+                return "Ngưỡng phát âm rõ để đạt điểm tối đa chỉ chấp nhận 60, 70 hoặc 80.";
+            }
+
+            return null;
         }
         if (code is not ("READING_MULTI_ORAL" or "LISTENING_SPEAKING" or "CUE_CARD_MULTI")
             && archetype != QuestionArchetype.StimulusMultiOral)

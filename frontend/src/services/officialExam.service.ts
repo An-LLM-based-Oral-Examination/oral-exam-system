@@ -46,6 +46,7 @@ import type {
   BatchCreateSessionsResponse,
   BatchOpenShiftsRequest,
   BatchOpenShiftsResponse,
+  BusyScheduleShift,
   BulkExamTicketImportCommitResult,
   BulkExamTicketImportIssue,
   BulkExamTicketImportPreview,
@@ -93,6 +94,7 @@ import type {
   GetExamStructuresParams,
   GetExamSetsParams,
   GetExamShiftsParams,
+  GetBusySchedulesParams,
   GetOfficialExamSessionsParams,
   GetSessionCandidatesParams,
   IssueKioskEmergencyExitChallengeResponse,
@@ -115,6 +117,10 @@ import type {
   PublishExamShiftResponse,
   ReassignExamShiftStaffRequest,
   ReassignExamShiftStaffResponse,
+  ReorganizeRoomPreview,
+  ReorganizeSessionShiftsRequest,
+  ReorganizeSessionShiftsResponse,
+  ReorganizeShiftConflict,
   SealOfficialExamAudioRequest,
   SemesterEligibleExamCourse,
   SessionCandidateItem,
@@ -136,6 +142,7 @@ import type {
   UpdateExamShiftRequest,
   UpdateExamStructureRequest,
   UpdateOfficialExamSessionRequest,
+  UpdateShiftStatusRequest,
   WorkstationExamQuestion,
 } from '@/types/officialExam.types'
 
@@ -308,6 +315,16 @@ function normalizeDualModelGrading(value: unknown): DualModelGradingSummary | nu
 
 function normalizeAuditCriterionEvidence(value: unknown): AuditCriterionEvidenceItem {
   const record = requireRecord(value, 'Chi tiết tiêu chí hậu kiểm không hợp lệ.')
+  const rawBands = field(record, 'bandDescriptors')
+  const bandDescriptors = Array.isArray(rawBands)
+    ? rawBands
+        .filter(isRecord)
+        .map((item) => ({
+          band: readString(item, 'band')?.trim() ?? '',
+          descriptor: readString(item, 'descriptor')?.trim() ?? '',
+        }))
+        .filter((item) => Boolean(item.band && item.descriptor))
+    : undefined
   return {
     criterionId: readString(record, 'criterionId', 'id') ?? '',
     criterionName: readString(record, 'criterionName', 'name') ?? '',
@@ -315,6 +332,7 @@ function normalizeAuditCriterionEvidence(value: unknown): AuditCriterionEvidence
     aiScore: readNullableNumber(record, 'aiScore'),
     auditedScore: readNullableNumber(record, 'auditedScore'),
     comment: readNullableString(record, 'comment', 'lecturerComment'),
+    bandDescriptors: bandDescriptors && bandDescriptors.length > 0 ? bandDescriptors : null,
   }
 }
 
@@ -355,6 +373,8 @@ function normalizeAuditMainSubmission(value: unknown): AuditMainSubmissionItem {
     pronunciationAssessmentStatus: normalizePronunciationAssessmentStatus(
       field(record, 'pronunciationAssessmentStatus'),
     ),
+    clozeMissingEndingScorePercent: readNullableNumber(record, 'clozeMissingEndingScorePercent'),
+    clozeFullCreditAccuracyThreshold: readNullableNumber(record, 'clozeFullCreditAccuracyThreshold'),
     sectionId: readNullableString(record, 'sectionId'),
     sectionOrderIndex: readNullableNumber(record, 'sectionOrderIndex'),
     sectionTitle: readNullableString(record, 'sectionTitle'),
@@ -381,6 +401,7 @@ function normalizeAuditMainSubmission(value: unknown): AuditMainSubmissionItem {
 
 function normalizeAuditFollowUpEvidence(value: unknown): AuditFollowUpEvidenceItem {
   const record = requireRecord(value, 'Bằng chứng câu hỏi phụ không hợp lệ.')
+  const rawCriteria = field(record, 'criterionDetails', 'criteriaScores')
   return {
     submissionId: requiredString(record, 'submissionId', 'Bằng chứng câu hỏi phụ thiếu mã bài nộp.', 'id'),
     parentSubmissionId: readNullableString(record, 'parentSubmissionId'),
@@ -395,6 +416,9 @@ function normalizeAuditFollowUpEvidence(value: unknown): AuditFollowUpEvidenceIt
     finalScore: readNullableNumber(record, 'finalScore'),
     cotTrace: readNullableString(record, 'cotTrace', 'aiChainOfThought'),
     dualModelGrading: normalizeDualModelGrading(field(record, 'dualModelGrading')),
+    criterionDetails: Array.isArray(rawCriteria)
+      ? rawCriteria.map(normalizeAuditCriterionEvidence)
+      : undefined,
     pronunciationAssessment: normalizePronunciationAssessment(
       field(record, 'pronunciationAssessment'),
     ),
@@ -1495,6 +1519,8 @@ function normalizeEligibleCourse(value: unknown): SemesterEligibleExamCourse {
     recommendedRoomCount: readNumber(record, 'recommendedRoomCount') ?? 0,
     activeExamStructureId: readNullableString(record, 'activeExamStructureId'),
     activeExamStructureName: readNullableString(record, 'activeExamStructureName'),
+    activeExamStructureDurationMinutes:
+      readNumber(record, 'activeExamStructureDurationMinutes') ?? null,
     handedOverExamSetCount: readNumber(record, 'handedOverExamSetCount') ?? 0,
     hasFollowUp: readBoolean(record, 'hasFollowUp') ?? false,
     maxFollowUpQuestions: readNumber(record, 'maxFollowUpQuestions') ?? 2,
@@ -1762,6 +1788,78 @@ function normalizeDistributeTicketsItem(value: unknown): DistributeShiftTicketsI
   }
 }
 
+function normalizeBusyScheduleShift(value: unknown): BusyScheduleShift {
+  const record = requireRecord(value, 'Lịch bận ca thi không hợp lệ.')
+  return {
+    shiftId: requiredString(record, 'shiftId', 'Lịch bận thiếu mã ca thi.', 'id'),
+    sessionId: readString(record, 'sessionId') ?? '',
+    courseId: readString(record, 'courseId') ?? '',
+    courseCode: readString(record, 'courseCode') ?? '',
+    shiftName: readString(record, 'shiftName') ?? '',
+    roomLab: readString(record, 'roomLab') ?? '',
+    startTime: requiredDateString(record, 'startTime', 'Lịch bận thiếu thời gian bắt đầu.'),
+    endTime: requiredDateString(record, 'endTime', 'Lịch bận thiếu thời gian kết thúc.'),
+    proctorUserId: readNullableString(record, 'proctorUserId'),
+    examinerUserId: readNullableString(record, 'examinerUserId'),
+  }
+}
+
+function normalizeReorganizeShiftConflict(value: unknown): ReorganizeShiftConflict {
+  const record = requireRecord(value, 'Xung đột điều phối ca thi không hợp lệ.')
+  return {
+    shiftId: readString(record, 'shiftId') ?? '',
+    field: readString(record, 'field') ?? '',
+    message: readString(record, 'message') ?? 'Phát hiện xung đột lịch phòng hoặc nhân sự.',
+    suggestedRoomLab: readNullableString(record, 'suggestedRoomLab'),
+    suggestedProctorUserId: readNullableString(record, 'suggestedProctorUserId'),
+    suggestedExaminerUserId: readNullableString(record, 'suggestedExaminerUserId'),
+  }
+}
+
+function normalizeReorganizeRoomPreview(value: unknown): ReorganizeRoomPreview {
+  const record = requireRecord(value, 'Dòng xem trước phòng thi không hợp lệ.')
+  return {
+    shiftId: requiredString(record, 'shiftId', 'Xem trước phòng thiếu mã phòng thi.'),
+    shiftName: readString(record, 'shiftName') ?? '',
+    roomLab: readString(record, 'roomLab') ?? '',
+    startTime: readString(record, 'startTime') ?? '',
+    endTime: readString(record, 'endTime') ?? '',
+    maxSeatsBefore: readNumber(record, 'maxSeatsBefore') ?? 0,
+    maxSeatsAfter: readNumber(record, 'maxSeatsAfter') ?? 0,
+    assignedBefore: readNumber(record, 'assignedBefore') ?? 0,
+    assignedAfter: readNumber(record, 'assignedAfter') ?? 0,
+    action: readString(record, 'action') ?? 'MOVED',
+  }
+}
+
+function normalizeReorganizeSessionShiftsResponse(
+  payload: unknown,
+): ReorganizeSessionShiftsResponse {
+  const record = requireRecord(unwrapPayload(payload), 'Phản hồi điều phối ca thi không hợp lệ.')
+  const rawConflicts = field(record, 'conflicts')
+  const rawPreviews = field(record, 'roomPreviews')
+  return {
+    sessionId: requiredString(record, 'sessionId', 'Phản hồi điều phối thiếu mã đợt thi.'),
+    operation: readString(record, 'operation') ?? '',
+    dryRun: readBoolean(record, 'dryRun') ?? false,
+    affectedShiftCount: readNumber(record, 'affectedShiftCount') ?? 0,
+    movedStudentCount: readNumber(record, 'movedStudentCount') ?? 0,
+    returnedToWaitingCount: readNumber(record, 'returnedToWaitingCount') ?? 0,
+    clearedDraftPaperTicketCount: readNumber(record, 'clearedDraftPaperTicketCount') ?? 0,
+    cancelledInsteadOfDeletedCount: readNumber(record, 'cancelledInsteadOfDeletedCount') ?? 0,
+    deletedShiftCount: readNumber(record, 'deletedShiftCount') ?? 0,
+    requiresAdditionalExamSets: readBoolean(record, 'requiresAdditionalExamSets') ?? false,
+    currentRequiredSetCount: readNullableNumber(record, 'currentRequiredSetCount'),
+    minimumRequiredSetCount: readNumber(record, 'minimumRequiredSetCount') ?? 0,
+    conflicts: Array.isArray(rawConflicts)
+      ? rawConflicts.map(normalizeReorganizeShiftConflict)
+      : [],
+    roomPreviews: Array.isArray(rawPreviews)
+      ? rawPreviews.map(normalizeReorganizeRoomPreview)
+      : [],
+  }
+}
+
 function normalizeDistributeTicketsResponse(payload: unknown): DistributeShiftTicketsResponse {
   const record = requireRecord(unwrapPayload(payload), 'Phản hồi phát bộ đề ca thi không hợp lệ.')
   const tickets = field(record, 'distributedTickets')
@@ -1856,6 +1954,7 @@ export const officialExamService = {
   ): Promise<void> {
     const params: Record<string, boolean> = {}
     if (options?.clearUnallocatedCandidates) params.clearUnallocatedCandidates = true
+    if (options?.forceCleanDraftSession) params.forceCleanDraftSession = true
     if (Object.keys(params).length > 0) {
       await apiClient.delete<unknown>(
         `/official-exams/sessions/${encodeURIComponent(sessionId)}`,
@@ -1864,6 +1963,34 @@ export const officialExamService = {
       return
     }
     await apiClient.delete<unknown>(`/official-exams/sessions/${encodeURIComponent(sessionId)}`)
+  },
+
+  async getBusySchedules(
+    params: GetBusySchedulesParams = {},
+    signal?: AbortSignal,
+  ): Promise<BusyScheduleShift[]> {
+    const query: Record<string, string> = {}
+    if (params.semesterId) query.semesterId = params.semesterId
+    if (params.excludeSessionId) query.excludeSessionId = params.excludeSessionId
+    const response = await apiClient.get<unknown>('/official-exams/busy-schedules', {
+      params: Object.keys(query).length > 0 ? query : undefined,
+      ...(signal ? { signal } : {}),
+    })
+    return asArray(response.data, 'API lịch bận ca thi không trả về danh sách.').map(
+      normalizeBusyScheduleShift,
+    )
+  },
+
+  async reorganizeSessionShifts(
+    sessionId: string,
+    payload: ReorganizeSessionShiftsRequest,
+  ): Promise<ReorganizeSessionShiftsResponse> {
+    const response = await apiClient.post<unknown>(
+      `/official-exams/sessions/${encodeURIComponent(sessionId)}/shifts/reorganize`,
+      payload,
+      { timeout: 90_000 },
+    )
+    return normalizeReorganizeSessionShiftsResponse(response.data)
   },
 
   async getShifts(params: GetExamShiftsParams = {}, signal?: AbortSignal): Promise<ExamShift[]> {
@@ -1886,12 +2013,9 @@ export const officialExamService = {
   },
 
   async deleteShift(shiftId: string, options?: DeleteExamShiftOptions): Promise<void> {
-    const params: Record<string, boolean> = {}
-    if (options?.revokeUnusedTickets) params.revokeUnusedTickets = true
-    if (options?.allowPastStartIfUnopened) params.allowPastStartIfUnopened = true
-    if (Object.keys(params).length > 0) {
+    if (options?.revokeUnusedTickets) {
       await apiClient.delete<unknown>(`/official-exams/shifts/${encodeURIComponent(shiftId)}`, {
-        params,
+        params: { revokeUnusedTickets: true },
       })
       return
     }
@@ -2125,12 +2249,15 @@ export const officialExamService = {
   async updateShiftStatus(
     shiftId: string,
     status: OfficialShiftStatusValue,
+    reason?: string | null,
   ): Promise<ExamShift> {
+    const trimmedReason = reason?.trim()
+    const payload: UpdateShiftStatusRequest = trimmedReason
+      ? { status, reason: trimmedReason }
+      : { status }
     const response = await apiClient.put<unknown>(
       `/official-exams/shifts/${encodeURIComponent(shiftId)}/status`,
-      {
-        status,
-      },
+      payload,
     )
     return normalizeShift(unwrapPayload(response.data))
   },
@@ -2396,10 +2523,21 @@ export const officialExamService = {
     return normalizeAcknowledge(response.data)
   },
 
-  async unlockTicketDevice(ticketId: string, reason: string): Promise<UnlockTicketDeviceResponse> {
+  async unlockTicketDevice(
+    ticketId: string,
+    reason: string,
+    dataReconciliationConfirmed = false,
+    requireDeviceChange?: boolean,
+  ): Promise<UnlockTicketDeviceResponse> {
     const response = await apiClient.post<unknown>(
       `/official-exams/tickets/${encodeURIComponent(ticketId)}/unlock-device`,
-      { reason: reason.trim() },
+      {
+        reason: reason.trim(),
+        dataReconciliationConfirmed: Boolean(dataReconciliationConfirmed),
+        ...(requireDeviceChange !== undefined
+          ? { requireDeviceChange: Boolean(requireDeviceChange) }
+          : {}),
+      },
     )
     const record = requireRecord(
       unwrapPayload(response.data),

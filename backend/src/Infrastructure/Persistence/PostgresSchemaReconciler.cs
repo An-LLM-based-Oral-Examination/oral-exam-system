@@ -44,6 +44,13 @@ BEGIN
             ON course_question_types (course_id, lower(btrim(name)));
     END IF;
 
+    IF to_regclass('public.exam_structures') IS NOT NULL THEN
+        DROP INDEX IF EXISTS uq_exam_structures_active_official_group;
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_exam_structures_active_official_course
+            ON exam_structures (course_id)
+            WHERE structure_kind = 'OFFICIAL' AND is_active = true;
+    END IF;
+
     IF to_regclass('public.exam_questions') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm') THEN
         CREATE INDEX IF NOT EXISTS ix_exam_questions_content_trgm
             ON exam_questions USING gin (content gin_trgm_ops);
@@ -62,6 +69,7 @@ $reconcile_post$;
         }
 
         await ValidatePracticeAnswersUniquePreflightAsync(context, cancellationToken);
+        await ValidateOfficialExamSessionsUniquePreflightAsync(context, cancellationToken);
         await context.Database.ExecuteSqlRawAsync(GetPreMigrationSql(), cancellationToken);
     }
 
@@ -76,6 +84,63 @@ $reconcile_post$;
         await VerifyPracticeAnswersUniqueConstraintsAsync(context, cancellationToken);
         await VerifyPracticeLiveVoiceSchemaInvariantsAsync(context, cancellationToken);
         await VerifyOfficialExamSchemaInvariantsAsync(context, cancellationToken);
+    }
+
+    public static async Task ValidateOfficialExamSessionsUniquePreflightAsync(
+        OralExamDbContext context,
+        CancellationToken cancellationToken = default)
+    {
+        if (!context.Database.IsRelational())
+        {
+            return;
+        }
+
+        var conn = context.Database.GetDbConnection();
+        var wasClosed = conn.State != ConnectionState.Open;
+        if (wasClosed)
+        {
+            await conn.OpenAsync(cancellationToken);
+        }
+
+        try
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT to_regclass('public.official_exam_sessions') IS NOT NULL;";
+            if ((bool)(await cmd.ExecuteScalarAsync(cancellationToken))! == false)
+            {
+                return;
+            }
+
+            cmd.CommandText = """
+                SELECT semester_id, course_id, exam_attempt_type, COUNT(*) AS dup_count
+                FROM official_exam_sessions
+                GROUP BY semester_id, course_id, exam_attempt_type
+                HAVING COUNT(*) > 1
+                LIMIT 5;
+                """;
+            var duplicates = new List<string>();
+            using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    duplicates.Add(
+                        $"semester={reader[0]}, course={reader[1]}, attempt={reader[2]} (count={reader[3]})");
+                }
+            }
+
+            if (duplicates.Count > 0)
+            {
+                throw new InvalidOperationException(
+                    $"[FAIL CLOSED] Pre-migration preflight phát hiện đợt thi trùng (semester_id, course_id, exam_attempt_type) trong official_exam_sessions trước khi áp dụng uq_official_exam_sessions_semester_course_attempt: {string.Join("; ", duplicates)}. Hãy xóa bớt đợt thi trùng trước khi nâng cấp.");
+            }
+        }
+        finally
+        {
+            if (wasClosed && conn.State == ConnectionState.Open)
+            {
+                await conn.CloseAsync();
+            }
+        }
     }
 
     public static async Task ValidatePracticeAnswersUniquePreflightAsync(OralExamDbContext context, CancellationToken cancellationToken = default)
@@ -716,12 +781,44 @@ $reconcile_post$;
                 }
             }
 
+            // 2c. Kiểm tra 2 Foreign Keys của Migration #25 (AddBlueprintRubricsAndBandDescriptors) đã validated
+            var requiredBlueprintRubricForeignKeys = new[]
+            {
+                "FK_exam_structure_sections_rubrics_rubric_id",
+                "FK_exam_structure_slots_rubrics_rubric_id"
+            };
+            var bpFkNamesSql = string.Join(", ", requiredBlueprintRubricForeignKeys.Select(fk => $"'{fk}'"));
+            cmd.CommandText = $"""
+                SELECT conname FROM pg_constraint
+                WHERE contype = 'f'
+                  AND connamespace = 'public'::regnamespace
+                  AND convalidated = true
+                  AND conname IN ({bpFkNamesSql});
+                """;
+            var foundBpFks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    foundBpFks.Add(reader.GetString(0));
+                }
+            }
+
+            foreach (var fk in requiredBlueprintRubricForeignKeys)
+            {
+                if (!foundBpFks.Contains(fk))
+                {
+                    throw new InvalidOperationException(
+                        $"[FAIL CLOSED] Startup Verification Probe: Thiếu Foreign Key '{fk}' của Migration #25!");
+                }
+            }
+
             // 3. Kiểm tra đủ các Unique / Covering / Functional Indexes bắt buộc (indisvalid = true)
             var requiredIndexes = new (string Table, string Index, bool MustBeUnique)[]
             {
                 ("course_question_types", "uq_course_question_types_course_name_ci", true),
                 ("exam_structures", "uq_exam_structures_active_official_course", true),
-                ("exam_structures", "uq_exam_structures_official_course_version", true),
+                ("exam_structures", "uq_exam_structures_official_group_version", true),
                 ("exam_structures", "uq_exam_structures_parent_linear", true),
                 ("exam_structure_sections", "uq_exam_structure_sections_order", true),
                 ("exam_structure_slots", "uq_exam_structure_slots_section_order", true),
@@ -755,6 +852,8 @@ $reconcile_post$;
                 ("pronunciation_assessments", "uq_pronunciation_assessments_exam_submission_id", true),
                 ("exam_recovery_incidents", "IX_exam_recovery_incidents_TicketId_Status", false),
                 ("exam_recovery_incidents", "IX_exam_recovery_incidents_TicketId", true),
+                ("exam_structure_sections", "ix_exam_structure_sections_rubric", false),
+                ("exam_structure_slots", "ix_exam_structure_slots_rubric", false),
                 ("pending_recording_deletions", "IX_pending_recording_deletions_delete_after_utc", false),
                 ("recording_takes", "IX_recording_takes_object_key", true)
             };
@@ -1005,7 +1104,10 @@ $reconcile_post$;
                 ("student_exam_tickets", "last_sync_at"),
                 ("exam_recovery_incidents", "CompensationSeconds"),
                 ("pending_recording_deletions", "object_key"),
-                ("pending_recording_deletions", "delete_after_utc")
+                ("pending_recording_deletions", "delete_after_utc"),
+                ("exam_structure_sections", "rubric_id"),
+                ("exam_structure_slots", "rubric_id"),
+                ("rubric_criteria", "band_descriptors_json")
             };
             var pr101ColumnsSql = string.Join(", ", requiredPr101Columns.Select(c => $"'{c.Table}.{c.Column}'"));
             cmd.CommandText = $"""
@@ -1030,6 +1132,21 @@ $reconcile_post$;
                     throw new InvalidOperationException(
                         $"[FAIL CLOSED] Startup Verification Probe: Thiếu cột 3NF bắt buộc '{column}' trên bảng '{table}'!");
                 }
+            }
+
+            // 8b. Kiểm tra đúng kiểu jsonb cho rubric_criteria.band_descriptors_json (Migration #25)
+            cmd.CommandText = """
+                SELECT data_type
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = 'rubric_criteria'
+                  AND column_name = 'band_descriptors_json';
+                """;
+            var bandDescriptorsDataType = await cmd.ExecuteScalarAsync(cancellationToken) as string;
+            if (!string.Equals(bandDescriptorsDataType, "jsonb", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    $"[FAIL CLOSED] Startup Verification Probe: Cột 'rubric_criteria.band_descriptors_json' phải có kiểu 'jsonb' (hiện tại: '{bandDescriptorsDataType ?? "null"}')!");
             }
 
             // 9. Hàm + trigger validate_exam_distribution (chống trùng bộ đề giữa các phòng/ca ở tầng CSDL, migration ShiftExamDistribution)

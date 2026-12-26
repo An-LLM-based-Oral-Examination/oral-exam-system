@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { Link, MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { QuestionStudioPage } from '../QuestionStudioPage'
 import type { QuestionDetail, QuestionSummary } from '@/types/rubric.types'
@@ -363,6 +363,33 @@ describe('QuestionStudioPage review queue & batch approval', () => {
     })))
   })
 
+  it('restores the instructor draft tab and bank search independently across sidebar switches', async () => {
+    mocks.role = 'Instructor'
+    const draft = { ...selfSubmittedQuestion, approvalStatus: 'DRAFT' as const }
+    mocks.getQuestions.mockResolvedValue({
+      items: [draft], totalCount: 1, pageNumber: 1, pageSize: 12, totalPages: 1,
+    })
+    render(
+      <MemoryRouter initialEntries={['/lecturer/question-bank']}>
+        <Link to="/lecturer/question-bank">Mine</Link>
+        <Link to="/lecturer/question-bank?view=bank">Bank</Link>
+        <QuestionStudioPage />
+      </MemoryRouter>,
+    )
+    await screen.findByText(draft.title)
+    fireEvent.click(screen.getByRole('tab', { name: /Bản nháp/ }))
+    fireEvent.click(await screen.findByRole('checkbox'))
+    fireEvent.click(screen.getByRole('link', { name: 'Bank' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Mở tìm kiếm câu hỏi' }))
+    const search = screen.getByRole('searchbox', { name: 'Tìm kiếm câu hỏi' })
+    fireEvent.change(search, { target: { value: 'rubric' } })
+    fireEvent.click(screen.getByRole('link', { name: 'Mine' }))
+    await screen.findByRole('tab', { name: /Bản nháp/, selected: true })
+    expect(await screen.findByRole('checkbox')).not.toBeChecked()
+    fireEvent.click(screen.getByRole('link', { name: 'Bank' }))
+    expect(await screen.findByRole('searchbox', { name: 'Tìm kiếm câu hỏi' })).toHaveValue('rubric')
+  })
+
   it('shows question selection only in the draft status tab', async () => {
     mocks.role = 'Instructor'
     const draft = { ...selfSubmittedQuestion, approvalStatus: 'DRAFT' as const }
@@ -421,10 +448,7 @@ describe('QuestionStudioPage review queue & batch approval', () => {
       </MemoryRouter>,
     )
 
-    expect(await screen.findByRole('tab', { name: 'Câu hỏi của tôi' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    )
+    expect(await screen.findByText('Câu hỏi của tôi')).toBeInTheDocument()
     expect(screen.queryByRole('tab', { name: /Chờ phê duyệt/ })).toBeNull()
     await waitFor(() =>
       expect(mocks.getQuestions).toHaveBeenCalledWith(
@@ -489,10 +513,7 @@ describe('QuestionStudioPage review queue & batch approval', () => {
         </MemoryRouter>,
       )
 
-      expect(await screen.findByRole('tab', { name: 'Câu hỏi của tôi' })).toHaveAttribute(
-        'aria-selected',
-        'true',
-      )
+      expect(await screen.findByText('Câu hỏi của tôi')).toBeInTheDocument()
       expect(screen.queryByRole('tab', { name: /Chờ phê duyệt/ })).toBeNull()
       expect(screen.queryByRole('button', { name: /Duyệt nhanh/ })).toBeNull()
       expect(screen.queryByRole('button', { name: 'Phê duyệt' })).toBeNull()

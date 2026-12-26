@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight, CalendarDays, Clock3, DoorOpen, RefreshCw, Ticket } from 'lucide-react'
 import { useAuth } from '@/hooks/useAuth'
+import { canonicalRole } from '@/routes/routeAccess'
 import { officialExamService } from '@/services/officialExam.service'
 import type { ExamShift } from '@/types/officialExam.types'
 import { cn } from '@/lib/utils'
@@ -22,8 +23,9 @@ function formatShiftStatusLabel(status?: string | null) {
   if (normalized === 'SCHEDULED') return 'Sắp tới'
   if (normalized === 'IN_PROGRESS' || normalized === 'ACTIVE') return 'Đang diễn ra'
   if (normalized === 'COMPLETED' || normalized === 'CLOSED') return 'Đã kết thúc'
+  if (normalized === 'CANCELLED') return 'Đã hủy'
   if (normalized === 'PUBLISHED') return 'Đã công bố điểm'
-  return status || 'Chưa xác định'
+  return 'Chưa xác định'
 }
 
 function isActiveStatus(status?: string | null) {
@@ -95,6 +97,9 @@ function statusChip(status?: string | null) {
   if (isDoneStatus(status)) {
     return <span className={ds.successChip}>{formatShiftStatusLabel(status)}</span>
   }
+  if (normalizeStatus(status) === 'CANCELLED') {
+    return <span className={ds.dangerChip}>{formatShiftStatusLabel(status)}</span>
+  }
   return <span className={ds.mutedChip}>{formatShiftStatusLabel(status)}</span>
 }
 
@@ -120,8 +125,11 @@ export function ProctorShiftsPage() {
     setLoading(true)
     setError('')
     try {
+      const normalizedRole = canonicalRole(userRole)
       const query =
-        userRole === 'Proctor' || userRole === 'proctor' ? { proctorUserId: userId } : undefined
+        normalizedRole === 'Proctor' || normalizedRole === 'Instructor'
+          ? { proctorUserId: userId }
+          : undefined
       const list = await officialExamService.getShifts(query)
       if (epoch !== epochRef.current) return
       setShifts(sortShifts(Array.isArray(list) ? list : []))

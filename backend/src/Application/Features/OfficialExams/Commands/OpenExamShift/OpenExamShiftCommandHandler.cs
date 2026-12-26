@@ -77,24 +77,11 @@ public sealed class OpenExamShiftCommandHandler : IRequestHandler<OpenExamShiftC
                     return Result<ExamShiftResponse>.Failure(semesterWindowError);
                 }
 
-                var blueprintDurationMinutes = session.ExamStructureId.HasValue
-                    ? await _context.ExamStructures.AsNoTracking()
-                        .Where(es => es.Id == session.ExamStructureId.Value)
-                        .Select(es => (int?)es.DurationMinutes)
-                        .FirstOrDefaultAsync(ct)
-                    : await _context.ExamStructures.AsNoTracking()
-                        .Where(es => es.CourseId == session.CourseId
-                            && es.StructureKind == ExamStructureKind.Official
-                            && es.IsActive)
-                        .Select(es => (int?)es.DurationMinutes)
-                        .FirstOrDefaultAsync(ct);
                 var shiftDurationMinutes = (endTimeUtc - startTimeUtc).TotalMinutes;
-                if (blueprintDurationMinutes.HasValue
-                    && blueprintDurationMinutes.Value > 0
-                    && shiftDurationMinutes < blueprintDurationMinutes.Value)
+                if (shiftDurationMinutes < OfficialExamRules.MinShiftDurationMinutes)
                 {
                     return Result<ExamShiftResponse>.Failure(
-                        $"UNPROCESSABLE: SHIFT_DURATION_SHORTER_THAN_BLUEPRINT: Độ dài ca thi ({(int)Math.Floor(shiftDurationMinutes)} phút) ngắn hơn thời lượng Khung đề thi ({blueprintDurationMinutes.Value} phút). Vui lòng kéo dài khung giờ ca thi.");
+                        $"UNPROCESSABLE: SHIFT_DURATION_TOO_SHORT: Độ dài ca thi ({(int)Math.Floor(shiftDurationMinutes)} phút) phải tối thiểu {OfficialExamRules.MinShiftDurationMinutes} phút.");
                 }
 
                 if (request.ExaminerUserId == request.ProctorUserId)
@@ -105,7 +92,7 @@ public sealed class OpenExamShiftCommandHandler : IRequestHandler<OpenExamShiftC
                 var proctor = await _context.Users.AsNoTracking().FirstOrDefaultAsync(user => user.Id == request.ProctorUserId, ct);
                 if (proctor is null
                     || !proctor.IsActive
-                    || proctor.Role != UserRole.Proctor)
+                    || !OfficialExamStaffRules.IsEligibleProctorRole(proctor.Role))
                 {
                     return Result<ExamShiftResponse>.Failure(OfficialExamErrors.ProctorInvalid);
                 }
@@ -116,6 +103,17 @@ public sealed class OpenExamShiftCommandHandler : IRequestHandler<OpenExamShiftC
                     || examiner.Role != UserRole.Lecturer)
                 {
                     return Result<ExamShiftResponse>.Failure("Giảng viên chấm thi phải là giảng viên đang hoạt động.");
+                }
+
+                if (!await OfficialExamStaffRules.IsExaminerEligibleForCourseAsync(
+                    _context,
+                    session.CourseId,
+                    session.SemesterId != Guid.Empty ? session.SemesterId : null,
+                    examiner.Id,
+                    ct))
+                {
+                    return Result<ExamShiftResponse>.Failure(
+                        "UNPROCESSABLE: Giám khảo chấm thi phải là Giảng viên thuộc bộ môn của môn thi này.");
                 }
 
                 var scheduleConflict = await OfficialExamSchedulingHelper.FindShiftScheduleConflictAsync(

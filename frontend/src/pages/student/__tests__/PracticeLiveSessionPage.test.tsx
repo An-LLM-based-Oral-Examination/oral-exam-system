@@ -1,9 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PracticeLiveSessionPage } from '../PracticeLiveSessionPage'
 import { courseService } from '@/services/course.service'
 import { practiceService } from '@/services/practice.service'
+import { saveLiveDraft } from '@/utils/livePracticeStorage'
 import type {
   GeminiLiveCallbacks,
   GeminiLiveSessionController,
@@ -174,17 +175,20 @@ const COMPLETE_RESPONSE = {
 }
 
 function renderLivePage(harness: FakeLiveHarness, path = `/practice/live?courseId=${COURSE_ID}`) {
-  return render(
-    <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route
-          path="/practice/live"
-          element={<PracticeLiveSessionPage createLiveController={() => harness.controller} />}
-        />
-        <Route path="/practice" element={<div data-testid="classic-practice-page">Classic MF-01</div>} />
-      </Routes>
-    </MemoryRouter>,
+  const router = createMemoryRouter(
+    [
+      {
+        path: '/practice/live',
+        element: <PracticeLiveSessionPage createLiveController={() => harness.controller} />,
+      },
+      {
+        path: '/practice',
+        element: <div data-testid="classic-practice-page">Classic MF-01</div>,
+      },
+    ],
+    { initialEntries: [path] },
   )
+  return render(<RouterProvider router={router} />)
 }
 
 async function enterActiveDiscussion(harness: FakeLiveHarness) {
@@ -712,6 +716,67 @@ describe('PracticeLiveSessionPage — 9-State Deterministic Lifecycle', () => {
     await waitFor(() => {
       expect(practiceService.abortLiveSession).toHaveBeenCalledWith(SESSION_ID, {
         reason: 'ws_connect_failed',
+        hadAnyUserTurn: false,
+      })
+    })
+  })
+
+  it('[P1-25] calls best-effort /abort when discarding a recovered draft or clicking Thử lại after failed /complete', async () => {
+    // Sub-case A: Discard recovered draft calls abortLiveSession
+    saveLiveDraft({
+      sessionId: SESSION_ID,
+      courseId: COURSE_ID,
+      courseCode: 'PRN231',
+      courseName: 'PRN231',
+      turns: [
+        {
+          role: 'student',
+          text: 'Dependency injection decouples components.',
+          timestampMs: Date.now() - 20_000,
+        },
+      ],
+      startedAtMs: Date.now() - 30_000,
+      durationSeconds: 30,
+      offTopicStrikes: 0,
+    })
+    vi.mocked(practiceService.abortLiveSession).mockResolvedValue({
+      sessionId: SESSION_ID,
+      status: 'aborted',
+      quotaRefunded: true,
+      remainingSessionsTodayForCourse: 3,
+    })
+    const harnessA = createFakeControllerHarness()
+    const { unmount: unmountA } = renderLivePage(harnessA)
+
+    const discardBtn = await screen.findByRole('button', { name: /Bỏ bản nháp/i })
+    fireEvent.click(discardBtn)
+    await waitFor(() => {
+      expect(practiceService.abortLiveSession).toHaveBeenCalledWith(SESSION_ID, {
+        reason: 'draft_discarded_by_student',
+        hadAnyUserTurn: true,
+      })
+    })
+    unmountA()
+
+    // Sub-case B: Clicking "Thử lại" after failed /complete calls abortLiveSession
+    vi.mocked(practiceService.abortLiveSession).mockClear()
+    vi.mocked(practiceService.completeLiveSession).mockRejectedValueOnce({
+      status: 503,
+      detail: 'Dịch vụ tổng kết đang bận.',
+    })
+    const harnessB = createFakeControllerHarness()
+    renderLivePage(harnessB)
+    fireEvent.click(await screen.findByRole('button', { name: /Kiểm tra micro & vào trò chuyện/i }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: /tai nghe/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Bắt đầu trò chuyện ngay/i }))
+    await screen.findByText('Trò chuyện trực tiếp bằng giọng nói')
+    fireEvent.click(screen.getByRole('button', { name: /Kết thúc & Tổng kết buổi học/i }))
+
+    const retryResetBtn = await screen.findByRole('button', { name: /^Thử lại$/i })
+    fireEvent.click(retryResetBtn)
+    await waitFor(() => {
+      expect(practiceService.abortLiveSession).toHaveBeenCalledWith(SESSION_ID, {
+        reason: 'complete_retry_aborted_by_student',
         hadAnyUserTurn: false,
       })
     })

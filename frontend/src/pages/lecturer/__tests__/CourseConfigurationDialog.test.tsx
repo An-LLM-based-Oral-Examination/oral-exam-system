@@ -47,11 +47,11 @@ describe('CourseConfigurationDialog', () => {
     const onClose = vi.fn()
     render(<CourseConfigurationDialog courseId="course-1" onClose={onClose} />)
 
-    const bufferInput = await screen.findByLabelText(/Thời gian kiểm tra nhận diện/i)
+    const bufferInput = await screen.findByLabelText(/Kiểm tra nhận diện/i)
     const modeSelect = screen.getByLabelText(/Chế độ nhập câu trả lời/i)
 
     expect(bufferInput).toHaveValue(60)
-    expect(modeSelect).toHaveValue('VoiceWithTranscriptEdit')
+    expect(modeSelect).toHaveTextContent('Giọng nói kèm chỉnh sửa nội dung nhận diện')
 
     fireEvent.change(bufferInput, { target: { value: '5' } })
     fireEvent.click(screen.getByRole('button', { name: 'Lưu cấu hình' }))
@@ -61,7 +61,8 @@ describe('CourseConfigurationDialog', () => {
     expect(courseService.updateConfiguration).not.toHaveBeenCalled()
 
     fireEvent.change(bufferInput, { target: { value: '120' } })
-    fireEvent.change(modeSelect, { target: { value: 'VoiceOnly' } })
+    fireEvent.click(modeSelect)
+    fireEvent.click(await screen.findByRole('option', { name: 'Chỉ giọng nói' }))
     fireEvent.click(screen.getByRole('button', { name: 'Lưu cấu hình' }))
 
     await waitFor(() =>

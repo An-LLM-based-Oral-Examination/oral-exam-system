@@ -40,6 +40,13 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
             return Result<StudentWorkstationTicketResponse>.Failure(validation.Errors[0].ErrorMessage);
         }
 
+        if (_kioskSecurityOptions.EnforceMinimumVersion
+            && !KioskVersionPolicy.IsSupported(request.KioskVersion, _kioskSecurityOptions.MinimumSupportedVersion))
+        {
+            return Result<StudentWorkstationTicketResponse>.Failure(
+                KioskVersionPolicy.UpgradeRequiredError(_kioskSecurityOptions.MinimumSupportedVersion));
+        }
+
         var actor = await _context.Users.AsNoTracking()
             .FirstOrDefaultAsync(user => user.Id == request.ActorUserId, cancellationToken);
         if (actor is null || !actor.IsActive || actor.Role != UserRole.Student)
@@ -89,9 +96,8 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
                         || !string.IsNullOrWhiteSpace(item.DeviceId)
                         || item.DeviceUnlockCount > 0
                         || item.ExamStartedAt.HasValue);
-                return hasStartedOnKioskOrBeyond
-                    ? ExamShiftWindow.CanReconnect(item, request.AtUtc)
-                    : ExamShiftWindow.Contains(item.Shift, request.AtUtc);
+                return ExamShiftWindow.ContainsPreShiftCheckInWindow(item.Shift, request.AtUtc)
+                    || (hasStartedOnKioskOrBeyond && ExamShiftWindow.CanReconnect(item, request.AtUtc));
             })
             .ToList();
         if (inWindow.Count == 0)
@@ -117,20 +123,30 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
             return Result<StudentWorkstationTicketResponse>.Failure(deviceError);
         }
 
+        if (string.IsNullOrWhiteSpace(ticket.DeviceId)
+            && OfficialExamDeviceGuard.TryNormalizeDeviceId(request.DeviceId, out var normalizedDeviceId)
+            && await OfficialExamDeviceBindingPolicy.IsRevokedPreviousDevicePendingRebindAsync(
+                _context, ticket, normalizedDeviceId, isSealedRetry: false, cancellationToken))
+        {
+            return Result<StudentWorkstationTicketResponse>.Failure(OfficialExamErrors.DeviceMismatch);
+        }
+
         var hasBoundDevice = !string.IsNullOrWhiteSpace(ticket.DeviceId)
             && !string.IsNullOrWhiteSpace(ticket.DeviceSessionTokenHash);
         var sessionTokenSatisfied = hasBoundDevice
             && OfficialExamDeviceGuard.VerifySessionToken(request.KioskSessionToken, ticket.DeviceSessionTokenHash);
 
+        var nowUtc = TicketSectionClockHelper.AsUtc(request.AtUtc);
+        var hasReachedShiftStart = ticket.Shift.StartTime == default
+            || nowUtc >= TicketSectionClockHelper.AsUtc(ticket.Shift.StartTime);
         var canExposeQuestions =
-            sessionTokenSatisfied && ticket.ResumeState is not ("HOLD" or "RESUME_READY" or "BLOCKED")
+            sessionTokenSatisfied && ticket.ResumeState is not ("HOLD" or "RESUME_READY" or "BLOCKED" or "SYNC_ONLY" or "SEALED_SYNC")
             && !ticket.IsLocked
+            && hasReachedShiftStart
             && string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
             && ticket.Shift.IsExamPublished
             && string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal);
         var hasStartedExam = ticket.ExamStartedAt.HasValue;
-
-        var nowUtc = TicketSectionClockHelper.AsUtc(request.AtUtc);
         var effectiveExamDeadline = TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, ticket.Shift);
         var examSetId = ticket.SessionSet?.ExamSetId;
         string? examSetCode = null;
@@ -194,6 +210,63 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
         }
 
         var aggregateConfig = OfficialExamHandedOverSetResolver.ResolveTicketAggregateFallback(examSetQuestions);
+
+        // A sealed or sync-only retry needs routing identifiers, never prompts, media, grading data or previous answers.
+        if (sessionTokenSatisfied
+            && ticket.ResumeState is ("SEALED_SYNC" or "SYNC_ONLY")
+            && !ticket.IsLocked
+            && hasReachedShiftStart
+            && hasStartedExam
+            && string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal)
+            && string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
+            && ticket.Shift.IsExamPublished)
+        {
+            var maskedQuestions = examSetQuestions.Select(esq =>
+            {
+                var sc = OfficialExamHandedOverSetResolver.ResolveSlotConfig(esq, examSetQuestions.Count);
+                var resolvedQuestionType = (esq.StructureSlot is not null && questionTypesById.TryGetValue(esq.StructureSlot.QuestionTypeId, out var slotQt)
+                        ? slotQt
+                        : null)
+                    ?? questionTypesById.GetValueOrDefault(esq.ExamQuestion.QuestionTypeId);
+                var typeCode = resolvedQuestionType?.Code?.Trim().ToUpperInvariant();
+                var resolvedArchetypeCode = resolvedQuestionType?.ArchetypeCode ?? sc.ArchetypeCode;
+                var resolvedGradingMode = esq.StructureSlot is not null && SlotGradingMode.IsValid(esq.StructureSlot.GradingMode)
+                    ? sc.GradingMode
+                    : QuestionArchetype.GetDefaultGradingMode(resolvedArchetypeCode);
+                return new WorkstationExamQuestionDto(esq.ExamQuestionId, esq.OrderIndex, "—", "—", "—", "—",
+                    StructureSlotId: sc.StructureSlotId, SectionId: sc.SectionId, SectionOrderIndex: sc.SectionOrderIndex,
+                    SlotOrderInSection: sc.SlotOrderInSection, InputMode: sc.InputMode, GradingMode: resolvedGradingMode,
+                    ArchetypeCode: resolvedArchetypeCode, MaxReRecordings: sc.MaxReRecordings,
+                    QuestionTypeCode: typeCode,
+                    Items: (esq.ExamQuestion.Items ?? []).OrderBy(item => item.OrderIndex)
+                        .Select(item => new KioskQuestionItemDto(item.Id, item.OrderIndex, "—", 1m)).ToList());
+            }).ToList();
+            workstationQuestions = maskedQuestions;
+
+            var orderedMaskedSections = (ticket.SessionSet?.Structure?.Sections ?? [])
+                .OrderBy(s => s.OrderIndex)
+                .ToList();
+            kioskSections = orderedMaskedSections
+                .Select(sec => new KioskExamSectionDto(
+                    sec.Id,
+                    sec.OrderIndex,
+                    "—",
+                    null,
+                    sec.DurationMinutes,
+                    maskedQuestions
+                        .Where(q => q.SectionId == sec.Id)
+                        .OrderBy(q => q.SlotOrderInSection)
+                        .ThenBy(q => q.OrderIndex)
+                        .Select(q => q.QuestionId)
+                        .ToList(),
+                    HasStrictSlotTimers: timedSectionIds.Contains(sec.Id),
+                    AllowSlotCarryOver: timedSectionIds.Contains(sec.Id) && sec.AllowSlotCarryOver,
+                    SlotIds: (sec.Slots ?? [])
+                        .OrderBy(sl => sl.SlotOrderInSection)
+                        .Select(sl => sl.Id)
+                        .ToList()))
+                .ToList();
+        }
 
         if (canExposeQuestions && ticket.SessionSet is not null)
         {
@@ -262,7 +335,7 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
                 // Tuyệt đối KHÔNG lộ ExpectedAnswer / ScoringNotes sang Kiosk thí sinh!
                 // Ở Lobby (chưa bấm Bắt đầu — !hasStartedExam), chỉ giữ metadata slot (để questions.length > 0 tương thích Desktop Kiosk v2.0)
                 // và ẩn toàn bộ nội dung đề thi để chống rò rỉ đề trước khi chạy đồng hồ.
-                if (!hasStartedExam || ticket.ResumeState == "SYNC_ONLY")
+                if (!hasStartedExam)
                 {
                     questionDtos.Add(new WorkstationExamQuestionDto(
                         esq.ExamQuestionId,
@@ -442,7 +515,7 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
         var followUps = canExposeQuestions
             ? await _context.ExamQuestionSubmissions
                 .AsNoTracking()
-                .Where(s => s.TicketId == ticket.Id && (s.IsFollowUp || s.GeneratedFollowUpPrompt != null || s.AudioVerifiedAt != null))
+                .Where(s => s.TicketId == ticket.Id && (s.IsFollowUp || s.GeneratedFollowUpPrompt != null || (s.AudioVerifiedAt != null && (s.RecordingFinalized || s.SelectedTakeNumber == null))))
                 .OrderBy(s => s.SubmittedAt)
                 .ThenBy(s => s.FollowUpIndex)
                 .Select(s => new WorkstationFollowUpItemDto(
@@ -465,7 +538,8 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
                 .Where(s => s.TicketId == ticket.Id
                     && s.QuestionItemId != null
                     && s.FollowUpIndex == 0
-                    && s.GradingStatus != "draft")
+                    && s.GradingStatus != "draft"
+                    && (s.RecordingFinalized || s.SelectedTakeNumber == null || !string.IsNullOrWhiteSpace(s.WrittenAnswerText)))
                 .Select(s => s.QuestionItemId!.Value)
                 .Distinct()
                 .ToListAsync(cancellationToken)
@@ -542,6 +616,7 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
             DirectCheckInVerificationStatus: ticket.DirectCheckInVerificationStatus,
             DirectCheckInVerificationRequestedAtUtc: ticket.DirectCheckInVerificationRequestedAt,
             DirectCheckInVerificationConfirmedAtUtc: ticket.DirectCheckInVerificationConfirmedAt,
-            ResumeState: ticket.ResumeState));
+            ResumeState: ticket.ResumeState,
+            CompensatedSeconds: ticket.CompensatedSeconds));
     }
 }

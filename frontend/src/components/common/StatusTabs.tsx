@@ -5,7 +5,7 @@ import { useGlidingPill } from '@/components/examination-officer/useGlidingPill'
 interface StatusOption<T extends string> {
   value: T
   label: ReactNode
-  count?: number
+  count?: number | string
   dotClass?: string
   countIdleClass?: string
 }

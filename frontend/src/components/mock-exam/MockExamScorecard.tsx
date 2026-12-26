@@ -1,3 +1,4 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
 import { useMemo, useState } from 'react'
 import { AlertTriangle, ChevronDown, Clock3, MessageSquareText, Trophy } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -32,7 +33,7 @@ function isQuestionPendingEvaluation(
 function formatDateTime(value: string) {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
-  return new Intl.DateTimeFormat('vi-VN', {
+  return formatViDateTime(date, {
     hour: '2-digit',
     minute: '2-digit',
     day: '2-digit',
@@ -40,7 +41,7 @@ function formatDateTime(value: string) {
     year: 'numeric',
     hour12: false,
     timeZone: 'Asia/Ho_Chi_Minh',
-  }).format(date)
+  })
 }
 
 function formatScore(value: number, digits = 2) {
@@ -138,8 +139,8 @@ function CriteriaBlock({ question }: { question: MockExamQuestionScore }) {
                 {formatScore(criterion.score, 1)}/{formatScore(criterion.maxScore, 1)}
               </p>
             </div>
-            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#eef2f7]">
-              <div className="h-full rounded-full bg-[#4f7df0]" style={{ width: `${ratio}%` }} />
+            <div className="mt-2 overflow-hidden rounded-full progress-track">
+              <div className="h-full rounded-full progress-fill" style={{ width: `${ratio}%` }} />
             </div>
             {criterion.comment && (
               <p className="mt-2 text-sm leading-relaxed text-[#1E3A5F]">{criterion.comment}</p>
@@ -160,6 +161,27 @@ export function MockExamScorecard({ scorecard }: { scorecard: MockExamScorecardD
     () => scorecard.questions.filter((item) => !item.isFollowUp),
     [scorecard.questions],
   )
+  const cloBreakdown = useMemo(() => {
+    if (isGradingPending) return []
+    const grouped = new Map<string, { cloCode: string; count: number; totalScore: number }>()
+    for (const question of mainQuestions) {
+      const code = question.cloCode?.trim()
+      if (!code) continue
+      const key = code.toUpperCase()
+      const existing = grouped.get(key)
+      if (existing) {
+        existing.count += 1
+        existing.totalScore += question.score
+      } else {
+        grouped.set(key, { cloCode: code, count: 1, totalScore: question.score })
+      }
+    }
+    return Array.from(grouped.values()).map((entry) => ({
+      cloCode: entry.cloCode,
+      count: entry.count,
+      averageScore: entry.count > 0 ? entry.totalScore / entry.count : 0,
+    }))
+  }, [isGradingPending, mainQuestions])
   const followUpsByParent = useMemo(() => {
     const map = new Map<string, MockExamQuestionScore[]>()
     for (const item of scorecard.questions) {
@@ -251,6 +273,28 @@ export function MockExamScorecard({ scorecard }: { scorecard: MockExamScorecardD
           <div className="mx-5 mb-4 flex items-start gap-2 rounded-xl border border-[#f1c7ce] bg-[#fff5f6] p-3 text-sm leading-relaxed text-[#ae3d50]">
             <AlertTriangle className="mt-0.5 size-4 shrink-0" />
             Bài được nộp sau giờ cho phép. Các câu chưa trả lời được tính 0 điểm.
+          </div>
+        )}
+        {cloBreakdown.length > 0 && (
+          <div className="border-t border-[#E2ECF5] bg-[#F8FBFE] px-5 py-3">
+            <p className="text-xs font-bold tracking-[0.04em] text-[#1C4D8D] uppercase">
+              Tổng hợp điểm theo chuẩn đầu ra (CLO)
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {cloBreakdown.map((item) => (
+                <div
+                  key={item.cloCode}
+                  className="inline-flex items-center gap-2 rounded-xl border border-[#BFD4E8] bg-white px-3 py-1.5 text-xs text-[#0F2854]"
+                >
+                  <span className="font-bold text-[#1C4D8D]">
+                    {item.cloCode} · {item.count} câu
+                  </span>
+                  <span className="rounded-full bg-[#E7F3FB] px-2 py-0.5 font-bold text-[#0F2854] tabular-nums">
+                    {formatScore(item.averageScore)}/10
+                  </span>
+                </div>
+              ))}
+            </div>
           </div>
         )}
       </section>

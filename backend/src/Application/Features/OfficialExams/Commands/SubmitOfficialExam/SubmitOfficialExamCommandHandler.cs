@@ -9,9 +9,12 @@ using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Commands.SubmitOfficialExam;
 
-public sealed class SubmitOfficialExamCommandHandler(IApplicationDbContext context)
+public sealed class SubmitOfficialExamCommandHandler(
+    IApplicationDbContext context,
+    TimeProvider? clock = null)
     : IRequestHandler<SubmitOfficialExamCommand, Result<SubmitOfficialExamResponse>>
 {
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     public async Task<Result<SubmitOfficialExamResponse>> Handle(
         SubmitOfficialExamCommand request,
         CancellationToken cancellationToken)
@@ -56,6 +59,9 @@ public sealed class SubmitOfficialExamCommandHandler(IApplicationDbContext conte
             return Result<SubmitOfficialExamResponse>.Failure(deviceError);
         }
 
+        if (ticket.ResumeState is ("SEALED_SYNC" or "SYNC_ONLY") && !request.FinalizePerTurn)
+            return Result<SubmitOfficialExamResponse>.Failure("CONFLICT: SESSION_SYNC_ONLY");
+
         if (ticket.IsLocked)
         {
             return Result<SubmitOfficialExamResponse>.Failure(OfficialExamErrors.TicketLocked);
@@ -91,18 +97,20 @@ public sealed class SubmitOfficialExamCommandHandler(IApplicationDbContext conte
             return Result<SubmitOfficialExamResponse>.Failure(OfficialExamErrors.TicketNotInProgress);
         }
 
-        var recoveries = await context.ExamRecoveryIncidents.Where(i => i.TicketId == ticket.Id).ToListAsync(cancellationToken);
+        var recoveries = await context.OperationalIncidents().Where(i => i.TicketId == ticket.Id).ToListAsync(cancellationToken);
         if (ticket.PendingAnswerCount > 0)
             return Result<SubmitOfficialExamResponse>.Failure("CONFLICT: PENDING_ANSWER_SYNC");
         if (recoveries.Any(i => i.Status == "OPEN" || (i.Status == "LATE_ALLOWED" && i.QuestionId != null)))
             return Result<SubmitOfficialExamResponse>.Failure("CONFLICT: UNRESOLVED_EXAM_INCIDENT");
+
+        var now = TicketSectionClockHelper.AsUtc(_clock.GetUtcNow().UtcDateTime);
 
         var shift = await context.RealExamSessionShifts
             .AsNoTracking()
             .FirstOrDefaultAsync(s => s.Id == ticket.ShiftId, cancellationToken);
         if (shift is not null)
         {
-            var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(shift, DateTime.UtcNow);
+            var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(shift, now, ticket);
             if (shiftWindowError is not null && !(request.FinalizePerTurn && ExamShiftWindow.IsOpenStatus(shift.Status)
                 && recoveries.Any(i => i.Kind == "SYNC_TIMEOUT" && (i.Status == "LATE_ALLOWED" || i.ConsumedAt.HasValue))))
             {
@@ -125,8 +133,6 @@ public sealed class SubmitOfficialExamCommandHandler(IApplicationDbContext conte
         var expectedQuestionIds = examSetQuestions
             .Select(x => x.ExamQuestionId)
             .ToList();
-
-        var now = DateTime.UtcNow;
 
         if (request.FinalizePerTurn && request.Answers is { Count: > 0 })
         {

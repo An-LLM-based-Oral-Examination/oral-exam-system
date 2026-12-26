@@ -40,11 +40,14 @@ public sealed record SubmitOfficialExamResponse(
     int SubmissionCount,
     bool IsKioskLocked = true);
 
+public sealed record OfflineSeal(string Key, long ElapsedMs, string Signature);
+
 public sealed record CreateQuestionAudioUploadAuthorizationRequest(
     int FollowUpIndex = 0,
     string? ExpectedSha256Base64 = null,
     Guid? QuestionItemId = null,
-    int? ExpectedRecordingCount = null);
+    int? ExpectedRecordingCount = null,
+    OfflineSeal? Seal = null);
 
 public sealed record SubmitOfficialQuestionAnswerRequest(
     int FollowUpIndex = 0,
@@ -62,7 +65,9 @@ public sealed record SubmitOfficialQuestionAnswerRequest(
     string? RecordingLeaseToken = null,
     bool EnableTakeSelection = false,
     int? LocalRecordingCount = null,
-    int? ConfirmedTakeNumber = null);
+    int? ConfirmedTakeNumber = null,
+    IReadOnlyList<DateTimeOffset?>? LocalTakeTimesUtc = null,
+    OfflineSeal? Seal = null);
 
 public sealed record SubmitOfficialQuestionAnswerResponse(
     Guid SubmissionId,

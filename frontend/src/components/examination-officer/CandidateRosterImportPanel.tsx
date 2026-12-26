@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import {
+  AlertTriangle,
   CheckCircle2,
   ClipboardCheck,
   FileSpreadsheet,
@@ -496,6 +497,9 @@ export function CandidateRosterImportPanel({
   const attemptLabel = formatAttemptTypeLabel(examAttemptType)
   const modeLabel = mode === 'REPLACE' ? 'Thay thế danh sách cũ' : 'Thêm vào danh sách hiện có'
   const previewRows = preview?.rows ?? []
+  const outOfClassValidCount = previewRows.filter(
+    (row) => row.isValid && !row.isEnrolledInSemester,
+  ).length
   const previewPageCount = Math.max(1, Math.ceil(previewRows.length / PREVIEW_PAGE_SIZE))
   const safePreviewPage = Math.min(previewPage, previewPageCount)
   const pagedPreviewRows = previewRows.slice(
@@ -514,7 +518,7 @@ export function CandidateRosterImportPanel({
         <div
           className={cn(
             eoUi.cardHeader,
-            'flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between',
+            'flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between',
           )}
         >
           <div className="min-w-0">
@@ -523,17 +527,52 @@ export function CandidateRosterImportPanel({
                 Danh sách thí sinh dự thi · {attemptLabel}
               </h3>
               <span className={eoUi.pillBrand}>{sessionTotalCount} thí sinh</span>
+              <span className={eoUi.pillNeutral}>
+                {isSearching
+                  ? `${candidatesPage?.totalCount ?? 0} khớp · ${candidatesPage?.allocatedCount ?? 0}/${sessionTotalCount} đã xếp phòng`
+                  : `${candidatesPage?.allocatedCount ?? 0}/${sessionTotalCount} đã xếp phòng`}
+              </span>
             </div>
             <p className={eoUi.cardHint}>
-              Chỉ cần cột MSSV · tối đa 2 MB (tối đa 2.000 dòng). Hệ thống tự xếp ghế và gán thiết bị khi thí sinh dự thi.
+              Tìm kiếm MSSV hoặc họ tên, gỡ thí sinh chưa xếp phòng hoặc cập nhật nhanh danh sách bên dưới.
             </p>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="relative block w-full sm:w-56">
+              <span className="sr-only">Tìm kiếm thí sinh theo MSSV hoặc họ tên</span>
+              <Search
+                className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#314D70]"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                className={cn(eoUi.inputField, 'h-9 pl-9 text-xs')}
+                placeholder="Tìm MSSV hoặc họ tên…"
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value)
+                  setPageNumber(1)
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              className={cn(eoUi.btnOutline, 'h-9 px-3 text-xs')}
+              disabled={downloadingFormat !== null || committing}
+              onClick={() => void handleDownloadTemplate('xlsx')}
+            >
+              {downloadingFormat === 'xlsx' ? (
+                <LoaderCircle className="size-3.5 animate-spin" />
+              ) : (
+                <FileSpreadsheet className="size-3.5" />
+              )}
+              Tải mẫu Excel (.xlsx)
+            </button>
             {canManualAdd ? (
               <div
                 role="tablist"
                 aria-label="Phương thức thêm thí sinh"
-                className="inline-flex rounded-xl border border-[#8AB4DC] bg-[#EDF5FD] p-0.5"
+                className="inline-flex h-9 items-center rounded-xl border border-[#8AB4DC] bg-[#EDF5FD] p-0.5"
               >
                 <button
                   type="button"
@@ -544,7 +583,7 @@ export function CandidateRosterImportPanel({
                     setError('')
                   }}
                   className={cn(
-                    'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
+                    'inline-flex h-full items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors',
                     entryMode === 'file'
                       ? 'bg-[#1C4D8D] text-white shadow-xs'
                       : 'text-[#1C4D8D] hover:bg-white/70',
@@ -561,7 +600,7 @@ export function CandidateRosterImportPanel({
                     setError('')
                   }}
                   className={cn(
-                    'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
+                    'inline-flex h-full items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors',
                     entryMode === 'manual'
                       ? 'bg-[#1C4D8D] text-white shadow-xs'
                       : 'text-[#1C4D8D] hover:bg-white/70',
@@ -571,23 +610,72 @@ export function CandidateRosterImportPanel({
                 </button>
               </div>
             ) : null}
-            <button
-              type="button"
-              className={eoUi.btnOutline}
-              disabled={downloadingFormat !== null || committing}
-              onClick={() => void handleDownloadTemplate('xlsx')}
-            >
-              {downloadingFormat === 'xlsx' ? (
-                <LoaderCircle className="size-4 animate-spin" />
-              ) : (
-                <FileSpreadsheet className="size-4" />
-              )}
-              Tải mẫu Excel (.xlsx)
-            </button>
           </div>
         </div>
 
-        <div className="space-y-4 p-5">
+        <div className="space-y-3 border-b border-[#DCEBF7] bg-[#F7FBFF] px-5 py-3">
+          {entryMode === 'file' ? (
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <span className="text-xs font-semibold text-[#314D70]">Cách cập nhật:</span>
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-[#0F2854]">
+                  <input
+                    type="radio"
+                    name={`candidate-import-mode-${sessionId}`}
+                    value="REPLACE"
+                    disabled={committing}
+                    checked={mode === 'REPLACE'}
+                    onChange={() => handleModeChange('REPLACE')}
+                    className="accent-[#1C4D8D]"
+                  />
+                  Thay thế danh sách cũ
+                </label>
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-[#0F2854]">
+                  <input
+                    type="radio"
+                    name={`candidate-import-mode-${sessionId}`}
+                    value="APPEND"
+                    disabled={committing}
+                    checked={mode === 'APPEND'}
+                    onChange={() => handleModeChange('APPEND')}
+                    className="accent-[#1C4D8D]"
+                  />
+                  Thêm vào danh sách hiện có
+                </label>
+              </div>
+
+              <div
+                className={cn(
+                  'rounded-xl border border-dashed border-[#4988C4]/70 bg-white px-3.5 py-2 transition-colors duration-150 hover:border-[#1C4D8D] hover:bg-[#EAF4FC]',
+                  (previewing || committing) && 'pointer-events-none opacity-60',
+                )}
+                onDragOver={(event) => event.preventDefault()}
+                onDrop={handleDrop}
+              >
+                <input
+                  ref={fileInputRef}
+                  id={`candidate-roster-input-${sessionId}`}
+                  aria-label="Chọn tệp danh sách thí sinh"
+                  type="file"
+                  accept=".csv,.xlsx"
+                  className="sr-only"
+                  onChange={(event) => selectFile(event.target.files?.[0])}
+                />
+                <label
+                  htmlFor={`candidate-roster-input-${sessionId}`}
+                  className="flex cursor-pointer flex-wrap items-center gap-2 text-[#1C4D8D]"
+                >
+                  <UploadCloud className="size-4 shrink-0" aria-hidden="true" />
+                  <strong className="text-xs font-semibold">
+                    Kéo thả hoặc chọn tệp Excel/CSV
+                  </strong>
+                  <span className="text-[11px] font-medium text-[#526D8F]">
+                    (chỉ cần cột MSSV · tối đa 2 MB)
+                  </span>
+                </label>
+              </div>
+            </div>
+          ) : null}
           {error ? (
             <div
               role="alert"
@@ -778,7 +866,7 @@ export function CandidateRosterImportPanel({
                       id={`manual-student-codes-${sessionId}`}
                       rows={6}
                       disabled={manualAdding}
-                      className={cn(eoUi.textareaField, 'min-h-[152px] font-mono text-xs')}
+                      className={cn(eoUi.textareaField, 'min-h-[152px] resize-none font-mono text-xs')}
                       placeholder={'SE180001, SE180002\nSE180003'}
                       value={manualCodesInput}
                       onChange={(event) => {
@@ -842,61 +930,6 @@ export function CandidateRosterImportPanel({
             </div>
           ) : (
             <>
-          <div className="flex flex-wrap items-center gap-4">
-            <span className="text-xs font-medium text-[#475569]">Cách cập nhật:</span>
-            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-[#0F2854]">
-              <input
-                type="radio"
-                name={`candidate-import-mode-${sessionId}`}
-                value="REPLACE"
-                disabled={committing}
-                checked={mode === 'REPLACE'}
-                onChange={() => handleModeChange('REPLACE')}
-              />
-              Thay thế danh sách cũ
-            </label>
-            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-[#0F2854]">
-              <input
-                type="radio"
-                name={`candidate-import-mode-${sessionId}`}
-                value="APPEND"
-                disabled={committing}
-                checked={mode === 'APPEND'}
-                onChange={() => handleModeChange('APPEND')}
-              />
-              Thêm vào danh sách hiện có
-            </label>
-          </div>
-
-          <div
-            className={cn(
-              'rounded-xl border border-dashed border-[#4988C4]/55 bg-[#F4F9FD] p-5 text-center transition-colors duration-150 hover:border-[#1C4D8D] hover:bg-[#EAF4FC]',
-              (previewing || committing) && 'pointer-events-none opacity-60',
-            )}
-            onDragOver={(event) => event.preventDefault()}
-            onDrop={handleDrop}
-          >
-            <input
-              ref={fileInputRef}
-              id={`candidate-roster-input-${sessionId}`}
-              aria-label="Chọn tệp danh sách thí sinh"
-              type="file"
-              accept=".csv,.xlsx"
-              className="sr-only"
-              onChange={(event) => selectFile(event.target.files?.[0])}
-            />
-            <label
-              htmlFor={`candidate-roster-input-${sessionId}`}
-              className="mx-auto flex max-w-lg cursor-pointer flex-col items-center gap-1.5 text-[#1C4D8D]"
-            >
-              <UploadCloud className="size-7" aria-hidden="true" />
-              <strong className="text-sm font-semibold">Kéo thả hoặc chọn tệp danh sách thí sinh</strong>
-              <span className="text-xs text-[#314D70]">
-                Chỉ cần cột MSSV · hỗ trợ tệp Excel hoặc CSV tối đa 2 MB
-              </span>
-            </label>
-          </div>
-
           {selectedFile ? (
             <div className={cn(eoUi.insetBox, 'flex flex-wrap items-center justify-between gap-3 px-4 py-3')}>
               <div>
@@ -961,6 +994,23 @@ export function CandidateRosterImportPanel({
                 </div>
               ) : null}
 
+              {outOfClassValidCount > 0 ? (
+                <div
+                  role="status"
+                  className={cn(
+                    eoUi.focusWarn,
+                    'flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium text-[#8A5307]',
+                  )}
+                >
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-700" aria-hidden="true" />
+                  <span>
+                    Có <strong>{outOfClassValidCount}/{preview.validCount} thí sinh</strong> không
+                    thuộc lớp học phần môn này trong học kỳ — vẫn cho phép nhập nếu là SV thi lại
+                    hoặc thi ghép.
+                  </span>
+                </div>
+              ) : null}
+
               {preview.mode === 'REPLACE' && (preview.willRevokeTicketCount ?? 0) > 0 ? (
                 <div
                   role="status"
@@ -998,7 +1048,13 @@ export function CandidateRosterImportPanel({
                     {pagedPreviewRows.map((row) => (
                       <tr
                         key={`${row.sourceRow}-${row.studentCode}`}
-                        className={row.isValid ? eoUi.tableRow : 'bg-rose-50/70'}
+                        className={
+                          !row.isValid
+                            ? 'bg-rose-50/70'
+                            : !row.isEnrolledInSemester
+                              ? 'bg-amber-50/50 transition-colors duration-150 hover:bg-amber-50'
+                              : eoUi.tableRow
+                        }
                       >
                         <td className="px-3 py-2 font-mono text-[#314D70]">{row.sourceRow}</td>
                         <td className="px-3 py-2 font-mono font-semibold text-[#0F2854]">
@@ -1009,10 +1065,15 @@ export function CandidateRosterImportPanel({
                         </td>
                         <td className="px-3 py-2">
                           {row.isValid ? (
-                            <span className={eoUi.pillSuccess}>
-                              <CheckCircle2 className="mr-1 inline size-3" /> Hợp lệ
-                              {!row.isEnrolledInSemester ? ' · Ngoài lớp kỳ này' : ''}
-                            </span>
+                            row.isEnrolledInSemester ? (
+                              <span className={eoUi.pillSuccess}>
+                                <CheckCircle2 className="mr-1 inline size-3" /> Hợp lệ
+                              </span>
+                            ) : (
+                              <span className={eoUi.pillWarning}>
+                                <AlertTriangle className="mr-1 inline size-3" /> Ngoài lớp học phần
+                              </span>
+                            )
                           ) : (
                             <div className="space-y-0.5 font-medium text-rose-700">
                               <span className="inline-flex items-center gap-1 font-semibold">
@@ -1078,46 +1139,8 @@ export function CandidateRosterImportPanel({
             </>
           )}
         </div>
-      </section>
 
-      <section className={eoUi.card} aria-label="Danh sách thí sinh đã thêm">
-        <div
-          className={cn(
-            eoUi.cardHeader,
-            'flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between',
-          )}
-        >
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className={eoUi.cardTitle}>Thí sinh trong đợt thi</h3>
-              <span className={eoUi.pillNeutral}>
-                {isSearching
-                  ? `${candidatesPage?.totalCount ?? 0} khớp · ${candidatesPage?.allocatedCount ?? 0}/${sessionTotalCount} đã xếp phòng`
-                  : `${candidatesPage?.allocatedCount ?? 0}/${sessionTotalCount} đã xếp phòng`}
-              </span>
-            </div>
-            <p className={eoUi.cardHint}>
-              Tìm kiếm MSSV hoặc họ tên, hoặc gỡ thí sinh chưa xếp phòng.
-            </p>
-          </div>
-          <label className="relative block w-full sm:w-64">
-            <span className="sr-only">Tìm kiếm thí sinh theo MSSV hoặc họ tên</span>
-            <Search
-              className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#314D70]"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              className={cn(eoUi.inputField, 'h-9 pl-9 text-xs')}
-              placeholder="Tìm MSSV hoặc họ tên…"
-              value={search}
-              onChange={(event) => {
-                setSearch(event.target.value)
-                setPageNumber(1)
-              }}
-            />
-          </label>
-        </div>
+        <div aria-label="Danh sách thí sinh đã thêm">
 
         {loadingList ? (
           <div className="flex items-center justify-center gap-2 p-8 text-xs font-medium text-[#314D70]">
@@ -1133,7 +1156,7 @@ export function CandidateRosterImportPanel({
               description={
                 isSearching
                   ? 'Thử đổi từ khóa MSSV hoặc họ tên để tìm lại trong danh sách.'
-                  : 'Tải tệp danh sách MSSV ở phía trên để thêm thí sinh vào đợt thi này.'
+                  : 'Kéo thả tệp Excel/CSV hoặc bấm "Thêm thủ công" ở thanh phía trên để thêm thí sinh vào đợt thi này.'
               }
             />
           </div>
@@ -1206,6 +1229,7 @@ export function CandidateRosterImportPanel({
             })()}
           </>
         )}
+        </div>
       </section>
 
       {showCommitConfirm && preview ? (

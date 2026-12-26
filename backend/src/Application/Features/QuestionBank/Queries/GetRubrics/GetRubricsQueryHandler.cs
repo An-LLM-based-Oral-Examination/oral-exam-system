@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.QuestionBank;
@@ -123,7 +124,8 @@ public sealed class GetRubricsQueryHandler
                     c.MaxScore,
                     c.Weight,
                     c.BloomLevel,
-                    c.OrderIndex
+                    c.OrderIndex,
+                    RubricBandDescriptorHelper.Parse(c.BandDescriptorsJson)
                 ))
                 .ToList()
         )).ToList();

@@ -31,7 +31,7 @@ vi.mock('@/services/deadLetterQueue.service', () => ({
   },
 }))
 
-describe('ExaminationOfficerDashboardPage M4-2 appeal assignment status', () => {
+describe('ExaminationOfficerDashboardPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(officialExamService.getSessions).mockResolvedValue([])
@@ -39,7 +39,7 @@ describe('ExaminationOfficerDashboardPage M4-2 appeal assignment status', () => 
     vi.mocked(deadLetterQueueService.listForExaminationOfficer).mockResolvedValue([])
   })
 
-  it('counts SUBMITTED_TO_EXAM_OFFICE or null assignedTo as Chưa phân công and ASSIGNED_TO_LECTURER as Đã phân công', async () => {
+  it('keeps the total appeal count distinct from officer actions and follows up only assigned appeals', async () => {
     vi.mocked(appealsService.list).mockResolvedValue([
       {
         id: 'appeal-step1-null',
@@ -145,12 +145,23 @@ describe('ExaminationOfficerDashboardPage M4-2 appeal assignment status', () => 
       </MemoryRouter>,
     )
 
-    await waitFor(() => expect(screen.getByText('2 đơn chưa phân công')).toBeInTheDocument())
-    expect(screen.getByText(/Chưa phân công bước 1 \(null\) · Chưa phân công/)).toBeInTheDocument()
-    expect(screen.getByText(/Chưa phân công trạng thái bước 1 · Chưa phân công/)).toBeInTheDocument()
-    expect(screen.getByText(/Đã giao giảng viên · Đã phân công/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Xem thêm 1 đơn/i }))
-    expect(screen.getByText(/Đã chấm lại chờ duyệt · Chờ cập nhật điểm/)).toBeInTheDocument()
+    await waitFor(() => {
+      const appealsMetric = screen.getByRole('link', { name: /Phúc khảo đang xử lý/ })
+      expect(appealsMetric).toHaveTextContent('4')
+      expect(appealsMetric).toHaveTextContent('3 đơn cần bạn xử lý')
+    })
+    const urgentSection = screen.getByRole('region', { name: 'Cần xử lý ngay' })
+    expect(within(urgentSection).getAllByText('Chờ phân công')).toHaveLength(2)
+    expect(within(urgentSection).queryByText('Chờ phân công GV')).not.toBeInTheDocument()
+    const followUpCard = screen.getByRole('heading', { name: 'Theo dõi phúc khảo' }).closest('section')
+    expect(followUpCard).not.toBeNull()
+    const followUpContent = within(followUpCard as HTMLElement)
+    expect(followUpContent.getByText('SE170003')).toBeInTheDocument()
+    expect(followUpContent.getByText('PRN231 FE')).toBeInTheDocument()
+    expect(followUpContent.getByText('Đã phân công')).toBeInTheDocument()
+    expect(followUpContent.queryByText('SE170001')).not.toBeInTheDocument()
+    expect(followUpContent.queryByText('SE170002')).not.toBeInTheDocument()
+    expect(followUpContent.queryByText('SE170004')).not.toBeInTheDocument()
   })
 
   it('links MetricCards to sections and only offers publication after grading is finalized', async () => {
@@ -209,15 +220,42 @@ describe('ExaminationOfficerDashboardPage M4-2 appeal assignment status', () => 
     expect(gradeShiftLinks.map((el) => el.getAttribute('href'))).toEqual([
       '/examination-officer/grades/shift-done',
     ])
-    expect(screen.getByRole('link', { name: /Công bố điểm.*biên bản/i })).toHaveAttribute(
-      'href',
-      '/examination-officer/grades',
-    )
     expect(screen.getByRole('link', { name: /Đợt thi/i })).toHaveAttribute(
       'href',
       '/examination-officer/exams',
     )
     expect(screen.getByRole('link', { name: /Bài chấm cần xử lý/i })).toHaveAttribute(
+      'href',
+      '/examination-officer/dlq',
+    )
+    const dlqCard = screen.getByRole('heading', { name: 'Bài chấm cần xử lý' }).closest('section')
+    expect(dlqCard).not.toBeNull()
+    expect(within(dlqCard as HTMLElement).getByRole('link', { name: 'Xem tất cả' })).toHaveAttribute(
+      'href',
+      '/examination-officer/dlq',
+    )
+  })
+
+  it('shows a load error instead of presenting a failed DLQ request as zero tasks', async () => {
+    vi.mocked(appealsService.list).mockResolvedValue([])
+    vi.mocked(deadLetterQueueService.listForExaminationOfficer).mockRejectedValue(
+      new Error('Request failed'),
+    )
+
+    render(
+      <MemoryRouter>
+        <ExaminationOfficerDashboardPage />
+      </MemoryRouter>,
+    )
+
+    const dlqMetric = screen.getByRole('link', { name: /Bài chấm cần xử lý/ })
+    await waitFor(() => expect(dlqMetric).toHaveTextContent('Chưa tải được'))
+    const dlqCard = screen.getByRole('heading', { name: 'Bài chấm cần xử lý' }).closest('section')
+    expect(dlqCard).not.toBeNull()
+    expect(within(dlqCard as HTMLElement).getByRole('alert')).toHaveTextContent(
+      'Không tải được danh sách bài chấm.',
+    )
+    expect(within(dlqCard as HTMLElement).getByRole('link', { name: 'Xem tất cả' })).toHaveAttribute(
       'href',
       '/examination-officer/dlq',
     )

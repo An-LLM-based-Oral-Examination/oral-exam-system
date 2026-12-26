@@ -1,3 +1,4 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
 import { useMemo, useState } from 'react'
 import { ChevronDown, MessageSquareText, Sparkles, Trophy } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -37,7 +38,7 @@ function formatDateTime(value: string | null) {
   if (!value) return 'Chưa kết thúc'
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
-  return new Intl.DateTimeFormat('vi-VN', {
+  return formatViDateTime(date, {
     hour: '2-digit',
     minute: '2-digit',
     day: '2-digit',
@@ -45,7 +46,7 @@ function formatDateTime(value: string | null) {
     year: 'numeric',
     hour12: false,
     timeZone: 'Asia/Ho_Chi_Minh',
-  }).format(date)
+  })
 }
 
 function formatScore(value: number | null, digits = 2) {
@@ -124,8 +125,8 @@ function CriteriaBlock({ criteriaScores }: { criteriaScores: PracticeEvaluationD
                 {formatScore(criterion.score, 1)}/{formatScore(maxScore, 1)} điểm
               </p>
             </div>
-            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#eef2f7]">
-              <div className="h-full rounded-full bg-[#4f7df0]" style={{ width: `${ratio}%` }} />
+            <div className="mt-2 overflow-hidden rounded-full progress-track">
+              <div className="h-full rounded-full progress-fill" style={{ width: `${ratio}%` }} />
             </div>
             {criterion.comment && (
               <p className="mt-2 text-sm leading-relaxed text-[#1E3A5F]">{criterion.comment}</p>
@@ -205,9 +206,10 @@ function computeEffectiveQuestionScore(
 
   const avgFu = fuScores.reduce((acc, s) => acc + s, 0) / fuScores.length
   if (avgFu >= mainScore) {
-    return Math.max(mainScore, ...fuScores)
+    return Math.min(10, Math.max(0, Math.round(Math.max(mainScore, ...fuScores) * 100) / 100))
   }
-  return Math.min(10, Math.max(0, Math.round((mainScore * 0.7 + avgFu * 0.3) * 100) / 100))
+  const weighted = Math.round((mainScore * 0.7 + avgFu * 0.3) * 100) / 100
+  return Math.min(10, Math.max(0, Math.max(mainScore, weighted)))
 }
 
 export function PracticeSessionScorecard({ session }: { session: PracticeSessionDetail }) {

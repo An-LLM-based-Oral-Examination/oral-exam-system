@@ -195,7 +195,7 @@ describe('PracticePage — Dynamic Runtime Config Bounds (M1-3)', () => {
     expect(screen.getByText(/10 câu hỏi · khoảng/i)).toBeInTheDocument()
   })
 
-  it('shows an unavailable state without a retry button when courses cannot load', async () => {
+  it('retries failed courses without reloading practice history', async () => {
     vi.mocked(courseService.getEnrolledCourses).mockRejectedValueOnce(new Error('Network Error'))
 
     render(
@@ -206,7 +206,11 @@ describe('PracticePage — Dynamic Runtime Config Bounds (M1-3)', () => {
 
     expect(await screen.findByText('Không tải được danh sách môn học')).toBeInTheDocument()
     expect(screen.queryByText('Chưa có môn để luyện tập.')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Thử lại/i })).not.toBeInTheDocument()
+    const historyCalls = vi.mocked(practiceService.getStudentHistory).mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }))
+    expect(await screen.findByRole('button', { name: 'Chọn môn học' })).toBeVisible()
+    expect(practiceService.getStudentHistory).toHaveBeenCalledTimes(historyCalls)
+    expect(screen.queryByText('Không tải được danh sách môn học')).toBeNull()
   })
 
   it('allows clearing numeric count input via Backspace', async () => {

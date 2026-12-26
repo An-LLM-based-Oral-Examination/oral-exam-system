@@ -119,9 +119,10 @@ public sealed class LockExamTicketCommandHandler
                             "CONFLICT: Ca thi chưa diễn ra, không thể khóa điểm bài thi.");
                     }
 
+                    var effectiveShiftEnd = ExamShiftWindow.EndFor(ticket, shift);
                     if (string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
-                        && shift.EndTime != default
-                        && now < NormalizeUtc(shift.EndTime).Add(ExamShiftWindow.SubmissionGracePeriod))
+                        && effectiveShiftEnd != default
+                        && now < NormalizeUtc(effectiveShiftEnd).Add(ExamShiftWindow.SubmissionGracePeriod))
                     {
                         return Result<LockExamTicketResponseDto>.Failure(
                             "CONFLICT: Ca thi chưa kết thúc (bao gồm thời gian ân hạn nộp bài), không thể khóa điểm bài thi.");

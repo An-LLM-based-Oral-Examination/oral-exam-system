@@ -191,6 +191,7 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
 
         var visibleSessions = await db.OfficialExamSessions.AsNoTracking()
             .Include(x => x.Course)
+                .ThenInclude(c => c.AcademicProgram)
             .Include(x => x.Semester)
             .Include(x => x.ExamStructure)
             .Where(x => visible.Contains(x.Id))
@@ -201,7 +202,7 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
         var visibleCourseIds = visibleSessions.Select(x => x.CourseId).Distinct().ToList();
         var visibleSemesterIds = visibleSessions.Select(x => x.SemesterId).Distinct().ToList();
 
-        var activeBlueprintsByCourse = (await db.ExamStructures.AsNoTracking()
+        var activeBlueprintByCourse = (await db.ExamStructures.AsNoTracking()
             .Where(s => visibleCourseIds.Contains(s.CourseId) && s.StructureKind == ExamStructureKind.Official && s.IsActive)
             .OrderByDescending(s => s.Version)
             .ToListAsync(ct))
@@ -218,12 +219,6 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
             .GroupBy(c => c.SessionId)
             .Select(g => new { g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.Key, x => x.Count, ct);
-
-        var previouslyRevoked = (await db.OfficialExamSessionSets.AsNoTracking()
-            .Where(ss => visibleIds.Contains(ss.SessionId) && ss.RevokedAt != null)
-            .Select(ss => ss.SessionId)
-            .Distinct()
-            .ToListAsync(ct)).ToHashSet();
 
         var handedOverRawBySession = (await db.OfficialExamSessionSets.AsNoTracking()
             .Where(ss => visibleIds.Contains(ss.SessionId) && ss.RevokedAt == null)
@@ -289,6 +284,10 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
             var maxShiftSeats = shifts.Count > 0 ? shifts.Max(s => s.MaxSeats) : 0;
             var candCount = candidateCountBySession.GetValueOrDefault(x.Id);
             var demand = ExamPaperRules.SetDemand(x.ExamDistributionMode, shifts, candCount);
+            var requiredMinimum = x.ExamDistributionMode == ExamDistributionModes.UniquePerStudent && candCount > 0
+                ? Math.Max(demand.Minimum, demand.Suggested)
+                : demand.Minimum;
+            var maxAllowed = ExamPaperRules.MaxAllowedSets(x.ExamDistributionMode, shifts, candCount);
 
             var sessionIsRevocable = string.Equals(x.Status, "scheduled", StringComparison.OrdinalIgnoreCase)
                 && !shifts.Any(sh => sh.IsExamPublished);
@@ -307,7 +306,7 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
                     sessionIsRevocable && ss.TicketCount == 0))
                 .ToList();
 
-            var activeCourseBlueprint = activeBlueprintsByCourse.GetValueOrDefault(x.CourseId);
+            var activeCourseBlueprint = activeBlueprintByCourse.GetValueOrDefault(x.CourseId);
             var effectiveBlueprint = x.ExamStructure ?? activeCourseBlueprint;
             int? blueprintVersion = effectiveBlueprint?.Version;
             int? blueprintDurationMinutes = effectiveBlueprint?.DurationMinutes;
@@ -355,6 +354,7 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
                 x.Title,
                 x.CourseId,
                 CourseCode = x.Course.Code,
+                AcademicProgramCode = x.Course.AcademicProgram?.Code,
                 x.SemesterId,
                 SemesterCode = x.Semester?.Code ?? string.Empty,
                 ExamStructureId = x.ExamStructureId ?? effectiveBlueprint?.Id,
@@ -368,9 +368,9 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
                 RequiredSetCount = requiredSetCount,
                 x.ExamDistributionMode,
                 CanUpdateRequiredSetCount = r.ActorRole == UserRole.ExaminationOfficer && sessionIsRevocable
-                    && x.PreparationRequestedAt.HasValue && !x.HandedOverAt.HasValue && handedOverCount == 0
-                    && !previouslyRevoked.Contains(x.Id),
-                MinimumRequiredSetCount = demand.Minimum,
+                    && x.PreparationRequestedAt.HasValue && !x.HandedOverAt.HasValue && handedOverCount == 0,
+                MinimumRequiredSetCount = requiredMinimum,
+                MaximumRequiredSetCount = maxAllowed,
                 SuggestedRequiredSetCount = demand.Suggested,
                 IsSetCountEstimate = demand.IsEstimate,
                 ActiveShiftCount = activeShiftCount,

@@ -113,7 +113,7 @@ public sealed class GetAntiCheatLogsQueryHandler(IApplicationDbContext context)
                     StudentName = l.StudentName,
                     EventType = l.EventType,
                     Severity = l.Severity,
-                    Details = l.Details,
+                    Details = AntiCheatDetailRedactor.Redact(l.Details),
                     ViolationCount = l.ViolationCount,
                     IsLocked = l.TicketIsLocked || string.Equals(l.TicketStatus, ExamTicketStatus.Locked, StringComparison.Ordinal),
                     MaxViolations = OfficialExamRules.MaxAllowedWindowBlurs,

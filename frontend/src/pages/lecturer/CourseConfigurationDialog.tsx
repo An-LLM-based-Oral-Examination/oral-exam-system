@@ -1,3 +1,5 @@
+import { FilterDropMenu } from '@/components/common/FilterDropMenu'
+import { FilterSwitch } from '@/components/common/FilterSwitch'
 import { SubmitDialogFooter } from '@/components/common/SubmitDialogFooter'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { RefreshCw, Save, Settings2 } from 'lucide-react'
@@ -197,10 +199,10 @@ export function CourseConfigurationDialog({
 
   return (
     <FormDialog
-      title="Cấu hình Luyện tập & Thi thử"
-      eyebrow="Chi tiết môn học"
+      title="Cấu hình môn học"
+      eyebrow="Luyện tập và thi thử"
       icon={Settings2}
-      size="md"
+      size="sm"
       busy={saving}
       onClose={onClose}
       footer={
@@ -215,13 +217,10 @@ export function CourseConfigurationDialog({
         />
       }
     >
-      <form id="course-configuration" noValidate onSubmit={save} className="space-y-3.5">
-        <div className="rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-3.5 py-2.5 text-xs leading-relaxed text-[#1E3A5F]">
-          <strong className="font-bold text-[#0F2854]">Phạm vi áp dụng:</strong> Thiết lập mặc định
-          cho <strong>Luyện tập</strong> và <strong>Thi thử</strong> của môn học.{' '}
-          <strong>Không ảnh hưởng</strong> đến cấu hình từng câu hỏi trong{' '}
-          <strong>Khung đề thi chính thức</strong>.
-        </div>
+      <form id="course-configuration" noValidate onSubmit={save} className="space-y-4">
+        <p className="text-sm leading-5 text-[#385878]">
+          Các thiết lập này áp dụng cho luyện tập và thi thử. Khung đề thi chính thức được cấu hình riêng.
+        </p>
         {error && (
           <div
             role="alert"
@@ -286,7 +285,7 @@ export function CourseConfigurationDialog({
                   'mt-3 block sm:col-start-2 sm:row-start-1 sm:mt-0 sm:self-end',
                 )}
               >
-                Thời gian kiểm tra nhận diện (giây)
+                Kiểm tra nhận diện (giây)
               </label>
               <input
                 id="course-transcript-buffer"
@@ -305,37 +304,34 @@ export function CourseConfigurationDialog({
                   }))
                 }
               />
-              <span className="mt-1 block text-[11px] text-[#1E3A5F] sm:col-start-2 sm:row-start-3">
-                Hợp lệ từ 10 đến 300 giây (mặc định 60 giây).
+              <span className="mt-1 text-xs text-[#49627D] sm:col-start-1 sm:row-start-3">
+                1–180 phút
+              </span>
+              <span className="mt-1 text-xs text-[#49627D] sm:col-start-2 sm:row-start-3">
+                10–300 giây · Mặc định 60 giây
               </span>
             </div>
 
-            <label className="block" htmlFor="course-exam-input-mode">
+            <div>
               <span className={fieldLabelClass(false)}>Chế độ nhập câu trả lời</span>
-              <select
-                id="course-exam-input-mode"
+              <FilterDropMenu
+                label="Chế độ nhập câu trả lời"
+                className="mt-1.5"
                 disabled={saving}
-                className={cn(ds.field, 'mt-1.5')}
+                menuMinWidth={0}
+                wrapOptions
+                options={EXAM_INPUT_MODES}
                 value={draft.examInputMode}
-                onChange={(event) =>
+                onChange={(value) =>
                   updateDraft((current) => ({
                     ...current,
-                    examInputMode:
-                      event.target.value === 'VoiceOnly'
-                        ? 'VoiceOnly'
-                        : 'VoiceWithTranscriptEdit',
+                    examInputMode: value === 'VoiceOnly' ? 'VoiceOnly' : 'VoiceWithTranscriptEdit',
                   }))
                 }
-              >
-                {EXAM_INPUT_MODES.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+              />
+            </div>
 
-            <div className="grid items-end gap-3 sm:grid-cols-2">
+            <fieldset disabled={saving} className="grid min-w-0 items-end gap-3 border-t border-[#CBD8E6] pt-3 sm:grid-cols-[1fr_auto]">
               <label className="block" htmlFor="course-max-follow-up">
                 <span className={fieldLabelClass(false)}>Câu hỏi phụ tối đa</span>
                 <input
@@ -356,57 +352,26 @@ export function CourseConfigurationDialog({
                   }
                 />
               </label>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={draft.hasFollowUp}
-                disabled={saving}
-                onClick={() =>
-                  updateDraft((current) => ({ ...current, hasFollowUp: !current.hasFollowUp }))
-                }
-                className="flex h-10 items-center justify-between gap-2 rounded-xl border border-[#4988C4] bg-white px-3 text-sm font-bold text-[#0F2854] transition-colors enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB]"
-              >
-                Câu hỏi phụ
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    'relative h-6 w-11 shrink-0 rounded-full transition-colors',
-                    draft.hasFollowUp ? 'bg-[#16836a]' : 'bg-[#64748b]',
-                  )}
-                >
-                  <span
-                    className={cn(
-                      'absolute top-0.5 left-0.5 size-5 rounded-full bg-white transition-transform',
-                      draft.hasFollowUp && 'translate-x-5',
-                    )}
-                  />
-                </span>
-              </button>
-            </div>
+              <FilterSwitch
+                label="Câu hỏi phụ"
+                title="Cho phép đặt câu hỏi phụ"
+                checked={draft.hasFollowUp}
+                onChange={(hasFollowUp) => updateDraft((current) => ({ ...current, hasFollowUp }))}
+              />
+            </fieldset>
 
             <fieldset className="border-t border-[#CBD8E6] pt-3">
               <legend className="sr-only">Phân bổ độ khó</legend>
               <div className="flex items-center justify-between gap-2">
                 <span className={fieldLabelClass(false)}>Phân bổ độ khó</span>
-                <span className="text-xs font-semibold text-[#1E3A5F] tabular-nums">
+                <span className="rounded-full border border-[#9EB7D2] bg-[#E7F3FB] px-2.5 py-1 text-xs font-bold text-[#1C4D8D] tabular-nums">
                   {previewTotalQuestions} câu
                 </span>
               </div>
-              <div className="mt-2 grid w-full grid-cols-3 gap-x-3 sm:gap-x-8">
+              <div className="mt-2 grid grid-cols-3 items-end gap-2 sm:gap-3">
                 {DIFFICULTIES.map(({ value: level, label }) => (
-                  <label
-                    key={level}
-                    className="grid min-w-0 grid-cols-[minmax(0,max-content)_auto] items-center gap-1.5 first:justify-self-start last:justify-self-end nth-2:justify-self-center"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="invisible col-start-1 row-start-1 text-sm font-bold"
-                    >
-                      Trung bình:
-                    </span>
-                    <span className="col-start-1 row-start-1 text-sm font-bold text-[#0F2854]">
-                      {label}:
-                    </span>
+                  <label key={level} className="block min-w-0">
+                    <span className="block text-sm font-semibold text-[#1E3A5F]">{label}</span>
                     <input
                       type="number"
                       min={0}
@@ -414,10 +379,7 @@ export function CourseConfigurationDialog({
                       required
                       disabled={saving}
                       aria-label={`Số câu độ khó ${label}`}
-                      className={cn(
-                        ds.field,
-                        'min-h-9 w-10 min-w-0 shrink px-1 text-center tabular-nums sm:w-16',
-                      )}
+                      className={cn(ds.field, 'mt-1.5 w-full min-w-0 px-2 text-center tabular-nums')}
                       value={draft.difficulty[level]}
                       onChange={(event) =>
                         updateDraft((current) => ({

@@ -72,6 +72,7 @@ export function useAntiCheatHub(
   const [alerts, setAlerts] = useState<ExamAntiCheatLog[]>([])
   const [latestAlert, setLatestAlert] = useState<ExamAntiCheatLog | null>(null)
   const [reconnectVersion, setReconnectVersion] = useState(0)
+  const [incidentRevision, setIncidentRevision] = useState(0)
   const [lastError, setLastError] = useState<string | null>(null)
   const [isPermanentFailure, setIsPermanentFailure] = useState(false)
 
@@ -121,6 +122,15 @@ export function useAntiCheatHub(
         // Giữ trạng thái hiện tại; chu kỳ polling hoặc lần làm mới kế tiếp sẽ thử lại.
       }
     }
+
+    let incidentTimer: number | undefined
+    connection.on('IncidentQueueChanged', () => {
+      if (disposed || incidentTimer !== undefined) return
+      incidentTimer = window.setTimeout(() => {
+        incidentTimer = undefined
+        if (!disposed) setIncidentRevision(value => value + 1)
+      }, 150)
+    })
 
     connection.on('ReceiveAntiCheatAlert', (payload: unknown) => {
       let alert: ExamAntiCheatLog
@@ -298,6 +308,8 @@ export function useAntiCheatHub(
       if (restartTimer !== undefined) window.clearTimeout(restartTimer)
       if (rejoinTimer !== undefined) window.clearTimeout(rejoinTimer)
       connection.off('ReceiveAntiCheatAlert')
+      window.clearTimeout(incidentTimer)
+      connection.off('IncidentQueueChanged')
 
       const stopConnection = async () => {
         if (connection.state === HubConnectionState.Connected) {
@@ -356,6 +368,7 @@ export function useAntiCheatHub(
     alerts,
     latestAlert,
     reconnectVersion,
+    incidentRevision,
     lastError,
     clearAlerts,
   }

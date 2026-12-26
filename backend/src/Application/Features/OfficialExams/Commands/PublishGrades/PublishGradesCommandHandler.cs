@@ -122,10 +122,11 @@ public sealed class PublishGradesCommandHandler : IRequestHandler<PublishGradesC
                 }
 
                 var nowUtc = _clock.GetUtcNow().UtcDateTime;
+                var maxEnd = ExamShiftWindow.MaxEndForShift(shift, tickets);
                 var isEnded = string.Equals(shift.Status, ExamShiftWindow.Completed, StringComparison.OrdinalIgnoreCase)
                     || (string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
                         && shift.EndTime != default
-                        && nowUtc >= OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime).Add(ExamShiftWindow.SubmissionGracePeriod));
+                        && nowUtc >= maxEnd.Add(ExamShiftWindow.SubmissionGracePeriod));
 
                 if (!isEnded
                     || string.Equals(shift.Status, ExamShiftWindow.Scheduled, StringComparison.OrdinalIgnoreCase)

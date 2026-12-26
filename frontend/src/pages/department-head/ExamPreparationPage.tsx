@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { ArrowRight, CalendarDays, Database, FileCheck2 } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useAuth } from '@/hooks/useAuth'
+import { useWorkspaceNavigation } from '@/components/layout/WorkspaceNavigation'
 import { useSearchInput } from '@/hooks/useSearchInput'
 import { SectionHeader } from '@/design/ui'
 import { ds } from '@/design/system'
@@ -12,7 +13,7 @@ import { StatusTabs } from '@/components/common/StatusTabs'
 import { EmptyState } from '@/components/common/EmptyState'
 import { LoadingState } from '@/components/common/LoadingState'
 import { DividedList } from '@/components/common/DividedList'
-import { ListPagination } from '@/components/common/ListPagination'
+import { RowListPagination } from '@/components/common/ListPagination'
 import { ProgressBar } from '@/components/common/ProgressBar'
 import {
   ExamLoadError,
@@ -34,19 +35,18 @@ import type { ExamPreparation } from '@/types/examPreparation.types'
 import type { OfficialExamSession } from '@/types/officialExam.types'
 import type { SemesterOption } from '@/types/class.types'
 import type { ManagedCloCourse } from '@/types/courseClo.types'
+import { CourseExamSetBankPanel } from '@/components/official-exams/CourseExamSetBankPanel'
+import { lecturerAssignmentService } from '@/services/lecturerAssignment.service'
+import { ArrowLeft } from 'lucide-react'
 import { CourseBankCurationPanel } from '@/components/official-exams/CourseBankCurationPanel'
 
 const filters = [
-  { value: '', label: 'Tất cả', dotClass: 'bg-[#4988C4]' },
   { value: 'REQUESTED', label: 'Chưa cấu hình', dotClass: 'bg-[#d99a10]' },
   { value: 'PREPARING', label: 'Đang chuẩn bị', dotClass: 'bg-[#4988C4]' },
   { value: 'READY_FOR_HANDOVER', label: 'Đủ đề bàn giao', dotClass: 'bg-[#16836a]' },
   { value: 'HANDED_OVER', label: 'Đã bàn giao', dotClass: 'bg-[#16836a]' },
+  { value: '', label: 'Tất cả', dotClass: 'bg-[#4988C4]' },
 ]
-const examViews = [
-  { id: 'preparations', label: 'Chuẩn bị đề thi', icon: FileCheck2 },
-  { id: 'curation', label: 'Lọc kho kỳ sau', icon: Database },
-] as const
 interface PageData {
   preparations: ExamPreparation[]
   sessions: OfficialExamSession[]
@@ -54,26 +54,33 @@ interface PageData {
   courses: ManagedCloCourse[]
 }
 export function ExamPreparationPage() {
+  const setPreparation = useWorkspaceNavigation()?.setPreparation
   const { user } = useAuth()
   const allowed = user?.role === 'DepartmentHead'
   const [params, setParams] = useSearchParams()
-  const activeView = params.get('view') === 'curation' ? 'curation' : 'preparations'
-  const [now] = useState(Date.now)
+  const curating = params.get('view') === 'curation'
+  const activeView = curating || params.get('view') === 'bank' ? 'bank' : 'preparations'
+
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    if (!allowed || activeView !== 'preparations') return
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000)
+    return () => window.clearInterval(timer)
+  }, [activeView, allowed])
   const [revision, setRevision] = useState(0)
   const [result, setResult] = useState<{ revision: number; data?: PageData; error?: string }>()
   const search = useSearchInput((query) => change('q', query), params.get('q') ?? '')
   function change(key: string, value: string) {
     const next = new URLSearchParams(params)
-    if (value) next.set(key, value)
+    if (value || key === 'status') next.set(key, value)
     else next.delete(key)
     next.delete('page')
     setParams(next, { replace: true })
   }
-  function switchView(view: 'preparations' | 'curation') {
+  function switchView(view: 'preparations' | 'bank') {
     const next = new URLSearchParams(params)
     if (view === 'preparations') next.delete('view')
     else next.set('view', view)
-    next.delete('page')
     setParams(next, { replace: true })
   }
   useEffect(() => {
@@ -94,7 +101,6 @@ export function ExamPreparationPage() {
       })
     return () => controller.abort()
   }, [activeView, allowed, revision])
-  if (!allowed) return <ExamLoadError message="Bạn không có quyền quản lý chuẩn bị đề thi." />
   const loading = result?.revision !== revision
   const data = result?.data
   const requestedSemester = params.get('semester')
@@ -105,8 +111,20 @@ export function ExamPreparationPage() {
     ? (requestedSemester ?? '')
     : (pickCurrentSemester(data?.semesters ?? [])?.id ?? '')
   const courseId = params.get('course') ?? ''
-  const status = params.get('status') ?? ''
+  const status =
+    filters.find((item) => item.value === params.get('status'))?.value ?? filters[0].value
   const termRows = (data?.preparations ?? []).filter((p) => p.semesterId === semesterId)
+  useEffect(() => {
+    if (!allowed || activeView !== 'preparations' || !data) return
+    setPreparation?.(
+      data.preparations.filter(
+        (p) =>
+          p.semesterId === semesterId &&
+          ['REQUESTED', 'CONFIGURED', 'IN_PROGRESS'].includes(p.status),
+      ).length,
+    )
+  }, [activeView, allowed, data, setPreparation, semesterId])
+  if (!allowed) return <ExamLoadError message="Bạn không có quyền quản lý chuẩn bị đề thi." />
   const courseRows = termRows.filter(
     (p) =>
       (!courseId || p.courseId === courseId) &&
@@ -122,219 +140,259 @@ export function ExamPreparationPage() {
     .map((c) => ({ value: c.id, label: `${c.code} · ${c.name}` }))
   return (
     <div className="min-w-0 space-y-4">
-      <div
-        role="tablist"
-        aria-label="Không gian quản lý đề thi Trưởng bộ môn"
-        className="grid grid-cols-2 gap-1 rounded-[18px] border border-[#9EB7D2] bg-white p-1 shadow-[0_6px_14px_rgba(15,40,84,0.08)] sm:inline-grid sm:w-auto"
-      >
-        {examViews.map((tabItem, tabIndex) => (
-          <button
-            key={tabItem.id}
-            type="button"
-            id={`dh-exam-tab-${tabItem.id}`}
-            role="tab"
-            tabIndex={activeView === tabItem.id ? 0 : -1}
-            aria-selected={activeView === tabItem.id}
-            aria-controls={`dh-exam-panel-${tabItem.id}`}
-            onClick={() => switchView(tabItem.id)}
-            onKeyDown={(event) => {
-              let nextIndex: number | null = null
-              if (event.key === 'ArrowRight') nextIndex = (tabIndex + 1) % examViews.length
-              else if (event.key === 'ArrowLeft')
-                nextIndex = (tabIndex - 1 + examViews.length) % examViews.length
-              else if (event.key === 'Home') nextIndex = 0
-              else if (event.key === 'End') nextIndex = examViews.length - 1
-              if (nextIndex === null) return
-              event.preventDefault()
-              const nextView = examViews[nextIndex].id
-              switchView(nextView)
-              document.getElementById(`dh-exam-tab-${nextView}`)?.focus()
-            }}
-            className={cn(
-              'flex min-h-10 min-w-0 items-center justify-center gap-1.5 rounded-[14px] px-2.5 py-2 text-xs font-bold transition sm:gap-2 sm:px-4 sm:text-sm',
-              activeView === tabItem.id
-                ? 'bg-[#1C4D8D] text-white shadow-[0_8px_18px_rgba(28,77,141,0.24)]'
-                : 'text-[#1E3A5F] hover:bg-[#F4FBFD] hover:text-[#0F2854]',
-            )}
-          >
-            <tabItem.icon className="size-4 shrink-0" aria-hidden="true" />
-            <span>{tabItem.label}</span>
-          </button>
-        ))}
-      </div>
-
-      {activeView === 'curation' ? (
-        <div
-          id="dh-exam-panel-curation"
-          role="tabpanel"
-          aria-labelledby="dh-exam-tab-curation"
-          className="eo-panel-swap"
-        >
-          <CourseBankCurationPanel courses={data?.courses} />
+      {activeView === 'bank' ? (
+        <div id="dh-exam-panel-bank" className="eo-panel-swap">
+          {curating ? (
+            <div className="space-y-3">
+              <button type="button" className={ds.outlineButton} onClick={() => switchView('bank')}>
+                <ArrowLeft className="size-4" /> Về ngân hàng đề
+              </button>
+              <CourseBankCurationPanel courses={data?.courses} />
+            </div>
+          ) : (
+            <DepartmentExamBank />
+          )}
         </div>
       ) : (
-    <section
-      id="dh-exam-panel-preparations"
-      role="tabpanel"
-      aria-labelledby="dh-exam-tab-preparations"
-      className={cn(ds.section, 'eo-panel-swap')}
-    >
-      <SectionHeader
-        icon={FileCheck2}
-        title="Chuẩn bị đề thi"
-        badge={`${termRows.length} yêu cầu`}
-        hint="Cấu hình, phân công và duyệt đề theo kỳ thi"
-        action={
-          <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
-            <FilterDropMenu
-              label="Học kỳ"
-              value={semesterId}
-              options={(data?.semesters ?? []).map((s) => ({ value: s.id, label: s.name }))}
-              onChange={(v) => {
-                const next = new URLSearchParams(params)
-                next.set('semester', v)
-                next.delete('course')
-                next.delete('page')
-                setParams(next, { replace: true })
-              }}
-              className="w-44 max-w-full shrink-0"
-              menuMinWidth={0}
-              disabled={loading}
-            />
-            <FilterDropMenu
-              label="Tất cả môn"
-              value={courseId}
-              options={[{ value: '', label: 'Tất cả môn' }, ...courseOptions]}
-              onChange={(v) => change('course', v)}
-              className="w-56 max-w-full shrink-0"
-              menuMinWidth={0}
-              wrapOptions
-              disabled={loading}
-            />
-            <div className="relative w-72 max-w-full shrink-0 sm:w-80">
-              <SearchField
-                aria-label="Tìm kỳ thi"
-                placeholder="Tìm kỳ thi, tên hoặc mã môn"
-                value={search.draft}
-                onChange={(e) => search.change(e.target.value)}
-                onKeyDown={search.onKeyDown}
-              />
-            </div>
-            <ExamRefreshButton onClick={() => setRevision((n) => n + 1)} busy={loading} />
-          </div>
-        }
-      />
-      <div className="px-4 pt-3 sm:px-5">
-        <StatusTabs
-          label="Trạng thái chuẩn bị đề"
-          value={status}
-          options={filters.map((f) => ({
-            ...f,
-            count: courseRows.filter((p) => preparationMatches(p, f.value)).length,
-          }))}
-          onChange={(v) => change('status', v)}
-        />
-      </div>
-      {loading ? (
-        <LoadingState />
-      ) : result?.error ? (
-        <div className="p-5">
-          <ExamLoadError message={result.error} onRetry={() => setRevision((n) => n + 1)} />
-        </div>
-      ) : !rows.length ? (
-        <div className="p-5">
-          <EmptyState
+        <section id="dh-exam-panel-preparations" className={cn(ds.section, 'eo-panel-swap')}>
+          <SectionHeader
             icon={FileCheck2}
-            title={termRows.length ? 'Chưa có yêu cầu phù hợp' : 'Chưa có yêu cầu chuẩn bị đề'}
-            description={
-              termRows.length
-                ? 'Thử đổi bộ lọc hoặc nội dung tìm kiếm.'
-                : 'Yêu cầu chuẩn bị đề do Khảo thí gửi sẽ xuất hiện tại đây.'
+            title="Chuẩn bị đề thi"
+            badge={`${termRows.length} yêu cầu`}
+            hint="Cấu hình khung đề, phân công soạn đề và bàn giao cho Khảo thí."
+            action={
+              <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+                <FilterDropMenu
+                  label="Học kỳ"
+                  value={semesterId}
+                  options={(data?.semesters ?? []).map((s) => ({ value: s.id, label: s.name }))}
+                  onChange={(v) => {
+                    const next = new URLSearchParams(params)
+                    next.set('semester', v)
+                    next.delete('course')
+                    next.delete('page')
+                    setParams(next, { replace: true })
+                  }}
+                  className={ds.filterSemester}
+                  menuMinWidth={0}
+                  disabled={loading}
+                />
+                <FilterDropMenu
+                  label="Tất cả môn"
+                  value={courseId}
+                  options={[{ value: '', label: 'Tất cả môn' }, ...courseOptions]}
+                  onChange={(v) => change('course', v)}
+                  className={ds.filterCourse}
+                  menuMinWidth={0}
+                  wrapOptions
+                  disabled={loading}
+                />
+                <div className={cn('relative', ds.searchControl)}>
+                  <SearchField
+                    aria-label="Tìm kỳ thi"
+                    placeholder="Tìm kỳ thi, môn học..."
+                    value={search.draft}
+                    onChange={(e) => search.change(e.target.value)}
+                    onKeyDown={search.onKeyDown}
+                  />
+                </div>
+                <ExamRefreshButton onClick={() => setRevision((n) => n + 1)} busy={loading} />
+              </div>
             }
           />
-        </div>
-      ) : (
-        <>
-          <DividedList as="div" className="mt-2 px-4 sm:px-5">
-            {rows.slice((page - 1) * 8, page * 8).map((item) => {
-              const session = data?.sessions.find((s) => s.id === item.sessionId)
-              const finished = item.status === 'HANDED_OVER'
-              const approved = finished ? item.handedOverSetCount : item.approvedSetCount
-              const late = !finished && Date.parse(item.deadline) < now
-              return (
-                <Link
-                  key={item.id}
-                  to={`${EXAM_PREPARATION_PATH}/${item.sessionId}`}
-                  state={{ backTo: `${EXAM_PREPARATION_PATH}?${params.toString()}` }}
-                  className="-mx-2 grid min-w-0 items-center gap-4 rounded-xl px-2 py-4 transition-colors hover:bg-[#EDF6FD] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] md:grid-cols-2 xl:grid-cols-[minmax(0,1.5fr)_90px_150px_180px_auto]"
-                >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className={ds.infoChip}>{item.courseCode}</span>
-                      <span className={ds.infoChip}>
-                        {session?.examAttemptType === 'RE' ? 'Thi lại' : 'Cuối kỳ'}
-                      </span>
-                      <ExamStatusBadge status={item.status} preparation />
-                    </div>
-                    <h3 className="mt-2 text-base font-bold wrap-anywhere text-[#0F2854]">
-                      {item.title}
-                    </h3>
-                    <p className="mt-1 text-sm wrap-anywhere text-[#1E3A5F]">
-                      {data?.courses.find((c) => c.id === item.courseId)?.name ?? item.courseCode} ·{' '}
-                      {item.semesterCode}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-[#1E3A5F]">Cần chuẩn bị</p>
-                    <p className="mt-1 text-base font-bold text-[#0F2854]">
-                      {item.requiredSetCount} bộ đề
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-[#1E3A5F]">Hạn bàn giao</p>
-                    <p
+          <div className="bg-white px-4 pt-2 sm:px-5">
+            <StatusTabs
+              label="Trạng thái chuẩn bị đề"
+              value={status}
+              options={filters.map((f) => ({
+                ...f,
+                count: courseRows.filter((p) => preparationMatches(p, f.value)).length,
+              }))}
+              onChange={(v) => change('status', v)}
+            />
+          </div>
+          {loading ? (
+            <LoadingState />
+          ) : result?.error ? (
+            <div className="p-5">
+              <ExamLoadError message={result.error} onRetry={() => setRevision((n) => n + 1)} />
+            </div>
+          ) : !rows.length ? (
+            <div className="p-5">
+              <EmptyState
+                icon={FileCheck2}
+                title={termRows.length ? 'Chưa có yêu cầu phù hợp' : 'Chưa có yêu cầu chuẩn bị đề'}
+                description={
+                  termRows.length
+                    ? 'Thử đổi bộ lọc hoặc nội dung tìm kiếm.'
+                    : 'Yêu cầu chuẩn bị đề do Khảo thí gửi sẽ xuất hiện tại đây.'
+                }
+              />
+            </div>
+          ) : (
+            <>
+              <DividedList as="div" className={cn(ds.rowList, '@container')}>
+                {rows.slice((page - 1) * 8, page * 8).map((item) => {
+                  const session = data?.sessions.find((s) => s.id === item.sessionId)
+                  const finished = item.status === 'HANDED_OVER'
+                  const approved = finished ? item.handedOverSetCount : item.approvedSetCount
+                  const late = !finished && Date.parse(item.deadline) < now
+                  return (
+                    <Link
+                      key={item.id}
+                      to={`${EXAM_PREPARATION_PATH}/${item.sessionId}`}
+                      state={{ backTo: `${EXAM_PREPARATION_PATH}?${params.toString()}` }}
                       className={cn(
-                        'mt-1 text-sm font-semibold',
-                        late ? 'text-[#9f1239]' : 'text-[#0F2854]',
+                        ds.dividedListRow,
+                        ds.listRowHover,
+                        'grid min-w-0 items-center gap-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#1C4D8D] @lg:grid-cols-2 @lg:gap-x-5 @min-[54rem]:grid-cols-[minmax(0,1fr)_11rem_clamp(10rem,17cqw,13rem)_max-content] @min-[68rem]:gap-x-7',
                       )}
                     >
-                      <CalendarDays className="mr-1 inline size-3.5" />
-                      {preparationDate(item.deadline)}
-                    </p>
-                    {late && <p className="mt-1 text-xs font-bold text-[#9f1239]">Đã quá hạn</p>}
-                  </div>
-                  <div className="min-w-0">
-                    <ProgressBar
-                      value={approved}
-                      max={Math.max(1, item.requiredSetCount)}
-                      aria-label={`Tiến độ ${item.title}`}
-                    />
-                    <p className="mt-2 text-xs font-semibold text-[#1E3A5F]">
-                      {approved}/{item.requiredSetCount} đề {finished ? 'đã bàn giao' : 'đã duyệt'}
-                    </p>
-                  </div>
-                  <span className={cn(ds.outlineButton, 'justify-self-end')}>
-                    Chi tiết
-                    <ArrowRight className="size-4" />
-                  </span>
-                </Link>
-              )
-            })}
-          </DividedList>
-          <ListPagination
-            label="Phân trang yêu cầu chuẩn bị đề"
-            page={page}
-            pageCount={pageCount}
-            onPageChange={(n) => {
-              const next = new URLSearchParams(params)
-              next.set('page', String(n))
-              setParams(next, { replace: true })
-            }}
-          />
-        </>
-      )}
-    </section>
+                      <div className="min-w-0 @lg:col-span-2 @min-[54rem]:col-span-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-xs font-bold text-[#1C4D8D]">
+                            {item.courseCode}
+                          </span>
+                          <ExamStatusBadge status={item.status} preparation />
+                          {late && <span className={ds.dangerChip}>Đã quá hạn</span>}
+                        </div>
+                        <h3 className="mt-1 text-base font-bold wrap-anywhere text-[#0F2854]">
+                          {item.title}
+                        </h3>
+                        <p className="mt-1 text-xs wrap-anywhere text-[#1E3A5F]">
+                          {data?.courses.find((c) => c.id === item.courseId)?.name ??
+                            item.courseCode}{' '}
+                          · {item.semesterCode}
+                          {session &&
+                            (session.examAttemptType === 'RE' ? ' · Thi lại' : ' · Cuối kỳ')}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-[#1E3A5F]">Hạn bàn giao</p>
+                        <p
+                          className={cn(
+                            'mt-1 text-sm font-semibold',
+                            late ? 'text-[#9f1239]' : 'text-[#0F2854]',
+                          )}
+                        >
+                          <CalendarDays className="mr-1 inline size-3.5" />
+                          {preparationDate(item.deadline)}
+                        </p>
+                      </div>
+                      <div className="min-w-0">
+                        <p className="mb-2 flex flex-wrap items-center justify-between gap-1 text-xs font-semibold text-[#1E3A5F]">
+                          {finished ? 'Đã bàn giao' : 'Đã duyệt'}
+                          <strong className="text-sm text-[#0F2854] tabular-nums">
+                            {approved}/{item.requiredSetCount} bộ
+                          </strong>
+                        </p>
+                        <ProgressBar
+                          value={approved}
+                          max={Math.max(1, item.requiredSetCount)}
+                          aria-label={`Tiến độ ${item.title}`}
+                        />
+                      </div>
+                      <span
+                        className={cn(
+                          ds.outlineButton,
+                          ds.listRowAction,
+                          'justify-self-end @lg:col-span-2 @min-[54rem]:col-span-1',
+                        )}
+                      >
+                        Chi tiết
+                        <ArrowRight className="size-3.5" aria-hidden="true" />
+                      </span>
+                    </Link>
+                  )
+                })}
+              </DividedList>
+              {pageCount > 1 && (
+                <RowListPagination
+                  label="Phân trang yêu cầu chuẩn bị đề"
+                  page={page}
+                  pageCount={pageCount}
+                  onPageChange={(n) => {
+                    const next = new URLSearchParams(params)
+                    next.set('page', String(n))
+                    setParams(next, { replace: true })
+                  }}
+                />
+              )}
+            </>
+          )}
+        </section>
       )}
     </div>
+  )
+}
+
+function DepartmentExamBank() {
+  const [params, setParams] = useSearchParams()
+  const [revision, setRevision] = useState(0)
+  const [courses, setCourses] = useState<ManagedCloCourse[]>()
+  const [offerings, setOfferings] =
+    useState<Awaited<ReturnType<typeof lecturerAssignmentService.offerings>>>()
+  const [error, setError] = useState('')
+  const [offeringError, setOfferingError] = useState(false)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    void courseCloService
+      .getManagedCourses()
+      .then((rows) => {
+        if (!signal.aborted)
+          setCourses([...rows].sort((a, b) => a.code.localeCompare(b.code, 'vi')))
+      })
+      .catch(() => {
+        if (!signal.aborted) setError('Không tải được danh sách môn học.')
+      })
+    void lecturerAssignmentService
+      .offerings(signal)
+      .then((rows) => {
+        if (!signal.aborted) setOfferings(rows)
+      })
+      .catch(() => {
+        if (!signal.aborted) setOfferingError(true)
+      })
+    return () => controller.abort()
+  }, [revision])
+
+  function retry() {
+    setError('')
+    setOfferingError(false)
+    setRevision((value) => value + 1)
+  }
+  if (error) return <ExamLoadError message={error} onRetry={retry} />
+  if (!courses) return <LoadingState label="Đang tải danh sách môn học…" />
+  const requested = params.get('bankCourse')
+  const course = courses.find((row) => row.id === requested) ?? (requested ? undefined : courses[0])
+  if (!courses.length) return <EmptyState icon={Database} title="Chưa có môn học được phân công" />
+  return (
+    <>
+      {offeringError && (
+        <ExamLoadError message="Không tải được phân công giảng viên của môn học." onRetry={retry} />
+      )}
+      <CourseExamSetBankPanel
+        courseId={requested ? (course?.id ?? '') : ''}
+        courseCode={course?.code ?? ''}
+        courses={courses.map((row) => ({
+          ...row,
+          offeringIds: offerings
+            ?.filter((o) => o.courseId === row.id && o.isOfferingEnabled)
+            .map((o) => o.courseOfferingId),
+        }))}
+        pendingQueue={params.get('queue') === 'pending'}
+        curationLink={<Link className={ds.outlineButton} to={EXAM_PREPARATION_PATH + '?view=curation'}>Lọc kho kỳ sau</Link>}
+        offeringsLoading={!offerings && !offeringError}
+        detailId={params.get('request') ?? ''}
+        onDetail={(id) => {
+          const next = new URLSearchParams(params)
+          if (id) next.set('request', id)
+          else next.delete('request')
+          setParams(next, { replace: !id })
+        }}
+      />
+    </>
   )
 }

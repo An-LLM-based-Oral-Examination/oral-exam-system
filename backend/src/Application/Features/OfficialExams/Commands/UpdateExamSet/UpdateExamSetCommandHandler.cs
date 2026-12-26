@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common;
 using OralExamination.Application.Common.Authorization;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
@@ -92,15 +93,15 @@ public sealed class UpdateExamSetCommandHandler(IApplicationDbContext context)
 
         var isDeptHead = string.Equals(actor.Role, UserRole.DepartmentHead, StringComparison.OrdinalIgnoreCase);
 
-        if (examSet.IsSampleSet && !isDeptHead)
+        if (examSet.IsSampleSet)
         {
             return Result<ExamSetDto>.Failure(
-                "FORBIDDEN: Chỉ Trưởng Bộ Môn mới có quyền chỉnh sửa Bộ Đề Mẫu (Sample Set).");
+                "FORBIDDEN: Đề mẫu đã được lưu trữ.");
         }
 
         if (isDeptHead && !examSet.IsSampleSet)
         {
-            return Result<ExamSetDto>.Failure("FORBIDDEN: Bộ đề thi thật do giảng viên soạn; Trưởng bộ môn chỉ quản lý khung đề, duyệt và quản lý bộ đề mẫu.");
+            return Result<ExamSetDto>.Failure("FORBIDDEN: Bộ đề thi thật do giảng viên soạn; Trưởng bộ môn chỉ quản lý khung đề, duyệt bộ đề.");
         }
 
         if (isDeptHead && request.InlineManualQuestions is { Count: > 0 })
@@ -396,6 +397,7 @@ public sealed class UpdateExamSetCommandHandler(IApplicationDbContext context)
             StructureVersion = examSet.Structure?.Version,
             CourseId = examSet.CourseId,
             CourseCode = examSet.Course.Code,
+            AcademicProgramCode = examSet.Course.AcademicProgram?.Code,
             SessionId = examSet.IsSampleSet
                 ? null
                 : (examSet.Assignment?.SessionId ?? latestSessionSet?.SessionId),
@@ -480,7 +482,14 @@ public sealed class UpdateExamSetCommandHandler(IApplicationDbContext context)
                             ? []
                             : questionRubric.Criteria
                                 .OrderBy(c => c.OrderIndex)
-                                .Select(c => new PaperCriterionDto(c.CriterionName, c.Description, c.MaxScore, c.Weight, c.BloomLevel, c.OrderIndex))
+                                .Select(c => new PaperCriterionDto(
+                                    c.CriterionName,
+                                    c.Description,
+                                    c.MaxScore,
+                                    c.Weight,
+                                    c.BloomLevel,
+                                    c.OrderIndex,
+                                    RubricBandDescriptorHelper.Parse(c.BandDescriptorsJson)))
                                 .ToList(),
                         IsDuplicate = false,
                         DuplicateInSets = [],

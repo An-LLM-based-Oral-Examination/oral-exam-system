@@ -5,11 +5,13 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common.Helpers;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.MockExams.Commands.SubmitMockExamSession;
 using OralExamination.Application.Features.MockExams.Common;
 using OralExamination.Application.Features.MockExams.DTOs;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
@@ -46,6 +48,7 @@ public sealed class GetMockExamSessionDetailQueryHandler
             .Include(s => s.Answers)
                 .ThenInclude(a => a.AiEvaluations)
                     .ThenInclude(e => e.Details)
+                        .ThenInclude(d => d.Criterion)
             .AsSplitQuery()
             .FirstOrDefaultAsync(s => s.Id == request.SessionId, cancellationToken);
 
@@ -139,10 +142,32 @@ public sealed class GetMockExamSessionDetailQueryHandler
             if (!isAnswerAwaitingAi)
             {
                 var allRubricCriteria = q.Rubric?.Criteria?.OrderBy(x => x.OrderIndex).ToList() ?? new List<RubricCriterion>();
-                var effectiveCriteria = (a.IsFollowUp && aiEval?.Details != null && aiEval.Details.Count > 0 && aiEval.Details.Count < allRubricCriteria.Count)
-                    ? allRubricCriteria.Where(c => aiEval.Details.Any(d => d.CriterionId == c.Id)).ToList()
-                    : allRubricCriteria;
-                if (effectiveCriteria.Count == 0)
+                List<RubricCriterion> effectiveCriteria;
+                if (aiEval?.Details != null && aiEval.Details.Count > 0)
+                {
+                    var rubricById = allRubricCriteria.ToDictionary(c => c.Id);
+                    var snapshottedCriteria = new List<RubricCriterion>(aiEval.Details.Count);
+                    var seenIds = new HashSet<Guid>();
+                    foreach (var detail in aiEval.Details)
+                    {
+                        if (!seenIds.Add(detail.CriterionId))
+                        {
+                            continue;
+                        }
+
+                        var matchedCriterion = detail.Criterion
+                            ?? (rubricById.TryGetValue(detail.CriterionId, out var fromRubric) ? fromRubric : null);
+                        if (matchedCriterion is not null)
+                        {
+                            snapshottedCriteria.Add(matchedCriterion);
+                        }
+                    }
+
+                    effectiveCriteria = snapshottedCriteria.Count > 0
+                        ? snapshottedCriteria.OrderBy(c => c.OrderIndex).ToList()
+                        : allRubricCriteria;
+                }
+                else
                 {
                     effectiveCriteria = allRubricCriteria;
                 }
@@ -189,18 +214,23 @@ public sealed class GetMockExamSessionDetailQueryHandler
         }
 
         var mainAnswers = orderedAnswers.Where(a => !a.IsFollowUp).ToList();
-        var structureTotalQuestions = await _context.ExamStructures
-            .AsNoTracking()
-            .Where(s => s.CourseId == session.CourseId && s.IsActive && s.StructureKind == ExamStructureKind.Mock)
-            .OrderByDescending(s => s.CreatedAt)
-            .Select(s => s.TotalQuestions)
-            .FirstOrDefaultAsync(cancellationToken);
+        int expectedTotalQuestions = mainAnswers.Count;
+        if (mainAnswers.Count == 0)
+        {
+            var structureTotalQuestions = await _context.ExamStructures
+                .AsNoTracking()
+                .Where(s => s.CourseId == session.CourseId && s.IsActive)
+                .WhereMockOnly(_context)
+                .OrderByDescending(s => s.CreatedAt)
+                .Select(s => s.TotalQuestions)
+                .FirstOrDefaultAsync(cancellationToken);
 
-        int expectedTotalQuestions = structureTotalQuestions > 0
-            ? structureTotalQuestions
-            : (mainAnswers.Count == 0 && session.Course is { MockExamTotalQuestions: > 0 }
-                ? session.Course.MockExamTotalQuestions
-                : 0);
+            expectedTotalQuestions = structureTotalQuestions > 0
+                ? structureTotalQuestions
+                : (session.Course is { MockExamTotalQuestions: > 0 }
+                    ? session.Course.MockExamTotalQuestions
+                    : 0);
+        }
         if (mainAnswers.Count == 0 && expectedTotalQuestions > 0)
         {
             var existingQuestionIds = mainAnswers.Select(a => a.QuestionId).ToHashSet();
@@ -274,9 +304,9 @@ public sealed class GetMockExamSessionDetailQueryHandler
                 _ => "Yếu"
             };
 
-        int totalQuestions = expectedTotalQuestions > 0
-            ? Math.Max(expectedTotalQuestions, mainScores.Count)
-            : mainScores.Count;
+        int totalQuestions = mainScores.Count > 0
+            ? mainScores.Count
+            : expectedTotalQuestions;
         int answeredQuestions = mainScores.Count(q => !string.IsNullOrWhiteSpace(q.Transcript));
         int durationMinutes = await MockExamClockHelper.ResolveBaseDurationMinutesAsync(
             _context,
@@ -289,15 +319,20 @@ public sealed class GetMockExamSessionDetailQueryHandler
             .Select(c => c.Value)
             .FirstOrDefaultAsync(cancellationToken);
 
-        var transcriptBufferSeconds = int.TryParse(sysBufferStr, out var parsedBuffer)
-            ? Math.Clamp(parsedBuffer, 10, 300)
-            : (session.Course is { TranscriptBufferSeconds: > 0 }
-                ? Math.Clamp(session.Course.TranscriptBufferSeconds, 10, 300)
-                : 60);
+        var transcriptBufferSeconds = CourseLearningPolicyHelper.ResolveTranscriptBufferSeconds(
+            session.Course?.TranscriptBufferSeconds,
+            sysBufferStr);
 
         var maxFollowUps = session.HasFollowUp
             ? Math.Clamp(session.Course is { MaxFollowUpQuestions: > 0 } ? session.Course.MaxFollowUpQuestions : 2, 1, 5)
             : 0;
+
+        var summaryCloCode = string.Join(
+            " · ",
+            mainScores
+                .Select(q => q.CloCode?.Trim())
+                .Where(c => !string.IsNullOrWhiteSpace(c))
+                .Distinct(StringComparer.OrdinalIgnoreCase));
 
         var scorecard = new MockExamScorecardDto(
             SessionId: session.Id,
@@ -313,9 +348,11 @@ public sealed class GetMockExamSessionDetailQueryHandler
             StartedAt: session.StartedAt,
             SubmittedAt: session.SubmittedAt ?? session.StartedAt,
             Questions: questionScores,
+            CloCode: string.IsNullOrWhiteSpace(summaryCloCode) ? null : summaryCloCode,
             IsGradingPending: isGradingPending,
             TranscriptBufferSeconds: transcriptBufferSeconds,
-            MaxFollowUps: maxFollowUps
+            MaxFollowUps: maxFollowUps,
+            ExamInputMode: CourseLearningPolicyHelper.NormalizeExamInputMode(session.Course?.ExamInputMode)
         );
 
         return Result<MockExamScorecardDto>.Success(scorecard);

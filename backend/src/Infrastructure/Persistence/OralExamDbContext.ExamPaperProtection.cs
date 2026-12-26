@@ -82,10 +82,39 @@ public partial class OralExamDbContext
                         ticket.DeviceLockedAt
                     })
                     .ToDictionaryAsync(ticket => ticket.Id, ct);
+                var sameShiftIds = changedExamCodeTickets
+                    .Select(entry => entry.Entity.ShiftId)
+                    .Where(id => id != Guid.Empty)
+                    .Distinct()
+                    .ToList();
+                var unpublishedScheduledShiftIds = sameShiftIds.Count == 0
+                    ? new HashSet<Guid>()
+                    : (await RealExamSessionShifts.AsNoTracking()
+                        .Where(sh => sameShiftIds.Contains(sh.Id)
+                            && !sh.IsExamPublished
+                            && sh.PublishedAt == null
+                            && sh.Status.ToLower() == "scheduled")
+                        .Select(sh => sh.Id)
+                        .ToListAsync(ct))
+                        .ToHashSet();
+                foreach (var trackedShift in ChangeTracker.Entries<RealExamSessionShift>())
+                {
+                    if (trackedShift.State != EntityState.Deleted
+                        && (trackedShift.Entity.IsExamPublished
+                            || trackedShift.Entity.PublishedAt.HasValue
+                            || !string.Equals(trackedShift.Entity.Status, "scheduled", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        unpublishedScheduledShiftIds.Remove(trackedShift.Entity.Id);
+                    }
+                }
+
                 if (changedExamCodeTickets.Any(entry =>
                     persistedCodes.TryGetValue(entry.Entity.Id, out var persisted)
                     && !string.Equals(persisted.ExamCode, entry.Entity.ExamCode, StringComparison.Ordinal)
-                    && (persisted.ShiftId == entry.Entity.ShiftId
+                    && ((persisted.ShiftId == entry.Entity.ShiftId
+                            && !(entry.Entity.ExamCode is null
+                                && entry.Entity.SessionSetId is null
+                                && unpublishedScheduledShiftIds.Contains(entry.Entity.ShiftId)))
                         || persisted.Status != ExamTicketStatus.Scheduled
                         || entry.Entity.Status != ExamTicketStatus.Scheduled
                         || persisted.IsLocked
@@ -374,8 +403,26 @@ public partial class OralExamDbContext
             }
 
             var rubricIds = rubricIdSet.ToList();
-            if (rubricIds.Count > 0 && await ExamQuestions.AsNoTracking().AnyAsync(q => q.IsPaperCopy && rubricIds.Contains(q.RubricId), ct))
-                throw Locked();
+            if (rubricIds.Count > 0)
+            {
+                if (await ExamQuestions.AsNoTracking().AnyAsync(q => q.IsPaperCopy && rubricIds.Contains(q.RubricId), ct))
+                    throw Locked();
+
+                var referencedBlueprintIds = await ExamStructureSections.AsNoTracking()
+                    .Where(sec => sec.RubricId.HasValue && rubricIds.Contains(sec.RubricId.Value))
+                    .Select(sec => sec.StructureId)
+                    .Union(ExamStructureSlots.AsNoTracking()
+                        .Where(sl => sl.RubricId.HasValue && rubricIds.Contains(sl.RubricId.Value))
+                        .Select(sl => sl.StructureId))
+                    .Distinct()
+                    .ToListAsync(ct);
+
+                foreach (var blueprintId in referencedBlueprintIds)
+                {
+                    if (await IsOfficialBlueprintReferencedAsync(blueprintId, ct))
+                        throw Locked();
+                }
+            }
 
             // 3. Bảo vệ Khung đề OFFICIAL (cho phép hạ v1.IsActive = false khi sinh đúng 1 v2 kế nhiệm trong cùng transaction — chống detached stub)
             var addedOfficialStructures = ChangeTracker.Entries<ExamStructure>()
@@ -396,7 +443,7 @@ public partial class OralExamDbContext
             var addedSuccessorsByParent = addedOfficialStructures
                 .Where(s => s.ParentStructureId.HasValue && s.IsActive)
                 .GroupBy(s => s.ParentStructureId!.Value)
-                .ToDictionary(g => g.Key, g => g.Select(x => (x.CourseId, x.Version)).ToList());
+                .ToDictionary(g => g.Key, g => g.Select(x => (x.CourseId, x.BlueprintGroupId, x.Version)).ToList());
 
             var addedActiveOfficialCountByCourse = addedOfficialStructures
                 .Where(s => s.IsActive)
@@ -406,7 +453,7 @@ public partial class OralExamDbContext
             var mutatedStructureEntries = ChangeTracker.Entries<ExamStructure>()
                 .Where(e => e.State is EntityState.Modified or EntityState.Deleted)
                 .ToList();
-            var dbStructuresById = new Dictionary<Guid, (string StructureKind, int Version, Guid CourseId, Guid CreatedBy, Guid? ParentStructureId, bool IsActive)>();
+            var dbStructuresById = new Dictionary<Guid, (string StructureKind, int Version, Guid CourseId, Guid BlueprintGroupId, Guid CreatedBy, Guid? ParentStructureId, bool IsActive)>();
             if (mutatedStructureEntries.Count > 0)
             {
                 var mutatedStructureIds = mutatedStructureEntries
@@ -418,8 +465,8 @@ public partial class OralExamDbContext
                 {
                     dbStructuresById = await ExamStructures.AsNoTracking()
                         .Where(s => mutatedStructureIds.Contains(s.Id))
-                        .Select(s => new { s.Id, s.StructureKind, s.Version, s.CourseId, s.CreatedBy, s.ParentStructureId, s.IsActive })
-                        .ToDictionaryAsync(s => s.Id, s => (s.StructureKind, s.Version, s.CourseId, s.CreatedBy, s.ParentStructureId, s.IsActive), ct);
+                        .Select(s => new { s.Id, s.StructureKind, s.Version, s.CourseId, s.BlueprintGroupId, s.CreatedBy, s.ParentStructureId, s.IsActive })
+                        .ToDictionaryAsync(s => s.Id, s => (s.StructureKind, s.Version, s.CourseId, s.BlueprintGroupId, s.CreatedBy, s.ParentStructureId, s.IsActive), ct);
                 }
             }
 
@@ -449,6 +496,7 @@ public partial class OralExamDbContext
                 var modifiedProps = entry.Properties.Where(p => p.IsModified).Select(p => p.Metadata.Name).ToList();
                 var origVersion = hasDbStruct ? dbStruct.Version : entry.OriginalValues.GetValue<int>(nameof(ExamStructure.Version));
                 var origCourseId = hasDbStruct ? dbStruct.CourseId : entry.OriginalValues.GetValue<Guid>(nameof(ExamStructure.CourseId));
+                var origBlueprintGroupId = hasDbStruct ? dbStruct.BlueprintGroupId : entry.OriginalValues.GetValue<Guid>(nameof(ExamStructure.BlueprintGroupId));
                 var origCreatedBy = hasDbStruct ? dbStruct.CreatedBy : entry.OriginalValues.GetValue<Guid>(nameof(ExamStructure.CreatedBy));
                 var origParentStructureId = hasDbStruct ? dbStruct.ParentStructureId : entry.OriginalValues.GetValue<Guid?>(nameof(ExamStructure.ParentStructureId));
                 var currIsActive = entry.CurrentValues.GetValue<bool>(nameof(ExamStructure.IsActive));
@@ -463,27 +511,34 @@ public partial class OralExamDbContext
                 var isDirectSuccessorSupersede = addedSuccessorsByParent.TryGetValue(entry.Entity.Id, out var nextVersions)
                     && nextVersions.Count == 1
                     && nextVersions[0].CourseId == origCourseId
+                    && nextVersions[0].BlueprintGroupId == origBlueprintGroupId
                     && nextVersions[0].Version == origVersion + 1;
 
                 var isHeadContinuationSupersede = false;
+                var isIndependentCreationSupersede = false;
                 if (!isDirectSuccessorSupersede
                     && modifiedProps.Count == 1
                     && modifiedProps[0] == nameof(ExamStructure.IsActive)
                     && !currIsActive
-                    && addedActiveOfficialCountByCourse.TryGetValue(origCourseId, out var headAddedCount)
-                    && headAddedCount == 1)
+                    && addedActiveOfficialCountByCourse.TryGetValue(origCourseId, out var courseAddedCount)
+                    && courseAddedCount == 1)
                 {
                     var addedHead = addedOfficialStructures.Single(s => s.CourseId == origCourseId && s.IsActive);
                     if (addedHead.ParentStructureId.HasValue)
                     {
                         var latestExisting = await ExamStructures.AsNoTracking()
-                            .Where(s => s.CourseId == origCourseId && s.StructureKind == ExamStructureKind.Official)
+                            .Where(s => s.CourseId == origCourseId && s.BlueprintGroupId == addedHead.BlueprintGroupId && s.StructureKind == ExamStructureKind.Official)
                             .OrderByDescending(s => s.Version)
                             .Select(s => new { s.Id, s.Version })
                             .FirstOrDefaultAsync(ct);
                         isHeadContinuationSupersede = latestExisting is not null
                             && addedHead.ParentStructureId == latestExisting.Id
                             && addedHead.Version == latestExisting.Version + 1;
+                    }
+                    else if (addedHead.Version == 1
+                        && (addedHead.BlueprintGroupId != origBlueprintGroupId || origBlueprintGroupId == Guid.Empty))
+                    {
+                        isIndependentCreationSupersede = true;
                     }
                 }
 
@@ -493,7 +548,7 @@ public partial class OralExamDbContext
                     && (!entry.Property(nameof(ExamStructure.CourseId)).IsModified || entry.Entity.CourseId == origCourseId)
                     && addedActiveOfficialCountByCourse.TryGetValue(origCourseId, out var addedActiveForCourse)
                     && addedActiveForCourse == 1
-                    && (isDirectSuccessorSupersede || isHeadContinuationSupersede);
+                    && (isDirectSuccessorSupersede || isHeadContinuationSupersede || isIndependentCreationSupersede);
                 if (isAuthorizedVersionSupersede)
                     continue;
 
@@ -689,6 +744,28 @@ public partial class OralExamDbContext
                 if (originalIsSample) continue;
 
                 var modifiedProps = entry.Properties.Where(p => p.IsModified).Select(p => p.Metadata.Name).ToList();
+                var isDraftSessionForceCleanup = ChangeTracker.Entries<OfficialExamSession>()
+                    .Any(e => e.State == EntityState.Deleted);
+                var isRestoringHandedOverToOfficialOnCleanup = isDraftSessionForceCleanup
+                    && entry.State == EntityState.Modified
+                    && string.Equals(originalStatus, ExamSetStatus.HandedOver, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(entry.CurrentValues.GetValue<string>(nameof(ExamSet.Status)), ExamSetStatus.Official, StringComparison.Ordinal)
+                    && modifiedProps.All(p => p is nameof(ExamSet.Status) or nameof(ExamSet.AssignmentId))
+                    && (!entry.Property(nameof(ExamSet.AssignmentId)).IsModified
+                        || (!entry.CurrentValues.GetValue<Guid?>(nameof(ExamSet.AssignmentId)).HasValue
+                            && originalAssignmentId.HasValue
+                            && deletedAssignmentIds.Contains(originalAssignmentId.Value)));
+                if (isRestoringHandedOverToOfficialOnCleanup) continue;
+
+                var isDetachingForDeletedDraftSessionAssignment = isDraftSessionForceCleanup
+                    && originalAssignmentId.HasValue
+                    && entry.State == EntityState.Modified
+                    && modifiedProps.Count == 1
+                    && modifiedProps[0] == nameof(ExamSet.AssignmentId)
+                    && !entry.CurrentValues.GetValue<Guid?>(nameof(ExamSet.AssignmentId)).HasValue
+                    && deletedAssignmentIds.Contains(originalAssignmentId.Value);
+                if (isDetachingForDeletedDraftSessionAssignment) continue;
+
                 var isDetachingArchivedForAssignmentDelete = originalAssignmentId.HasValue
                     && entry.State == EntityState.Modified
                     && !originalIsActive
@@ -803,20 +880,30 @@ public partial class OralExamDbContext
 
     private async Task ValidateCrossTableIntegrityAsync(CancellationToken ct)
     {
-        // 7a. ExamStructureSlot.QuestionTypeId và CloId phải cùng CourseId với ExamStructure
+        // 7a. ExamStructureSlot.QuestionTypeId, CloId và RubricId phải cùng CourseId với ExamStructure
         var mutatedSlots = ChangeTracker.Entries<ExamStructureSlot>()
             .Where(e => e.State is EntityState.Added
                 || (e.State == EntityState.Modified && e.Properties.Any(p => p.IsModified && p.Metadata.Name is
-                    nameof(ExamStructureSlot.StructureId) or nameof(ExamStructureSlot.QuestionTypeId) or nameof(ExamStructureSlot.CloId))))
+                    nameof(ExamStructureSlot.StructureId) or nameof(ExamStructureSlot.QuestionTypeId) or nameof(ExamStructureSlot.CloId) or nameof(ExamStructureSlot.RubricId))))
             .Select(e => e.Entity)
             .ToList();
 
-        if (mutatedSlots.Count > 0)
+        var mutatedSectionsWithRubric = ChangeTracker.Entries<ExamStructureSection>()
+            .Where(e => e.Entity.RubricId.HasValue
+                && (e.State is EntityState.Added
+                    || (e.State == EntityState.Modified && e.Properties.Any(p => p.IsModified && p.Metadata.Name is
+                        nameof(ExamStructureSection.StructureId) or nameof(ExamStructureSection.RubricId)))))
+            .Select(e => e.Entity)
+            .ToList();
+
+        if (mutatedSlots.Count > 0 || mutatedSectionsWithRubric.Count > 0)
         {
             var trackedStructureCourseMap = ChangeTracker.Entries<ExamStructure>()
                 .Where(e => e.State != EntityState.Deleted)
                 .ToDictionary(e => e.Entity.Id, e => e.Entity.CourseId);
-            var missingStructureIds = mutatedSlots.Select(s => s.StructureId).Distinct()
+            var missingStructureIds = mutatedSlots.Select(s => s.StructureId)
+                .Concat(mutatedSectionsWithRubric.Select(s => s.StructureId))
+                .Distinct()
                 .Where(id => !trackedStructureCourseMap.ContainsKey(id)).ToList();
             if (missingStructureIds.Count > 0)
             {
@@ -855,6 +942,22 @@ public partial class OralExamDbContext
                 foreach (var item in dbClos) trackedCloCourseMap[item.Id] = item.CourseId;
             }
 
+            var trackedRubricCourseMap = ChangeTracker.Entries<Rubric>()
+                .Where(e => e.State != EntityState.Deleted)
+                .ToDictionary(e => e.Entity.Id, e => e.Entity.CourseId);
+            var missingRubricIds = mutatedSlots.Where(s => s.RubricId.HasValue).Select(s => s.RubricId!.Value)
+                .Concat(mutatedSectionsWithRubric.Select(s => s.RubricId!.Value))
+                .Distinct()
+                .Where(id => !trackedRubricCourseMap.ContainsKey(id)).ToList();
+            if (missingRubricIds.Count > 0)
+            {
+                var dbRubrics = await Rubrics.AsNoTracking()
+                    .Where(r => missingRubricIds.Contains(r.Id))
+                    .Select(r => new { r.Id, r.CourseId })
+                    .ToListAsync(ct);
+                foreach (var item in dbRubrics) trackedRubricCourseMap[item.Id] = item.CourseId;
+            }
+
             foreach (var slot in mutatedSlots)
             {
                 if (!trackedStructureCourseMap.TryGetValue(slot.StructureId, out var structureCourseId))
@@ -868,6 +971,22 @@ public partial class OralExamDbContext
                 {
                     throw new InvalidOperationException(
                         "CROSS_COURSE_SLOT_CLO: CLO của Slot không thuộc cùng môn học với Khung đề.");
+                }
+                if (slot.RubricId.HasValue && trackedRubricCourseMap.TryGetValue(slot.RubricId.Value, out var slotRubricCourseId) && slotRubricCourseId != structureCourseId)
+                {
+                    throw new InvalidOperationException(
+                        "CROSS_COURSE_SLOT_RUBRIC: Barem Rubric của Slot không thuộc cùng môn học với Khung đề.");
+                }
+            }
+
+            foreach (var section in mutatedSectionsWithRubric)
+            {
+                if (!trackedStructureCourseMap.TryGetValue(section.StructureId, out var structureCourseId))
+                    continue;
+                if (section.RubricId.HasValue && trackedRubricCourseMap.TryGetValue(section.RubricId.Value, out var secRubricCourseId) && secRubricCourseId != structureCourseId)
+                {
+                    throw new InvalidOperationException(
+                        "CROSS_COURSE_SECTION_RUBRIC: Barem Rubric của Phần thi không thuộc cùng môn học với Khung đề.");
                 }
             }
         }
@@ -1453,7 +1572,10 @@ public partial class OralExamDbContext
             s => s.StructureId == structureId && !s.IsSampleSet && (s.IsActive || s.SessionSets.Any()), ct)
         || await OfficialExamSessionSets.AsNoTracking().AnyAsync(ss => ss.StructureId == structureId, ct)
         || await ExamSetQuestions.AsNoTracking().AnyAsync(
-            esq => esq.StructureSlotId.HasValue && esq.StructureSlot != null && esq.StructureSlot.StructureId == structureId, ct)
+            esq => esq.StructureSlotId.HasValue
+                && esq.StructureSlot != null
+                && esq.StructureSlot.StructureId == structureId
+                && (esq.ExamSet == null || !esq.ExamSet.IsSampleSet), ct)
         || await TicketSectionStates.AsNoTracking().AnyAsync(
             ts => ts.Section != null && ts.Section.StructureId == structureId, ct)
         || await TicketSlotStates.AsNoTracking().AnyAsync(

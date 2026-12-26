@@ -10,6 +10,7 @@ using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
+using OralExamination.Application.Features.Proctor.Commands.SuspendExamTicket;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
@@ -48,6 +49,9 @@ public sealed class RecordProctorViolationCommandHandler(
             return Result<ExamAntiCheatLogDto>.Failure(
                 $"VALIDATION: Mức độ vi phạm '{request.Severity}' không hợp lệ. Chỉ chấp nhận: {string.Join(", ", AntiCheatSeverity.All)}.");
         }
+
+        if (request.RequestSuspension && (string.IsNullOrWhiteSpace(request.Details) || request.Details.Trim().Length < 5))
+            return Result<ExamAntiCheatLogDto>.Failure("VALIDATION: Đề nghị đình chỉ cần nội dung biên bản từ 5 ký tự.");
 
         if (request.Details is not null && request.Details.Length > 2000)
         {
@@ -110,6 +114,7 @@ public sealed class RecordProctorViolationCommandHandler(
             {
                 var ticket = await context.StudentExamTickets
                     .Include(t => t.Student)
+                    .Include(t => t.LecturerAudit)
                     .Include(t => t.Shift)
                     .FirstOrDefaultAsync(t => t.Id == resolvedTicketId.Value && t.ShiftId == request.ShiftId, ct);
 
@@ -118,6 +123,9 @@ public sealed class RecordProctorViolationCommandHandler(
                     return (Result<ExamAntiCheatLogDto>.Failure(
                         "NOT_FOUND: Không tìm thấy vé thi của thí sinh trong ca thi này."), false);
                 }
+
+                if (ticket.Shift?.ProctorUserId != request.ActorUserId)
+                    return (Result<ExamAntiCheatLogDto>.Failure(ProctorAuthorization.Forbidden), false);
 
                 if (ticket.Shift is not null)
                 {
@@ -165,6 +173,9 @@ public sealed class RecordProctorViolationCommandHandler(
 
                     if (existing is not null)
                     {
+                        var requested = await DisciplineReview.Requests(context).AnyAsync(a => a.EntityId == existing.Id, ct);
+                        if (requested != request.RequestSuspension)
+                            return (Result<ExamAntiCheatLogDto>.Failure("CONFLICT: Mã biên bản đã được dùng cho thao tác khác."), false);
                         var existingBlurCount = await OfficialExamAntiCheatHelper.CountActiveWindowBlursAsync(
                             context,
                             ticket.Id,
@@ -217,6 +228,15 @@ public sealed class RecordProctorViolationCommandHandler(
                     ViolationCount = violationCount,
                     OccurredAt = occurredAtUtc
                 };
+
+                if (request.RequestSuspension)
+                {
+                    if (ticket.Status == ExamTicketStatus.Scheduled || ticket.LecturerAudit?.IsLocked == true ||
+                        OfficialExamTicketScoreHelper.IsAbsentOrSuspended(ticket))
+                        return (Result<ExamAntiCheatLogDto>.Failure("CONFLICT: Vé thi không đủ điều kiện đề nghị đình chỉ."), false);
+
+                    DisciplineReview.Record(context, log.Id, request.ActorUserId, DisciplineReview.Requested, null, DateTime.UtcNow);
+                }
 
                 context.ExamAntiCheatLogs.Add(log);
 

@@ -1,3 +1,5 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
+import { ErrorState } from '@/components/common/ErrorState'
 import { coloredCardTones, selectedCardBackgrounds } from '@/design/coloredCardTones'
 import { MicrophoneCheckPanel } from '@/components/common/MicrophoneCheckPanel'
 import { useMicrophoneCheck } from '@/hooks/useMicrophoneCheck'
@@ -16,6 +18,7 @@ import {
   Info,
   Lightbulb,
   LoaderCircle,
+  LockKeyhole,
   Mic2,
   Minus,
   Plus,
@@ -25,6 +28,7 @@ import {
   Volume2,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { normalizeExamInputMode } from '@/lib/examInputMode'
 import { userMessage } from '@/lib/userMessage'
 import { CompactPagination } from '@/components/common/CompactPagination'
 import { DialogFooter, FormDialog } from '@/design/overlays'
@@ -49,6 +53,7 @@ import { PracticeSessionScorecard } from '@/components/practice/PracticeSessionS
 import { BannerFact, PageBanner } from '@/design/ui'
 import type {
   CourseDto,
+  ExamInputMode,
   PracticeDifficulty,
   PracticeHistoryItem,
   PracticeMode,
@@ -129,7 +134,7 @@ const DIFFICULTY_OPTIONS: Array<{
 
 
 function formatPracticeDate(value: string) {
-  return new Intl.DateTimeFormat('vi-VN', {
+  return formatViDateTime(new Date(value), {
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
@@ -137,7 +142,7 @@ function formatPracticeDate(value: string) {
     minute: '2-digit',
     hour12: false,
     timeZone: 'Asia/Ho_Chi_Minh',
-  }).format(new Date(value))
+  })
 }
 
 function isGuardTerminatedLiveReason(
@@ -200,6 +205,7 @@ export function PracticePage() {
   const [selectedDifficulties, setSelectedDifficulties] = useState<PracticeDifficulty[]>(['medium'])
   const [minMixedQuestions, setMinMixedQuestions] = useState(DEFAULT_FULL_SESSION_MIN_QUESTIONS)
   const [maxMixedQuestions, setMaxMixedQuestions] = useState(DEFAULT_FULL_SESSION_MAX_QUESTIONS)
+  const [runtimeExamInputMode, setRuntimeExamInputMode] = useState<ExamInputMode | null>(null)
   const [questionCount, setQuestionCount] = useState(5)
   const [questionCountInput, setQuestionCountInput] = useState('5')
   const [coursesLoadFailed, setCoursesLoadFailed] = useState(false)
@@ -244,6 +250,7 @@ export function PracticePage() {
   const [selectedScorecardId, setSelectedScorecardId] = useState<string | null>(null)
   const [scorecardMap, setScorecardMap] = useState<Record<string, PracticeSessionDetail>>({})
   const [isLoadingScorecard, setIsLoadingScorecard] = useState(false)
+  const [scorecardError, setScorecardError] = useState('')
   const [isLoadingData, setIsLoadingData] = useState(true)
   const [isStarting, setIsStarting] = useState(false)
   const recentPracticeHistory = practiceHistory.slice(0, 6)
@@ -263,11 +270,15 @@ export function PracticePage() {
     () => courses.find((course) => course.id === selectedCourseId) ?? null,
     [courses, selectedCourseId],
   )
+  const selectedCourseExamInputMode = normalizeExamInputMode(
+    runtimeExamInputMode ?? selectedCourse?.examInputMode,
+  )
   const estimatedMinutes = questionCount * 3
 
   const openPracticeScorecard = useCallback(
     async (sessionId: string) => {
       setSelectedScorecardId(sessionId)
+      setScorecardError('')
       if (scorecardMap[sessionId]) return
 
       setIsLoadingScorecard(true)
@@ -275,7 +286,9 @@ export function PracticePage() {
         const detail = await practiceService.getSession(sessionId)
         setScorecardMap((prev) => ({ ...prev, [sessionId]: detail }))
       } catch (err) {
-        toast.error(userMessage(err, 'Không tải được chi tiết câu hỏi và nhận xét phiên luyện tập.'))
+        const message = userMessage(err, 'Không tải được chi tiết câu hỏi và nhận xét phiên luyện tập.')
+        setScorecardError(message)
+        toast.error(message)
       } finally {
         setIsLoadingScorecard(false)
       }
@@ -295,30 +308,32 @@ export function PracticePage() {
     return () => window.clearTimeout(timer)
   }, [navigate, openPracticeScorecard, searchParams])
 
-  const loadPracticeData = useCallback(async () => {
+  const loadPracticeData = useCallback(async (only?: 'courses' | 'history') => {
     if (!userId) return
     const epoch = ++loadEpochRef.current
     setIsLoadingData(true)
-    setCoursesLoadFailed(false)
-    setHistoryLoadFailed(false)
+    if (only !== 'history') setCoursesLoadFailed(false)
+    if (only !== 'courses') setHistoryLoadFailed(false)
 
     try {
       const [coursesResult, historyResult] = await Promise.allSettled([
-        courseService.getEnrolledCourses(),
-        practiceService.getStudentHistory(userId),
+        only === 'history' ? null : courseService.getEnrolledCourses(),
+        only === 'courses' ? null : practiceService.getStudentHistory(userId),
       ])
       if (loadEpochRef.current !== epoch) return
-      setHistoryLoadFailed(historyResult.status === 'rejected')
-      setPracticeHistory(historyResult.status === 'fulfilled' ? historyResult.value : [])
+      if (only !== 'courses') {
+        setHistoryLoadFailed(historyResult.status === 'rejected')
+        if (historyResult.status === 'fulfilled') setPracticeHistory(historyResult.value ?? [])
+      }
+      if (coursesResult.status === 'fulfilled' && !coursesResult.value) return
 
       if (coursesResult.status === 'rejected') {
         setCourses([])
-        setSelectedCourseId('')
         setCoursesLoadFailed(true)
         return
       }
 
-      const availableCourses = coursesResult.value
+      const availableCourses = coursesResult.value ?? []
       setCourses(availableCourses)
       const requestedCourse = searchParams.get('course')?.trim().toLowerCase()
       const requestedCourseMatch = requestedCourse
@@ -418,6 +433,11 @@ export function PracticePage() {
         )
         setMinMixedQuestions(bounds.min)
         setMaxMixedQuestions(bounds.max)
+        setRuntimeExamInputMode(
+          runtimeConfig.examInputMode
+            ? normalizeExamInputMode(runtimeConfig.examInputMode)
+            : null,
+        )
         const clamped = Math.min(bounds.max, Math.max(bounds.min, questionCountRef.current))
         setQuestionCount(clamped)
         setQuestionCountInput(String(clamped))
@@ -426,6 +446,7 @@ export function PracticePage() {
         if (cancelled) return
         setMinMixedQuestions(DEFAULT_FULL_SESSION_MIN_QUESTIONS)
         setMaxMixedQuestions(DEFAULT_FULL_SESSION_MAX_QUESTIONS)
+        setRuntimeExamInputMode(null)
         const clamped = Math.min(
           DEFAULT_FULL_SESSION_MAX_QUESTIONS,
           Math.max(DEFAULT_FULL_SESSION_MIN_QUESTIONS, questionCountRef.current),
@@ -493,12 +514,19 @@ export function PracticePage() {
         }
       }
 
+      const resolvedExamInputMode = normalizeExamInputMode(
+        session.examInputMode ?? selectedCourseExamInputMode,
+      )
       savePracticeRuntime({
         version: 1,
         sessionId: session.sessionId,
         studentId: user.id,
         transcriptBufferSeconds: session.transcriptBufferSeconds,
-        config,
+        examInputMode: resolvedExamInputMode,
+        config: {
+          ...config,
+          examInputMode: resolvedExamInputMode,
+        },
         questions: session.questions,
         drafts: [],
         currentQuestionIndex: 0,
@@ -589,7 +617,7 @@ export function PracticePage() {
             {isLoadingData ? (
               <LoadingState label="Đang tải môn học…" className="min-h-10" />
             ) : coursesLoadFailed ? (
-              <EmptyState compact icon={Info} title="Không tải được danh sách môn học" />
+              <ErrorState compact title="Không tải được danh sách môn học" onRetry={() => void loadPracticeData('courses')} />
             ) : courses.length === 0 ? (
               <div role="status" className="flex items-start gap-2.5 rounded-xl border border-[#f3ddb0] bg-[#fff8eb] px-3.5 py-3 text-sm leading-relaxed text-[#8a641e]">
                 <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
@@ -621,6 +649,21 @@ export function PracticePage() {
                     </p>
                   </div>
                 </div>
+                {selectedCourse && selectedCourseExamInputMode === 'VoiceOnly' && (
+                  <div
+                    role="status"
+                    className="mt-2.5 flex items-start gap-2 rounded-xl border border-[#9EB7D2] bg-[#E7F3FB] px-3 py-2 text-xs font-semibold leading-relaxed text-[#0F2854]"
+                  >
+                    <LockKeyhole
+                      className="mt-0.5 size-3.5 shrink-0 text-[#1C4D8D]"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      Môn học áp dụng chế độ chỉ thu giọng nói (VoiceOnly) — bạn chỉ trả lời bằng
+                      micro và không chỉnh sửa thủ công văn bản bóc băng.
+                    </span>
+                  </div>
+                )}
               </div>
             )}
 
@@ -945,7 +988,7 @@ export function PracticePage() {
               {isLoadingData ? (
                 <LoadingState label="Đang tải lịch sử…" className="flex-1" />
               ) : historyLoadFailed ? (
-                <EmptyState className="flex-1 justify-center" icon={History} title="Không tải được lịch sử luyện tập" />
+                <ErrorState className="flex-1 justify-center" title="Không tải được lịch sử luyện tập" onRetry={() => void loadPracticeData('history')} />
               ) : practiceHistory.length === 0 ? (
                 <EmptyState className="flex-1 justify-center" icon={History} title="Chưa có phiên luyện tập nào" description="Lịch sử và điểm sẽ hiện sau khi luyện tập." />
               ) : (
@@ -1152,13 +1195,27 @@ export function PracticePage() {
           eyebrow="Luyện tập"
           title="Chi tiết phiên luyện tập"
           icon={Award}
-          onClose={() => setSelectedScorecardId(null)}
+          onClose={() => {
+            setSelectedScorecardId(null)
+            setScorecardError('')
+          }}
           size="2xl"
           align="center"
           maxHeight="max-h-[min(90vh,820px)]"
         >
           {isLoadingScorecard ? (
             <LoadingState label="Đang tải chi tiết phiên luyện tập…" />
+          ) : scorecardError ? (
+            <div className="flex flex-col items-center gap-3 rounded-2xl border border-[#f0c5c9] bg-[#fff5f6] px-5 py-6 text-center">
+              <p className="text-sm font-semibold text-[#a43c47]">{scorecardError}</p>
+              <button
+                type="button"
+                onClick={() => void openPracticeScorecard(selectedScorecardId)}
+                className={ds.outlineButton}
+              >
+                Thử lại
+              </button>
+            </div>
           ) : scorecardMap[selectedScorecardId] ? (
             <PracticeSessionScorecard session={scorecardMap[selectedScorecardId]} />
           ) : null}

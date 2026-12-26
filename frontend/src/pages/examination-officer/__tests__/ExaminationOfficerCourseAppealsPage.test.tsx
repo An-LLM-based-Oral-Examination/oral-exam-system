@@ -161,6 +161,16 @@ function renderCoursePage(initialEntry = '/examination-officer/appeals/courses/c
   )
 }
 
+async function openLecturerOptions(row: HTMLElement, label: string) {
+  fireEvent.click(within(row).getByRole('button', { name: label }))
+  return screen.findByRole('listbox', { name: label })
+}
+
+async function selectLecturer(row: HTMLElement, label: string, optionName: RegExp | string) {
+  const listbox = await openLecturerOptions(row, label)
+  fireEvent.click(within(listbox).getByRole('option', { name: optionName }))
+}
+
 function setupCourseData(appeals: Appeal[], sessions: OfficialExamSession[] = [sessionFa]) {
   vi.mocked(appealsService.list).mockResolvedValue(appeals)
   vi.mocked(officialExamService.getSessions).mockResolvedValue(sessions)
@@ -202,7 +212,7 @@ describe('ExaminationOfficerCourseAppealsPage', () => {
     vi.mocked(appealsService.review).mockResolvedValue({} as Appeal)
   })
 
-  it('shows the compact student-to-lecturer flow without evidence, appeal text, transcript, or a manual note field', async () => {
+  it('shows the student-to-lecturer flow and opens the appeal details without loading evidence', async () => {
     const appeal = makeAppeal('appeal-pending', 'student-1', 'SUBMITTED_TO_EXAM_OFFICE')
     setupCourseData([appeal])
 
@@ -211,10 +221,17 @@ describe('ExaminationOfficerCourseAppealsPage', () => {
     expect(await screen.findByRole('heading', { name: /SWD392 · Software Architecture/ })).toBeInTheDocument()
     expect(screen.getByText('Student student-1')).toBeInTheDocument()
     expect(screen.getByText('SE-student-1')).toBeInTheDocument()
-    expect(screen.getByRole('table', { name: 'Sinh viên và giảng viên chấm lại' })).toBeInTheDocument()
+    expect(screen.getByRole('table', { name: 'Danh sách đơn phúc khảo' })).toBeInTheDocument()
     expect(screen.queryByText('Private appeal reason')).not.toBeInTheDocument()
-    expect(screen.queryByText(/điểm gốc|transcript|bằng chứng|5 bước/i)).not.toBeInTheDocument()
     expect(document.querySelector('textarea')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Xem chi tiết đơn phúc khảo của Student student-1' }))
+    expect(screen.getByRole('dialog', { name: 'Đơn phúc khảo' })).toBeInTheDocument()
+    expect(screen.getByText('Private appeal reason')).toBeInTheDocument()
+    const detailsDialog = screen.getByRole('dialog', { name: 'Đơn phúc khảo' })
+    expect(within(detailsDialog).getByText('Điểm gốc')).toBeInTheDocument()
+    expect(within(detailsDialog).getByText('6.00')).toBeInTheDocument()
+    expect(within(detailsDialog).getByText('Ngày gửi đơn')).toBeInTheDocument()
     expect(appealsService.getEvidence).not.toHaveBeenCalled()
   })
 
@@ -225,9 +242,7 @@ describe('ExaminationOfficerCourseAppealsPage', () => {
     renderCoursePage()
 
     const row = await screen.findByRole('row', { name: /Student student-1/ })
-    fireEvent.change(within(row).getByLabelText('Chọn giảng viên chấm lại cho Student student-1'), {
-      target: { value: 'lecturer-1' },
-    })
+    await selectLecturer(row, 'Chọn giảng viên chấm lại cho Student student-1', /Teacher One/)
     fireEvent.click(within(row).getByRole('button', { name: 'Phân công' }))
 
     await waitFor(() => expect(appealsService.assignLecturer).toHaveBeenCalledWith('appeal-one', { lecturerId: 'lecturer-1' }))
@@ -241,11 +256,10 @@ describe('ExaminationOfficerCourseAppealsPage', () => {
     renderCoursePage()
 
     const row = await screen.findByRole('row', { name: /Student student-clear/ })
-    const lecturerSelect = within(row).getByLabelText('Chọn giảng viên chấm lại cho Student student-clear')
-    fireEvent.change(lecturerSelect, { target: { value: 'lecturer-1' } })
+    await selectLecturer(row, 'Chọn giảng viên chấm lại cho Student student-clear', /Teacher One/)
     expect(await screen.findByRole('button', { name: 'Lưu phân công (1)' })).toBeInTheDocument()
 
-    fireEvent.change(lecturerSelect, { target: { value: '' } })
+    await selectLecturer(row, 'Chọn giảng viên chấm lại cho Student student-clear', 'Chọn giảng viên chấm lại...')
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Lưu phân công (1)' })).not.toBeInTheDocument())
     expect(screen.queryByText('Đã chọn giảng viên cho 1 đơn')).not.toBeInTheDocument()
     expect(appealsService.batchAssign).not.toHaveBeenCalled()
@@ -261,9 +275,11 @@ describe('ExaminationOfficerCourseAppealsPage', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Gợi ý phân đều' }))
     const rowTwo = await screen.findByRole('row', { name: /Student student-2/ })
-    const selectedOption = within(rowTwo).getByRole('option', { name: /Teacher Two/ })
-    expect(within(rowTwo).getByLabelText('Chọn giảng viên chấm lại cho Student student-2')).toHaveValue('lecturer-2')
+    const lecturerLabel = 'Chọn giảng viên chấm lại cho Student student-2'
+    const selectedOptions = await openLecturerOptions(rowTwo, lecturerLabel)
+    const selectedOption = within(selectedOptions).getByRole('option', { name: /Teacher Two/ })
     expect(selectedOption).toBeEnabled()
+    expect(selectedOption).toHaveAttribute('aria-selected', 'true')
   })
 
   it('uses remainingQuota when existingActiveCount is absent', async () => {
@@ -277,9 +293,9 @@ describe('ExaminationOfficerCourseAppealsPage', () => {
     renderCoursePage()
 
     const row = await screen.findByRole('row', { name: /Student student-remaining/ })
-    const lecturerSelect = within(row).getByLabelText('Chọn giảng viên chấm lại cho Student student-remaining')
-    expect(within(lecturerSelect).getByRole('option', { name: /Teacher Two/ })).toBeEnabled()
-    fireEvent.change(lecturerSelect, { target: { value: 'lecturer-2' } })
+    const listbox = await openLecturerOptions(row, 'Chọn giảng viên chấm lại cho Student student-remaining')
+    expect(within(listbox).getByRole('option', { name: /Teacher Two/ })).toBeEnabled()
+    fireEvent.click(within(listbox).getByRole('option', { name: /Teacher Two/ }))
     expect(within(row).getByRole('button', { name: 'Phân công' })).toBeEnabled()
   })
 
@@ -291,7 +307,7 @@ describe('ExaminationOfficerCourseAppealsPage', () => {
     setupCourseData(appeals)
     renderCoursePage()
 
-    await screen.findByRole('table', { name: 'Sinh viên và giảng viên chấm lại' })
+    await screen.findByRole('table', { name: 'Danh sách đơn phúc khảo' })
     const searchInput = screen.getByLabelText('Tìm tên sinh viên hoặc mã sinh viên')
     fireEvent.change(searchInput, { target: { value: 'Do' } })
     expect(screen.getByText('Đỗ Hải Nam')).toBeInTheDocument()
@@ -314,8 +330,8 @@ describe('ExaminationOfficerCourseAppealsPage', () => {
     await waitFor(() => expect(screen.getByText('Đã chọn giảng viên cho 2 đơn')).toBeInTheDocument())
     const rowOne = screen.getByRole('row', { name: /Student student-1/ })
     const rowTwo = screen.getByRole('row', { name: /Student student-2/ })
-    expect(within(rowOne).getByLabelText('Chọn giảng viên chấm lại cho Student student-1')).toHaveValue('lecturer-1')
-    expect(within(rowTwo).getByLabelText('Chọn giảng viên chấm lại cho Student student-2')).toHaveValue('lecturer-2')
+    expect(within(rowOne).getByRole('button', { name: 'Chọn giảng viên chấm lại cho Student student-1' })).toHaveTextContent('Teacher One')
+    expect(within(rowTwo).getByRole('button', { name: 'Chọn giảng viên chấm lại cho Student student-2' })).toHaveTextContent('Teacher Two')
 
     fireEvent.click(screen.getByRole('button', { name: 'Lưu phân công (2)' }))
     await waitFor(() => expect(appealsService.batchAssign).toHaveBeenCalledTimes(1))
@@ -347,14 +363,17 @@ describe('ExaminationOfficerCourseAppealsPage', () => {
     renderCoursePage()
 
     const newRow = await screen.findByRole('row', { name: /Student student-13/ })
-    expect(within(newRow).getByRole('option', { name: /Teacher One/ })).toBeDisabled()
-    expect(within(newRow).getByRole('option', { name: /Teacher Two/ })).toBeDisabled()
+    const newListbox = await openLecturerOptions(newRow, 'Chọn giảng viên chấm lại cho Student student-13')
+    expect(within(newListbox).getByRole('option', { name: /Teacher One/ })).toBeDisabled()
+    expect(within(newListbox).getByRole('option', { name: /Teacher Two/ })).toBeDisabled()
+    fireEvent.keyDown(window, { key: 'Escape' })
 
     const repeatedStudentRow = document.querySelector('[data-appeal-id="pending-same"]')
     expect(repeatedStudentRow).not.toBeNull()
-    expect(within(repeatedStudentRow as HTMLElement).getByText('Đơn #2')).toBeInTheDocument()
-    expect(within(repeatedStudentRow as HTMLElement).getByRole('option', { name: /Teacher One/ })).toBeEnabled()
-    expect(within(repeatedStudentRow as HTMLElement).getByRole('option', { name: /Teacher Two/ })).toBeDisabled()
+    expect(within(repeatedStudentRow as HTMLElement).getByText('Đơn #2/2')).toBeInTheDocument()
+    const repeatedListbox = await openLecturerOptions(repeatedStudentRow as HTMLElement, 'Chọn giảng viên chấm lại cho Student student-1')
+    expect(within(repeatedListbox).getByRole('option', { name: /Teacher One/ })).toBeEnabled()
+    expect(within(repeatedListbox).getByRole('option', { name: /Teacher Two/ })).toBeDisabled()
   })
 
   it('updates a lecturer regrade in one click using the fixed system note', async () => {
@@ -387,9 +406,7 @@ describe('ExaminationOfficerCourseAppealsPage', () => {
     renderCoursePage()
 
     const row = await screen.findByRole('row', { name: /Student student-4/ })
-    fireEvent.change(within(row).getByLabelText('Chọn giảng viên chấm lại cho Student student-4'), {
-      target: { value: 'lecturer-1' },
-    })
+    await selectLecturer(row, 'Chọn giảng viên chấm lại cho Student student-4', /Teacher One/)
     fireEvent.click(within(row).getByRole('button', { name: 'Phân công' }))
 
     await waitFor(() => expect(appealsService.list).toHaveBeenCalledTimes(2))
@@ -440,12 +457,12 @@ describe('ExaminationOfficerCourseAppealsPage', () => {
 
     await screen.findByText('Student student-fa')
     fireEvent.change(screen.getByLabelText('Tìm tên sinh viên hoặc mã sinh viên'), { target: { value: 'no-match' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Đã giao 0' }))
+    fireEvent.click(screen.getByRole('tab', { name: /Đang chấm lại\s*0/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Chuyển học kỳ' }))
 
     expect(await screen.findByText('Student student-sp')).toBeInTheDocument()
     expect(screen.getByLabelText('Tìm tên sinh viên hoặc mã sinh viên')).toHaveValue('')
-    expect(screen.getByRole('button', { name: 'Tất cả 1' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('tab', { name: /Tất cả\s*1/ })).toHaveAttribute('aria-selected', 'true')
   })
 
   it('scrolls and highlights each new appeal deep link within the same course and semester', async () => {
@@ -520,13 +537,13 @@ describe('ExaminationOfficerCourseAppealsPage', () => {
     const row = await screen.findByRole('row', { name: /Student student-assigned/ })
     expect(screen.queryByRole('button', { name: /Chờ cập nhật/ })).not.toBeInTheDocument()
 
-    fireEvent.click(within(row).getByRole('button', { name: 'Đổi GV' }))
-    const select = within(row).getByLabelText('Đổi giảng viên chấm lại cho Student student-assigned')
-    expect(within(select).getByRole('option', { name: /Teacher One.*Đang phụ trách/ })).toBeDisabled()
-    expect(within(select).getByRole('option', { name: /Initial Examiner.*Giám khảo đầu\/hậu kiểm/ })).toBeDisabled()
-    expect(within(select).getByRole('option', { name: /Teacher Two/ })).toBeEnabled()
+    fireEvent.click(within(row).getByRole('button', { name: 'Đổi giảng viên' }))
+    const listbox = await openLecturerOptions(row, 'Đổi giảng viên chấm lại cho Student student-assigned')
+    expect(within(listbox).getByRole('option', { name: /Teacher One.*Đang phụ trách đơn này/ })).toBeDisabled()
+    expect(within(listbox).getByRole('option', { name: /Initial Examiner.*Là giám khảo của bài thi gốc/ })).toBeDisabled()
+    expect(within(listbox).getByRole('option', { name: /Teacher Two/ })).toBeEnabled()
 
-    fireEvent.change(select, { target: { value: 'lecturer-2' } })
+    fireEvent.click(within(listbox).getByRole('option', { name: /Teacher Two/ }))
     fireEvent.click(within(row).getByRole('button', { name: 'Lưu đổi GV' }))
 
     await waitFor(() =>

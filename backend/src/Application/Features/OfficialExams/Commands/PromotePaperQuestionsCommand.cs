@@ -43,10 +43,16 @@ public sealed class PromotePaperQuestionsCommandHandler(IApplicationDbContext db
             c.QuestionIds.Any(id => !paper.ExamSetQuestions.Any(q => q.ExamQuestionId == id && !q.IsBankQuestion && q.ExamQuestion.IsPaperCopy)))
             return Fail("VALIDATION: Chỉ chọn câu mới thuộc bộ đề đã duyệt này.");
         var results = new List<object>();
+        var promotedInBatchBySource = new Dictionary<Guid, Guid>();
         foreach (var item in paper.ExamSetQuestions.Where(q => c.QuestionIds.Contains(q.ExamQuestionId)))
         {
             var q = item.ExamQuestion;
             var source = item.SourceQuestionId ?? q.OriginQuestionId ?? q.Id;
+            if (promotedInBatchBySource.TryGetValue(source, out var batchBankId))
+            {
+                results.Add(new { QuestionId = q.Id, BankQuestionId = batchBankId, AlreadyAdded = true });
+                continue;
+            }
             var isExcluded = await db.ExamQuestions.AsNoTracking().AnyAsync(x =>
                 !x.IsPaperCopy
                 && !x.IsDeleted
@@ -64,12 +70,23 @@ public sealed class PromotePaperQuestionsCommandHandler(IApplicationDbContext db
                 .OrderByDescending(x => x.OriginQuestionId == source)
                 .ThenByDescending(x => x.IsActive)
                 .FirstOrDefaultAsync(ct);
-            if (existing is not null) { results.Add(new { QuestionId = q.Id, BankQuestionId = existing.Id, AlreadyAdded = true }); continue; }
+            if (existing is not null)
+            {
+                promotedInBatchBySource[source] = existing.Id;
+                results.Add(new { QuestionId = q.Id, BankQuestionId = existing.Id, AlreadyAdded = true });
+                continue;
+            }
             var now = DateTime.UtcNow;
             var pendingSource = await db.ExamQuestions.FirstOrDefaultAsync(x =>
                 x.Id == source && !x.IsPaperCopy && !x.IsDeleted && x.BankCurationStatus == BankCurationStatus.PendingCuration, ct);
             if (pendingSource is not null)
             {
+                if (pendingSource.ApprovalStatus != ApprovalStatus.Approved)
+                {
+                    pendingSource.ApprovalStatus = ApprovalStatus.Approved;
+                    pendingSource.ApprovedBy ??= c.ActorId;
+                    pendingSource.ApprovedAt ??= now;
+                }
                 pendingSource.BankCurationStatus = BankCurationStatus.CuratedIntoBank;
                 pendingSource.CuratedBy = c.ActorId;
                 pendingSource.CuratedAt = now;
@@ -77,7 +94,7 @@ public sealed class PromotePaperQuestionsCommandHandler(IApplicationDbContext db
             }
             var rubric = new Rubric { CourseId = q.CourseId, Name = q.Rubric.Name, Description = q.Rubric.Description, TotalMaxScore = q.Rubric.TotalMaxScore,
                 Criteria = q.Rubric.Criteria.Select(r => new RubricCriterion { CriterionName = r.CriterionName, Description = r.Description, MaxScore = r.MaxScore,
-                    Weight = r.Weight, BloomLevel = r.BloomLevel, OrderIndex = r.OrderIndex }).ToList() };
+                    Weight = r.Weight, BloomLevel = r.BloomLevel, OrderIndex = r.OrderIndex, BandDescriptorsJson = r.BandDescriptorsJson }).ToList() };
             var bankId = Guid.NewGuid();
             var bank = new ExamQuestion { Id = bankId, OriginQuestionId = source, CourseId = q.CourseId, CloId = q.CloId, QuestionTypeId = q.QuestionTypeId, RubricId = rubric.Id, Rubric = rubric,
                 Title = q.Title, Content = q.Content, SampleAnswer = q.SampleAnswer, KeyPoints = q.KeyPoints, Difficulty = q.Difficulty, BloomLevel = q.BloomLevel,
@@ -97,6 +114,7 @@ public sealed class PromotePaperQuestionsCommandHandler(IApplicationDbContext db
                 ApprovalStatus = ApprovalStatus.Approved, ApprovedBy = c.ActorId, ApprovedAt = now,
                 BankCurationStatus = BankCurationStatus.CuratedIntoBank, CuratedBy = c.ActorId, CuratedAt = now, IsActive = true };
             db.ExamQuestions.Add(bank);
+            promotedInBatchBySource[source] = bank.Id;
             results.Add(new { QuestionId = q.Id, BankQuestionId = bank.Id, AlreadyAdded = false });
         }
         db.AuditLogs.Add(new AuditLog { UserId = c.ActorId, Action = "PROMOTE_PAPER_QUESTIONS", EntityName = "exam_sets", EntityId = paper.Id,

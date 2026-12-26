@@ -137,12 +137,39 @@ export interface UpdateCourseQuestionTypeRequest {
   archetypeCode?: QuestionArchetype
 }
 
+export interface RubricBandDescriptor {
+  band: string
+  descriptor: string
+}
+
+export interface BlueprintRubricCriterionDto {
+  id?: string | null
+  criterionName: string
+  description?: string | null
+  maxScore: number
+  weight: number
+  bloomLevel?: BloomLevel | null
+  orderIndex: number
+  bandDescriptors?: RubricBandDescriptor[] | null
+}
+
+export interface BlueprintRubricDto {
+  id?: string | null
+  name: string
+  description?: string | null
+  totalMaxScore: number
+  criteria: BlueprintRubricCriterionDto[]
+}
+
 export interface ItemGroupRule {
   passageCount?: number
   code: string
   label: string
   count: number
   weight: number
+  missingEndingScorePercent?: number | null
+  fullCreditAccuracyThreshold?: number | null
+  autoApproveClearMatches?: boolean
 }
 
 export interface RoleplayRules {
@@ -180,6 +207,7 @@ export interface OfficialBlueprintSlotInput extends SlotPresentationRules {
   keepStimulusVisible?: boolean
   scoringRuleNotes?: string | null
   authoringGuidelineNotes?: string | null
+  rubric?: BlueprintRubricDto | null
 }
 
 export interface OfficialBlueprintSectionInput {
@@ -191,10 +219,13 @@ export interface OfficialBlueprintSectionInput {
   allowSlotCarryOver?: boolean
   scoringRuleNotes?: string | null
   authoringGuidelineNotes?: string | null
+  rubric?: BlueprintRubricDto | null
   slots: OfficialBlueprintSlotInput[]
 }
 
 export interface SaveOfficialBlueprintRequest {
+  structureId?: string
+  createIndependent?: boolean
   name: string
   sections: OfficialBlueprintSectionInput[]
 }
@@ -231,6 +262,7 @@ export interface OfficialBlueprintSlotDto extends SlotPresentationRules {
   keepStimulusVisible?: boolean
   scoringRuleNotes?: string | null
   authoringGuidelineNotes?: string | null
+  rubric?: BlueprintRubricDto | null
 }
 
 export interface OfficialBlueprintSectionDto {
@@ -243,6 +275,7 @@ export interface OfficialBlueprintSectionDto {
   allowSlotCarryOver?: boolean
   scoringRuleNotes?: string | null
   authoringGuidelineNotes?: string | null
+  rubric?: BlueprintRubricDto | null
   slots: OfficialBlueprintSlotDto[]
 }
 
@@ -250,6 +283,7 @@ export interface OfficialBlueprintDto {
   id: string
   courseId: string
   courseCode: string
+  academicProgramCode?: string | null
   name: string
   structureKind: 'OFFICIAL' | string
   version: number
@@ -279,6 +313,7 @@ export interface SaveOfficialBlueprintResponse {
 }
 
 export interface OfficialBlueprintVersionSummaryDto {
+  blueprintGroupId?: string
   id: string
   courseId: string
   name: string
@@ -294,6 +329,10 @@ export interface OfficialBlueprintVersionSummaryDto {
 }
 
 export interface ExamSetBankItemDto {
+  submissionBatchId?: string | null
+  submittedAt?: string | null
+  structureName?: string | null
+  isSessionAssignment?: boolean
   id: string
   courseId: string
   structureId: string
@@ -344,6 +383,7 @@ export interface CreateCourseAuthoringAssignmentsResponse {
 }
 
 export interface CourseAuthoringAssignmentDto {
+  readyDraftCount?: number
   id: string
   courseId: string
   sessionId: string | null

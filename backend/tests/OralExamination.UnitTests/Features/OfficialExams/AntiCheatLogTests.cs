@@ -62,7 +62,7 @@ public class AntiCheatLogTests
         var handler = new LogAntiCheatEventCommandHandler(context, mockNotifier.Object);
 
         // Lần 1: TAB_SWITCH
-        var cmd1 = new LogAntiCheatEventCommand(student.Id, ticket.Id, shift.Id, student.Id, AntiCheatEventType.TabSwitch, AntiCheatSeverity.Low, "Chuyển tab sang Chrome", null, boundDeviceId, sessionToken);
+        var cmd1 = new LogAntiCheatEventCommand(student.Id, ticket.Id, shift.Id, student.Id, AntiCheatEventType.TabSwitch, AntiCheatSeverity.Low, "password=qa-marker-123", null, boundDeviceId, sessionToken);
         var res1 = await handler.Handle(cmd1, CancellationToken.None);
 
         res1.IsSuccess.Should().BeTrue();
@@ -70,6 +70,9 @@ public class AntiCheatLogTests
         res1.Value.Severity.Should().Be(AntiCheatSeverity.Low);
         res1.Value.StudentCode.Should().Be("SE180001");
         res1.Value.ClientEventId.Should().NotBeNullOrWhiteSpace();
+        res1.Value.Details.Should().Be("[REDACTED_SENSITIVE_DETAILS]");
+        (await context.ExamAntiCheatLogs.SingleAsync(l => l.Id == res1.Value.Id))
+            .Details.Should().Be("[REDACTED_SENSITIVE_DETAILS]");
 
         // Lần 2: TAB_SWITCH tiếp tục lặp lại
         var cmd2 = new LogAntiCheatEventCommand(student.Id, ticket.Id, shift.Id, student.Id, AntiCheatEventType.TabSwitch, AntiCheatSeverity.Medium, "Mở ứng dụng khác", null, boundDeviceId, sessionToken);
@@ -113,8 +116,8 @@ public class AntiCheatLogTests
         context.RealExamSessionShifts.Add(shift);
         context.StudentExamTickets.Add(ticket);
 
-        var log1 = new ExamAntiCheatLog { Id = Guid.NewGuid(), TicketId = ticket.Id, ShiftId = shift.Id, StudentId = student.Id, EventType = AntiCheatEventType.WindowBlur, Severity = AntiCheatSeverity.Medium, OccurredAt = DateTime.UtcNow.AddMinutes(-5), ViolationCount = 1 };
-        var log2 = new ExamAntiCheatLog { Id = Guid.NewGuid(), TicketId = ticket.Id, ShiftId = shift.Id, StudentId = student.Id, EventType = AntiCheatEventType.MultipleFaces, Severity = AntiCheatSeverity.High, OccurredAt = DateTime.UtcNow.AddMinutes(-1), ViolationCount = 1 };
+        var log1 = new ExamAntiCheatLog { Id = Guid.NewGuid(), TicketId = ticket.Id, ShiftId = shift.Id, StudentId = student.Id, EventType = AntiCheatEventType.WindowBlur, Severity = AntiCheatSeverity.Medium, Details = "password=legacy-qa-marker", OccurredAt = DateTime.UtcNow.AddMinutes(-5), ViolationCount = 1 };
+        var log2 = new ExamAntiCheatLog { Id = Guid.NewGuid(), TicketId = ticket.Id, ShiftId = shift.Id, StudentId = student.Id, EventType = AntiCheatEventType.MultipleFaces, Severity = AntiCheatSeverity.High, Details = "Multiple faces detected", OccurredAt = DateTime.UtcNow.AddMinutes(-1), ViolationCount = 1 };
 
         context.ExamAntiCheatLogs.AddRange(log1, log2);
         await context.SaveChangesAsync();
@@ -127,6 +130,8 @@ public class AntiCheatLogTests
         result.Value[0].EventType.Should().Be(AntiCheatEventType.MultipleFaces, "Sự kiện xảy ra sau (-1 min) phải đứng trước");
         result.Value[1].EventType.Should().Be(AntiCheatEventType.WindowBlur);
         result.Value[0].ClientEventId.Should().NotBeNullOrWhiteSpace();
+        result.Value[0].Details.Should().Be("Multiple faces detected");
+        result.Value[1].Details.Should().Be("[REDACTED_SENSITIVE_DETAILS]");
     }
 
     [Fact(DisplayName = "ANTICHEAT-03: Validator từ chối EventType hoặc Severity không hợp lệ")]

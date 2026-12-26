@@ -548,7 +548,7 @@ public sealed class OfficialExamByodDeviceLockTests
 
         // EO unlocks device (ticket stays IN_PROGRESS, DeviceId = null, DeviceSessionTokenHash = null, DeviceUnlockCount = 1)
         var unlockResult = await new UnlockExamTicketDeviceCommandHandler(context).Handle(
-            new UnlockExamTicketDeviceCommand(officer.Id, ticket1.Id, "Laptop sinh viên hỏng bàn phím, đổi sang máy dự phòng."),
+            new UnlockExamTicketDeviceCommand(officer.Id, ticket1.Id, "Laptop sinh viên hỏng bàn phím, đổi sang máy dự phòng.", ReconciliationConfirmed: true),
             CancellationToken.None);
         unlockResult.IsSuccess.Should().BeTrue();
 
@@ -642,7 +642,7 @@ public sealed class OfficialExamByodDeviceLockTests
         await StartTicketAsync(context, student1, ticket1, LaptopA, initial.Value.ActiveSessionToken!, InsideShift);
 
         var unlock = await new UnlockExamTicketDeviceCommandHandler(context).Handle(
-            new UnlockExamTicketDeviceCommand(officer.Id, ticket1.Id, "Đổi máy dự phòng trong giờ thi."),
+            new UnlockExamTicketDeviceCommand(officer.Id, ticket1.Id, "Đổi máy dự phòng trong giờ thi.", ReconciliationConfirmed: true),
             CancellationToken.None);
         unlock.IsSuccess.Should().BeTrue();
 

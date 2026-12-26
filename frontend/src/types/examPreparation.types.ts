@@ -4,6 +4,7 @@ import type {
   ExamQuestionItemInput,
   HandOverExamSetsResponse,
   QuestionArchetype,
+  RubricBandDescriptor,
   SessionHandedOverSetDto,
 } from '@/types/mf04V3.types'
 
@@ -47,6 +48,8 @@ export interface InlineExamQuestionCriterionInput {
   weight: number
   bloomLevel: string
   orderIndex: number
+  bandDescriptors?: RubricBandDescriptor[] | null
+  bandDescriptorsJson?: string | null
 }
 export interface InlineExamQuestionInput {
   title: string
@@ -96,6 +99,7 @@ export interface ExamPreparation {
   title: string
   courseId: string
   courseCode: string
+  academicProgramCode?: string | null
   semesterId: string
   semesterCode: string
   examStructureId: string | null
@@ -108,6 +112,7 @@ export interface ExamPreparation {
   examDistributionMode?: import('./officialExam.types').ExamDistributionMode
   isSetCountEstimate?: boolean
   minimumRequiredSetCount?: number
+  maximumRequiredSetCount?: number | null
   suggestedRequiredSetCount?: number
   activeShiftCount?: number
   maxShiftSeats?: number
@@ -171,6 +176,8 @@ export interface PaperQuestion {
     weight: number
     bloomLevel: string | null
     orderIndex: number
+    bandDescriptors?: RubricBandDescriptor[] | null
+    bandDescriptorsJson?: string | null
   }[]
 }
 export interface ExamPaper {
@@ -180,6 +187,7 @@ export interface ExamPaper {
   structureVersion?: number | null
   courseId: string
   courseCode?: string | null
+  academicProgramCode?: string | null
   sessionId: string | null
   createdBy: string | null
   approvedBy?: string | null
@@ -197,6 +205,7 @@ export interface ExamPaper {
   yellowOverlapPercent?: number
   redOverlapQuestionCount?: number
   yellowOverlapQuestionCount?: number
+  overallSimilarityPercent?: number | null
   similarity?: PaperSimilarityReport | null
   questions: PaperQuestion[]
 }

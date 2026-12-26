@@ -15,6 +15,7 @@ public class AiGradingCriterion
     public string Description { get; set; } = string.Empty;
     public decimal MaxScore { get; set; }
     public decimal Weight { get; set; }
+    public string? BandDescriptorsJson { get; set; }
 }
 
 public class AiGradingRequest
@@ -44,6 +45,8 @@ public class AiGradingRequest
     public string? CrossBlockSourceText { get; set; }
     public string? CrossBlockSourcePrompt { get; set; }
     public string? SlotScoringRuleNotes { get; set; }
+    public int? ClozeMissingEndingScorePercent { get; set; }
+    public int? ClozeFullCreditAccuracyThreshold { get; set; }
     public PronunciationAssessmentSnapshot? PronunciationAssessment { get; set; }
 }
 
