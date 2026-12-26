@@ -98,9 +98,9 @@ const PORTAL_NAVIGATION: Record<CanonicalRole, InstructorNavigationItem[]> = {
     { group: 'Quản lý câu hỏi', label: 'Câu hỏi của tôi', path: ROUTE_PATHS.lecturer.questionBank, icon: PenLine },
     { group: 'Quản lý câu hỏi', label: 'Ngân hàng câu hỏi', path: ROUTE_PATHS.lecturer.questionBank + '?view=bank', icon: BookOpenCheck },
     { label: 'Soạn đề thi', path: '/lecturer/exam-authoring', icon: FilePenLine },
-    { group: 'Công tác chấm thi', label: 'Hậu kiểm theo ca', path: ROUTE_PATHS.lecturer.audit, icon: FileCheck2 },
-    { group: 'Công tác chấm thi', label: 'Chấm phúc khảo', path: ROUTE_PATHS.lecturer.appeals, icon: ClipboardCheck },
-    { label: 'Ca coi thi', path: ROUTE_PATHS.proctor.shifts, icon: CalendarDays },
+    { group: 'Coi thi và chấm thi', label: 'Ca coi thi', path: ROUTE_PATHS.proctor.shifts, icon: CalendarDays },
+    { group: 'Coi thi và chấm thi', label: 'Hậu kiểm theo ca', path: ROUTE_PATHS.lecturer.audit, icon: FileCheck2 },
+    { group: 'Coi thi và chấm thi', label: 'Chấm phúc khảo', path: ROUTE_PATHS.lecturer.appeals, icon: ClipboardCheck },
   ],
   DepartmentHead: [
     { label: 'Tổng quan', path: ROUTE_PATHS.departmentHead.dashboard, icon: LayoutDashboard, end: true },

@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MockExamScorecard } from '../MockExamScorecard'
 import apiClient from '@/services/api.client'
@@ -129,7 +129,7 @@ describe('MockExamScorecard deferred grading UI', () => {
     expect(screen.getByText('8.50')).toBeInTheDocument()
     expect(screen.getByText('Giỏi')).toBeInTheDocument()
     expect(screen.queryByText('Chờ chấm')).toBeNull()
-    expect(screen.getByText('8.5/10')).toBeInTheDocument()
+    expect(screen.getByText('4.25/5.00 đ')).toBeInTheDocument()
   })
 
   it('normalizes isGradingPending from HTTP 202 submitSession response', async () => {
@@ -223,11 +223,26 @@ describe('MockExamScorecard deferred grading UI', () => {
       ],
     }
 
-    render(<MockExamScorecard scorecard={scorecardWithClo} />)
+    const { rerender } = render(<MockExamScorecard scorecard={scorecardWithClo} />)
     expect(screen.getByText('CLO-TONG')).toBeInTheDocument()
     expect(screen.getByText(/Câu 1 · CLO2 · Understand/i)).toBeInTheDocument()
     expect(screen.getByText('CLO2-CRIT')).toBeInTheDocument()
-    expect(screen.getByText('Tổng hợp điểm theo chuẩn đầu ra (CLO)')).toBeInTheDocument()
-    expect(screen.getByText('CLO2 · 1 câu')).toBeInTheDocument()
+    expect(screen.queryByRole('tablist')).toBeNull()
+    const second = {
+      ...scorecardWithClo.questions[0], questionId: 'q2', answerId: 'answer2',
+      orderIndex: 2, cloCode: 'CLO3', criteriaScores: [],
+    }
+    rerender(<MockExamScorecard scorecard={{
+      ...scorecardWithClo, questions: [...scorecardWithClo.questions, second],
+    }} />)
+    const secondTitle = screen.getByText(/Câu 2 · CLO3 · Understand/i)
+    expect(secondTitle.closest('details')).not.toHaveAttribute('open')
+    fireEvent.click(secondTitle)
+    expect(secondTitle.closest('details')).toHaveAttribute('open')
+    const criteria = screen.getByText('Tiêu chí chấm')
+    expect(criteria.closest('details')).not.toHaveAttribute('open')
+    fireEvent.click(criteria)
+    expect(criteria.closest('details')).toHaveAttribute('open')
+    expect(screen.getByText('CLO2-CRIT')).toBeVisible()
   })
 })

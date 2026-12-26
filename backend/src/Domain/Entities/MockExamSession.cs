@@ -5,6 +5,9 @@ namespace OralExamination.Domain.Entities;
 
 public partial class MockExamSession
 {
+    [System.ComponentModel.DataAnnotations.Schema.Column("result_sections", TypeName = "jsonb")]
+    public string? ResultSectionsJson { get; set; }
+
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid StudentId { get; set; }
     public Guid CourseId { get; set; }

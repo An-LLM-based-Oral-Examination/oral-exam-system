@@ -42,6 +42,7 @@ public sealed class ExamSetQuestionItemDto
 {
     public Guid QuestionId { get; set; }
     public Guid? SourceQuestionId { get; set; }
+    public Guid? ContextSourceSlotId { get; set; }
     public Guid? StructureSlotId { get; set; }
     public Guid? SectionId { get; set; }
     public int? SectionOrderIndex { get; set; }

@@ -1,5 +1,6 @@
 import { drawerButtons } from '@/design/drawerButtons'
 import { PaperQuestionReview } from './PaperQuestionReview'
+import { PaperTabPoints } from './PaperTabPoints'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { ProgressBar } from '@/components/common/ProgressBar'
 import { type ComponentProps, useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -540,6 +541,7 @@ export function ExamPaperReviewDrawer({
                     label: (
                       <span className="inline-flex items-center">
                         Câu {index + 1}
+                        <PaperTabPoints points={points[index]} />
                         {shouldCheckSimilarity && similarity?.comparedPaper && (
                           <>
                             <span aria-hidden="true" className="mx-0.5 text-[#526D8F]">
@@ -622,6 +624,9 @@ export function ExamPaperReviewDrawer({
             <PaperQuestionReview
               key={questionIndex}
               question={question}
+              source={question.contextSourceSlotId
+                ? questions.find(q => q.structureSlotId === question.contextSourceSlotId)
+                : undefined}
               clo={clo}
               english={isEnglishCourse}
               points={points[Number(questionIndex)]}

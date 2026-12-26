@@ -223,12 +223,11 @@ describe('Blueprint Rubric & English Authoring Clean UI', () => {
         selected={wordSub}
         onSelect={vi.fn()}
         onEdit={vi.fn()}
-        onQuickScore={vi.fn()}
         enableKeyboardShortcuts={false}
       />,
     )
 
-    expect(screen.getByRole('button', { name: /25% \(0\.10đ\)/i })).toBeInTheDocument()
+    expect(screen.getByText(/Nếu thiếu âm cuối/)).toHaveTextContent('25% (0.10 đ)')
 
     const speakingSub: AuditMainSubmissionItem = {
       ...wordSub,

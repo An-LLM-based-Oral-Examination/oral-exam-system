@@ -211,6 +211,13 @@ public sealed class GetInClassShiftByIdQueryHandler(
             })
             .ToList();
 
+        var criteria = isStudent && canStudentViewScores
+            ? await InClassCriterionScores.LoadAsync(context, actor.Id,
+                visibleSubmissions.Select(s => s.Id).ToArray(), cancellationToken)
+            : null;
+
+        var slots = ResultSection.Read(shift.ResultSectionsJson);
+        var sections = participants.ToDictionary(p => p.StudentId, p => ResultSection.Map(slots, p.AssignedQuestionIds));
         var submissions = visibleSubmissions
             .OrderByDescending(s => s.SubmittedAt)
             .Select(s =>
@@ -239,7 +246,11 @@ public sealed class GetInClassShiftByIdQueryHandler(
                     s.FollowUpPrompt,
                     canStudentViewScores ? s.AiConfidenceScore : null,
                     s.Student?.StudentCode
-                );
+                )
+                {
+                    Section = sections.GetValueOrDefault(s.StudentId)?.GetValueOrDefault(s.QuestionId),
+                    CriteriaScores = criteria?.GetValueOrDefault(s.Id) ?? []
+                };
             })
             .ToList();
 

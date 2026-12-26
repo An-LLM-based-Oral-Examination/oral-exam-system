@@ -14,7 +14,8 @@ public sealed record UpdateInClassShiftCommand(
     IReadOnlyList<Guid>? SelectedQuestionIds = null, int TotalQuestionsPerStudent = 1,
     bool HasFollowUp = false, int MaxFollowUpQuestions = 2, bool IsAutoPublishGrades = false,
     int ExamDurationMinutes = 20, IReadOnlyList<string>? SelectedDifficulties = null,
-    IReadOnlyList<Guid>? SelectedCloIds = null) : IRequest<Result>;
+    IReadOnlyList<Guid>? SelectedCloIds = null,
+    IReadOnlyList<ResultSectionInput>? Sections = null) : IRequest<Result>;
 
 public sealed class UpdateInClassShiftCommandValidator : AbstractValidator<UpdateInClassShiftCommand>
 {
@@ -218,6 +219,11 @@ public sealed class UpdateInClassShiftCommandHandler(IApplicationDbContext conte
             shift.SelectedQuestionIdsJson = JsonSerializer.Serialize(ids);
             shift.SelectedDifficultiesJson = InClassShiftPoolConfig.SerializeDifficulties(selectedDifficulties);
             shift.SelectedCloIdsJson = InClassShiftPoolConfig.SerializeGuidList(orderedCloIds);
+            if (!ResultSection.TryCreate(request.Sections, request.TotalQuestionsPerStudent, out var layout)
+                || (request.Sections is null && shift.ResultSectionsJson != null
+                    && shift.TotalQuestionsPerStudent != request.TotalQuestionsPerStudent))
+                return Result.Failure("UNPROCESSABLE: " + ResultSection.Invalid);
+            if (request.Sections != null) shift.ResultSectionsJson = layout;
             shift.TotalQuestionsPerStudent = request.TotalQuestionsPerStudent;
             shift.HasFollowUp = request.HasFollowUp;
             shift.MaxFollowUpQuestions = request.HasFollowUp ? (request.MaxFollowUpQuestions == 0 ? 2 : request.MaxFollowUpQuestions) : 0;

@@ -156,6 +156,20 @@ describe('Question review requests', () => {
     )
   })
 
+  it('opens a request and its question even when criteria are missing', async () => {
+    vi.mocked(service.detail).mockResolvedValue({
+      ...detail,
+      items: detail.items.map(item => ({
+        ...item,
+        question: item.question && { ...item.question, criteria: null },
+      })),
+    })
+    mount('/department-head/question-review/request-1')
+    await screen.findByText('Nhờ rà soát nội dung')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Xem chi tiết' })[0])
+    expect(screen.getByText('Nội dung chi tiết')).toBeTruthy()
+  })
+
   it('opens the complete snapshot and requires a reason for revision', async () => {
     mount('/department-head/question-review/request-1')
     await screen.findByText('Nhờ rà soát nội dung')

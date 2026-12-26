@@ -83,6 +83,7 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
 
         // 3. Chỉ sử dụng cấu trúc đề thi thử (tách biệt hoàn toàn cấu trúc Đợt thi chính thức qua nguồn sự thật ExamStructureClassification).
         var structure = await _context.ExamStructures
+            .Include(x => x.Sections).ThenInclude(x => x.Slots)
             .AsNoTracking()
             .Where(s => s.CourseId == request.CourseId && s.IsActive)
             .WhereMockOnly(_context)
@@ -206,6 +207,20 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
         }
 
         // Xáo ngẫu nhiên thứ tự các câu hỏi đã chọn trong đề thi
+        string? layout;
+        var slots = structure.Sections.SelectMany(part => part.Slots
+            .Select(slot => (slot.GlobalOrderIndex, Part: new ResultSection(part.Id, part.OrderIndex, part.Title))))
+            .OrderBy(x => x.GlobalOrderIndex).ToList();
+        if (slots.Count > 0)
+        {
+            if (!slots.Select(x => x.GlobalOrderIndex).SequenceEqual(Enumerable.Range(1, selectedQuestions.Count)))
+                return Result<StartMockExamResponse>.Failure("CONFLICT:" + ResultSection.Invalid);
+            layout = slots.Select(x => x.Part.Id).Distinct().Count() > 1
+                ? System.Text.Json.JsonSerializer.Serialize(slots.Select(x => x.Part)) : null;
+        }
+        else if (!ResultSection.TryCreate(request.Sections, selectedQuestions.Count, out layout))
+            return Result<StartMockExamResponse>.Failure(ResultSection.Invalid);
+
         var selectedIds = selectedQuestions.Select(q => q.Id).OrderBy(_ => Guid.NewGuid()).ToList();
         var selectedEntitiesMap = await _context.PracticeQuestions
             .AsNoTracking()
@@ -250,6 +265,7 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
         // 9. Cố định câu hỏi trong MockExamAnswers; ExamSet chỉ dành cho kho đề thi thật.
         var session = new MockExamSession
         {
+            ResultSectionsJson = layout,
             Id = Guid.NewGuid(),
             StudentId = request.StudentId,
             CourseId = request.CourseId,

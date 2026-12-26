@@ -7,6 +7,12 @@ import { DIFFICULTY_LABELS, formatSectionHeading } from '@/lib/examPreparation'
 import { getGradingModeMeta, isEnglishCourseCode } from '@/lib/mf04V4Archetypes'
 import type { OfficialBlueprintDto, OfficialBlueprintSlotDto } from '@/types/mf04V3.types'
 
+function scoringText(source: Pick<OfficialBlueprintSlotDto, 'scoringRuleNotes' | 'rubric'>) {
+  return source.scoringRuleNotes?.trim() || source.rubric?.criteria
+    ?.map(criterion => criterion.criterionName + ' · ' + criterion.maxScore + ' đ')
+    .join('\n')
+}
+
 function sectionScore(section: OfficialBlueprintDto['sections'][number]) {
   return section.slots.reduce((sum, slot) => sum + slot.maxPoints, 0).toFixed(2) + ' đ'
 }
@@ -75,7 +81,12 @@ export function BlueprintSections({
           />
         </div>
       )}
-      {(tabbed ? [current] : sections).map((section, index) => (
+      {(tabbed ? [current] : sections).map((section, index) => {
+        const common = scoringText(section)
+        const showSharedGuideline = section.authoringGuidelineNotes?.trim() &&
+          (section.slots.length === 0 || section.slots.some(slot => !slot.authoringGuidelineNotes?.trim()))
+        const hasOverrides = section.slots.some(slot => slot.scoringRuleNotes?.trim() || slot.rubric?.criteria?.length)
+        return (
         <Section
           key={section.id}
           open={collapsible ? index === 0 : undefined}
@@ -145,11 +156,11 @@ export function BlueprintSections({
           </Heading>
           {drawer ? (
             (section.description?.trim() ||
-              section.authoringGuidelineNotes?.trim() ||
+              showSharedGuideline ||
               section.scoringRuleNotes?.trim()) && (
               <div className="space-y-1.5 border-b border-[#C6D9ED] bg-[#F6FAFE] px-4 py-3 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap text-[#1E3A5F]">
                 {section.description?.trim() && <p>{section.description}</p>}
-                {section.authoringGuidelineNotes?.trim() && (
+                {showSharedGuideline && (
                   <p>
                     <strong>Hướng dẫn soạn đề: </strong>
                     {section.authoringGuidelineNotes}
@@ -170,13 +181,13 @@ export function BlueprintSections({
                   {section.description}
                 </p>
               )}
-              {section.scoringRuleNotes?.trim() && (
+              {common && !hasOverrides && (
                 <p className="mx-4 mt-2 rounded-lg border border-[#DCE8F2] bg-[#F8FBFD] px-2.5 py-1.5 text-xs whitespace-pre-wrap text-[#1E3A5F]">
                   <strong className="text-[#0F2854]">Quy chế chấm: </strong>
-                  {section.scoringRuleNotes}
+                  {common}
                 </p>
               )}
-              {section.authoringGuidelineNotes?.trim() && (
+              {showSharedGuideline && (
                 <p className="mx-4 mt-1.5 rounded-lg border border-[#DCE8F2] bg-[#F8FBFD] px-2.5 py-1.5 text-xs whitespace-pre-wrap text-[#1E3A5F]">
                   <strong className="text-[#0F2854]">Quy chuẩn soạn đề: </strong>
                   {section.authoringGuidelineNotes}
@@ -193,6 +204,8 @@ export function BlueprintSections({
             {[...section.slots]
               .sort((a, b) => a.globalOrderIndex - b.globalOrderIndex)
               .map((slot) => {
+                const own = scoringText(slot)
+                const inheritedNotes = !own && hasOverrides ? common : undefined
                 const slotMetaParts = [
                   !renderDrawerQuestion && !renderRules && slot.gradingMode
                     ? getGradingModeMeta(slot.gradingMode).shortLabel
@@ -231,10 +244,10 @@ export function BlueprintSections({
                       {renderMetadata
                         ? renderMetadata(slot)
                         : slotMetaParts.length > 0 && <p>{slotMetaParts.join(' · ')}</p>}
-                      {slot.scoringRuleNotes?.trim() && (
+                      {(own || inheritedNotes) && (
                         <p className="rounded-lg border border-[#DCE8F2] bg-[#F8FBFD] px-2.5 py-1.5 text-xs whitespace-pre-wrap text-[#1E3A5F]">
-                          <strong className="text-[#0F2854]">Quy chế chấm riêng: </strong>
-                          {slot.scoringRuleNotes}
+                          <strong className="text-[#0F2854]">{inheritedNotes ? 'Quy chế chấm: ' : 'Quy chế chấm riêng: '}</strong>
+                          {own || inheritedNotes}
                         </p>
                       )}
                       {slot.authoringGuidelineNotes?.trim() && (
@@ -258,7 +271,8 @@ export function BlueprintSections({
               })}
           </ul>
         </Section>
-      ))}
+        )
+      })}
     </section>
   )
 }

@@ -186,6 +186,14 @@ public sealed class AuditMainSubmissionEvidenceItemDto
     public string? QuestionItemPrompt { get; set; }
     public decimal? QuestionItemWeight { get; set; }
     public string? WrittenAnswerText { get; set; }
+    public string? ReviewConfigJson { get; set; }
+    public string? QuestionAudioUrl { get; set; }
+    public string? ItemAudioUrl { get; set; }
+    public string? SampleAnswer { get; set; }
+    public string? KeyPoints { get; set; }
+    public string? ScoringGuidance { get; set; }
+    public string? SourcePrompt { get; set; }
+    public string? SourceWriting { get; set; }
     public string? QuestionItemExpectedAnswer { get; set; }
     public string? QuestionItemScoringNotes { get; set; }
     public List<AuditCriterionEvidenceItemDto>? CriterionDetails { get; set; }

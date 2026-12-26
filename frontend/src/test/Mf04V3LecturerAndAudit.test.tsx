@@ -1313,7 +1313,7 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
     expect(within(slotTablist).getByText(/Phần 2: Thiết kế hệ thống/)).toBeInTheDocument()
   })
 
-  it('6. Wave 1B: AuditEvidencePage distinguishes Kiosk auto-locked ticket (status=LOCKED & isLocked=false), blocks premature lock, and requires ConfirmDialog before One-Way Lock', async () => {
+  it.each([false, true])('6. Wave 1B: AuditEvidencePage (pending word: %s) distinguishes Kiosk auto-locked ticket (status=LOCKED & isLocked=false), blocks premature lock, and requires ConfirmDialog before One-Way Lock', async (pendingWord) => {
     const kioskLockedTicket: AuditEvidenceItem = {
       ticketId: 'ticket-kiosk-locked',
       studentCode: 'SE180701',
@@ -1349,6 +1349,13 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
       cotTrace: 'Phân tích AI',
     }
 
+    if (pendingWord) {
+      readyTicket.mainSubmissions = [{
+        ...readyTicket, submissionId: 'word-to-check', examQuestionId: 'q1',
+        questionItemId: 'item1', questionItemPrompt: 'customs', orderIndex: 1,
+        archetypeCode: 'ORAL_CLOZE_READ_ALOUD', requiresPronunciationReview: true,
+      }] as AuditEvidenceItem['mainSubmissions']
+    }
     vi.mocked(officialExamService.getAuditEvidence).mockResolvedValue([
       kioskLockedTicket,
       readyTicket,
@@ -1381,6 +1388,16 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
     fireEvent.click(enabledLockBtn)
 
     expect(officialExamService.lockTicket).not.toHaveBeenCalled()
+    if (pendingWord) {
+      const dialog = within(await screen.findByRole('alertdialog'))
+      expect(dialog.getByText('Vẫn còn 1 từ cần kiểm tra')).toBeVisible()
+      fireEvent.click(dialog.getByRole('button', { name: 'Kiểm tra lại' }))
+      expect(officialExamService.lockTicket).not.toHaveBeenCalled()
+      fireEvent.click(enabledLockBtn)
+      fireEvent.click(await screen.findByRole('button', { name: 'Giữ điểm và xác nhận' }))
+      await waitFor(() => expect(officialExamService.lockTicket).toHaveBeenCalledWith('ticket-ready-lock', ['word-to-check']))
+      return
+    }
     expect(await screen.findByText('Xác nhận hậu kiểm bài thi?')).toBeInTheDocument()
     fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Xác nhận' }))
 

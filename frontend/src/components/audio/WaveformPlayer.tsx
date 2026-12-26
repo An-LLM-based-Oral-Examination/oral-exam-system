@@ -31,6 +31,7 @@ export interface WaveformSeekRequest {
 
 interface WaveformPlayerProps {
   compact?: boolean
+  inlinePlayback?: boolean
   audioUrl?: string | null
   hashSha256?: string | null
   studentCode: string
@@ -338,6 +339,7 @@ function drawWaveform(
 
 export function WaveformPlayer({
   compact = false,
+  inlinePlayback = false,
   audioUrl,
   hashSha256,
   studentCode,
@@ -1147,7 +1149,7 @@ export function WaveformPlayer({
     <section
       ref={playerRootRef}
       aria-labelledby={titleId}
-      className={compact ? 'mt-4 border-t border-[#9EB7D2] pt-4' : 'overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-[0_8px_22px_rgba(31,61,105,0.06)]'}
+      className={inlinePlayback ? 'mt-1.5' : compact ? 'mt-4 border-t border-[#9EB7D2] pt-4' : 'overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-[0_8px_22px_rgba(31,61,105,0.06)]'}
     >
       <div className={compact ? 'sr-only' : 'flex flex-col gap-3 border-b border-[#CBD8E6] px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5'}>
         <div className="flex min-w-0 items-center gap-3">
@@ -1184,9 +1186,9 @@ export function WaveformPlayer({
             onRetry={activeAudioUrl || canRefresh || onRetryMissing ? retryRecording : undefined}
           />
         ) : activeAudioUrl ? (
-          <div className={compact ? '' : 'rounded-2xl border border-[#9EB7D2] bg-[linear-gradient(135deg,#BDE8F5,#edf5ff)] p-4'}>
-            <div className={cn('flex flex-wrap items-center justify-between gap-2 text-sm font-semibold text-[#1E3A5F]', compact ? 'mb-1.5' : 'mb-3')}>
-              {compact && enableKeyboardShortcuts && !hasPlaybackError && !isAudioUnreachable ? (
+          <div className={inlinePlayback ? 'flex flex-wrap items-center gap-2' : compact ? '' : 'rounded-2xl border border-[#9EB7D2] bg-[linear-gradient(135deg,#BDE8F5,#edf5ff)] p-4'}>
+            <div className={cn('flex flex-wrap items-center justify-between gap-2 text-sm font-semibold text-[#1E3A5F]', inlinePlayback ? 'order-2' : compact ? 'mb-1.5' : 'mb-3')}>
+              {inlinePlayback ? null : compact && enableKeyboardShortcuts && !hasPlaybackError && !isAudioUnreachable ? (
                 <span className="whitespace-nowrap text-[13px] font-normal text-[#1E3A5F]">
                   <strong className="text-xs font-bold text-[#365679]">Space</strong> phát/dừng · <strong className="inline-block align-middle text-lg leading-none font-black text-[#174785]">← →</strong> tua {SEEK_STEP_SECONDS}s
                 </span>
@@ -1234,7 +1236,7 @@ export function WaveformPlayer({
                 ) : null}
                 {compact ? (
                   <>
-                    <span className="hidden text-xs font-normal text-[#365679] sm:inline">Tốc độ</span>
+                    {!inlinePlayback && <span className="hidden text-xs font-normal text-[#365679] sm:inline">Tốc độ</span>}
                     <FilterDropMenu
                       label="Tốc độ phát bản ghi âm"
                       compact
@@ -1266,7 +1268,7 @@ export function WaveformPlayer({
             </div>
 
             {compact && !isAudioUnreachable && !hasPlaybackError && (
-              <div className="flex items-center gap-2">
+              <div className={cn("flex items-center gap-2", inlinePlayback && "min-w-0 flex-[1_1_14rem]")}>
                 <button type="button" aria-label={playing ? 'Tạm dừng' : 'Phát bản ghi âm'}
                   className="grid size-9 shrink-0 place-items-center rounded-full bg-[#1C4D8D] text-white transition hover:bg-[#12396E]"
                   onClick={() => {
@@ -1279,7 +1281,7 @@ export function WaveformPlayer({
                 </button>
                 <div className="relative min-w-0 flex-1 rounded-lg has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-[#4988C4]">
                   <canvas ref={canvasRef} aria-hidden="true"
-                    className={waveformState === 'ready' ? 'block h-11 w-full' : 'hidden'} />
+                    className={waveformState === 'ready' ? cn('block w-full', inlinePlayback ? 'h-8' : 'h-11') : 'hidden'} />
                   {waveformState === 'ready' || waveformState === 'unavailable' || timelineDuration > 0 ? (
                     <input type="range" min={0} max={timelineDuration} step={0.1}
                       value={Math.min(currentTimeSec, timelineDuration)}

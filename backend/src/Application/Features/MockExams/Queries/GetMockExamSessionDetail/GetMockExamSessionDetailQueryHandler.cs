@@ -347,7 +347,7 @@ public sealed class GetMockExamSessionDetailQueryHandler
             IsOverdue: isOverdue,
             StartedAt: session.StartedAt,
             SubmittedAt: session.SubmittedAt ?? session.StartedAt,
-            Questions: questionScores,
+            Questions: MockExamQuestionScoreDto.WithSections(questionScores, session.ResultSectionsJson),
             CloCode: string.IsNullOrWhiteSpace(summaryCloCode) ? null : summaryCloCode,
             IsGradingPending: isGradingPending,
             TranscriptBufferSeconds: transcriptBufferSeconds,

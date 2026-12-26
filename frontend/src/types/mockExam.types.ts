@@ -1,3 +1,4 @@
+import type { ResultSection } from '@/lib/resultSection'
 /**
  * Hợp đồng MF-02 — thi thử vấn đáp bấm giờ có hạn ngạch.
  */
@@ -100,7 +101,7 @@ export interface MockExamCriterionScore {
   comment: string | null
 }
 
-export interface MockExamQuestionScore {
+export interface MockExamQuestionScore extends ResultSection {
   questionId: string
   orderIndex: number
   title: string

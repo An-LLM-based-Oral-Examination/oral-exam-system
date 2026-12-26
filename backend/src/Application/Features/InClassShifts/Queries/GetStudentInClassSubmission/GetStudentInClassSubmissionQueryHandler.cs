@@ -1,3 +1,4 @@
+using OralExamination.Application.Features.InClassShifts.Commands.EnterInClassShift;
 using System;
 using System.Linq;
 using System.Threading;
@@ -76,6 +77,20 @@ public sealed class GetStudentInClassSubmissionQueryHandler(
                 || string.Equals(submission.Shift.Status, "FINALIZED", StringComparison.OrdinalIgnoreCase));
         bool canViewLecturerNotes = canViewScores;
 
+        var criteria = canViewScores
+            ? await InClassCriterionScores.LoadAsync(context, submission.StudentId, [submission.Id], cancellationToken)
+            : null;
+
+        ResultSection? section = null;
+        if (submission.Shift?.ResultSectionsJson is { } layout)
+        {
+            var assigned = await context.InClassShiftParticipants.AsNoTracking()
+                .Where(p => p.ShiftId == submission.ShiftId && p.StudentId == submission.StudentId)
+                .Select(p => p.AssignedQuestionIdsJson).FirstOrDefaultAsync(cancellationToken);
+            section = ResultSection.Map(ResultSection.Read(layout), EnterInClassShiftCommandHandler.ParseGuidList(assigned))
+                .GetValueOrDefault(submission.QuestionId);
+        }
+
         var response = new InClassExamSubmissionResponse(
             submission.Id,
             submission.ShiftId,
@@ -99,7 +114,11 @@ public sealed class GetStudentInClassSubmissionQueryHandler(
             submission.FollowUpPrompt,
             canViewScores ? submission.AiConfidenceScore : null,
             submission.Student?.StudentCode
-        );
+        )
+        {
+            Section = section,
+            CriteriaScores = criteria?.GetValueOrDefault(submission.Id) ?? []
+        };
 
         return Result<InClassExamSubmissionResponse>.Success(response);
     }

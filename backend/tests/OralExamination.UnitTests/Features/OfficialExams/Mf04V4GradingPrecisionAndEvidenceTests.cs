@@ -407,8 +407,10 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
         capturedRequest.Criteria.Should().HaveCount(2);
     }
 
-    [Fact]
-    public async Task EvidencePanel_HasAll9Fields_StudentGradeNeverLeaksExpectedAnswerOrScoringNotes_AndAudioUrlReturnsNotFoundForTextWriting()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EvidencePanel_HasAll9Fields_StudentGradeNeverLeaksExpectedAnswerOrScoringNotes_AndAudioUrlReturnsNotFoundForTextWriting(bool roleplay)
     {
         await using var context = CreateInMemoryDb();
 
@@ -450,11 +452,44 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
 
         var appeal = new AppealRequest { Id = Guid.NewGuid(), TicketId = ticket.Id, StudentId = student.Id, SessionId = session.Id, SubmissionId = subItem1.Id, Reason = "Xin chấm lại", Status = AppealStatus.AssignedToLecturer, AssignedTo = appealLecturer.Id };
 
+        if (roleplay)
+        {
+            writingType.ArchetypeCode = QuestionArchetype.AiRoleplay;
+            writingType.Code = "AI_ROLEPLAY";
+            slot2.GradingMode = SlotGradingMode.AudioNativeRubric;
+            qWriting.AuthoringConfigJson = null;
+            subWriting.WrittenAnswerText = null;
+            subWriting.TranscriptWhisper = "Opening";
+
+            ExamQuestionSubmission Turn(int index, Guid parentId) => new()
+            {
+                Id = Guid.NewGuid(), TicketId = ticket.Id, ExamQuestionId = qWriting.Id,
+                ParentSubmissionId = parentId, IsFollowUp = true, FollowUpIndex = index,
+                FollowUpPrompt = $"Prompt {index}", TranscriptWhisper = $"Reply {index}",
+                GradingStatus = index == 3 ? "draft" : "ai_graded", SubmittedAt = DateTime.UtcNow
+            };
+            var first = Turn(1, subWriting.Id);
+            var second = Turn(2, first.Id);
+            context.AddRange(second, first, Turn(3, second.Id));
+        }
+
         context.AddRange(officer, examiner, appealLecturer, student, semester, course, multiType, writingType, structure, sec1, sec2, slot1, slot2, rubric, c1, qMulti, item1, item2, qWriting, examSet, session, sessionSet, candidate, shift, ticket,
             new ExamSetQuestion { ExamSetId = examSet.Id, ExamQuestionId = qMulti.Id, StructureSlotId = slot1.Id, OrderIndex = 1 },
             new ExamSetQuestion { ExamSetId = examSet.Id, ExamQuestionId = qWriting.Id, StructureSlotId = slot2.Id, OrderIndex = 2 },
             subItem1, subItem2, subWriting, appeal);
         await context.SaveChangesAsync();
+
+        if (roleplay)
+        {
+            var grade = await new GetOfficialExamGradeQueryHandler(context)
+                .Handle(new GetOfficialExamGradeQuery(ticket.Id, student.Id), CancellationToken.None);
+            grade.IsSuccess.Should().BeTrue(grade.Error);
+            var card = grade.Value.DetailedScorecard.Single(x => x.QuestionId == qWriting.Id);
+            card.StudentTranscript.Should().Be("Opening");
+            card.RoleplayTurns!.Select(t => (t.FollowUpIndex, t.Prompt, t.Transcript))
+                .Should().Equal((1, "Prompt 1", "Reply 1"), (2, "Prompt 2", "Reply 2"));
+            return;
+        }
 
         // 1. Evidence Panel (Giám khảo) chứa đủ 9 trường additive (kể cả ExpectedAnswer & ScoringNotes)
         var auditResult = await new GetAuditEvidenceQueryHandler(context).Handle(new GetAuditEvidenceQuery(shift.Id, examiner.Id), CancellationToken.None);
@@ -685,9 +720,10 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task SingleSlotMultiItem_OverridePublishReportVerifyAppealAndDashboard_AllPreserveSubItemWeightsAndUnansweredItems(bool reviewWord)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task SingleSlotMultiItem_OverridePublishReportVerifyAppealAndDashboard_AllPreserveSubItemWeightsAndUnansweredItems(bool reviewWord, bool acceptScores)
     {
         var dbName = $"Mf04V4FullChainWeights_{Guid.NewGuid():N}";
         Guid officerId;
@@ -778,6 +814,18 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
             var finalize = await new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommandHandler(gate).Handle(
                 new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommand(examinerId, shiftId), default);
             finalize.IsSuccess.Should().BeFalse();
+            if (acceptScores)
+            {
+                var handler = new LockExamTicketCommandHandler(gate);
+                var stale = await handler.Handle(new LockExamTicketCommand(examinerId, ticket1Id, new[] { Guid.NewGuid() }), default);
+                stale.IsSuccess.Should().BeFalse();
+                var accepted = await handler.Handle(new LockExamTicketCommand(examinerId, ticket1Id, new[] { subS1Item1Id }), default);
+                accepted.IsSuccess.Should().BeTrue(accepted.Error);
+                var saved = await gate.ExamQuestionSubmissions.AsNoTracking().SingleAsync(s => s.Id == subS1Item1Id);
+                saved.RequiresPronunciationReview.Should().BeFalse();
+                saved.FinalScore.Should().Be(6m);
+                return;
+            }
         }
 
         // 1. OverrideExamScore trên SV1 (1 submission, 1 setQuestion, 3 ExamQuestionItems): 9.00 * 1 / 6 = 1.50m (KHÔNG được ghi thẳng 9.00m!)

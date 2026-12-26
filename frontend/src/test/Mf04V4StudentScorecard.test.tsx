@@ -7,7 +7,7 @@ import apiClient from '@/services/api.client'
 import { appealsService } from '@/services/appeals.service'
 import { inClassShiftService } from '@/services/inClassShift.service'
 import { mockExamService } from '@/services/mockExam.service'
-import { officialExamService } from '@/services/officialExam.service'
+import { normalizeGrade, officialExamService } from '@/services/officialExam.service'
 import { practiceService } from '@/services/practice.service'
 import type {
   StudentOfficialExamGrade,
@@ -89,6 +89,40 @@ afterEach(() => {
 })
 
 describe('MF-04 v4.1 Student Scorecard (OfficialExamScorecardView)', () => {
+  it('shows the student opening and all roleplay exchanges in order, including missing replies', () => {
+    const props = buildBaseProps([], 8)
+    const grade = normalizeGrade({
+      ...props.grade,
+      detailedScorecard: [{
+        questionId: 'role', questionTitle: 'Hotel', questionContent: 'Hotel reception',
+        archetypeCode: 'AI_ROLEPLAY', score: 8, criteriaScores: [],
+        studentTranscript: 'My reservation',
+        roleplayTurns: [
+          { followUpIndex: 2, prompt: 'Second prompt', transcript: null },
+          { followUpIndex: 1, prompt: 'First prompt', transcript: 'First reply' },
+        ],
+      }],
+    })
+    render(<OfficialExamScorecardView {...props} grade={grade} />)
+    const dialogue = screen.getByRole('region', { name: 'Hội thoại nhập vai' })
+    expect(dialogue).toHaveTextContent(/My reservation.*First prompt.*First reply.*Second prompt.*Chưa ghi nhận/)
+  })
+
+  it('keeps each cloze word together with its own recognition result', () => {
+    const props = buildBaseProps([], 5)
+    const grade = normalizeGrade({
+      ...props.grade,
+      detailedScorecard: ['train', null].map((studentTranscript, i) => ({
+        questionId: 'cloze', questionTitle: 'Read aloud', questionContent: 'Read both words.',
+        archetypeCode: 'ORAL_CLOZE_READ_ALOUD', questionItemOrderIndex: i + 1,
+        questionItemId: 'word-' + i, score: i ? 0 : 10, studentTranscript, criteriaScores: [],
+      })),
+    })
+    render(<OfficialExamScorecardView {...props} grade={grade} />)
+    expect(screen.getByRole('group', { name: 'Từ 1' })).toHaveTextContent('train')
+    expect(screen.getByRole('group', { name: 'Từ 2' })).toHaveTextContent('Chưa nhận dạng được từ này.')
+  })
+
   it('distinguishes an absence from a submitted blank exam even at the same score', () => {
     const props = buildBaseProps([], 0)
     const { rerender } = render(

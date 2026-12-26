@@ -1203,6 +1203,25 @@ public class InClassShiftTests
         );
         await context.SaveChangesAsync();
 
+        var ownId = context.InClassExamSubmissions.Single(s => s.StudentId == student.Id && s.ShiftId == shift.Id).Id;
+        context.AiEvaluations.Add(new AiEvaluation
+        {
+            AnswerType = "in_class", StudentId = student.Id, InClassSubmissionId = ownId, TotalScore = 8.5m,
+            Details = [
+                new AiEvaluationDetail
+                {
+                    Criterion = new RubricCriterion { CriterionName = "Explanation", MaxScore = 4, OrderIndex = 2 },
+                    Score = 3.5m, Comment = "Good example"
+                },
+                new AiEvaluationDetail
+                {
+                    Criterion = new RubricCriterion { CriterionName = "Accuracy", MaxScore = 6, OrderIndex = 1 },
+                    Score = 5
+                }
+            ]
+        });
+        await context.SaveChangesAsync();
+
         var getByIdHandler = new GetInClassShiftByIdQueryHandler(context);
         var getMySubHandler = new GetStudentInClassSubmissionQueryHandler(context);
 
@@ -1218,6 +1237,8 @@ public class InClassShiftTests
         var mySubBefore = await getMySubHandler.Handle(new GetStudentInClassSubmissionQuery(student.Id, shift.Id), CancellationToken.None);
         mySubBefore.IsSuccess.Should().BeTrue();
         mySubBefore.Value.FinalScore.Should().BeNull();
+        mySubBefore.Value.CriteriaScores.Should().BeEmpty();
+        studentDetailBefore.Value.Submissions[0].CriteriaScores.Should().BeEmpty();
 
         // Act 2: Finalize shift -> Student can now see finalized score
         shift.Status = "CLOSED";
@@ -1229,6 +1250,15 @@ public class InClassShiftTests
         mySubAfter.IsSuccess.Should().BeTrue();
         mySubAfter.Value.FinalScore.Should().Be(8.50m);
         mySubAfter.Value.AiScore.Should().Be(8.50m);
+        var after = await getByIdHandler.Handle(new GetInClassShiftByIdQuery(student.Id, shift.Id), CancellationToken.None);
+        var scores = after.Value.Submissions.Single().CriteriaScores;
+        scores.Select(c => c.CriterionName).Should().Equal("Accuracy", "Explanation");
+        scores[1].Score.Should().Be(3.5m);
+        scores[1].MaxScore.Should().Be(4m);
+        scores[1].Comment.Should().Be("Good example");
+        mySubAfter.Value.CriteriaScores.Should().Equal(scores);
+        var other = await getByIdHandler.Handle(new GetInClassShiftByIdQuery(otherStudent.Id, shift.Id), CancellationToken.None);
+        other.Value.Submissions.Single().CriteriaScores.Should().BeEmpty();
     }
 
     [Fact]

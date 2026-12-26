@@ -1082,11 +1082,11 @@ export function PracticePage() {
           bodyClassName="bg-white p-0"
           icon={History}
           onClose={() => setShowAllHistoryModal(false)}
-          size="xl"
+          size="2xl"
           align="center"
-          maxHeight="max-h-[min(88vh,720px)]"
+          maxHeight="max-h-[min(94dvh,720px)]"
           footer={practiceHistory.length > 0 ? (
-            <DialogFooter className="justify-center bg-white sm:justify-center">
+            <DialogFooter className="justify-center bg-white py-2 sm:justify-center">
               <CompactPagination
                 label="Phân trang lịch sử luyện tập"
                 page={currentHistoryPage}
@@ -1096,7 +1096,7 @@ export function PracticePage() {
             </DialogFooter>
           ) : undefined}
         >
-          <div className="divide-y divide-[#9EB7D2] px-5">
+          <div className="divide-y divide-[#9EB7D2] px-3 sm:px-5">
             {visiblePracticeHistory.map((item) => {
               const isLiveSummary = isCompletedLiveSummary(item)
               const isLiveGuardTerminated = isGuardTerminatedLiveSession(item)
@@ -1104,10 +1104,10 @@ export function PracticePage() {
               return (
               <article
                 key={item.sessionId}
-                className="relative flex min-w-0 flex-col justify-between gap-3 bg-white py-4 transition-shadow hover:z-10 hover:shadow-[0_7px_7px_-7px_rgba(15,40,84,0.55)] sm:flex-row sm:items-center"
+                className="flex min-w-0 items-center justify-between gap-2 py-2.5 hover:bg-[#F5FAFF] sm:gap-4 sm:py-3.5"
               >
                 <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 sm:gap-x-2">
                     <span
                       className={cn(
                         'rounded-md px-2 py-0.5 text-xs font-black',
@@ -1116,21 +1116,23 @@ export function PracticePage() {
                     >
                       {item.courseCode}
                     </span>
-                    <span className={ds.infoChip}>
+                    <span className={cn(ds.infoChip, 'max-sm:px-1.5 max-sm:py-0.5 max-sm:text-[11px]')}>
                       {getPracticeModeLabel(item.practiceMode)}
                     </span>
-                    <span className="text-sm text-[#1E3A5F]">
+                    <span className="text-xs tabular-nums text-[#1E3A5F]">
                       {formatPracticeDate(item.startedAt)}
                     </span>
                   </div>
-                  <h3 className="mt-1.5 text-sm font-bold text-[#0F2854]">{item.courseName}</h3>
-                  <p className="mt-0.5 text-xs text-[#1E3A5F]">
-                    {isLiveMode && item.totalQuestions === 0
-                      ? `Trò chuyện theo môn · ${formatLiveDurationLabel(item.liveDurationSeconds)}`
-                      : `Đã trả lời ${item.answeredQuestions}/${item.totalQuestions} câu chính`}
-                  </p>
+                  <div className="mt-1 flex min-w-0 items-baseline gap-x-2">
+                    <h3 className="min-w-0 truncate text-sm font-bold text-[#0F2854]" title={item.courseName || item.courseCode}>{item.courseName}</h3>
+                    <p className="shrink-0 text-xs text-[#1E3A5F]">
+                      {isLiveMode && item.totalQuestions === 0
+                        ? `${formatLiveDurationLabel(item.liveDurationSeconds)}`
+                        : `${item.answeredQuestions}/${item.totalQuestions} câu chính`}
+                    </p>
+                  </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-2.5">
+                <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-2.5">
                   <span
                     className={
                       isLiveSummary || item.averageScore !== null
@@ -1168,18 +1170,11 @@ export function PracticePage() {
                   )}
                   <button
                     type="button"
-                    onClick={() => {
-                      setShowAllHistoryModal(false)
-                      void openPracticeScorecard(item.sessionId)
-                    }}
-                    className={cn(ds.outlineButton, 'shrink-0')}
+                    onClick={() => void openPracticeScorecard(item.sessionId)}
+                    className={cn(ds.outlineButton, 'shrink-0 max-sm:h-9 max-sm:px-2 max-sm:text-xs')}
                   >
-                    <FileCheck2 className="size-3.5" />
-                    {isLiveSummary
-                      ? 'Xem tổng kết & hội thoại'
-                      : isLiveMode && item.averageScore === null
-                        ? 'Xem hội thoại'
-                        : 'Xem câu hỏi & nhận xét'}
+                    <FileCheck2 className="size-3.5 max-sm:hidden" />
+                    Xem chi tiết
                   </button>
                 </div>
               </article>
@@ -1191,6 +1186,7 @@ export function PracticePage() {
 
       {selectedScorecardId && (
         <FormDialog
+          nested={showAllHistoryModal}
           titleId="practice-scorecard-title"
           eyebrow="Luyện tập"
           title="Chi tiết phiên luyện tập"
@@ -1199,7 +1195,7 @@ export function PracticePage() {
             setSelectedScorecardId(null)
             setScorecardError('')
           }}
-          size="2xl"
+          size="2xl-wide"
           align="center"
           maxHeight="max-h-[min(90vh,820px)]"
         >

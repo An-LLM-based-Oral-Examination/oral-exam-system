@@ -1,3 +1,4 @@
+using OralExamination.Application.Common.Models;
 using System;
 using System.Collections.Generic;
 
@@ -9,7 +10,8 @@ namespace OralExamination.Application.Features.MockExams.DTOs;
 /// </summary>
 public record StartMockExamRequest(
     Guid CourseId,
-    bool HasFollowUp = false
+    bool HasFollowUp = false,
+    IReadOnlyList<ResultSectionInput>? Sections = null
 );
 
 /// <summary>

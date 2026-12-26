@@ -1,3 +1,4 @@
+using OralExamination.Application.Common.Models;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -67,7 +68,7 @@ public class InClassShiftsController(
             request.StartTime, request.EndTime, request.Description, request.QuestionPoolMode,
             request.SelectedQuestionIds, request.TotalQuestionsPerStudent, request.HasFollowUp,
             request.MaxFollowUpQuestions, request.IsAutoPublishGrades, request.ExamDurationMinutes,
-            request.SelectedDifficulties, request.SelectedCloIds), cancellationToken);
+            request.SelectedDifficulties, request.SelectedCloIds, request.Sections), cancellationToken);
         return result.IsSuccess ? NoContent() : ShiftMutationProblem.Create(result.Error);
     }
 
@@ -190,7 +191,7 @@ public class InClassShiftsController(
             request.IsAutoPublishGrades ?? false,
             request.ExamDurationMinutes ?? 20,
             request.SelectedDifficulties,
-            request.SelectedCloIds
+            request.SelectedCloIds, request.Sections
         );
 
         var result = await sender.Send(command, cancellationToken);
@@ -1009,7 +1010,8 @@ public sealed record CreateInClassShiftRequest(
     bool? IsAutoPublishGrades = false,
     int? ExamDurationMinutes = 20,
     IReadOnlyList<string>? SelectedDifficulties = null,
-    IReadOnlyList<Guid>? SelectedCloIds = null
+    IReadOnlyList<Guid>? SelectedCloIds = null,
+    IReadOnlyList<ResultSectionInput>? Sections = null
 );
 
 public sealed record EnterInClassShiftRequest(string OtpCode);
@@ -1019,7 +1021,8 @@ public sealed record UpdateInClassShiftRequest(
     string QuestionPoolMode = "ALL_COURSE_BANK", IReadOnlyList<Guid>? SelectedQuestionIds = null,
     int TotalQuestionsPerStudent = 1, bool HasFollowUp = false, int MaxFollowUpQuestions = 2,
     bool IsAutoPublishGrades = false, int ExamDurationMinutes = 20,
-    IReadOnlyList<string>? SelectedDifficulties = null, IReadOnlyList<Guid>? SelectedCloIds = null);
+    IReadOnlyList<string>? SelectedDifficulties = null, IReadOnlyList<Guid>? SelectedCloIds = null,
+    IReadOnlyList<ResultSectionInput>? Sections = null);
 
 public sealed record SubmitInClassAnswerRequest(
     Guid QuestionId,

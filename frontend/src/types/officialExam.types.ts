@@ -115,6 +115,14 @@ export interface PronunciationAssessmentEvidence {
 }
 
 export interface AuditMainSubmissionItem {
+  reviewConfigJson?: string | null
+  questionAudioUrl?: string | null
+  itemAudioUrl?: string | null
+  sampleAnswer?: string | null
+  keyPoints?: string | null
+  scoringGuidance?: string | null
+  sourcePrompt?: string | null
+  sourceWriting?: string | null
   requiresPronunciationReview?: boolean
   answerStatus?: string | null
   submissionId: string
@@ -806,6 +814,9 @@ export interface StudentOfficialExamCriterionScore {
 }
 
 export interface StudentOfficialExamQuestionScorecard {
+  reviewConfigJson?: string | null
+  pronunciationHints?: string[]
+  roleplayTurns?: { followUpIndex: number; prompt: string | null; transcript: string | null }[]
   submissionId?: string | null
   questionId: string
   score: number

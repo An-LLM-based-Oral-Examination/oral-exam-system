@@ -359,6 +359,25 @@ internal static class AuditEvidenceItemBuilder
             .OrderBy(q => q.OrderIndex)
             .ToList();
         // Match ComputeWeightedTicketScore, including unanswered questions in a flat set.
+        async Task PopulateReviewAsync(AuditMainSubmissionEvidenceItemDto row, ExamQuestion? question,
+            ExamStructureSlot? slot, ExamQuestionItem? item)
+        {
+            if (question is null) return;
+            row.ReviewConfigJson = KioskQuestionPresentation.ReviewConfig(question, slot, row.ArchetypeCode);
+            row.QuestionAudioUrl = await ResolveAudioUrlAsync(question.AudioObjectKey);
+            row.ItemAudioUrl = await ResolveAudioUrlAsync(item?.PromptTtsAudioKey);
+            row.SampleAnswer = question.SampleAnswer;
+            row.KeyPoints = question.KeyPoints;
+            row.ScoringGuidance = string.IsNullOrWhiteSpace(slot?.ScoringRuleNotes)
+                ? slot?.Section?.ScoringRuleNotes : slot.ScoringRuleNotes;
+            if (slot?.ContextSourceSlotId is not Guid sourceId) return;
+            var source = examSetQuestions?.FirstOrDefault(q => q.StructureSlotId == sourceId);
+            if (source is null) return;
+            row.SourcePrompt = questionMap.GetValueOrDefault(source.ExamQuestionId)?.Content ?? source.ExamQuestion?.Content;
+            row.SourceWriting = mainSubmissions.LastOrDefault(s => s.ExamQuestionId == source.ExamQuestionId
+                && !string.IsNullOrWhiteSpace(s.WrittenAnswerText))?.WrittenAnswerText;
+        }
+
         var questionCount = Math.Max(examSetQuestions?.Count ?? 0,
             orderedSubmissions.Select(s => s.ExamQuestionId).Distinct().Count());
         decimal? equalPoints = questionCount > 0 &&
@@ -743,6 +762,7 @@ internal static class AuditEvidenceItemBuilder
                 ClozeMissingEndingScorePercent = clozeRule?.MissingEndingScorePercent,
                 ClozeFullCreditAccuracyThreshold = clozeRule?.FullCreditAccuracyThreshold
             });
+            await PopulateReviewAsync(mainSubmissionItems[^1], mainQuestion, slot, resolvedItem);
         }
 
         // Keep assigned questions separate from real submissions, so missing rows cannot be edited as evidence.
@@ -783,6 +803,7 @@ internal static class AuditEvidenceItemBuilder
                         MaxPoints = points, EffectiveMaxPoints = maximum.HasValue ? Math.Round(maximum.Value, 2, MidpointRounding.AwayFromZero) : null,
                         FinalScore = final, WeightedFinalScore = OfficialExamScoreAggregator.ComputeWeightedQuestionScore(final, maximum)
                     });
+                    await PopulateReviewAsync(missing[^1], question, slot, part);
                 }
             }
         }

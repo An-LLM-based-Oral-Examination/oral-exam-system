@@ -1,3 +1,4 @@
+import { readResultSection } from '@/lib/resultSection'
 import apiClient from './api.client'
 import { normalizeExamInputMode } from '@/lib/examInputMode'
 import type {
@@ -303,6 +304,7 @@ function normalizeCriterionScore(value: unknown): MockExamCriterionScore {
 function normalizeQuestionScore(value: unknown): MockExamQuestionScore {
   const record = requireRecord(value, 'Điểm một câu hỏi không hợp lệ.')
   return {
+    ...readResultSection(record),
     questionId: requireGuid(record, 'questionId', 'Điểm câu hỏi thiếu mã câu hỏi.'),
     orderIndex: requireInteger(record, 'orderIndex', 'Điểm câu hỏi thiếu thứ tự.'),
     title: requireString(record, 'title', 'Điểm câu hỏi thiếu tiêu đề.'),

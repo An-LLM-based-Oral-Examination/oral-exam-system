@@ -1,3 +1,4 @@
+using OralExamination.Application.Common.Models;
 using System;
 using System.Collections.Generic;
 
@@ -37,7 +38,31 @@ public record MockExamQuestionScoreDto(
     Guid? AnswerId = null,
     Guid? ParentAnswerId = null,
     string? CloCode = null
-);
+)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ResultSection? Section { get; init; }
+    public Guid? SectionId => Section?.Id;
+    public int? SectionOrderIndex => Section?.Order;
+    public string? SectionTitle => Section?.Title;
+
+    public static List<MockExamQuestionScoreDto> WithSections(IEnumerable<MockExamQuestionScoreDto> scores, string? json)
+    {
+        var slots = ResultSection.Read(json);
+        var rows = scores.ToList();
+        if (slots.Length == 0) return rows;
+
+        var mains = rows.Where(x => !x.IsFollowUp).ToList();
+        return rows.Select(row =>
+        {
+            var main = row.IsFollowUp
+                ? mains.FirstOrDefault(x => row.ParentAnswerId.HasValue
+                    ? x.AnswerId == row.ParentAnswerId : x.QuestionId == row.QuestionId)
+                : row;
+            return row with { Section = slots.ElementAtOrDefault((main?.OrderIndex ?? 0) - 1) };
+        }).ToList();
+    }
+}
 
 /// <summary>
 /// DTO Bảng điểm Instant Scorecard đầy đủ phản hồi sau khi nộp bài thi thử (MF-02).

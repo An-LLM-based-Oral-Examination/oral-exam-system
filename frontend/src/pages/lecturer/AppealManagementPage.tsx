@@ -1,3 +1,5 @@
+import { ReviewContext } from '@/components/question/ReviewContext'
+import { ExamPrompt } from '@/components/question/ExamPrompt'
 import { drawerButtons } from '@/design/drawerButtons'
 import { appealQuestionParts, questionParts, formatConfidence } from './reviewAnswerUtils'
 import { findReviewSubmission, reviewWeights } from './reviewWeights'
@@ -314,7 +316,7 @@ function filterFollowUpsForSubmission(
 
 function formatSubmissionTabLabel(sub: AuditMainSubmissionItem, fallbackIndex = 0): string {
   const base = `Câu ${sub.orderIndex || fallbackIndex + 1}`
-  return sub.questionItemOrderIndex != null ? `${base} · Ý ${sub.questionItemOrderIndex}` : base
+  return sub.questionItemOrderIndex != null ? `${base} · ${sub.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' ? 'Từ' : 'Ý'} ${sub.questionItemOrderIndex}` : base
 }
 
 function isTextWritingSubmission(
@@ -496,7 +498,7 @@ function AppealManagementPageContent({
   const appealedItemLabel =
     appealedOrderIndex != null
       ? appealedMainSub?.questionItemOrderIndex != null
-        ? `Câu ${appealedOrderIndex} · Ý ${appealedMainSub.questionItemOrderIndex}`
+        ? `Câu ${appealedOrderIndex} · ${appealedMainSub.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' ? 'Từ' : 'Ý'} ${appealedMainSub.questionItemOrderIndex}`
         : `Câu ${appealedOrderIndex}`
       : null
   const appealedEffectiveMaxPoints = appealedMainSub
@@ -2090,9 +2092,9 @@ function AppealManagementPageContent({
                                 {activeQuestionTitle ? `: ${activeQuestionTitle}` : ''}
                               </p>
                               {activeQuestionContent ? (
-                                <p className="mt-1 whitespace-pre-wrap leading-relaxed">
-                                  {activeQuestionContent}
-                                </p>
+                                <div className="mt-1 whitespace-pre-wrap leading-relaxed">
+                                  <ExamPrompt type={activeSub?.archetypeCode} config={activeSub?.reviewConfigJson} text={activeQuestionContent} />
+                                </div>
                               ) : null}
                               {activeQuestionImageUrl ? (
                                 <QuestionImage
@@ -2105,7 +2107,7 @@ function AppealManagementPageContent({
                                 <div className="mt-2 space-y-1.5 rounded-lg border border-[#4988C4]/25 bg-white p-2.5">
                                   <div className="flex flex-wrap items-center justify-between gap-2">
                                     <strong className="text-[#0F2854]">
-                                      Câu hỏi con #{activeSub.questionItemOrderIndex ?? 1}
+                                      {activeSub.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' ? 'Từ' : 'Câu hỏi con #'} {activeSub.questionItemOrderIndex ?? 1}
                                     </strong>
                                     {typeof activeSub.questionItemWeight === 'number' ? (
                                       <span className={eoUi.pillBrand}>
@@ -2188,7 +2190,8 @@ function AppealManagementPageContent({
                             </div>
                           )}
                           <div className="grid gap-3 text-xs text-[#1E3A5F] sm:grid-cols-2">
-                            {activeIsTextWriting ? (
+                            <ReviewContext key={activeSub?.submissionId} row={activeSub} />
+                {activeIsTextWriting ? (
                               <div className="rounded-xl border-[1.5px] border-[#7AA5D2] bg-[#EDF5FD] p-3">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <p className="flex items-center gap-1.5 font-bold text-[#0F2854]">

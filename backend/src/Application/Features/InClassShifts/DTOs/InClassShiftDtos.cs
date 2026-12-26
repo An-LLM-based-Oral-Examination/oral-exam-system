@@ -1,3 +1,4 @@
+using OralExamination.Application.Common.Models;
 using System;
 using System.Collections.Generic;
 
@@ -124,6 +125,14 @@ public sealed record InClassShiftParticipantResponse(
     string? StudentCode = null
 );
 
+public sealed record InClassCriterionScoreResponse(
+    Guid CriterionId,
+    string CriterionName,
+    decimal Score,
+    decimal MaxScore,
+    string? Comment
+);
+
 public sealed record InClassExamSubmissionResponse(
     Guid Id,
     Guid ShiftId,
@@ -147,7 +156,15 @@ public sealed record InClassExamSubmissionResponse(
     string? FollowUpPrompt = null,
     decimal? AiConfidenceScore = null,
     string? StudentCode = null
-);
+)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ResultSection? Section { get; init; }
+    public Guid? SectionId => Section?.Id;
+    public int? SectionOrderIndex => Section?.Order;
+    public string? SectionTitle => Section?.Title;
+    public IReadOnlyList<InClassCriterionScoreResponse> CriteriaScores { get; init; } = [];
+}
 
 public sealed record ActiveShiftPasswordResponse(
     Guid ShiftId,

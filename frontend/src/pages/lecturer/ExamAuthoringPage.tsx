@@ -517,7 +517,12 @@ export function ExamAuthoringPage() {
     if (remaining(request) === 0) return 'PENDING'
     return acceptsPapers(request) ? 'OPEN' : 'CLOSED'
   }
-  const assignedPapers = proactiveItems.filter((item) => Boolean(item.assignmentId))
+  const requestRank = new Map(orderedRequests.map(({ request }, index) => [request.id, index]))
+  const paperRank = (item: ExamSetBankItemDto) =>
+    requestRank.get(item.assignmentId ?? '') ?? orderedRequests.length
+  const assignedPapers = proactiveItems
+    .filter((item) => Boolean(item.assignmentId))
+    .sort((a, b) => paperRank(a) - paperRank(b))
   const independentPapers = proactiveItems.filter((item) => !item.assignmentId)
   const isAssignedScope = paperScope === 'assigned'
   const scopePapers = isAssignedScope ? assignedPapers : independentPapers

@@ -1,3 +1,4 @@
+import { readResultSection } from '@/lib/resultSection'
 import { apiClient } from '@/services/api.client'
 import type {
   ActiveTotpPassword,
@@ -1162,6 +1163,19 @@ export const inClassShiftService = {
         const submittedAtRaw = readString(item, 'submittedAt')
         const parsedTime = submittedAtRaw ? Date.parse(submittedAtRaw) : Number.NaN
         return {
+          ...readResultSection(item),
+          criteriaScores: unwrapList(item.criteriaScores ?? item.CriteriaScores).filter(isRecord).flatMap((row) => {
+            const criterionName = readString(row, 'criterionName', 'CriterionName')
+            const score = readNullableNumber(row, 'score', 'Score')
+            if (!criterionName || score == null) return []
+            return [{
+              criterionId: readString(row, 'criterionId', 'CriterionId') || criterionName,
+              criterionName,
+              score,
+              maxScore: readNullableNumber(row, 'maxScore', 'MaxScore') ?? undefined,
+              comment: readString(row, 'comment', 'Comment') || null,
+            }]
+          }),
           submissionId: readString(item, 'id', 'submissionId'),
           questionId: readString(item, 'questionId'),
           title: readString(item, 'questionTitle', 'title') || 'Câu hỏi',

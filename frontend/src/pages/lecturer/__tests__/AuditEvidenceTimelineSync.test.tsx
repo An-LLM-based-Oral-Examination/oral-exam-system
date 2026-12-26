@@ -98,7 +98,7 @@ describe('AuditEvidencePage Smart Evidence Timeline 2-way sync (Phase 2)', () =>
     finishRefresh([{ ...paper, overrideReason: 'Đã đối chiếu bản ghi âm',
       mainSubmissions: paper.mainSubmissions?.map((sub, i) => i === 0 ? { ...sub, finalScore: 9, weightedFinalScore: 1.8 } : sub) }])
     const note = await screen.findByText(/Đã đối chiếu bản ghi âm/)
-    expect(note.closest('header')).toHaveTextContent('Ghi chú gần nhất của cả bài')
+    expect(note.closest('footer')).toHaveTextContent('Ghi chú gần nhất của cả bài')
     expect(screen.getAllByText(/Đã đối chiếu bản ghi âm/)).toHaveLength(1)
     fireEvent.click(screen.getByRole('tab', { name: /Câu 2/ }))
     expect(screen.getByText(/^Điểm AI ·/)).toHaveTextContent('1.60 / 2.00 đ')

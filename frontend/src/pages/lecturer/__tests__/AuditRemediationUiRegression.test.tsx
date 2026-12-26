@@ -49,9 +49,9 @@ describe('Audit Remediation UI Regression Tests', () => {
     ).toBe(true)
   })
 
-  it('resets quick score to 0 when switching from 100% to a negative pronunciation reason chip', async () => {
+  it('opens manual editing for the selected word without quick scoring', async () => {
     const user = userEvent.setup()
-    const onQuickScore = vi.fn()
+    const edit = vi.fn()
     const word = {
       submissionId: 'sub-word-1',
       examQuestionId: 'q-1',
@@ -82,16 +82,13 @@ describe('Audit Remediation UI Regression Tests', () => {
         words={[word]}
         selected={word}
         onSelect={vi.fn()}
-        onEdit={vi.fn()}
-        onQuickScore={onQuickScore}
+        onEdit={edit}
         enableKeyboardShortcuts={false}
       />,
     )
 
-    await user.click(screen.getByRole('button', { name: /100%/ }))
-    await user.click(screen.getByRole('button', { name: 'Không ghi nhận giọng nói' }))
-    await user.click(screen.getByRole('button', { name: 'Lưu nhanh' }))
-
-    expect(onQuickScore).toHaveBeenCalledWith('sub-word-1', 0, 'Không ghi nhận giọng nói')
+    expect(screen.queryByText(/Lưu nhanh/)).toBeNull()
+    await user.click(screen.getByRole('button', { name: /Chấm điểm customs/ }))
+    expect(edit).toHaveBeenCalledWith('sub-word-1')
   })
 })

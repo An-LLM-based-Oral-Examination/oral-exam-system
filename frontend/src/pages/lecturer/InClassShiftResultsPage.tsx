@@ -1,3 +1,4 @@
+import { ExamPrompt } from '@/components/question/ExamPrompt'
 import { formatViDateTime } from '@/lib/formatViDateTime'
 import { drawerButtons } from '@/design/drawerButtons'
 import { ViewSubmissionButton } from './ViewSubmissionButton'
@@ -1371,7 +1372,7 @@ export function InClassShiftResultsPage() {
                               ? activeAnswer.followUpPrompt?.trim() ||
                                 activeAnswer.content?.trim() ||
                                 'Không có nội dung câu hỏi phụ.'
-                              : activeAnswer.content?.trim() || 'Không có nội dung đề bài.'}
+                              : <ExamPrompt text={activeAnswer.content?.trim() || 'Không có nội dung đề bài.'} />}
                           </p>
                         </section>
                         <section className={cn('rounded-2xl border border-[#82aedb]/55 bg-white p-4', ds.panelShadow)}>

@@ -742,7 +742,7 @@ export default function QuestionReviewRequestsPage() {
                             score={
                               item.question
                                 ? (item.question.rubricTotalMaxScore ??
-                                  item.question.criteria.reduce(
+                                  item.question.criteria?.reduce(
                                     (sum, criterion) => sum + criterion.maxScore,
                                     0,
                                   ))
@@ -864,11 +864,11 @@ export default function QuestionReviewRequestsPage() {
                     name: viewing.question.rubricName?.trim() || 'Tiêu chí chấm điểm',
                     totalMaxScore:
                       viewing.question.rubricTotalMaxScore ??
-                      viewing.question.criteria.reduce(
+                      (viewing.question.criteria ?? []).reduce(
                         (sum, criterion) => sum + criterion.maxScore,
                         0,
                       ),
-                    criteria: viewing.question.criteria.map((criterion, index) => ({
+                    criteria: (viewing.question.criteria ?? []).map((criterion, index) => ({
                       ...criterion,
                       id: criterion.id ?? String(index),
                       criterionName: criterion.name,

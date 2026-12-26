@@ -1,3 +1,4 @@
+import type { ResultSection } from '@/lib/resultSection'
 /** MF-05 / R6 — Ca thi vấn đáp trên lớp (điểm thành phần). */
 
 export type InClassShiftStatus = 'SCHEDULED' | 'ACTIVE' | 'CLOSED' | 'FINALIZED'
@@ -191,7 +192,14 @@ export interface EnterInClassExamResult {
   status: string
 }
 
-export interface StudentExamResult {
+export interface StudentExamResult extends ResultSection {
+  criteriaScores?: {
+    criterionId: string
+    criterionName: string
+    score: number
+    maxScore?: number
+    comment: string | null
+  }[]
   submissionId: string
   questionId: string
   mainOrderIndex?: number
