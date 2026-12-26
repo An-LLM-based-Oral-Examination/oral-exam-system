@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { ShiftTimeRangePicker } from '../ShiftTimeRangePicker'
 import { CreateSingleShiftDialog } from '../SingleShiftDialog'
@@ -1485,11 +1485,16 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     )
 
     // E5: Semesters sorted newest first & auto-selects first offering
-    const semesterSelect = screen.getByLabelText(/Học kỳ/) as HTMLSelectElement
-    const semesterValues = Array.from(semesterSelect.querySelectorAll('option')).map(
-      (opt) => opt.value,
+    fireEvent.click(screen.getByRole('button', { name: 'Học kỳ *' }))
+    const semesterListbox = screen.getByRole('listbox', { name: 'Học kỳ *' })
+    const semesterLabels = within(semesterListbox)
+      .getAllByRole('option')
+      .map((option) => option.textContent?.replace(/\s+/g, ' ').trim())
+    expect(semesterLabels).toEqual(['Chọn học kỳ đang học', 'Fall 2026 · FA26', 'Spring 2026 · SP26'])
+    expect(within(semesterListbox).getByRole('option', { name: /Fall 2026 · FA26/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
     )
-    expect(semesterValues).toEqual(['', 'sem-new', 'sem-old'])
     await waitFor(() => expect(onCourseChange).toHaveBeenCalledWith('course-1'))
 
     // E1: Auto-fill picks non-busy staff (p-free, e-free)

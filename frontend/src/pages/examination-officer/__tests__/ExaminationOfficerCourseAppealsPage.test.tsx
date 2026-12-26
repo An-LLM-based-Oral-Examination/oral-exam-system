@@ -423,7 +423,8 @@ describe('ExaminationOfficerCourseAppealsPage', () => {
 
     expect(await screen.findByRole('heading', { name: 'Chọn học kỳ' })).toBeInTheDocument()
     expect(appealsService.getAllocationProposal).not.toHaveBeenCalled()
-    fireEvent.change(screen.getByLabelText('Học kỳ'), { target: { value: 'semester-sp' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Chọn học kỳ' }))
+    fireEvent.click(await screen.findByRole('option', { name: /SP26/ }))
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('semesterId=semester-sp'))
     expect(await screen.findByText('Student student-sp')).toBeInTheDocument()
     expect(screen.queryByText('Student student-fa')).not.toBeInTheDocument()

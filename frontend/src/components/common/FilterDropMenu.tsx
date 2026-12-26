@@ -21,6 +21,8 @@ interface FilterDropMenuProps {
   descriptionClassName?: string
   buttonClassName?: string
   menuMinWidth?: number
+  matchTriggerWidth?: boolean
+  followTrigger?: boolean
   compact?: boolean
   wrapOptions?: boolean
   /** Kiểu bo góc nút mở: 'rounded' (12px mềm hiện đại) hoặc 'pill' (bo tròn đầy). */
@@ -41,9 +43,30 @@ interface MenuBox {
   bottom?: number
 }
 
+interface AnchoredMenuPlacement {
+  opensAbove: boolean
+  maxHeight: number
+}
+
+const OVERFLOW_CLIPPING_CLASSES = [
+  'overflow-auto',
+  'overflow-clip',
+  'overflow-hidden',
+  'overflow-scroll',
+  'overflow-x-auto',
+  'overflow-x-clip',
+  'overflow-x-hidden',
+  'overflow-x-scroll',
+  'overflow-y-auto',
+  'overflow-y-clip',
+  'overflow-y-hidden',
+  'overflow-y-scroll',
+]
+const OVERFLOW_CLIPPING_VALUES = new Set(['auto', 'clip', 'hidden', 'scroll'])
+
 /**
- * Dropdown bộ lọc dùng chung: menu portal cố định theo nút mở,
- * không bị lệch/cắt bởi overflow của section.
+ * Dropdown bộ lọc dùng chung: menu trang bám trực tiếp vào field,
+ * còn menu trong hộp thoại được định vị theo viewport để tránh bị cắt.
  */
 export function FilterDropMenu({
   id,
@@ -54,7 +77,9 @@ export function FilterDropMenu({
   className,
   descriptionClassName,
   buttonClassName,
-  menuMinWidth = 176,
+  menuMinWidth,
+  matchTriggerWidth,
+  followTrigger,
   compact = false,
   wrapOptions = false,
   triggerShape = 'rounded',
@@ -64,6 +89,9 @@ export function FilterDropMenu({
 }: FilterDropMenuProps) {
   const [open, setOpen] = useState(false)
   const [box, setBox] = useState<MenuBox | null>(null)
+  const [isWithinDialog, setIsWithinDialog] = useState(false)
+  const [isWithinClippingContainer, setIsWithinClippingContainer] = useState(false)
+  const [anchoredPlacement, setAnchoredPlacement] = useState<AnchoredMenuPlacement>({ opensAbove: false, maxHeight: 256 })
   const rootRef = useRef<HTMLDivElement>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLUListElement>(null)
@@ -74,10 +102,133 @@ export function FilterDropMenu({
   const selectedValues = typeof value === 'string' ? [value] : value
   const selected = options.filter((option) => selectedValues.includes(option.value)).map((option) => option.label).join(', ') || undefined
   const triggerLabel = selected ?? (isEmpty ? emptyText : label)
+  const resolvedMenuMinWidth = menuMinWidth ?? 176
+  const resolvedMatchTriggerWidth = matchTriggerWidth ?? menuMinWidth === undefined
+  const resolvedFollowTrigger = followTrigger ?? true
+  const usesFixedPosition = isWithinDialog || isWithinClippingContainer
+
+  const openMenu = () => {
+    const withinDialog = Boolean(rootRef.current?.closest('[role="dialog"]'))
+    let ancestor = rootRef.current?.parentElement ?? null
+    let withinClippingContainer = false
+    while (ancestor && ancestor !== document.body) {
+      const currentAncestor = ancestor
+      const style = window.getComputedStyle(currentAncestor)
+      if (
+        OVERFLOW_CLIPPING_CLASSES.some((className) => currentAncestor.classList.contains(className)) ||
+        [style.overflow, style.overflowX, style.overflowY].some((overflow) => OVERFLOW_CLIPPING_VALUES.has(overflow))
+      ) {
+        withinClippingContainer = true
+        break
+      }
+      ancestor = currentAncestor.parentElement
+    }
+    setIsWithinDialog(withinDialog)
+    setIsWithinClippingContainer(withinClippingContainer && !withinDialog)
+    if (resolvedFollowTrigger && !withinDialog && !withinClippingContainer) {
+      const triggerRect = buttonRef.current?.getBoundingClientRect()
+      if (triggerRect) {
+        const viewportPad = 8
+        const gap = 8
+        const stickyHeaderBottom = Array.from(document.querySelectorAll<HTMLElement>('header')).reduce((bottom, header) => {
+          const style = window.getComputedStyle(header)
+          if (style.position !== 'sticky' && style.position !== 'fixed') return bottom
+          const headerRect = header.getBoundingClientRect()
+          return headerRect.top <= 0 && headerRect.bottom > 0 ? Math.max(bottom, headerRect.bottom) : bottom
+        }, 0)
+        const visibleTop = Math.max(viewportPad, stickyHeaderBottom)
+        const spaceBelow = window.innerHeight - viewportPad - triggerRect.bottom - gap
+        const spaceAbove = triggerRect.top - visibleTop - gap
+        const opensAbove = spaceBelow < 160 && spaceAbove > spaceBelow
+        setAnchoredPlacement({
+          opensAbove,
+          maxHeight: Math.max(64, Math.min(256, opensAbove ? spaceAbove : spaceBelow)),
+        })
+      }
+    }
+    setOpen(true)
+  }
 
   useLayoutEffect(() => {
     if (!open) {
       return scheduleUi(() => setBox(null))
+    }
+
+    if (resolvedFollowTrigger && !usesFixedPosition) {
+      const closeWhenTriggerLeavesViewport = () => {
+        const triggerRect = buttonRef.current?.getBoundingClientRect()
+        if (!triggerRect) {
+          setOpen(false)
+          return
+        }
+        if (triggerRect.width === 0 && triggerRect.height === 0) return
+        const stickyHeaderBottom = Array.from(document.querySelectorAll<HTMLElement>('header')).reduce((bottom, header) => {
+          const style = window.getComputedStyle(header)
+          if (style.position !== 'sticky' && style.position !== 'fixed') return bottom
+          const headerRect = header.getBoundingClientRect()
+          return headerRect.top <= 0 && headerRect.bottom > 0 ? Math.max(bottom, headerRect.bottom) : bottom
+        }, 0)
+        if (triggerRect.bottom <= stickyHeaderBottom || triggerRect.top >= window.innerHeight) setOpen(false)
+      }
+
+      window.addEventListener('scroll', closeWhenTriggerLeavesViewport, true)
+      window.addEventListener('resize', closeWhenTriggerLeavesViewport)
+      return () => {
+        window.removeEventListener('scroll', closeWhenTriggerLeavesViewport, true)
+        window.removeEventListener('resize', closeWhenTriggerLeavesViewport)
+      }
+    }
+
+    if (resolvedFollowTrigger && usesFixedPosition) {
+      const placeAnchoredMenu = () => {
+        const triggerRect = buttonRef.current?.getBoundingClientRect()
+        const panel = panelRef.current
+        if (!triggerRect || !panel) {
+          setOpen(false)
+          return
+        }
+        if (triggerRect.width === 0 && triggerRect.height === 0) return
+
+        const gap = 8
+        const viewportPad = 8
+        const stickyHeaderBottom = Array.from(document.querySelectorAll<HTMLElement>('header')).reduce((bottom, header) => {
+          const style = window.getComputedStyle(header)
+          if (style.position !== 'sticky' && style.position !== 'fixed') return bottom
+          const headerRect = header.getBoundingClientRect()
+          return headerRect.top <= 0 && headerRect.bottom > 0 ? Math.max(bottom, headerRect.bottom) : bottom
+        }, 0)
+        const dialogBodyRect = isWithinDialog
+          ? rootRef.current?.closest<HTMLElement>('[data-dialog-spacing]')?.getBoundingClientRect()
+          : undefined
+        const visibleTop = Math.max(viewportPad, stickyHeaderBottom, dialogBodyRect?.top ?? viewportPad)
+        const visibleBottom = Math.min(window.innerHeight - viewportPad, dialogBodyRect?.bottom ?? window.innerHeight - viewportPad)
+        if (triggerRect.top < visibleTop || triggerRect.bottom > visibleBottom) {
+          setOpen(false)
+          return
+        }
+
+        const spaceBelow = visibleBottom - triggerRect.bottom - gap
+        const spaceAbove = triggerRect.top - visibleTop - gap
+        const opensAbove = spaceBelow < 160 && spaceAbove > spaceBelow
+        const maxHeight = Math.min(256, Math.max(64, opensAbove ? spaceAbove : spaceBelow))
+        const requestedWidth = resolvedMatchTriggerWidth ? triggerRect.width : Math.max(triggerRect.width, resolvedMenuMinWidth)
+        const width = Math.min(requestedWidth, window.innerWidth - 2 * viewportPad)
+        const left = Math.min(Math.max(viewportPad, triggerRect.left), window.innerWidth - width - viewportPad)
+
+        panel.style.top = opensAbove ? 'auto' : `${triggerRect.bottom + gap}px`
+        panel.style.bottom = opensAbove ? `${window.innerHeight - triggerRect.top + gap}px` : 'auto'
+        panel.style.left = `${left}px`
+        panel.style.width = `${width}px`
+        panel.style.maxHeight = `${maxHeight}px`
+      }
+
+      placeAnchoredMenu()
+      window.addEventListener('scroll', placeAnchoredMenu, true)
+      window.addEventListener('resize', placeAnchoredMenu)
+      return () => {
+        window.removeEventListener('scroll', placeAnchoredMenu, true)
+        window.removeEventListener('resize', placeAnchoredMenu)
+      }
     }
 
     const place = () => {
@@ -89,9 +240,12 @@ export function FilterDropMenu({
       const preferredHeight = 256
       const spaceBelow = window.innerHeight - rect.bottom - gap - viewportPad
       const spaceAbove = rect.top - gap - viewportPad
-      const openUp = spaceBelow < 160 && spaceAbove > spaceBelow
-      const maxHeight = Math.max(120, Math.min(preferredHeight, openUp ? spaceAbove : spaceBelow))
-      const width = Math.min(Math.max(rect.width, menuMinWidth), window.innerWidth - 2 * viewportPad)
+      const shouldOpenUp = spaceBelow < 160 && spaceAbove > spaceBelow
+      const openUp = shouldOpenUp
+      const availableSpace = Math.max(0, openUp ? spaceAbove : spaceBelow)
+      const maxHeight = Math.max(120, Math.min(preferredHeight, availableSpace))
+      const requestedWidth = resolvedMatchTriggerWidth ? rect.width : Math.max(rect.width, resolvedMenuMinWidth)
+      const width = Math.min(requestedWidth, window.innerWidth - 2 * viewportPad)
       const left = Math.min(Math.max(viewportPad, rect.left), window.innerWidth - width - viewportPad)
 
       if (openUp) {
@@ -119,7 +273,16 @@ export function FilterDropMenu({
       window.removeEventListener('resize', place)
       window.removeEventListener('scroll', place, true)
     }
-  }, [open, options.length, menuMinWidth])
+  }, [
+    open,
+    options.length,
+    resolvedMenuMinWidth,
+    resolvedMatchTriggerWidth,
+    resolvedFollowTrigger,
+    isWithinDialog,
+    isWithinClippingContainer,
+    usesFixedPosition,
+  ])
 
   useEffect(() => {
     if (!unavailable || !open) return
@@ -174,11 +337,92 @@ export function FilterDropMenu({
     }
   }, [open])
 
+  const menuPanel = (
+    <ul
+      ref={panelRef}
+      role="listbox"
+      aria-label={label}
+      aria-multiselectable={multiple || undefined}
+      style={
+        resolvedFollowTrigger && !usesFixedPosition
+          ? {
+              maxHeight: anchoredPlacement.maxHeight,
+              width: '100%',
+              minWidth: resolvedMatchTriggerWidth ? undefined : resolvedMenuMinWidth,
+            }
+          : resolvedFollowTrigger && usesFixedPosition
+            ? undefined
+            : box
+              ? {
+                  top: box.top,
+                  bottom: box.bottom,
+                  left: box.left,
+                  width: box.width,
+                  maxHeight: box.maxHeight,
+                }
+              : undefined
+      }
+      className={cn(
+        resolvedFollowTrigger && !usesFixedPosition
+          ? cn(
+              'absolute left-0 z-[120] w-full overflow-y-auto overscroll-contain border border-[#4988C4]/35 bg-white/98 backdrop-blur-md shadow-[0_18px_40px_-12px_rgba(15,40,84,0.18),0_4px_12px_-4px_rgba(28,77,141,0.10)] animate-in fade-in-0 duration-150 motion-reduce:animate-none',
+              anchoredPlacement.opensAbove ? 'bottom-[calc(100%+8px)]' : 'top-[calc(100%+8px)]',
+            )
+          : 'fixed z-[120] overflow-y-auto overscroll-contain border border-[#4988C4]/35 bg-white/98 backdrop-blur-md shadow-[0_18px_40px_-12px_rgba(15,40,84,0.18),0_4px_12px_-4px_rgba(28,77,141,0.10)] animate-in fade-in-0 zoom-in-95 duration-150 motion-reduce:animate-none',
+        compact ? 'rounded-xl p-1' : 'rounded-2xl p-1.5',
+      )}
+    >
+      {options.map((option) => {
+        const isSelected = selectedValues.includes(option.value)
+        const isOptionDisabled = Boolean(option.disabled)
+        return (
+          <li key={`${option.value}::${option.label}`}>
+            <button
+              type="button"
+              role="option"
+              aria-selected={isSelected}
+              disabled={isOptionDisabled}
+              onClick={() => {
+                if (isOptionDisabled) return
+                onChange(option.value)
+                if (!multiple) {
+                  setOpen(false)
+                  buttonRef.current?.focus()
+                }
+              }}
+              className={cn(
+                'flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm transition-colors duration-150 focus-visible:bg-[#EDF6FE] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1C4D8D]/45 motion-reduce:transition-none',
+                compact && 'min-h-8 gap-0.5 rounded-lg px-1 py-1 text-xs tabular-nums',
+                isOptionDisabled
+                  ? 'cursor-not-allowed text-[#526D8F] opacity-50'
+                  : isSelected
+                    ? 'bg-[#EDF6FE] font-semibold text-[#1C4D8D]'
+                    : 'font-medium text-[#0F2854] enabled:hover:bg-[#F3F8FE] enabled:hover:text-[#1C4D8D]',
+              )}
+            >
+              <span className="min-w-0 flex-1">
+                <span className={cn('block', wrapOptions ? 'whitespace-normal [overflow-wrap:anywhere]' : 'truncate')}>
+                  {option.label}
+                </span>
+                {option.description ? (
+                  <span className={cn('mt-0.5 block truncate text-xs font-normal text-[#526D8F]', descriptionClassName)}>
+                    {option.description}
+                  </span>
+                ) : null}
+              </span>
+              {isSelected && <Check className={cn('shrink-0 text-[#1C4D8D]', compact ? 'size-3' : 'size-4')} />}
+            </button>
+          </li>
+        )
+      })}
+    </ul>
+  )
+
   return (
     <div
       ref={rootRef}
       data-filter-open={open ? 'true' : undefined}
-      className={cn('relative min-w-0 max-w-full', className)}
+      className={cn('relative min-w-0 max-w-full', open && resolvedFollowTrigger && 'z-[120]', className)}
     >
       <button
         ref={buttonRef}
@@ -192,13 +436,17 @@ export function FilterDropMenu({
         disabled={unavailable}
         onClick={() => {
           if (unavailable) return
-          setOpen((current) => !current)
+          if (open) {
+            setOpen(false)
+            return
+          }
+          openMenu()
         }}
         onKeyDown={(event) => {
           if (unavailable) return
           if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && !open) {
             event.preventDefault()
-            setOpen(true)
+            openMenu()
           }
         }}
         aria-invalid={invalid || undefined}
@@ -226,76 +474,15 @@ export function FilterDropMenu({
       </button>
       {open &&
         !unavailable &&
-        box &&
-        createPortal(
-          <ul
-            ref={panelRef}
-            role="listbox"
-            aria-label={label}
-            aria-multiselectable={multiple || undefined}
-            style={{
-              top: box.top,
-              bottom: box.bottom,
-              left: box.left,
-              width: box.width,
-              maxHeight: box.maxHeight,
-            }}
-            className={cn(
-              'fixed z-[120] overflow-y-auto border border-[#4988C4]/35 bg-white/98 backdrop-blur-md shadow-[0_18px_40px_-12px_rgba(15,40,84,0.18),0_4px_12px_-4px_rgba(28,77,141,0.10)] animate-in fade-in-0 zoom-in-95 duration-150 motion-reduce:animate-none',
-              compact ? 'rounded-xl p-1' : 'rounded-2xl p-1.5',
-            )}
-          >
-            {options.map((option) => {
-              const isSelected = selectedValues.includes(option.value)
-              const isOptionDisabled = Boolean(option.disabled)
-              return (
-                <li key={`${option.value}::${option.label}`}>
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={isSelected}
-                    disabled={isOptionDisabled}
-                    onClick={() => {
-                      if (isOptionDisabled) return
-                      onChange(option.value)
-                      if (!multiple) {
-                        setOpen(false)
-                        buttonRef.current?.focus()
-                      }
-                    }}
-                    className={cn(
-                      'flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm transition-colors duration-150 focus-visible:bg-[#EDF6FE] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1C4D8D]/45 motion-reduce:transition-none',
-                      compact && 'min-h-8 gap-0.5 rounded-lg px-1 py-1 text-xs tabular-nums',
-                      isOptionDisabled
-                        ? 'cursor-not-allowed text-[#526D8F] opacity-50'
-                        : isSelected
-                          ? 'bg-[#EDF6FE] font-semibold text-[#1C4D8D]'
-                          : 'font-medium text-[#0F2854] enabled:hover:bg-[#F3F8FE] enabled:hover:text-[#1C4D8D]',
-                    )}
-                  >
-                    <span className="min-w-0 flex-1">
-                      <span
-                        className={cn(
-                          'block',
-                          wrapOptions ? 'whitespace-normal [overflow-wrap:anywhere]' : 'truncate',
-                        )}
-                      >
-                        {option.label}
-                      </span>
-                      {option.description ? (
-                        <span className={cn('mt-0.5 block truncate text-xs font-normal text-[#526D8F]', descriptionClassName)}>
-                          {option.description}
-                        </span>
-                      ) : null}
-                    </span>
-                    {isSelected && <Check className={cn('shrink-0 text-[#1C4D8D]', compact ? 'size-3' : 'size-4')} />}
-                  </button>
-                </li>
-              )
-            })}
-          </ul>,
-          document.body,
-        )}
+        (resolvedFollowTrigger && !isWithinDialog
+          ? resolvedFollowTrigger && isWithinClippingContainer
+            ? createPortal(menuPanel, document.body)
+            : menuPanel
+          : resolvedFollowTrigger && isWithinDialog
+            ? menuPanel
+            : box
+              ? createPortal(menuPanel, document.body)
+              : null)}
     </div>
   )
 }

@@ -2423,7 +2423,8 @@ export function ExaminationOfficerExamManagementPage() {
                 options={semesterFilterOptions}
                 onChange={handleSemesterFilterChange}
                 className="w-full shrink-0 sm:w-56"
-                menuMinWidth={240}
+                matchTriggerWidth
+                followTrigger
                 wrapOptions
                 buttonClassName={eoUi.filterButton}
               />
@@ -2434,7 +2435,8 @@ export function ExaminationOfficerExamManagementPage() {
               options={courseFilterOptions}
               onChange={handleCourseFilterChange}
               className="w-full shrink-0 sm:w-60"
-              menuMinWidth={320}
+              matchTriggerWidth
+              followTrigger
               wrapOptions
               buttonClassName={eoUi.filterButton}
             />
@@ -2448,7 +2450,8 @@ export function ExaminationOfficerExamManagementPage() {
               ]}
               onChange={handleAttemptFilterChange}
               className="w-full shrink-0 sm:w-44"
-              menuMinWidth={184}
+              matchTriggerWidth
+              followTrigger
               wrapOptions
               buttonClassName={eoUi.filterButton}
             />

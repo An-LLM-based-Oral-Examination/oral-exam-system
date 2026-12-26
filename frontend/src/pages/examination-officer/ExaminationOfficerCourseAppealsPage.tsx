@@ -795,13 +795,20 @@ export function ExaminationOfficerCourseAppealsPage() {
         <section className={eoUi.cardPadded} aria-labelledby="semester-picker-title">
           <h3 id="semester-picker-title" className={eoUi.cardTitle}>Chọn học kỳ</h3>
           <p className={eoUi.cardHint}>Môn này có đơn ở nhiều học kỳ. Chọn đúng kỳ trước khi xem và phân công.</p>
-          <label className="mt-3 block max-w-sm">
-            <span className="sr-only">Học kỳ</span>
-            <select className={eoUi.selectField} value="" onChange={(event) => setSemester(event.target.value)}>
-              <option value="" disabled>Chọn học kỳ...</option>
-              {semesterIds.map((id) => <option key={id} value={id}>{getReadableSemester(id, data.semesters)}</option>)}
-            </select>
-          </label>
+          <FilterDropMenu
+            label="Chọn học kỳ"
+            value=""
+            options={semesterIds.map((id) => ({
+              value: id,
+              label: getReadableSemester(id, data.semesters),
+            }))}
+            onChange={setSemester}
+            className="mt-3 w-full max-w-sm"
+            matchTriggerWidth
+            followTrigger
+            wrapOptions
+            buttonClassName={eoUi.filterButton}
+          />
         </section>
       ) : null}
 
