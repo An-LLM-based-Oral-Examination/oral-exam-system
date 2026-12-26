@@ -338,7 +338,10 @@ describe('ExaminationOfficerExamManagementPage', () => {
       </MemoryRouter>,
     )
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Tạo đợt thi' }))
+    expect(await screen.findByText(existingSession.title)).toBeInTheDocument()
+    const createButton = screen.getByRole('button', { name: 'Tạo đợt thi' })
+    await waitFor(() => expect(createButton).toBeEnabled())
+    fireEvent.click(createButton)
 
     const dialog = await screen.findByRole('dialog', { name: dialogName })
     expect(within(dialog).getByLabelText(/Môn thi trong học kỳ/)).toHaveValue('course-1')
