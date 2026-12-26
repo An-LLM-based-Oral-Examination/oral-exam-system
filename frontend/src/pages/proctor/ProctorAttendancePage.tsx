@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { proctorService } from '@/services/proctor.service'
 import {
+  DeliveryCheck,
   ExamRecoveryPanel,
   type RecoveryBlock,
 } from '@/components/official-exams/ExamRecoveryPanel'
@@ -615,7 +616,7 @@ export function ProctorAttendancePage() {
   const shiftHeaderStatusUpper = shiftHeaderStatus.trim().toUpperCase()
   const seatReviews =
     reviews?.data
-      .filter((review) => review.ticketId === selectedSeat?.ticketId)
+      .filter((review) => review.ticketId === selectedSeat?.ticketId && review.status !== 'OPEN')
       .sort((a, b) => Date.parse(b.queuedAt) - Date.parse(a.queuedAt)) ?? []
   const pendingDisciplineTicketIds = new Set(
     (reviews?.data ?? [])
@@ -792,6 +793,20 @@ export function ProctorAttendancePage() {
                     Đang chờ Khảo thí xem xét đề nghị đình chỉ.
                   </p>
                 ) : null}
+                {canRecordAttendance &&
+                  row?.incidents.map((item) => (
+                    <DeliveryCheck
+                      key={item.id}
+                      item={item}
+                      disabled={
+                        busy ||
+                        shiftHeaderStatusUpper !== 'IN_PROGRESS' ||
+                        isSeatHardLocked ||
+                        !!selectedSeat.isSuspended
+                      }
+                      refresh={afterIssue}
+                    />
+                  ))}
                 <RoomReviews items={seatReviews} />
                 <MonitoringEventList logs={selectedSeatAlerts} />
               </div>

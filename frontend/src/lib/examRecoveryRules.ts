@@ -4,12 +4,27 @@ export interface RecoveryCloseCheckIncident {
 }
 
 export interface RecoveryCloseCheckTicket {
+  hasUnverifiedIncidents?: boolean
   examDeadlineUtc?: string | null
   resumeState?: string | null
   status: string
   pendingCount: number
   lastSyncAt: string | null
   incidents: readonly RecoveryCloseCheckIncident[]
+}
+
+export const deliveryLabels: Record<string, string> = {
+  SYNC_TIMEOUT: 'Quá hạn gửi bài',
+  UPLOAD_PENDING: 'Máy chủ chưa xác nhận bài',
+  NO_VALID_RECORDING: 'Bản ghi chưa hoàn tất',
+}
+
+export function isDeliveryIncident(kind: string) {
+  return Object.hasOwn(deliveryLabels, kind)
+}
+
+export function requiresOfficerReview(status: string) {
+  return status === 'FORWARDED' || status === 'UPLOAD_REJECTED'
 }
 
 const SEALED_UPLOAD_GRACE_MS = 120_000
@@ -27,26 +42,29 @@ function parseTimestampMs(value?: string | null): number | null {
 export function hasOutstandingRecoveryIncident(row: RecoveryCloseCheckTicket): boolean {
   if (row.status !== 'IN_PROGRESS') return false
   return (
+    !!row.hasUnverifiedIncidents ||
     Boolean(
       row.resumeState &&
-        row.resumeState !== 'ACTIVE' &&
-        !isSyncOnlyResumeState(row.resumeState) &&
-        row.resumeState !== 'BLOCKED',
+      row.resumeState !== 'ACTIVE' &&
+      !isSyncOnlyResumeState(row.resumeState) &&
+      row.resumeState !== 'BLOCKED',
     ) ||
-    row.incidents.some((i) => ['OPEN', 'LATE_ALLOWED', 'FORWARDED', 'APPROVED'].includes(i.status))
+    row.incidents.some((i) =>
+      ['OPEN', 'LATE_ALLOWED', 'FORWARDED', 'UPLOAD_REJECTED', 'APPROVED'].includes(i.status),
+    )
   )
 }
 
 export function isRecoveryDeviceTransferBlocked(row: RecoveryCloseCheckTicket): boolean {
-  if (row.pendingCount > 0) return true
+  if (row.hasUnverifiedIncidents || row.pendingCount > 0) return true
   if (row.status === 'IN_PROGRESS' && row.resumeState === 'HOLD') return true
   return row.incidents.some((i) => {
     const kind = (i.kind ?? '').trim().toUpperCase()
     if (kind === 'SESSION_INTERRUPTED') {
       return i.status === 'OPEN' || i.status === 'FORWARDED'
     }
-    if (kind === 'SYNC_TIMEOUT') {
-      return i.status === 'OPEN' || i.status === 'FORWARDED' || i.status === 'LATE_ALLOWED'
+    if (isDeliveryIncident(kind)) {
+      return i.status === 'OPEN' || requiresOfficerReview(i.status) || i.status === 'LATE_ALLOWED'
     }
     return false
   })

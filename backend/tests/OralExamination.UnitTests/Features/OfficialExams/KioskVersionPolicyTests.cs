@@ -10,6 +10,26 @@ namespace OralExamination.UnitTests.Features.OfficialExams;
 
 public sealed class KioskVersionPolicyTests
 {
+    [Fact]
+    public void EntryRequiresConfiguredBuildAndValidStructure()
+    {
+        var options = new KioskSecurityOptions { EnforceMinimumVersion = true, RequiredVersion = "0.3.0" };
+        options.ValidateEntry("desktop-kiosk-0.3.0").Should().BeNull();
+        options.ValidateEntry("desktop-kiosk-0.4.0").Should().StartWith("UPGRADE_REQUIRED");
+        options.ValidateEntry(null).Should().StartWith("UPGRADE_REQUIRED");
+        new KioskSecurityOptions { EnforceMinimumVersion = true, RequiredVersion = "" }
+            .ValidateEntry("0.3.0").Should().Contain("UNAVAILABLE");
+        var ticket = new OralExamination.Domain.Entities.StudentExamTicket();
+        TicketConfiguration.Version(ticket).Should().BeNull();
+        var structure = new OralExamination.Domain.Entities.ExamStructure { Version = 3 };
+        var set = new OralExamination.Domain.Entities.OfficialExamSessionSet { Structure = structure, StructureId = structure.Id };
+        ticket.SessionSet = set;
+        ticket.SessionSetId = set.Id;
+        TicketConfiguration.Version(ticket).Should().Be($"{structure.Id:N}.3");
+        set.RevokedAt = DateTime.UtcNow;
+        TicketConfiguration.Version(ticket).Should().BeNull();
+    }
+
     [Theory]
     [InlineData("0.1.0", "0.1.0", true)]
     [InlineData("0.1.1", "0.1.0", true)]

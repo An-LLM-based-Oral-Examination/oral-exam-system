@@ -153,7 +153,7 @@ public sealed class CompleteTicketSectionCommandHandler(
                     .AsNoTracking()
                     .AnyAsync(
                         i => i.TicketId == ticket.Id
-                            && i.Kind == "SYNC_TIMEOUT"
+                            && (i.Kind == "SYNC_TIMEOUT" || i.Kind == "UPLOAD_PENDING")
                             && (i.Status == "LATE_ALLOWED" || i.ConsumedAt != null),
                         cancellationToken);
                 if (!hasLateApproval)

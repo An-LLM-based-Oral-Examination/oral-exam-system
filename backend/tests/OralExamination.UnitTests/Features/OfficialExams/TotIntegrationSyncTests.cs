@@ -1122,6 +1122,8 @@ public sealed class TotIntegrationSyncTests
             CancellationToken.None);
         reportTimeout.IsSuccess.Should().BeTrue(reportTimeout.Error);
 
+        (await recoveryHandler.Handle(new RecoveryRequest(fx.Proctor.Id, incidentId,
+            Decision: new("FORWARD", "Witnessed at seat")), default)).IsSuccess.Should().BeTrue();
         var allowLate = await recoveryHandler.Handle(
             new RecoveryRequest(fx.Officer.Id, incidentId, Decision: new RecoveryDecision("ALLOW_LATE", "Cho phép tải trễ do rớt mạng")),
             CancellationToken.None);
@@ -1217,6 +1219,8 @@ public sealed class TotIntegrationSyncTests
             CancellationToken.None);
         rep.IsSuccess.Should().BeTrue(rep.Error);
 
+        (await recoveryHandler.Handle(new RecoveryRequest(fx.Proctor.Id, incidentId,
+            Decision: new("FORWARD", "Witnessed at seat")), default)).IsSuccess.Should().BeTrue();
         var allow = await recoveryHandler.Handle(
             new RecoveryRequest(fx.Officer.Id, incidentId, Decision: new RecoveryDecision("ALLOW_LATE", "Cho phép chốt bài trễ")),
             CancellationToken.None);
@@ -1457,7 +1461,7 @@ public sealed class TotIntegrationSyncTests
         finalizeRes.IsSuccess.Should().BeTrue(finalizeRes.Error);
     }
 
-    [Fact(DisplayName = "Item 4g: Sau +120s ở SEALED_SYNC, tiêu thụ ALLOW_LATE khi nộp đáp án vẫn cho CompleteTicketSection -> SubmitOfficialExam thành công; còn RESOLVE thường (ConsumedAt=null) vẫn bị chặn")]
+    [Fact(DisplayName = "Item 4g: Sau +120s ở SEALED_SYNC, tiêu thụ ALLOW_LATE khi nộp đáp án vẫn cho CompleteTicketSection -> SubmitOfficialExam thành công; còn REJECT (ConsumedAt=null) vẫn bị chặn")]
     public async Task Item4g_Post120sSealedSync_AfterConsumingPerAnswerAllowLate_CompleteSectionAndSubmitSucceed_WhilePlainResolveRemainsBlocked()
     {
         var start = new DateTime(2026, 12, 22, 8, 0, 0, DateTimeKind.Utc);
@@ -1483,6 +1487,8 @@ public sealed class TotIntegrationSyncTests
                 CancellationToken.None);
             reportRes.IsSuccess.Should().BeTrue(reportRes.Error);
 
+            (await recovery.Handle(new RecoveryRequest(fx.Proctor.Id, incidentId,
+                Decision: new("FORWARD", "Witnessed at seat")), default)).IsSuccess.Should().BeTrue();
             var allowLateRes = await recovery.Handle(
                 new RecoveryRequest(fx.Officer.Id, incidentId, Decision: new RecoveryDecision("ALLOW_LATE", "Cho phép nộp trễ sau sự cố mạng")),
                 CancellationToken.None);
@@ -1527,7 +1533,7 @@ public sealed class TotIntegrationSyncTests
             finalizeRes.IsSuccess.Should().BeTrue(finalizeRes.Error);
         }
 
-        // Sub-scenario B: Plain EO RESOLVE (without ALLOW_LATE, ConsumedAt == null) MUST STILL BLOCK CompleteTicketSection past +120s
+        // Sub-scenario B: EO REJECT (without ALLOW_LATE, ConsumedAt == null) MUST STILL BLOCK CompleteTicketSection past +120s
         {
             var fx = await SeedFixtureAsync(start, end, resumeState: "SEALED_SYNC", section1Minutes: 10, section2Minutes: 10, section3Minutes: 0);
             await using var _ = fx.Db;
@@ -1545,13 +1551,15 @@ public sealed class TotIntegrationSyncTests
                 CancellationToken.None);
             reportRes.IsSuccess.Should().BeTrue(reportRes.Error);
 
+            (await recovery.Handle(new RecoveryRequest(fx.Proctor.Id, incidentId,
+                Decision: new("FORWARD", "Witnessed at seat")), default)).IsSuccess.Should().BeTrue();
             var plainResolveRes = await recovery.Handle(
-                new RecoveryRequest(fx.Officer.Id, incidentId, Decision: new RecoveryDecision("RESOLVE", "Đóng sự cố không cho nộp trễ")),
+                new RecoveryRequest(fx.Officer.Id, incidentId, Decision: new RecoveryDecision("REJECT", "Đóng sự cố không cho nộp trễ")),
                 CancellationToken.None);
             plainResolveRes.IsSuccess.Should().BeTrue(plainResolveRes.Error);
 
             var resolvedIncident = await fx.Db.ExamRecoveryIncidents.AsNoTracking().SingleAsync(i => i.Id == incidentId);
-            resolvedIncident.Status.Should().Be("RESOLVED");
+            resolvedIncident.Status.Should().Be("REJECTED");
             resolvedIncident.ConsumedAt.Should().BeNull();
 
             var blockedManual = await new CompleteTicketSectionCommandHandler(fx.Db, clock).Handle(

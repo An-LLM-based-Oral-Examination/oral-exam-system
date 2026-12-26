@@ -71,7 +71,9 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
         }
 
         var proof = RecoveryGate.DecodeHash(request.ExpectedSha256Base64);
-        var late = await OfflineDelivery.Check(context, ticket, request.QuestionId, request.QuestionItemId, proof, request.FollowUpIndex == 0 ? request.Seal : null, _clock.GetUtcNow().UtcDateTime, cancellationToken);
+        if (await RecoveryGate.BlocksUpload(context, ticket.Id, request.QuestionId, request.QuestionItemId, request.FollowUpIndex, proof, cancellationToken))
+            return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(ticket.ResumeState == "SEALED_SYNC" ? OfficialExamErrors.SectionLocked : "CONFLICT: DELIVERY_LOCKED");
+        var late = await OfflineDelivery.Check(context, ticket, request.QuestionId, request.QuestionItemId, proof, request.FollowUpIndex == 0 ? request.Seal : null, _clock.GetUtcNow().UtcDateTime, cancellationToken, request.FollowUpIndex);
         if (ticket.ResumeState == "SYNC_ONLY" && late == null)
             return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure("CONFLICT: SESSION_SYNC_ONLY");
         if (ticket.ResumeState == "SEALED_SYNC" && late == null)
@@ -225,7 +227,7 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
                     return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline)>.Failure(OfficialExamErrors.TicketNotInProgress);
                 }
 
-                if ((trackedTicket.ResumeState is ("SEALED_SYNC" or "SYNC_ONLY") || late != null) && await OfflineDelivery.Check(context, trackedTicket, request.QuestionId, request.QuestionItemId, proof, request.FollowUpIndex == 0 ? request.Seal : null, _clock.GetUtcNow().UtcDateTime, ct) == null)
+                if ((trackedTicket.ResumeState is ("SEALED_SYNC" or "SYNC_ONLY") || late != null) && await OfflineDelivery.Check(context, trackedTicket, request.QuestionId, request.QuestionItemId, proof, request.FollowUpIndex == 0 ? request.Seal : null, _clock.GetUtcNow().UtcDateTime, ct, request.FollowUpIndex) == null)
                     return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline)>.Failure(OfficialExamErrors.AudioAlreadySealed);
                 if (trackedTicket.Shift is null
                     || !string.Equals(trackedTicket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)

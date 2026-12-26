@@ -100,7 +100,7 @@ public sealed class SubmitOfficialExamCommandHandler(
         var recoveries = await context.OperationalIncidents().Where(i => i.TicketId == ticket.Id).ToListAsync(cancellationToken);
         if (ticket.PendingAnswerCount > 0)
             return Result<SubmitOfficialExamResponse>.Failure("CONFLICT: PENDING_ANSWER_SYNC");
-        if (recoveries.Any(i => i.Status == "OPEN" || (i.Status == "LATE_ALLOWED" && i.QuestionId != null)))
+        if (recoveries.Any(i => i.Status is "OPEN" or "FORWARDED" or "UPLOAD_REJECTED" || (i.Status == "LATE_ALLOWED" && i.QuestionId != null)))
             return Result<SubmitOfficialExamResponse>.Failure("CONFLICT: UNRESOLVED_EXAM_INCIDENT");
 
         var now = TicketSectionClockHelper.AsUtc(_clock.GetUtcNow().UtcDateTime);
@@ -112,7 +112,7 @@ public sealed class SubmitOfficialExamCommandHandler(
         {
             var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(shift, now, ticket);
             if (shiftWindowError is not null && !(request.FinalizePerTurn && ExamShiftWindow.IsOpenStatus(shift.Status)
-                && recoveries.Any(i => i.Kind == "SYNC_TIMEOUT" && (i.Status == "LATE_ALLOWED" || i.ConsumedAt.HasValue))))
+                && recoveries.Any(i => (i.Kind == "SYNC_TIMEOUT" || i.Kind == "UPLOAD_PENDING") && (i.Status == "LATE_ALLOWED" || i.ConsumedAt.HasValue))))
             {
                 return Result<SubmitOfficialExamResponse>.Failure(shiftWindowError);
             }

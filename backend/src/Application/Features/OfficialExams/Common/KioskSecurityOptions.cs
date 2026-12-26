@@ -6,6 +6,23 @@ public sealed class KioskSecurityOptions
     public const int DefaultEmergencyExitLifetimeSeconds = 120;
 
     public string MinimumSupportedVersion { get; init; } = DefaultMinimumSupportedVersion;
+    public string? RequiredVersion { get; init; }
+
+    public string? ValidateEntry(string? clientVersion)
+    {
+        if (!EnforceMinimumVersion) return null;
+        if (RequiredVersion is null)
+            return KioskVersionPolicy.IsSupported(clientVersion, MinimumSupportedVersion)
+                ? null : KioskVersionPolicy.UpgradeRequiredError(MinimumSupportedVersion);
+
+        if (!Version.TryParse(RequiredVersion, out _) ||
+            !KioskVersionPolicy.IsSupported(RequiredVersion, MinimumSupportedVersion))
+            return "CONFLICT: KIOSK_VERSION_UNAVAILABLE";
+
+        return clientVersion == RequiredVersion || clientVersion == $"desktop-kiosk-{RequiredVersion}"
+            ? null : KioskVersionPolicy.UpgradeRequiredError(RequiredVersion);
+    }
+
     public bool EnforceMinimumVersion { get; init; }
     public int EmergencyExitLifetimeSeconds { get; init; } = DefaultEmergencyExitLifetimeSeconds;
     public bool RequireCheckInPhoto { get; init; }
