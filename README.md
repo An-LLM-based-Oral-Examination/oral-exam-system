@@ -2,6 +2,10 @@
 
 Hệ thống luyện tập và tổ chức thi vấn đáp ứng dụng LLM cho sinh viên ngành Kỹ thuật Phần mềm (Đồ án tốt nghiệp SEP490 — FA26SE166, Đại học FPT TP.HCM). Hệ thống hỗ trợ sinh viên luyện nói chủ động có chấm điểm theo rubric, giúp giảng viên tổ chức kiểm tra tại lớp và hỗ trợ phòng khảo thí vận hành kỳ thi chính thức có giám sát.
 
+> **Dành cho thành viên nhóm & AI Coding Agents (cập nhật 26/12/2026):**
+> - Quy chuẩn tổng thể, 6 Roles RBAC, 12 Invariants & Giao thức điều phối AI Agent của Team Leader: [AGENTS.md](AGENTS.md) · [backend/AGENTS.md](backend/AGENTS.md) · [frontend/AGENTS.md](frontend/AGENTS.md).
+> - Kế hoạch chia việc 4 Đợt (11 mục sửa lỗi + 7 mục nâng cấp), bối cảnh/bằng chứng đối chiếu PR #121/#21 và Prompt mẫu cho từng thành viên: [docs/KE_HOACH_CHIA_VIEC_VA_DAC_TA_NANG_CAP_2026_12_26.md](docs/KE_HOACH_CHIA_VIEC_VA_DAC_TA_NANG_CAP_2026_12_26.md).
+
 ## Tính năng chính
 
 - **Luyện tập vấn đáp (MF-01):** Hỗ trợ hỏi đáp từng câu có câu hỏi phụ theo mức điểm, bộ câu hỏi tăng dần độ khó (3–10 câu) và chế độ phỏng vấn trực tiếp bằng giọng nói thời gian thực qua Gemini Live (`/practice/live`).
@@ -14,10 +18,10 @@ Hệ thống luyện tập và tổ chức thi vấn đáp ứng dụng LLM cho 
 
 | Thành phần | Công nghệ & Quy mô | Tài liệu |
 | --- | --- | --- |
-| Backend API | .NET 8, Clean Architecture 4 tầng, EF Core 8 (`53` bảng, `9` migrations), `34` REST controllers (`/api/v1`), `3` SignalR hubs, `5` background workers | [backend/README.md](backend/README.md) |
+| Backend API | .NET 8, Clean Architecture 4 tầng, EF Core 8 (`57` bảng 3NF, `30` migrations), `37` REST controllers (`/api/v1`), `3` SignalR hubs, `8` background workers | [backend/README.md](backend/README.md) |
 | Web SPA | React 19, TypeScript, Vite, React Router v7, Tailwind CSS v4, `@google/genai` (AudioWorklet), phân quyền 6 vai trò | [frontend/README.md](frontend/README.md) |
-| Desktop Kiosk | Ứng dụng thi chính thức trên Windows 10/11 (Electron + React + `.NET 8` sidecar `Oes.WindowsAgent`) | [oral-exam-desktop-kiosk](https://github.com/An-LLM-based-Oral-Examination/oral-exam-desktop-kiosk) |
-| Cơ sở dữ liệu & Lưu trữ | PostgreSQL 16, Google Gemini, Cloudflare Whisper STT, Cloudflare R2 (media private qua presigned URL) | [infra/r2/README.md](infra/r2/README.md) |
+| Desktop Kiosk | Ứng dụng thi chính thức trên Windows 10/11 (Electron + React + `.NET 8` sidecar `Oes.WindowsAgent`, `v0.3.0`) | [oral-exam-desktop-kiosk](https://github.com/An-LLM-based-Oral-Examination/oral-exam-desktop-kiosk) |
+| Cơ sở dữ liệu & Lưu trữ | PostgreSQL 16, Google Gemini, Cloudflare Whisper STT, Azure Speech PA1, Cloudflare R2 (media private qua presigned URL) | [infra/r2/README.md](infra/r2/README.md) |
 
 ## Cấu trúc thư mục
 
@@ -81,7 +85,7 @@ docker compose down
 
 | Thành viên | Phụ trách chính |
 | --- | --- |
-| Nguyễn Quang Thành | Kiến trúc hệ thống, Backend API (Luyện tập, Thi thử, Kiểm tra lớp, Khảo thí, Phúc khảo), cổng Admin và triển khai VPS |
-| Nguyễn Trọng Tốt | Xác thực & phân quyền, Ngân hàng câu hỏi, tích hợp AI/STT/R2, hàng đợi chấm lỗi và kiểm thử tự động Backend |
-| Phạm Nguyễn Đăng Hải | Thiết kế cơ sở dữ liệu PostgreSQL 16 (3NF), Docker Compose và giao diện Sinh viên, Trưởng bộ môn, Khảo thí |
-| Lê Vũ Hoàng | Kiến trúc Frontend React, luồng Luyện tập, Giám thị, hậu kiểm audio và ứng dụng Desktop Kiosk |
+| Nguyễn Quang Thành | Kiến trúc hệ thống, Backend API (Luyện tập, Thi thử, Kiểm tra lớp, Khảo thí, Phúc khảo), cổng Admin, FE kiểm tra lớp và triển khai VPS |
+| Nguyễn Trọng Tốt | Xác thực & phân quyền, Ngân hàng câu hỏi, tích hợp AI/STT/Azure PA1/R2, hàng đợi chấm lỗi, kiểm thử tự động Backend và ứng dụng Desktop Kiosk (`oral-exam-desktop-kiosk`) |
+| Phạm Nguyễn Đăng Hải | Thiết kế cơ sở dữ liệu PostgreSQL 16 (`57` bảng 3NF), Docker Compose và giao diện Sinh viên, Thi thử, Trưởng bộ môn |
+| Lê Vũ Hoàng | Kiến trúc Frontend React SPA, luồng Luyện tập, Kho câu hỏi AI, Khảo thí/Giám thị, hậu kiểm audio và thông báo |
