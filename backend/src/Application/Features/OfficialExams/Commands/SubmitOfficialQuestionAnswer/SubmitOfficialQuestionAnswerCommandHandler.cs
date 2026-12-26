@@ -99,7 +99,9 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
         var preShiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(preTicket.Shift, preNowUtc, preTicket);
         var proof = request.WrittenAnswerText != null ? RecoveryGate.WritingHash(request.WrittenAnswerText) :
             request.AudioHashSha256?.Trim().ToLowerInvariant();
-        var approval = await OfflineDelivery.Check(context, preTicket, request.QuestionId, request.QuestionItemId, proof, request.FollowUpIndex == 0 ? request.Seal : null, preNowUtc, cancellationToken);
+        if (await RecoveryGate.BlocksUpload(context, preTicket.Id, request.QuestionId, request.QuestionItemId, request.FollowUpIndex, proof, cancellationToken))
+            return Result<SubmitOfficialQuestionAnswerResponse>.Failure("CONFLICT: DELIVERY_LOCKED");
+        var approval = await OfflineDelivery.Check(context, preTicket, request.QuestionId, request.QuestionItemId, proof, request.FollowUpIndex == 0 ? request.Seal : null, preNowUtc, cancellationToken, request.FollowUpIndex);
         if (preShiftWindowError is not null && (!ExamShiftWindow.IsOpenStatus(preTicket.Shift.Status) ||
             (approval == null && request.WrittenAnswerText == null && string.IsNullOrWhiteSpace(request.RecordingLeaseToken))))
         {
@@ -487,8 +489,10 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
 
                 var nowUtc = _clock.GetUtcNow().UtcDateTime;
                 var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc, ticket);
+                if (await RecoveryGate.BlocksUpload(context, ticket.Id, request.QuestionId, request.QuestionItemId, request.FollowUpIndex, normalizedSha256, ct))
+                    return Result<SubmitOfficialQuestionAnswerResponse>.Failure("CONFLICT: DELIVERY_LOCKED");
                 var allowed = await OfflineDelivery.Check(context, ticket, request.QuestionId, request.QuestionItemId,
-                    normalizedSha256, request.FollowUpIndex == 0 ? request.Seal : null, nowUtc, ct);
+                    normalizedSha256, request.FollowUpIndex == 0 ? request.Seal : null, nowUtc, ct, request.FollowUpIndex);
                 if (shiftWindowError is not null && (!ExamShiftWindow.IsOpenStatus(ticket.Shift.Status) ||
                     (allowed == null && (!recordingLeaseIsValid || nowUtc > lease!.ExpiresAtUtc))))
                 {
@@ -839,8 +843,10 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
 
                 var nowUtc = _clock.GetUtcNow().UtcDateTime;
                 var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc, ticket);
+                if (await RecoveryGate.BlocksUpload(context, ticket.Id, request.QuestionId, request.QuestionItemId, request.FollowUpIndex, request.WrittenAnswerText == null ? null : RecoveryGate.WritingHash(request.WrittenAnswerText), ct))
+                    return Result<SubmitOfficialQuestionAnswerResponse>.Failure("CONFLICT: DELIVERY_LOCKED");
                 var allowed = await OfflineDelivery.Check(context, ticket, request.QuestionId, request.QuestionItemId,
-                    request.WrittenAnswerText == null ? null : RecoveryGate.WritingHash(request.WrittenAnswerText), request.FollowUpIndex == 0 ? request.Seal : null, nowUtc, ct);
+                    request.WrittenAnswerText == null ? null : RecoveryGate.WritingHash(request.WrittenAnswerText), request.FollowUpIndex == 0 ? request.Seal : null, nowUtc, ct, request.FollowUpIndex);
                 if (shiftWindowError is not null && !ExamShiftWindow.IsOpenStatus(ticket.Shift.Status))
                 {
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure(shiftWindowError);

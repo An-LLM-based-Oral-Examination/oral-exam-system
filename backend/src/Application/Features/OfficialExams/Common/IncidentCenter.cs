@@ -27,9 +27,9 @@ public sealed partial class RecoveryHandler : IRequestHandler<IncidentInbox, Res
     private sealed record Entry(Guid Id, Guid TicketId, string Kind, string Status, DateTime At, string? Reason);
     private static string Bucket(Entry entry) => entry.Status switch
     {
-        "FORWARDED" or "OPEN" => "pending",
+        "FORWARDED" or "OPEN" or "UPLOAD_REJECTED" => "pending",
         "APPROVED" or "LATE_ALLOWED" => "waiting",
-        "DENIED" => "denied",
+        "DENIED" or "REJECTED" => "denied",
         _ => "done"
     };
 
@@ -47,9 +47,12 @@ public sealed partial class RecoveryHandler : IRequestHandler<IncidentInbox, Res
         if (req.Room.HasValue) tickets = tickets.Where(t => t.ShiftId == req.Room);
         else if (!req.History && !req.Seen.HasValue) tickets = tickets.Where(t => t.Shift.Status == ExamShiftWindow.InProgress);
         var archive = req.History && req.Room == null && req.Seen == null && !req.Summary;
-        var recovery = (archive ? db.ExamRecoveryIncidents : db.OperationalIncidents()).AsNoTracking().Where(i =>
-            i.Kind != "SESSION_INTERRUPTED" || i.Status != "OPEN");
-        if (req.Room.HasValue) recovery = recovery.Where(i => i.Kind == "SESSION_INTERRUPTED");
+        var recovery = (archive ? db.ExamRecoveryIncidents : db.OperationalIncidents()).AsNoTracking();
+        recovery = req.Room.HasValue
+            ? recovery.Where(i => i.Kind == "SESSION_INTERRUPTED" && i.Status != "OPEN" ||
+                i.Kind == "SYNC_TIMEOUT" || i.Kind == "UPLOAD_PENDING" || i.Kind == "NO_VALID_RECORDING")
+            : recovery.Where(i => i.Status != "OPEN" || (i.Kind != "SESSION_INTERRUPTED" &&
+                i.Kind != "SYNC_TIMEOUT" && i.Kind != "UPLOAD_PENDING" && i.Kind != "NO_VALID_RECORDING"));
         var requested = DisciplineReview.Requests(db);
         var discipline = db.ExamAntiCheatLogs.AsNoTracking().Where(l =>
             requested.Any(a => a.EntityId == l.Id));
@@ -76,9 +79,12 @@ public sealed partial class RecoveryHandler : IRequestHandler<IncidentInbox, Res
         }
         if (req.Summary)
         {
-            var pending = await (from i in recovery join t in tickets on i.TicketId equals t.Id
-                where (i.Status == "FORWARDED" || i.Status == "OPEN") && !t.IsLocked && t.Status == ExamTicketStatus.InProgress
-                select new { i.Id, t.Shift.RoomLab, t.SeatNumber, i.Kind }).ToListAsync(ct);
+            var queue = await (from i in recovery join t in tickets on i.TicketId equals t.Id
+                where (i.Status == "FORWARDED" || i.Status == "OPEN" || i.Status == "UPLOAD_REJECTED") && !t.IsLocked && t.Status == ExamTicketStatus.InProgress
+                select new { i.Id, i.TicketId, i.Status, i.ReportedAt, t.Shift.RoomLab, t.SeatNumber, i.Kind }).ToListAsync(ct);
+            var pending = queue.OrderBy(i => i.ReportedAt).ThenBy(i => i.Id)
+                .DistinctBy(i => (i.TicketId, i.Kind, i.Status, Key: Groupable(i.Kind, i.Status) ? Guid.Empty : i.Id))
+                .Select(i => new { i.Id, i.RoomLab, i.SeatNumber, i.Kind }).ToList();
             pending.AddRange(await (from l in DisciplineReview.Pending(db) join t in activeDisciplineTickets on l.TicketId equals t.Id
                 select new { l.Id, t.Shift.RoomLab, t.SeatNumber, Kind = "DISCIPLINE" }).ToListAsync(ct));
             return Result<object>.Success(pending);
@@ -102,6 +108,9 @@ public sealed partial class RecoveryHandler : IRequestHandler<IncidentInbox, Res
                 select new Entry(l.Id,l.TicketId,"DISCIPLINE","FORWARDED",l.OccurredAt,l.Details)).ToListAsync(ct);
             entries.AddRange(completedPendingDiscipline);
         }
+        var grouped = entries.GroupBy(i => (i.TicketId, i.Kind, i.Status, Key: Groupable(i.Kind, i.Status) ? Guid.Empty : i.Id))
+            .ToDictionary(g => g.OrderBy(i => i.At).ThenBy(i => i.Id).First(), g => g.Count());
+        entries = grouped.Keys.ToList();
         var ids = entries.Select(i=>i.Id).ToArray();
         var ticketIds = entries.Select(i=>i.TicketId).Distinct().ToArray();
         var events = (await db.AuditLogs.AsNoTracking().Where(a => a.EntityId.HasValue && ids.Contains(a.EntityId.Value)
@@ -144,7 +153,7 @@ public sealed partial class RecoveryHandler : IRequestHandler<IncidentInbox, Res
                 continue;
             if (req.History && t.shiftStatus != ExamShiftWindow.InProgress && bucket is "pending" or "waiting" && !isActionableCompletedDiscipline) continue;
             rows.Add(new {
-                entry.Id,entry.TicketId,entry.Kind,current.Status,bucket,t.ShiftId,t.ShiftName,t.RoomLab,t.SessionId,t.sessionTitle,
+                entry.Id,entry.TicketId,entry.Kind,current.Status,affectedCount=grouped[entry],bucket,t.ShiftId,t.ShiftName,t.RoomLab,t.SessionId,t.sessionTitle,
                 t.courseCode,t.FullName,t.studentCode,t.SeatNumber,t.StartTime,t.EndTime,t.shiftStatus,t.proctorId,t.proctorName,
                 queuedAt=forwarded?.CreatedAt ?? entry.At, seenAt=trail.FirstOrDefault(a=>a.Action==Viewed)?.CreatedAt,
                 groupId, batchEligible=exclusion==null,exclusion,

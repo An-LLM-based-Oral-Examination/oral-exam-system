@@ -110,4 +110,10 @@ public sealed record OfficialExamSubmissionStatusResponse(
     int TotalSubmissions,
     int PendingSubmissions,
     int GradedSubmissions,
-    int FailedSubmissions);
+    int FailedSubmissions,
+    string? ExamConfigVersion = null,
+    IReadOnlyList<RequiredAnswerReceipt>? RequiredAnswers = null);
+
+public sealed record RequiredAnswerReceipt(
+    Guid QuestionId, Guid? QuestionItemId, int FollowUpIndex, string State,
+    Guid? SubmissionId = null, string? Sha256 = null, string? AnswerKind = null);
