@@ -49,9 +49,9 @@ internal static class OfflineDelivery
     }
 
     internal static async Task<Permit?> Check(IApplicationDbContext db, StudentExamTicket ticket, Guid question,
-        Guid? item, string? hash, OfflineSeal? seal, DateTime now, CancellationToken ct)
+        Guid? item, string? hash, OfflineSeal? seal, DateTime now, CancellationToken ct, int turn = 0)
     {
-        var manual = await RecoveryGate.Approval(db, ticket.Id, question, item, hash, ct);
+        var manual = await RecoveryGate.Approval(db, ticket.Id, question, item, hash, ct, turn);
         if (manual != null) return new Permit(manual);
         if (seal == null || hash is not { Length: 64 } || ticket.ExamStartedAt == null ||
             ticket.ResumeState is not ("ACTIVE" or "SEALED_SYNC" or "SYNC_ONLY") || !Verify(seal, ticket.Id, question, item, hash))

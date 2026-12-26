@@ -40,11 +40,10 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
             return Result<StudentWorkstationTicketResponse>.Failure(validation.Errors[0].ErrorMessage);
         }
 
-        if (_kioskSecurityOptions.EnforceMinimumVersion
-            && !KioskVersionPolicy.IsSupported(request.KioskVersion, _kioskSecurityOptions.MinimumSupportedVersion))
+        if (_kioskSecurityOptions.ValidateEntry(request.KioskVersion) is { } entryError)
         {
             return Result<StudentWorkstationTicketResponse>.Failure(
-                KioskVersionPolicy.UpgradeRequiredError(_kioskSecurityOptions.MinimumSupportedVersion));
+                entryError);
         }
 
         var actor = await _context.Users.AsNoTracking()
@@ -65,6 +64,7 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
             .Include(item => item.Shift)
                 .ThenInclude(shift => shift.Session)
                     .ThenInclude(session => session!.Course)
+            .Include(item => item.Shift).ThenInclude(shift => shift.Session).ThenInclude(session => session!.ExamStructure)
             .Include(item => item.SessionSet)
                 .ThenInclude(ss => ss!.ExamSet)
             .Include(item => item.SessionSet)
@@ -617,6 +617,8 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
             DirectCheckInVerificationRequestedAtUtc: ticket.DirectCheckInVerificationRequestedAt,
             DirectCheckInVerificationConfirmedAtUtc: ticket.DirectCheckInVerificationConfirmedAt,
             ResumeState: ticket.ResumeState,
-            CompensatedSeconds: ticket.CompensatedSeconds));
+            CompensatedSeconds: ticket.CompensatedSeconds,
+            RequiredKioskVersion: _kioskSecurityOptions.RequiredVersion,
+            ExamConfigVersion: TicketConfiguration.Version(ticket)));
     }
 }

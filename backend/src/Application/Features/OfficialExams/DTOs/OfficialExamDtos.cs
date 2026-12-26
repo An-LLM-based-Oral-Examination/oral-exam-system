@@ -975,7 +975,9 @@ public sealed record StudentWorkstationTicketResponse(
     DateTime? DirectCheckInVerificationConfirmedAtUtc = null,
     string? ExamDistributionMode = null,
     string? ResumeState = null,
-    int CompensatedSeconds = 0);
+    int CompensatedSeconds = 0,
+    string? RequiredKioskVersion = null,
+    string? ExamConfigVersion = null);
 
 public sealed record OfficialExamTicketStateResponse(
     Guid TicketId,

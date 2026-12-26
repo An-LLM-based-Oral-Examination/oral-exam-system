@@ -43,11 +43,10 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
             return Result<ExamTicketResponse>.Failure(validation.Errors[0].ErrorMessage);
         }
 
-        if (_kioskSecurityOptions.EnforceMinimumVersion
-            && !KioskVersionPolicy.IsSupported(request.KioskVersion, _kioskSecurityOptions.MinimumSupportedVersion))
+        if (_kioskSecurityOptions.ValidateEntry(request.KioskVersion) is { } entryError)
         {
             return Result<ExamTicketResponse>.Failure(
-                KioskVersionPolicy.UpgradeRequiredError(_kioskSecurityOptions.MinimumSupportedVersion));
+                entryError);
         }
 
         var actor = await _context.Users.AsNoTracking().FirstOrDefaultAsync(user => user.Id == request.ActorUserId, cancellationToken);

@@ -34,6 +34,69 @@ namespace OralExamination.UnitTests.Features.OfficialExams;
 
 public partial class ResumeAndClozeTests
 {
+    [Fact]
+    public async Task PendingUpload_ProctorVerifiesThenOfficerApprovesExactTurnsAndRejectsFailedRetry()
+    {
+        await using var db = CreateDb();
+        var start = DateTime.UtcNow;
+        var seed = await SeedSessionTicketAsync(db, start, start.AddHours(1), start.AddMinutes(45));
+        var clock = new MutableTimeProvider(new DateTimeOffset(start.AddMinutes(5)));
+        var handler = new RecoveryHandler(db, clock);
+        var hash = RecoveryGate.WritingHash("turn 1");
+        var first = new IncidentReport(Guid.NewGuid(), "UPLOAD_PENDING", clock.GetUtcNow().AddSeconds(-120),
+            seed.Question.Id, seed.Item.Id, hash);
+        var second = first with { Id = Guid.NewGuid(), FollowUpIndex = 1, CaptureId = RecoveryGate.WritingHash("turn 2") };
+        Task<Result<object>> Report(IncidentReport input) => handler.Handle(new RecoveryRequest(seed.Student.Id,
+            seed.Ticket.Id, new SyncReport(2, input), DeviceId: seed.DeviceId, SessionToken: seed.Token), default);
+        Task<Result<object>> Act(Guid actor, string action, string note = "Verified at seat") =>
+            handler.Handle(new RecoveryRequest(actor, first.Id, Decision: new(action, note)), default);
+
+        (await Report(first with { DetectedAt = clock.GetUtcNow().AddSeconds(-119) })).Error.Should().Be("RETRY_WINDOW_ACTIVE");
+        (await Report(first)).IsSuccess.Should().BeTrue();
+        (await Report(first with { Id = Guid.NewGuid() })).IsSuccess.Should().BeTrue();
+        (await Report(second)).IsSuccess.Should().BeTrue();
+        db.ExamRecoveryIncidents.Should().HaveCount(2);
+        (await Report(first with { Id = Guid.NewGuid(), CaptureId = second.CaptureId })).Error.Should().Be("INCIDENT_CONFLICT");
+        (await Act(seed.Officer.Id, "ALLOW_LATE")).IsSuccess.Should().BeFalse();
+        (await Act(seed.Proctor.Id, "FORWARD", "  ")).Error.Should().Be("REASON_REQUIRED");
+        (await Act(seed.Proctor.Id, "FORWARD")).IsSuccess.Should().BeTrue();
+        (await Act(seed.Proctor.Id, "ALLOW_LATE")).Error.Should().Be("FORBIDDEN");
+        (await Act(seed.Officer.Id, "ALLOW_LATE")).IsSuccess.Should().BeTrue();
+        db.ExamRecoveryIncidents.Should().OnlyContain(i => i.Status == "LATE_ALLOWED" && i.ConsumedAt == null);
+        (await RecoveryGate.Approval(db, seed.Ticket.Id, seed.Question.Id, seed.Item.Id, second.CaptureId, default)).Should().BeNull();
+        var permit = await RecoveryGate.Approval(db, seed.Ticket.Id, seed.Question.Id, seed.Item.Id, second.CaptureId, default, 1);
+        permit.Should().NotBeNull();
+        RecoveryGate.Consume(permit, clock.GetUtcNow().UtcDateTime);
+        await db.SaveChangesAsync();
+        (await Report(first with { EvidenceCode = "UPLOAD_REJECTED" })).IsSuccess.Should().BeTrue();
+        (await Act(seed.Officer.Id, "REJECT", " ")).Error.Should().Be("REASON_REQUIRED");
+        (await Act(seed.Officer.Id, "REJECT")).IsSuccess.Should().BeTrue();
+        (await Act(seed.Officer.Id, "ALLOW_LATE")).IsSuccess.Should().BeFalse();
+        (await RecoveryGate.Approval(db, seed.Ticket.Id, seed.Question.Id, seed.Item.Id, hash, default)).Should().BeNull();
+        permit!.Status.Should().Be("RESOLVED");
+        seed.Ticket.CompensatedSeconds.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task InvalidRecording_IsNotAnUploadPermit_AndClosedReportIsIdempotent()
+    {
+        await using var db = CreateDb();
+        var start = DateTime.UtcNow;
+        var seed = await SeedSessionTicketAsync(db, start, start.AddHours(1), start.AddMinutes(45));
+        var clock = new MutableTimeProvider(new DateTimeOffset(start.AddMinutes(5)));
+        var handler = new RecoveryHandler(db, clock);
+        var incident = new IncidentReport(Guid.NewGuid(), "NO_VALID_RECORDING", clock.GetUtcNow(),
+            seed.Question.Id, seed.Item.Id, "turn-0");
+        var report = new RecoveryRequest(seed.Student.Id, seed.Ticket.Id, new SyncReport(0, incident),
+            DeviceId: seed.DeviceId, SessionToken: seed.Token);
+        (await handler.Handle(report, default)).IsSuccess.Should().BeTrue();
+        (await handler.Handle(new RecoveryRequest(seed.Proctor.Id, incident.Id, Decision: new("FORWARD", "Checked")), default)).IsSuccess.Should().BeTrue();
+        (await handler.Handle(new RecoveryRequest(seed.Officer.Id, incident.Id, Decision: new("ALLOW_LATE", "Checked")), default)).IsSuccess.Should().BeFalse();
+        (await handler.Handle(new RecoveryRequest(seed.Officer.Id, incident.Id, Decision: new("RESOLVE", "No valid take")), default)).IsSuccess.Should().BeTrue();
+        (await handler.Handle(report, default)).IsSuccess.Should().BeTrue();
+        db.ExamRecoveryIncidents.Single().Status.Should().Be("RESOLVED");
+    }
+
     [Theory]
     [InlineData("HOLD")]
     [InlineData("RESUME_READY")]
@@ -901,6 +964,7 @@ public partial class ResumeAndClozeTests
         var storedSync = await db.ExamRecoveryIncidents.SingleAsync(i => i.Id == syncIncId);
         storedSync.CaptureId.Should().Be(upperHash.ToLowerInvariant());
 
+        (await handler.Handle(new RecoveryRequest(seed.Proctor.Id, syncIncId, Decision: new("FORWARD", "Witnessed")), default)).IsSuccess.Should().BeTrue();
         (await handler.Handle(new RecoveryRequest(seed.Officer.Id, syncIncId, Decision: new("ALLOW_LATE", "OK")), CancellationToken.None))
             .IsSuccess.Should().BeTrue();
         (await RecoveryGate.Approval(db, seed.Ticket.Id, seed.Question.Id, seed.Item.Id, upperHash, CancellationToken.None))

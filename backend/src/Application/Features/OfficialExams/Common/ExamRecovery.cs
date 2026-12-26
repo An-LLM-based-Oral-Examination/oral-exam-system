@@ -9,7 +9,7 @@ using OralExamination.Domain.Enums;
 namespace OralExamination.Application.Features.OfficialExams.Common;
 
 public sealed record IncidentReport(Guid Id, string Kind, DateTimeOffset DetectedAt,
-    Guid? QuestionId = null, Guid? QuestionItemId = null, string? CaptureId = null, string? EvidenceCode = null);
+    Guid? QuestionId = null, Guid? QuestionItemId = null, string? CaptureId = null, string? EvidenceCode = null, int FollowUpIndex = 0);
 public sealed record SyncReport(int PendingCount, IncidentReport? Incident = null, string? SealKey = null);
 public sealed record RecoveryDecision(string Action, string? Reason = null)
 {
@@ -19,7 +19,7 @@ public sealed record RecoveryDecision(string Action, string? Reason = null)
 public sealed record RecoveryRequest(Guid ActorId, Guid TargetId, SyncReport? Report = null,
     RecoveryDecision? Decision = null, string? DeviceId = null, string? SessionToken = null, Guid? ShiftId = null, Guid? ResumeId = null) : IRequest<Result<object>>;
 
-public static class RecoveryGate
+public static partial class RecoveryGate
 {
     // The server must already possess exactly this text. No client timestamp extends the editing window.
     public static bool CanFinalizeSavedDraft(StudentExamTicket ticket, ExamQuestionSubmission? saved,
@@ -51,12 +51,12 @@ public static class RecoveryGate
     }
 
     public static Task<ExamRecoveryIncident?> Approval(IApplicationDbContext db, Guid ticket, Guid question,
-        Guid? item, string? hash, CancellationToken ct)
+        Guid? item, string? hash, CancellationToken ct, int followUpIndex = 0)
     {
         if (hash is not { Length: 64 }) return Task.FromResult<ExamRecoveryIncident?>(null);
-        var normalizedHash = hash.ToLowerInvariant();
+        var normalizedHash = DeliveryKey(hash, followUpIndex);
         return db.ExamRecoveryIncidents.FirstOrDefaultAsync(i => i.TicketId == ticket && i.QuestionId == question &&
-            i.QuestionItemId == item && i.Kind == "SYNC_TIMEOUT" && i.Status == "LATE_ALLOWED" &&
+            i.QuestionItemId == item && (i.Kind == "SYNC_TIMEOUT" || i.Kind == "UPLOAD_PENDING") && i.Status == "LATE_ALLOWED" &&
             i.CaptureId != null && i.CaptureId.ToLower() == normalizedHash && i.ConsumedAt == null, ct);
     }
 
@@ -74,7 +74,7 @@ public static class RecoveryGate
             && t.Status == ExamTicketStatus.InProgress
             && ((t.ResumeState == "HOLD" || t.ResumeState == "RESUME_READY") ||
                 incidents.Any(i => i.TicketId == t.Id &&
-                    (i.Status == "OPEN" || i.Status == "FORWARDED" || i.Status == "APPROVED" || i.Status == "LATE_ALLOWED"))), ct);
+                    (i.Status == "OPEN" || i.Status == "FORWARDED" || i.Status == "APPROVED" || i.Status == "UPLOAD_REJECTED" || i.Status == "LATE_ALLOWED"))), ct);
         if (hasActiveIncidentOrHold) return true;
 
         var syncingTickets = await db.StudentExamTickets.AsNoTracking()
@@ -104,7 +104,7 @@ public static class RecoveryGate
     public static Task<bool> BlocksTransfer(IApplicationDbContext db, Guid ticketId, CancellationToken ct) =>
         db.OperationalIncidents().AnyAsync(i => i.TicketId == ticketId &&
             ((i.Kind == "SESSION_INTERRUPTED" && (i.Status == "OPEN" || i.Status == "FORWARDED")) ||
-             (i.Kind == "SYNC_TIMEOUT" && (i.Status == "OPEN" || i.Status == "FORWARDED" || i.Status == "LATE_ALLOWED"))), ct);
+             ((i.Kind == "SYNC_TIMEOUT" || i.Kind == "UPLOAD_PENDING" || i.Kind == "NO_VALID_RECORDING") && (i.Status == "OPEN" || i.Status == "UPLOAD_REJECTED" || i.Status == "FORWARDED" || i.Status == "LATE_ALLOWED"))), ct);
 
     // Legacy recording requests are retained only for audit. V3 restores via SESSION_INTERRUPTED.
     public static IQueryable<ExamRecoveryIncident> OperationalIncidents(this IApplicationDbContext db) =>
@@ -153,8 +153,7 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
         var tickets = await db.StudentExamTickets.AsNoTracking().Where(t => t.ShiftId == req.TargetId)
             .OrderBy(t => t.SeatNumber).ToListAsync(ct);
         var ids = tickets.Select(t => t.Id).ToArray();
-        var incidents = await db.OperationalIncidents().AsNoTracking().Where(i => ids.Contains(i.TicketId)
-            && (!eo || i.Kind != "SESSION_INTERRUPTED" || i.Status != "OPEN")).ToListAsync(ct);
+        var incidents = await db.OperationalIncidents().AsNoTracking().Where(i => ids.Contains(i.TicketId)).ToListAsync(ct);
         var keys = incidents.Select(i => i.Id).ToArray();
         var logs = await db.AuditLogs.AsNoTracking().Where(l => l.EntityName == Entity && l.EntityId.HasValue &&
             keys.Contains(l.EntityId.Value)).OrderBy(l => l.CreatedAt).ToListAsync(ct);
@@ -166,8 +165,18 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
         var devices = evidence.Where(l => l.EntityName == DeviceEvidence).ToLookup(l => l.EntityId, l => l.Action);
         return Result<object>.Success(tickets.Select(t => new {
             ticketId = t.Id, t.ResumeState, t.ExamDeadlineUtc, t.SeatNumber, t.StudentId, t.Status, pendingCount = t.PendingAnswerCount, t.LastSyncAt,
-            incidents = incidents.Where(i => i.TicketId == t.Id).Select(i => new {
-                i.Id, i.Kind, i.QuestionId, i.QuestionItemId, i.CaptureId, i.DetectedAt, i.ReportedAt,
+            hasUnverifiedIncidents = eo && incidents.Any(i => i.TicketId == t.Id && i.Status == "OPEN" &&
+                i.Kind is "SESSION_INTERRUPTED" or "SYNC_TIMEOUT" or "UPLOAD_PENDING" or "NO_VALID_RECORDING"),
+            incidents = incidents.Where(i => i.TicketId == t.Id && (!eo || i.Status != "OPEN" ||
+                i.Kind is not ("SESSION_INTERRUPTED" or "SYNC_TIMEOUT" or "UPLOAD_PENDING" or "NO_VALID_RECORDING")))
+                .GroupBy(i => (i.Kind, i.Status, Key: Groupable(i.Kind, i.Status) ? Guid.Empty : i.Id))
+                .Select(g => (Incident: g.OrderBy(r => r.ReportedAt).ThenBy(r => r.Id).First(), Count: g.Count()))
+                .Select(row => {
+                var i = row.Incident;
+                return new {
+                i.Id, i.Kind, affectedCount = row.Count,
+                questionId = eo ? i.QuestionId : null, questionItemId = eo ? i.QuestionItemId : null,
+                captureId = eo ? i.CaptureId : null, i.DetectedAt, i.ReportedAt,
                 i.Status, i.CompensationSeconds, i.ResolvedBy, i.ResolvedAt, i.Reason, i.ConsumedAt,
                 cause = i.Kind == "SESSION_INTERRUPTED" ? causes[i.Id].FirstOrDefault() ?? "UNKNOWN" : null,
                 evidenceCode = devices[i.Id].FirstOrDefault(),
@@ -175,7 +184,7 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
                     action = l.Action, actorId = l.UserId, at = l.CreatedAt,
                     reason = SafeReadReason(l.NewValues)
                 })
-            })
+            }; })
         }));
     }
 
@@ -258,20 +267,53 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
         }
         else if (report.Incident is { } input)
         {
-            if (input.Id == Guid.Empty || input.Kind is not ("SYNC_TIMEOUT" or "STORAGE_ERROR" or "VERSION_CONFLICT")
+            if (input.Id == Guid.Empty || input.Kind is not ("SYNC_TIMEOUT" or "UPLOAD_PENDING" or "NO_VALID_RECORDING" or "STORAGE_ERROR" or "VERSION_CONFLICT")
                 || input.CaptureId?.Length > 128 || input.DetectedAt.UtcDateTime > now.AddMinutes(5))
                 return Fail("INVALID_INCIDENT");
-            if (input.Kind == "SYNC_TIMEOUT" && input.QuestionId != null &&
+            var upload = input.Kind is "SYNC_TIMEOUT" or "UPLOAD_PENDING";
+            if (input.FollowUpIndex is < 0 or > 100 || (input.FollowUpIndex != 0 && !input.QuestionId.HasValue) ||
+                (input.Kind is "UPLOAD_PENDING" or "NO_VALID_RECORDING" && input.QuestionId == null))
+                return Fail("INVALID_INCIDENT");
+            if (upload && input.QuestionId != null &&
                 (input.CaptureId is not { Length: 64 } || !input.CaptureId.All(Uri.IsHexDigit)))
                 return Fail("INVALID_HASH");
-            var normalizedCaptureId = input.Kind == "SYNC_TIMEOUT"
-                ? input.CaptureId?.ToLowerInvariant()
+            var normalizedCaptureId = upload && input.CaptureId != null
+                ? RecoveryGate.DeliveryKey(input.CaptureId, input.FollowUpIndex)
                 : input.CaptureId;
             var existing = incidents.FirstOrDefault(i => i.Id == input.Id);
             if (existing != null && (existing.Kind != input.Kind || existing.QuestionId != input.QuestionId ||
                 existing.QuestionItemId != input.QuestionItemId ||
-                !string.Equals(existing.CaptureId, normalizedCaptureId, input.Kind == "SYNC_TIMEOUT" ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))
+                !string.Equals(existing.CaptureId, normalizedCaptureId, upload ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))
                 return Fail("INCIDENT_CONFLICT");
+            if (upload)
+            {
+                // The same sealed answer may cross the deadline while awaiting a decision.
+                var sameTurn = incidents.FirstOrDefault(i => i.Kind is "SYNC_TIMEOUT" or "UPLOAD_PENDING" &&
+                    i.QuestionId == input.QuestionId && i.QuestionItemId == input.QuestionItemId &&
+                    RecoveryGate.Turn(i.CaptureId) == input.FollowUpIndex);
+                if (sameTurn != null && !string.Equals(sameTurn.CaptureId, normalizedCaptureId, StringComparison.OrdinalIgnoreCase))
+                    return Fail("INCIDENT_CONFLICT");
+                existing ??= sameTurn;
+                if (input.EvidenceCode == "UPLOAD_REJECTED")
+                {
+                    if (existing == null || existing.Status is not ("LATE_ALLOWED" or "UPLOAD_REJECTED"))
+                        return Fail("INCIDENT_NOT_OPEN");
+                    if (existing.Status == "LATE_ALLOWED")
+                    {
+                        existing.Status = "UPLOAD_REJECTED";
+                        db.AuditLogs.Add(new AuditLog { EntityName = Entity, EntityId = existing.Id,
+                            UserId = ticket.StudentId, CreatedAt = now, Action = "UPLOAD_REJECTED" });
+                    }
+                }
+                if (existing == null && input.Kind == "UPLOAD_PENDING" &&
+                    (input.DetectedAt.UtcDateTime < ticket.ExamStartedAt || input.DetectedAt.UtcDateTime > now.AddSeconds(-120)))
+                    return Fail("RETRY_WINDOW_ACTIVE");
+            }
+            else if (input.Kind == "NO_VALID_RECORDING")
+            {
+                existing ??= incidents.FirstOrDefault(i => i.Kind == input.Kind && i.QuestionId == input.QuestionId &&
+                    i.QuestionItemId == input.QuestionItemId && i.CaptureId == input.CaptureId && i.Status is "OPEN" or "FORWARDED");
+            }
             if (existing == null)
             {
                 if (incidents.Count >= 200 || await db.ExamRecoveryIncidents.AnyAsync(i => i.Id == input.Id, ct))
@@ -309,6 +351,18 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
                     QuestionItemId = input.QuestionItemId, CaptureId = normalizedCaptureId, ReportedAt = now,
                     DetectedAt = input.DetectedAt.UtcDateTime
                 };
+                if (upload && input.QuestionId.HasValue)
+                {
+                    // The answer may already have been committed before the connection dropped.
+                    var saved = await db.ExamQuestionSubmissions.AsNoTracking().Where(s => s.TicketId == ticket.Id &&
+                        s.ExamQuestionId == input.QuestionId && s.QuestionItemId == input.QuestionItemId &&
+                        s.FollowUpIndex == input.FollowUpIndex && s.GradingStatus != "draft")
+                        .Select(s => new { s.AudioHashSha256, s.WrittenAnswerText }).FirstOrDefaultAsync(ct);
+                    if (saved != null && string.Equals(saved.AudioHashSha256 ??
+                        (saved.WrittenAnswerText == null ? null : RecoveryGate.WritingHash(saved.WrittenAnswerText)),
+                        input.CaptureId, StringComparison.OrdinalIgnoreCase))
+                        RecoveryGate.Consume(incident, now);
+                }
                 db.ExamRecoveryIncidents.Add(incident);
                 incidents.Add(incident);
             }
@@ -335,7 +389,11 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
             compensationSeconds = incidents.FirstOrDefault(i => i.Id == req.ResumeId)?.CompensationSeconds ?? 0,
             ticket.ExamDeadlineUtc, serverNow = now,
             offlineSections = Schedule(ticket),
-            incidents = incidents.Select(i => new { i.Id, i.Kind, i.QuestionId, i.QuestionItemId, i.CaptureId,
+            incidents = incidents.Select(i => new { i.Id, i.Kind, i.QuestionId, i.QuestionItemId,
+                captureId = i.Kind is "SYNC_TIMEOUT" or "UPLOAD_PENDING" ? RecoveryGate.Hash(i.CaptureId) : i.CaptureId,
+                followUpIndex = i.Kind is "SYNC_TIMEOUT" or "UPLOAD_PENDING" ? RecoveryGate.Turn(i.CaptureId) :
+                    i.Kind == "NO_VALID_RECORDING" && i.CaptureId?.StartsWith("turn-", StringComparison.Ordinal) == true &&
+                    int.TryParse(i.CaptureId[5..], out var n) ? n : 0,
                 i.DetectedAt, i.ReportedAt, i.Status, i.ResolvedAt, i.ConsumedAt,
                 canReplaceInterruptedRecording = ticket.ResumeState == "ACTIVE" && i.Kind == "SESSION_INTERRUPTED" && i.Status == "RESUMED" && i.CaptureId != null
                         && i.QuestionId.HasValue && i.ConsumedAt.HasValue
@@ -380,16 +438,13 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
         var i = await db.ExamRecoveryIncidents.SingleAsync(x => x.Id == req.TargetId, ct);
         if (i.Kind == "SESSION_INTERRUPTED")
             return await DecideSession(ticket, i, req.ActorId, input, eo, now, ct);
+        if (i.Kind is "UPLOAD_PENDING" or "SYNC_TIMEOUT" or "NO_VALID_RECORDING")
+            return await DecideDelivery(ticket, i, req.ActorId, input, eo, now, ct);
         if (input.Action == "FORWARD") return Fail("FORBIDDEN");
         if ((i.Status != "OPEN" && !(eo && input.Action == "RESOLVE" && i.Status == "LATE_ALLOWED")) || ticket.IsLocked || ticket.Status != ExamTicketStatus.InProgress ||
             !ExamShiftWindow.IsOpenStatus(ticket.Shift.Status)) return Fail("INCIDENT_NOT_OPEN");
         switch (input.Action)
         {
-            case "ALLOW_LATE" when i.Kind == "SYNC_TIMEOUT":
-                if (i.QuestionId != null && (i.CaptureId is not { Length: 64 } || !i.CaptureId.All(Uri.IsHexDigit)))
-                    return Fail("INVALID_HASH");
-                i.Status = "LATE_ALLOWED";
-                break;
             case "RESOLVE":
                 i.Status = "RESOLVED";
                 break;

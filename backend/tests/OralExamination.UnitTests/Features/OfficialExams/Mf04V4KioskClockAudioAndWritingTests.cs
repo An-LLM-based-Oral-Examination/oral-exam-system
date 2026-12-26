@@ -271,6 +271,8 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         var decision = new RecoveryRequest(fx.Shift.ProctorUserId!.Value, incident.Id,
             Decision: new RecoveryDecision("ALLOW_LATE", "Verified local receipt"));
         (await handler.Handle(decision, default)).Error.Should().Be("FORBIDDEN");
+        (await handler.Handle(decision with { ActorId = fx.Officer.Id }, default)).IsSuccess.Should().BeFalse();
+        (await handler.Handle(decision with { Decision = new("FORWARD", "Witnessed at seat") }, default)).IsSuccess.Should().BeTrue();
         (await handler.Handle(decision with { ActorId = fx.Officer.Id }, default)).IsSuccess.Should().BeTrue();
         var submit = new SubmitOfficialQuestionAnswerCommandHandler(db, new StubStorageService(clock), clock);
         var request = new SubmitOfficialQuestionAnswerCommand(fx.Student.Id, ticket.Id, fx.Q2Writing.Id, 0, null,
@@ -1509,6 +1511,7 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
             .Handle(new GetOfficialExamSubmissionStatusQuery(fx.Student.Id, fx.Ticket.Id), default);
         statusBeforeSubmit.IsSuccess.Should().BeTrue();
         statusBeforeSubmit.Value.TotalSubmissions.Should().Be(1);
+        statusBeforeSubmit.Value.RequiredAnswers.Should().BeNull();
 
         var r2CallsBeforeText = storage.MetadataCalls + storage.ShaVerifyCalls;
         var submitWriting = await submitAnsHandler.Handle(
@@ -1532,6 +1535,17 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
             .Handle(new SubmitOfficialExamCommand(fx.Student.Id, fx.Ticket.Id, "127.0.0.1", null, deviceId, token, FinalizePerTurn: true), default);
         finalizeRes.IsSuccess.Should().BeTrue(finalizeRes.Error);
         finalizeRes.Value.SubmissionCount.Should().Be(5); // Q1Item1 (trống) + Q1Item2 (đã nộp) + Q2Writing + Q3 (trống) + Q4 (trống)
+
+        var getStatus = new GetOfficialExamSubmissionStatusQueryHandler(fx.Db);
+        var after = await getStatus.Handle(new(fx.Student.Id, fx.Ticket.Id), default);
+        after.Value.ExamConfigVersion.Should().NotBeNullOrEmpty();
+        after.Value.RequiredAnswers.Should().HaveCount(5);
+        after.Value.RequiredAnswers!.Should().ContainSingle(a => a.QuestionItemId == fx.Q1Item2.Id &&
+            a.SubmissionId == accepted.Id && a.Sha256 == ValidSha256Hex && a.State == "RECEIVED");
+        after.Value.RequiredAnswers!.Should().ContainSingle(a => a.QuestionId == fx.Q2Writing.Id &&
+            a.Sha256 == RecoveryGate.WritingHash("Final promoted essay body"));
+        after.Value.RequiredAnswers!.Count(a => a.State == "NOT_ATTEMPTED").Should().Be(3);
+        (await getStatus.Handle(new(Guid.NewGuid(), fx.Ticket.Id), default)).IsSuccess.Should().BeFalse();
 
         var slotStatesAfterSubmit = await fx.Db.TicketSlotStates.AsNoTracking().Where(s => s.TicketId == fx.Ticket.Id).ToListAsync();
         slotStatesAfterSubmit.Should().NotBeEmpty();
