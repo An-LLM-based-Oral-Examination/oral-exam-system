@@ -143,49 +143,21 @@ public sealed class ExamPreparationUpgradesAndMockSeparationTests
         return (db, head, otherHead, lecturer, officer, semester, course, clo1, clo2, questionType, session, structureId, assignmentId, bankQ);
     }
 
-    [Fact(DisplayName = "WS1-2a-01: Configure UpdateInPlace giữ nguyên StructureId, Assignments & SampleSet khi chưa có đề thi thật, và tạo phiên bản mới khi đã có đề")]
+    [Fact(DisplayName = "WS1-2a-01: Configure UpdateInPlace giữ nguyên StructureId & Assignments khi chưa có ExamSet nào, và tạo phiên bản mới kể cả khi chỉ có legacy IsSampleSet")]
     public async Task ConfigureBlueprint_UpdateInPlace_PreservesStructureWhenNoRealPapers_AndVersionsWhenPapersExist()
     {
         var (db, head, _, lecturer, _, _, course, clo1, clo2, qType, session, originalStructureId, assignmentId, bankQ) =
             await SeedPreparedSessionAsync();
         await using var _ = db;
 
-        // Seed SampleSet gắn vào cấu trúc hiện tại — không được chặn UpdateInPlace
-        var sampleQ = new ExamQuestion
-        {
-            Id = Guid.NewGuid(),
-            CourseId = course.Id,
-            CloId = clo1.Id,
-            QuestionTypeId = qType.Id,
-            RubricId = bankQ.RubricId,
-            Title = "Sample",
-            Content = "Sample question content",
-            SampleAnswer = new string('S', 65),
-            Difficulty = QuestionDifficulty.Medium,
-            BloomLevel = BloomLevel.Apply,
-            ApprovalStatus = ApprovalStatus.Approved,
-            BankCurationStatus = BankCurationStatus.BankReady,
-            SubmittedBy = head.Id,
-            IsActive = true
-        };
-        db.ExamQuestions.Add(sampleQ);
-        var sampleSet = new ExamSet
-        {
-            Id = Guid.NewGuid(),
-            StructureId = originalStructureId,
-            CourseId = course.Id,
-            SetCode = "SAMPLE-WS1",
-            Status = ExamSetStatus.Draft,
-            IsSampleSet = true,
-            IsActive = true,
-            CreatedBy = head.Id
-        };
-        db.ExamSets.Add(sampleSet);
+        // P1-1: Khi chưa có ExamAuthoringAssignment/ExamSet nào -> UpdateInPlace giữ nguyên StructureId
+        var seededAssignment = await db.ExamAuthoringAssignments.SingleAsync(a => a.Id == assignmentId);
+        db.ExamAuthoringAssignments.Remove(seededAssignment);
         await db.SaveChangesAsync();
 
         var workflow = new ExamPreparationCommandHandler(db);
 
-        // 1. UpdateInPlace = true với 0 đề thi thật -> giữ nguyên StructureId, cập nhật thông số + CLO trên Slots + ReusePercent
+        // 1. UpdateInPlace = true với 0 phân công và 0 bộ đề -> giữ nguyên StructureId, cập nhật thông số + CLO trên Slots + ReusePercent
         var inPlace = await workflow.Handle(new(session.Id, head.Id, head.Role, PreparationAction.Configure,
             Blueprint: new("Cấu trúc v1 chỉnh sửa", 3, 45, 1, 1, 1, [clo1.Id, clo2.Id], ReusePercent: 40, UpdateInPlace: true)), default);
         inPlace.IsSuccess.Should().BeTrue(inPlace.Error);
@@ -209,8 +181,6 @@ public sealed class ExamPreparationUpgradesAndMockSeparationTests
             .ToListAsync();
         updatedClos.Should().BeEquivalentTo([clo1.Id, clo2.Id]);
         (await db.OfficialExamSessions.AsNoTracking().SingleAsync(s => s.Id == session.Id)).ReusePercent.Should().Be(40);
-        (await db.ExamAuthoringAssignments.AsNoTracking().SingleAsync(a => a.Id == assignmentId)).StructureId.Should().Be(originalStructureId);
-        (await db.ExamSets.AsNoTracking().SingleAsync(s => s.Id == sampleSet.Id)).StructureId.Should().Be(originalStructureId);
 
         // Thay thế hoàn toàn CLO (bỏ clo1, chỉ giữ clo2) cũng phải thành công
         var swapClos = await workflow.Handle(new(session.Id, head.Id, head.Role, PreparationAction.Configure,
@@ -227,10 +197,20 @@ public sealed class ExamPreparationUpgradesAndMockSeparationTests
         (await workflow.Handle(new(session.Id, head.Id, head.Role, PreparationAction.Configure,
             Blueprint: new("Cấu trúc CLO1", 1, 30, 0, 1, 0, [clo1.Id], ReusePercent: 30, UpdateInPlace: true)), default)).IsSuccess.Should().BeTrue();
 
-        // 2. Tạo 1 bộ đề thi thật cho cấu trúc này -> UpdateInPlace = true phải tự chuyển sang tạo phiên bản mới
-        var paper = await new CreateExamSetCommandHandler(db).Handle(
-            new(originalStructureId, course.Id, session.Id, "DE-REAL-01", [bankQ.Id], lecturer.Id, lecturer.Role, assignmentId), default);
-        paper.IsSuccess.Should().BeTrue(paper.Error);
+        // 2. P0-4 Mức 2: Gắn legacy IsSampleSet vào cấu trúc -> UpdateInPlace = true cũng phải tự tạo phiên bản mới để tránh FK 23503
+        var legacySampleSet = new ExamSet
+        {
+            Id = Guid.NewGuid(),
+            StructureId = originalStructureId,
+            CourseId = course.Id,
+            SetCode = "SAMPLE-WS1",
+            Status = ExamSetStatus.Draft,
+            IsSampleSet = true,
+            IsActive = true,
+            CreatedBy = head.Id
+        };
+        db.ExamSets.Add(legacySampleSet);
+        await db.SaveChangesAsync();
 
         var versioned = await workflow.Handle(new(session.Id, head.Id, head.Role, PreparationAction.Configure,
             Blueprint: new("Cấu trúc v2", 2, 40, 1, 1, 0, [clo1.Id, clo2.Id], ReusePercent: 30, UpdateInPlace: true)), default);
@@ -239,7 +219,19 @@ public sealed class ExamPreparationUpgradesAndMockSeparationTests
         versionedJson.Should().Contain("\"UpdatedInPlace\":false");
         session.ExamStructureId.Should().NotBe(originalStructureId);
 
-        // Cấu trúc gốc đã có đề thi thật -> sửa trực tiếp trên DbContext phải bị OneWayLockException chặn cứng
+        // Tạo 1 bộ đề thi thật trên cấu trúc v1 -> sửa trực tiếp trên DbContext phải bị OneWayLockException chặn cứng
+        db.ExamSets.Add(new ExamSet
+        {
+            Id = Guid.NewGuid(),
+            StructureId = originalStructureId,
+            CourseId = course.Id,
+            SetCode = "DE-REAL-LOCK",
+            Status = ExamSetStatus.Draft,
+            IsSampleSet = false,
+            IsActive = true,
+            CreatedBy = lecturer.Id
+        });
+        await db.SaveChangesAsync();
         var trackedOriginal = await db.ExamStructures.SingleAsync(s => s.Id == originalStructureId);
         trackedOriginal.Name = "Illegal Mutation";
         await db.Invoking(x => x.SaveChangesAsync()).Should().ThrowAsync<OneWayLockException>();
@@ -864,20 +856,23 @@ public sealed class ExamPreparationUpgradesAndMockSeparationTests
     [Fact(DisplayName = "WS1-RT-03: UpdateInPlace ghi AuditLog + Notification, và tự tạo phiên bản mới (không nổ OneWayLockException) khi có đề !IsActive đã bàn giao hoặc phiên thi khác trỏ chung")]
     public async Task ConfigureUpdateInPlace_AuditsNotifies_AndCreatesNewVersionOnInactiveHandedOverOrSharedSession()
     {
-        var (db, head, _, lecturer, _, semester, course, clo1, clo2, _, session, originalStructureId, _, _) =
+        var (db, head, _, lecturer, _, semester, course, clo1, clo2, _, session, originalStructureId, assignmentId, _) =
             await SeedPreparedSessionAsync();
         await using var _ = db;
 
-        var workflow = new ExamPreparationCommandHandler(db);
-        var beforeNotif = await db.Notifications.CountAsync(n => n.UserId == lecturer.Id);
+        // P1-1: Gỡ assignment trước khi kiểm thử UpdateInPlace tại chỗ, sau đó gắn assignment để kiểm chứng auto-versioning
+        var seededAssignment = await db.ExamAuthoringAssignments.SingleAsync(a => a.Id == assignmentId);
+        db.ExamAuthoringAssignments.Remove(seededAssignment);
+        await db.SaveChangesAsync();
 
-        // 1. UpdateInPlace thành công -> ghi AuditLog & gửi Notification cho giảng viên đã được phân công
+        var workflow = new ExamPreparationCommandHandler(db);
+
+        // 1. UpdateInPlace thành công -> ghi AuditLog
         var inPlaceOk = await workflow.Handle(new(session.Id, head.Id, head.Role, PreparationAction.Configure,
             Blueprint: new("Cấu trúc v1-edit", 2, 35, 1, 1, 0, [clo1.Id, clo2.Id], 30, UpdateInPlace: true)), default);
         inPlaceOk.IsSuccess.Should().BeTrue(inPlaceOk.Error);
         JsonSerializer.Serialize(inPlaceOk.Value).Should().Contain("\"UpdatedInPlace\":true");
         (await db.AuditLogs.AnyAsync(a => a.Action == "EXAM_BLUEPRINT_UPDATED_IN_PLACE" && a.EntityId == originalStructureId && a.UserId == head.Id)).Should().BeTrue();
-        (await db.Notifications.CountAsync(n => n.UserId == lecturer.Id)).Should().Be(beforeNotif + 1);
 
         // 2. Có đề !IsActive đã gắn official_exam_session_sets -> UpdateInPlace PHẢI tự chuyển tạo phiên bản mới, KHÔNG nổ OneWayLockException!
         var inactiveHandedSet = new ExamSet

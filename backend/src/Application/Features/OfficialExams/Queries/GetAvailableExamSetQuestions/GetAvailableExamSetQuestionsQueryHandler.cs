@@ -121,26 +121,12 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
             }
         }
 
-        // 1. Ẩn toàn bộ câu hỏi thuộc Đề mẫu đang hoạt động của môn học
-        var activeSampleQuestionIds = (await context.ExamSetQuestions
-            .AsNoTracking()
-            .Where(esq =>
-                esq.ExamSet.CourseId == structure.CourseId
-                && esq.ExamSet.IsSampleSet
-                && esq.ExamSet.IsActive
-                && esq.ExamSet.Status != ExamSetStatus.Rejected)
-            .Select(esq => esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
-            .Distinct()
-            .ToListAsync(cancellationToken))
-            .ToHashSet();
-
-        // 2. Nhãn vàng ẩn danh: câu đang nằm trong bộ đề SUBMITTED_FOR_REVIEW của GV khác cùng Blueprint
+        // 1. Nhãn vàng ẩn danh: câu đang nằm trong bộ đề SUBMITTED_FOR_REVIEW của GV khác cùng Blueprint
         var yellowPendingIds = (await context.ExamSetQuestions
             .AsNoTracking()
             .Where(esq =>
                 esq.ExamSet.StructureId == structure.Id
                 && esq.ExamSet.IsActive
-                && !esq.ExamSet.IsSampleSet
                 && esq.ExamSet.Status == ExamSetStatus.SubmittedForReview
                 && (!esq.ExamSet.CreatedBy.HasValue || esq.ExamSet.CreatedBy.Value != actor.Id))
             .Select(esq => esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
@@ -158,7 +144,6 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
                     esq.ExamSet.StructureId == structure.Id
                     && (!request.ExcludeExamSetId.HasValue || esq.ExamSetId != request.ExcludeExamSetId.Value)
                     && esq.ExamSet.IsActive
-                    && !esq.ExamSet.IsSampleSet
                     && esq.ExamSet.Status != ExamSetStatus.Rejected
                     && esq.ExamSet.CreatedBy == actor.Id)
                 .Select(esq => esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
@@ -171,7 +156,6 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
                     esq.ExamSet.StructureId == structure.Id
                     && (!request.ExcludeExamSetId.HasValue || esq.ExamSetId != request.ExcludeExamSetId.Value)
                     && esq.ExamSet.IsActive
-                    && !esq.ExamSet.IsSampleSet
                     && esq.ExamSet.Status == ExamSetStatus.Official)
                 .Select(esq => esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
                 .Distinct()
@@ -188,10 +172,12 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
             isLecturer ? actor.Id : null,
             request.ExcludeExamSetId);
 
-        // 4. Nếu gắn SessionId cụ thể -> tính thêm định mức ReusePercent của kỳ thi
+        // 4. Nếu gắn SessionId cụ thể -> tính đồng thời định mức ReusePercent riêng đợt thi AND xuyên suốt học kỳ (FE + RE)
         int requiredSetCount = structure.RequiredSetCount;
-        int? sessionLimit = null;
-        Dictionary<Guid, int> sessionUsageCounts = [];
+        int? sessionOnlyLimit = null;
+        int? semesterLimit = null;
+        Dictionary<Guid, int> sessionOnlyUsageCounts = [];
+        Dictionary<Guid, int> semesterUsageCounts = [];
         if (request.SessionId.HasValue && request.SessionId.Value != Guid.Empty)
         {
             var session = await context.OfficialExamSessions.AsNoTracking()
@@ -199,8 +185,22 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
             if (session is not null && session.RequiredSetCount.HasValue)
             {
                 requiredSetCount = session.RequiredSetCount.Value;
-                sessionLimit = ExamReuseRules.Limit(session.RequiredSetCount.Value, session.ReusePercent);
-                sessionUsageCounts = await ExamReuseRules.Counts(
+                sessionOnlyLimit = ExamReuseRules.Limit(session.RequiredSetCount.Value, session.ReusePercent);
+                var semesterDenominator = await ExamReuseRules.GetEffectiveSemesterSetDenominatorAsync(
+                    context,
+                    session,
+                    [],
+                    cancellationToken);
+                semesterLimit = ExamReuseRules.Limit(
+                    Math.Max(session.RequiredSetCount.Value, semesterDenominator),
+                    session.ReusePercent);
+                sessionOnlyUsageCounts = await ExamReuseRules.SessionOnlyCountsAsync(
+                    context,
+                    session.Id,
+                    cancellationToken,
+                    isLecturer ? actor.Id : null,
+                    request.ExcludeExamSetId);
+                semesterUsageCounts = await ExamReuseRules.Counts(
                     context,
                     session.Id,
                     cancellationToken,
@@ -324,8 +324,7 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
         foreach (var q in rawQuestions)
         {
             var sourceId = q.OriginQuestionId ?? q.Id;
-            if (activeSampleQuestionIds.Contains(q.Id) || activeSampleQuestionIds.Contains(sourceId)
-                || standaloneHiddenIds.Contains(q.Id) || standaloneHiddenIds.Contains(sourceId))
+            if (standaloneHiddenIds.Contains(q.Id) || standaloneHiddenIds.Contains(sourceId))
             {
                 continue;
             }
@@ -341,18 +340,28 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
             var bankUsage = bankUsageCounts.GetValueOrDefault(sourceId);
 
             int usedCount = bankUsage;
-            int remainingUses = sessionLimit.HasValue ? Math.Max(0, sessionLimit.Value - sessionUsageCounts.GetValueOrDefault(sourceId)) : 99;
+            int maxUses = 0;
+            int remainingUses = 99;
             bool canSelect = true;
             string? disabledReason = null;
 
-            if (sessionLimit.HasValue)
+            if (sessionOnlyLimit.HasValue && semesterLimit.HasValue)
             {
-                usedCount = sessionUsageCounts.GetValueOrDefault(sourceId);
-                remainingUses = Math.Max(0, sessionLimit.Value - usedCount);
+                var sessionUsed = sessionOnlyUsageCounts.GetValueOrDefault(sourceId);
+                var semesterUsed = semesterUsageCounts.GetValueOrDefault(sourceId);
+                var sessionRemaining = Math.Max(0, sessionOnlyLimit.Value - sessionUsed);
+                var semesterRemaining = Math.Max(0, semesterLimit.Value - semesterUsed);
+                var semesterIsTighter = semesterRemaining < sessionRemaining;
+
+                usedCount = semesterIsTighter ? semesterUsed : sessionUsed;
+                maxUses = semesterIsTighter ? semesterLimit.Value : sessionOnlyLimit.Value;
+                remainingUses = Math.Min(sessionRemaining, semesterRemaining);
                 canSelect = remainingUses > 0;
                 disabledReason = canSelect
                     ? null
-                    : $"Đã dùng {usedCount}/{sessionLimit.Value} đề trong kỳ thi{(isLecturer ? " (gồm bản nháp của bạn)" : "")}.";
+                    : semesterIsTighter
+                        ? $"Đã dùng {semesterUsed}/{semesterLimit.Value} đề trong học kỳ (FE + RE){(isLecturer ? " (gồm bản nháp của bạn)" : "")}."
+                        : $"Đã dùng {sessionUsed}/{sessionOnlyLimit.Value} đề trong kỳ thi{(isLecturer ? " (gồm bản nháp của bạn)" : "")}.";
             }
 
             var hasTypeMeta = questionTypeMeta.TryGetValue(q.QuestionTypeId, out var typeInfo);
@@ -361,7 +370,7 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
                 QuestionId = q.Id,
                 SourceQuestionId = sourceId,
                 UsedCount = usedCount,
-                MaxUses = sessionLimit ?? 0,
+                MaxUses = maxUses,
                 RemainingUses = remainingUses,
                 CanSelect = canSelect,
                 DisabledReason = disabledReason,

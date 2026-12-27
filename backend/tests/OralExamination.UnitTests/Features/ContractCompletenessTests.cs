@@ -1224,7 +1224,7 @@ public class ContractCompletenessTests
         var regradeAttr = (Microsoft.AspNetCore.Authorization.AuthorizeAttribute)Attribute.GetCustomAttribute(
             appealsType.GetMethod(nameof(global::API.Controllers.v1.AppealsController.Regrade))!,
             typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute))!;
-        regradeAttr.Roles.Should().Be("lecturer");
+        regradeAttr.Roles.Should().Be("lecturer,department_head");
 
         // 5. Kiểm tra StorageController đã loại bỏ UploadQuestionImage trùng lặp, giữ duy nhất ở QuestionsController
         typeof(global::API.Controllers.v1.StorageController)

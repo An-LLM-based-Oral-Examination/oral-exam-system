@@ -1010,7 +1010,7 @@ public sealed class OfficialExamFourStepSchedulingTests
         var start1 = DateTime.UtcNow.Date.AddDays(4).AddHours(1);
         var end1 = start1.AddMinutes(45);
         var start2 = end1.AddHours(1);
-        var end2 = start2.AddMinutes(45);
+        var end2 = start2.AddMinutes(60);
         var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = DateOnly.FromDateTime(start1.AddDays(-30)), EndDate = DateOnly.FromDateTime(start1.AddDays(30)), IsActive = true };
 
         var course = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "Architecture", SemesterId = semester.Id, DepartmentHeadUserId = deptHead.Id, IsActive = true };
@@ -1084,13 +1084,24 @@ public sealed class OfficialExamFourStepSchedulingTests
         shift1.EndTime.Should().Be(start1.AddMinutes(60));
         shift1.OriginalEndTime.Should().Be(end1);
 
-        // Vẫn chặn dời StartTime khi HasPapers == true
+        // KT-15: Cho phép dời StartTime khi ca chưa mở đề (!IsExamPublished && !PublishedAt), và chỉ chặn cứng sau khi đã mở đề
         var moveStartRes = await updateHandler.Handle(
             new UpdateExamShiftCommand(officer.Id, UserRole.ExaminationOfficer, shift1.Id, shift1.ShiftName, shift1.RoomLab,
                 start1.AddMinutes(5), start1.AddMinutes(65), p1.Id, e1.Id, MaxSeats: 24),
             CancellationToken.None);
-        moveStartRes.IsSuccess.Should().BeFalse();
-        moveStartRes.Error.Should().StartWith("CONFLICT:");
+        moveStartRes.IsSuccess.Should().BeTrue(moveStartRes.Error);
+        shift1.OriginalStartTime.Should().Be(start1.AddMinutes(5));
+        shift1.OriginalEndTime.Should().Be(start1.AddMinutes(65));
+
+        shift1.PublishedAt = DateTime.UtcNow;
+        await context.SaveChangesAsync();
+        var moveAfterOpenBlocked = await updateHandler.Handle(
+            new UpdateExamShiftCommand(officer.Id, UserRole.ExaminationOfficer, shift1.Id, shift1.ShiftName, shift1.RoomLab,
+                start1.AddMinutes(10), start1.AddMinutes(70), p1.Id, e1.Id, MaxSeats: 24),
+            CancellationToken.None);
+        moveAfterOpenBlocked.IsSuccess.Should().BeFalse();
+        shift1.PublishedAt = null;
+        await context.SaveChangesAsync();
 
         // 3. P2-C02 (Wave 2): DeleteExamShift cho phép xóa shift2 dù RequiredSetCount (30) vượt trần MaxAllowedSets của các ca còn lại (24 với 10 ứng viên) — bộ đề dư ở lại kho an toàn
         session.RequiredSetCount = 30;

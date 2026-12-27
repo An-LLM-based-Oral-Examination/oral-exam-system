@@ -85,11 +85,23 @@ public sealed class DeleteExamTicketCommandHandler(IApplicationDbContext context
             return Result.Failure("LOCKED: Vé thi đã bị khóa hoặc đã công bố điểm, không thể xóa.");
         }
 
-        if (ticket.Shift.Session is not null
-            && (string.Equals(ticket.Shift.Session.Status, "concluded", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(ticket.Shift.Session.Status, "cancelled", StringComparison.OrdinalIgnoreCase)))
+        if (ticket.Shift.Session is not null)
         {
-            return Result.Failure("CONFLICT: Đợt thi đã kết thúc hoặc đã hủy, không thể gỡ thí sinh khỏi phòng.");
+            if (string.Equals(ticket.Shift.Session.Status, "concluded", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(ticket.Shift.Session.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+            {
+                return Result.Failure("CONFLICT: SESSION_CONCLUDED_OR_CANCELLED: Đợt thi đã kết thúc hoặc đã hủy, không thể gỡ thí sinh khỏi phòng.");
+            }
+
+            var semesterOpenError = await OfficialExamSchedulingHelper.ValidateSemesterOpenForSetupAsync(
+                context,
+                ticket.Shift.Session.SemesterId,
+                ticket.Shift.Session.CourseId,
+                cancellationToken);
+            if (semesterOpenError is not null)
+            {
+                return Result.Failure(semesterOpenError);
+            }
         }
 
         if (ticket.Shift.IsExamPublished

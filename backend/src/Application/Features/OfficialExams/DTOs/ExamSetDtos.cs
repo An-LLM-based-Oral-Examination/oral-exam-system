@@ -220,9 +220,22 @@ public sealed class BankCurationSimilarityMatchDto
     public string BankCurationStatus { get; set; } = string.Empty;
     public bool IsFromExistingBank { get; set; }
     public List<string> SourceSetCodes { get; set; } = [];
+    public bool HasAudio { get; set; }
+    public string? AudioObjectKey { get; set; }
+    public IReadOnlyList<BankCurationItemSummaryDto> Items { get; set; } = [];
     public decimal SimilarityScore { get; set; }
     public decimal SimilarityPercent { get; set; }
     public string Band { get; set; } = string.Empty;
+}
+
+public sealed class BankCurationItemSummaryDto
+{
+    public Guid Id { get; set; }
+    public int OrderIndex { get; set; }
+    public string PromptText { get; set; } = string.Empty;
+    public string? ExpectedAnswer { get; set; }
+    public string? ScoringNotes { get; set; }
+    public decimal InternalWeight { get; set; } = 1.00m;
 }
 
 public sealed class BankCurationCandidateDto
@@ -240,6 +253,9 @@ public sealed class BankCurationCandidateDto
     public string? SubmittedByName { get; set; }
     public List<string> SourceSetCodes { get; set; } = [];
     public DateTime CreatedAt { get; set; }
+    public bool HasAudio { get; set; }
+    public string? AudioObjectKey { get; set; }
+    public IReadOnlyList<BankCurationItemSummaryDto> Items { get; set; } = [];
     public decimal MaxSimilarityScore { get; set; }
     public decimal MaxSimilarityPercent { get; set; }
     public string HighestBand { get; set; } = "CLEAR";

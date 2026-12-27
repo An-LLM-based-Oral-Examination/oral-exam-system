@@ -741,6 +741,15 @@ public sealed class RecordingLocksAndShiftCloseTests
         // - Khi dời Phòng 2 sang khung giờ riêng [start2..end2]: ca 1 nhận 24 SV + ca 2 nhận 6 SV -> cần 24 + 6 = 30 bộ đề.
         // Nếu RequiredSetCount = 24, dời khung giờ phải bị chặn 422 UNPROCESSABLE dựa trên candidateCount = 30 (không dùng 0).
         seed.Session.RequiredSetCount = 24;
+        var proctor2 = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = $"proctor2-{Guid.NewGuid():N}@test.local",
+            FullName = "Giám thị 2",
+            Role = UserRole.Proctor,
+            IsActive = true
+        };
+        db.Users.Add(proctor2);
         var shift2 = new RealExamSessionShift
         {
             Id = Guid.NewGuid(),
@@ -752,7 +761,7 @@ public sealed class RecordingLocksAndShiftCloseTests
             OriginalEndTime = end1,
             StartTime = start1,
             EndTime = end1,
-            ProctorUserId = seed.Proctor.Id,
+            ProctorUserId = proctor2.Id,
             ExaminerUserId = seed.Examiner.Id,
             Status = ExamShiftWindow.Scheduled,
             IsExamPublished = false
@@ -773,7 +782,7 @@ public sealed class RecordingLocksAndShiftCloseTests
         var updateHandler = new UpdateExamShiftCommandHandler(db);
         var start2 = end1.AddHours(1);
         var end2 = start2.AddHours(1);
-        // Wave 2 spec: dời lịch trước khi mở đề (scheduleChanged = true) cho phép tách ca mà không khóa chết Bước 2
+        // P0-2: Dời phòng 2 sang khung giờ riêng khiến nhu cầu tối thiểu tăng lên 30 > RequiredSetCount = 24 -> bị chặn 422 UNPROCESSABLE
         var scheduleMoveResult = await updateHandler.Handle(
             new UpdateExamShiftCommand(
                 seed.Officer.Id,
@@ -783,15 +792,18 @@ public sealed class RecordingLocksAndShiftCloseTests
                 shift2.RoomLab,
                 start2,
                 end2,
-                seed.Proctor.Id,
+                proctor2.Id,
                 seed.Examiner.Id),
             CancellationToken.None);
 
-        scheduleMoveResult.IsSuccess.Should().BeTrue(scheduleMoveResult.Error);
-        shift2.OriginalStartTime.Should().Be(start2);
-        shift2.OriginalEndTime.Should().Be(end2);
+        scheduleMoveResult.IsSuccess.Should().BeFalse();
+        scheduleMoveResult.Error.Should().StartWith("UNPROCESSABLE:");
+        shift2.OriginalStartTime.Should().Be(start1);
+        shift2.OriginalEndTime.Should().Be(end1);
 
-        // Đổi sức chứa không đổi lịch (!scheduleChanged) khi nhu cầu tối thiểu dựa trên 30 OfficialExamCandidates vượt RequiredSetCount = 24 -> vẫn chặn 422 UNPROCESSABLE
+        // Khi RequiredSetCount = 15 (vừa đủ cho 2 phòng 24 ghế chia đều 15 + 15), giảm sức chứa phòng 2 xuống 10 ghế khiến phòng 1 phải gánh 20 SV -> minimum = 20 > 15 -> chặn 422 UNPROCESSABLE
+        seed.Session.RequiredSetCount = 15;
+        await db.SaveChangesAsync();
         var capacityChangeResult = await updateHandler.Handle(
             new UpdateExamShiftCommand(
                 seed.Officer.Id,
@@ -799,11 +811,11 @@ public sealed class RecordingLocksAndShiftCloseTests
                 shift2.Id,
                 shift2.ShiftName,
                 shift2.RoomLab,
-                start2,
-                end2,
-                seed.Proctor.Id,
+                start1,
+                end1,
+                proctor2.Id,
                 seed.Examiner.Id,
-                MaxSeats: 20),
+                MaxSeats: 10),
             CancellationToken.None);
 
         capacityChangeResult.IsSuccess.Should().BeFalse();
@@ -912,15 +924,26 @@ public sealed class RecordingLocksAndShiftCloseTests
             PreparationAction.UpdateRequest,
             Request: new(25, seed.Session.PreparationDeadline.Value));
 
-        // Partial revoke (1 revoked, 1 still active) must still block count update
+        // P0-2: Còn 1 bộ đang bàn giao (activeSet2) -> tăng lên 25 (>= 1) được phép, nhưng hạ xuống dưới số bộ đang bàn giao bị chặn CONFLICT
         activeSet1.RevokedAt = DateTime.UtcNow;
         await db.SaveChangesAsync();
 
-        var blocked = await workflow.Handle(updateCmd, CancellationToken.None);
-        blocked.IsSuccess.Should().BeFalse();
-        blocked.Error.Should().StartWith("CONFLICT:");
+        var allowedWhilePartial = await workflow.Handle(updateCmd, CancellationToken.None);
+        allowedWhilePartial.IsSuccess.Should().BeTrue(allowedWhilePartial.Error);
+        seed.Session.RequiredSetCount.Should().Be(25);
 
-        // Once all handed-over sets are revoked and HandedOverAt is cleared, EO can adjust RequiredSetCount to 25
+        // Khi có 2 bộ đang bàn giao mà đòi hạ xuống 1 -> chặn CONFLICT
+        activeSet1.RevokedAt = null;
+        seed.Session.RequiredSetCount = 2;
+        await db.SaveChangesAsync();
+        var lowerBelowDelivered = await workflow.Handle(
+            updateCmd with { Request = new(1, seed.Session.PreparationDeadline.Value) },
+            CancellationToken.None);
+        lowerBelowDelivered.IsSuccess.Should().BeFalse();
+        lowerBelowDelivered.Error.Should().StartWith("CONFLICT:");
+
+        // Once all handed-over sets are revoked, EO can adjust RequiredSetCount to 25
+        activeSet1.RevokedAt = DateTime.UtcNow;
         activeSet2.RevokedAt = DateTime.UtcNow;
         await db.SaveChangesAsync();
 

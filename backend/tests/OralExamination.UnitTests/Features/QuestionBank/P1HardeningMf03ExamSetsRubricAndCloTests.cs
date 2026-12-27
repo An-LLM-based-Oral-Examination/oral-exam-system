@@ -125,6 +125,7 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         var rubric = BuildRubricEntity(course.Id);
 
         var qSample = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "Q Sample", Content = "S", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
+        var qExcluded = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "Q Excluded", Content = "E", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.ExcludedFromBank, IsActive = true };
         var q1 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "Q1", Content = "C1", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
         var q2 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "Q2", Content = "C2", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
         var q3 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, RubricId = rubric.Id, Title = "Q3", Content = "C3", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.Approved, BankCurationStatus = BankCurationStatus.BankReady, IsActive = true };
@@ -164,7 +165,7 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
             new CourseLecturer { Id = Guid.NewGuid(), CourseId = course.Id, LecturerUserId = lec2.Id, AssignedByUserId = head.Id, IsActive = true });
         db.ExamStructures.Add(structure);
         db.Rubrics.Add(rubric);
-        db.ExamQuestions.AddRange(qSample, q1, q2, q3, q4, q5, q6);
+        db.ExamQuestions.AddRange(qSample, qExcluded, q1, q2, q3, q4, q5, q6);
         db.ExamSets.AddRange(sampleSet, officialSet, otherOwnDraftSet, rejectedSet, ticketBoundDraft);
         await db.SaveChangesAsync();
 
@@ -209,13 +210,17 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         rejectedSet.ReviewNotes = "Thay câu bị trùng";
         await db.SaveChangesAsync();
 
-        // 4. Chặn chọn câu Đề mẫu, trùng câu trong cùng đề, và trùng SetCode active
-        (await updateHandler.Handle(new UpdateExamSetCommand(rejectedSet.Id, null, [q1.Id, qSample.Id], lec1.Id, UserRole.Lecturer), CancellationToken.None))
+        // 4. Chặn chọn câu bị loại khỏi kho (ExcludedFromBank), trùng câu trong cùng đề, và trùng SetCode active (P0-4: qSample không còn bị chặn theo IsSampleSet)
+        (await updateHandler.Handle(new UpdateExamSetCommand(rejectedSet.Id, null, [q1.Id, qExcluded.Id], lec1.Id, UserRole.Lecturer), CancellationToken.None))
             .Error.Should().StartWith("VALIDATION:");
         (await updateHandler.Handle(new UpdateExamSetCommand(rejectedSet.Id, null, [q1.Id, q1.Id], lec1.Id, UserRole.Lecturer), CancellationToken.None))
             .Error.Should().StartWith("VALIDATION:");
         (await updateHandler.Handle(new UpdateExamSetCommand(rejectedSet.Id, "OWN-OTHER", [q1.Id, q3.Id], lec1.Id, UserRole.Lecturer), CancellationToken.None))
             .Error.Should().StartWith("FORBIDDEN:");
+        var sampleQuestionAllowed = await createHandler.Handle(
+            new CreateExamSetCommand(structure.Id, course.Id, null, "SET-SAMPLE-Q-OK", [qSample.Id], lec1.Id, UserRole.Lecturer),
+            CancellationToken.None);
+        sampleQuestionAllowed.IsSuccess.Should().BeTrue(sampleQuestionAllowed.Error);
 
         // 5. Sửa hợp lệ bộ đề REJECTED (giữ lại q1 + thay q2 bằng q3; mã bộ đề do hệ thống cấp nên không đổi) -> Status về DRAFT và nộp duyệt lại thành công
         var updated = await updateHandler.Handle(new UpdateExamSetCommand(

@@ -212,7 +212,7 @@ public sealed class GetCourseAuthoringAssignmentsQueryHandler(IApplicationDbCont
                 a.SetCount,
                 a.Deadline,
                 a.Notes,
-                ReadyDraftCount = db.ExamSets.Count(e => e.AssignmentId == a.Id && e.IsActive && !e.IsSampleSet
+                ReadyDraftCount = db.ExamSets.Count(e => e.AssignmentId == a.Id && e.IsActive
                     && e.Status == ExamSetStatus.Draft && e.Structure.TotalQuestions > 0
                     && e.ExamSetQuestions.Count() == e.Structure.TotalQuestions),
                 a.AssignedAt
@@ -223,7 +223,7 @@ public sealed class GetCourseAuthoringAssignmentsQueryHandler(IApplicationDbCont
         var setStatsByAssignment = assignmentIds.Count == 0
             ? new Dictionary<Guid, List<string>>()
             : (await db.ExamSets.AsNoTracking()
-                .Where(e => e.AssignmentId.HasValue && assignmentIds.Contains(e.AssignmentId.Value) && e.IsActive && !e.IsSampleSet)
+                .Where(e => e.AssignmentId.HasValue && assignmentIds.Contains(e.AssignmentId.Value) && e.IsActive)
                 .Select(e => new { AssignmentId = e.AssignmentId!.Value, e.Status })
                 .ToListAsync(ct))
                 .GroupBy(x => x.AssignmentId)
@@ -395,7 +395,7 @@ public sealed class GetExamSetBankAssignmentsQueryHandler(IApplicationDbContext 
         var setStatsByAssignment = assignmentIds.Count == 0
             ? new Dictionary<Guid, List<string>>()
             : (await db.ExamSets.AsNoTracking()
-                .Where(e => e.AssignmentId.HasValue && assignmentIds.Contains(e.AssignmentId.Value) && e.IsActive && !e.IsSampleSet)
+                .Where(e => e.AssignmentId.HasValue && assignmentIds.Contains(e.AssignmentId.Value) && e.IsActive)
                 .Select(e => new { AssignmentId = e.AssignmentId!.Value, e.Status })
                 .ToListAsync(ct))
                 .GroupBy(x => x.AssignmentId)
@@ -518,7 +518,7 @@ public sealed class GetExamSetBankQueryHandler(IApplicationDbContext db)
         }
 
         var query = db.ExamSets.AsNoTracking()
-            .Where(es => es.CourseId == request.CourseId && es.IsActive && !es.IsSampleSet);
+            .Where(es => es.CourseId == request.CourseId && es.IsActive);
 
         if (request.StructureId.HasValue && request.StructureId.Value != Guid.Empty)
         {
@@ -582,7 +582,6 @@ public sealed class GetExamSetBankQueryHandler(IApplicationDbContext db)
                 es.AssignmentId,
                 es.SetCode,
                 es.Status,
-                es.IsSampleSet,
                 es.IsActive,
                 es.CreatedBy,
                 es.ApprovedBy,
@@ -674,7 +673,7 @@ public sealed class GetExamSetBankQueryHandler(IApplicationDbContext db)
                 row.AssignmentId,
                 row.SetCode,
                 row.Status,
-                row.IsSampleSet,
+                IsSampleSet: false,
                 row.IsActive,
                 row.CreatedBy,
                 row.CreatedBy.HasValue ? creatorNames.GetValueOrDefault(row.CreatedBy.Value) : null,
@@ -749,16 +748,31 @@ public sealed class CreateCourseAuthoringAssignmentsCommandHandler(IApplicationD
             {
                 return Result<object>.Failure("NOT_FOUND: Không tìm thấy kỳ thi thuộc môn học này.");
             }
+            if (string.Equals(session.Status, "concluded", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(session.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+            {
+                return Result<object>.Failure(
+                    "CONFLICT: SESSION_CONCLUDED_OR_CANCELLED: Kỳ thi đã kết thúc hoặc đã hủy, không thể phân công soạn đề.");
+            }
             if (session.Status != "scheduled")
             {
                 return Result<object>.Failure("CONFLICT: Kỳ thi đã qua giai đoạn chuẩn bị đề.");
             }
-            var hasActiveHandedOverSets = await db.OfficialExamSessionSets.AsNoTracking()
-                .AnyAsync(ss => ss.SessionId == session.Id && ss.RevokedAt == null, ct);
-            if (session.HandedOverAt.HasValue || hasActiveHandedOverSets)
+            var semesterOpenError = await Common.OfficialExamSchedulingHelper.ValidateSemesterOpenForSetupAsync(
+                db,
+                session.SemesterId,
+                session.CourseId,
+                ct);
+            if (semesterOpenError is not null)
+            {
+                return Result<object>.Failure(semesterOpenError);
+            }
+            var deliveredCount = await db.OfficialExamSessionSets.AsNoTracking()
+                .CountAsync(ss => ss.SessionId == session.Id && ss.RevokedAt == null, ct);
+            if (deliveredCount > 0 ? (!session.RequiredSetCount.HasValue || deliveredCount >= session.RequiredSetCount.Value) : session.HandedOverAt.HasValue)
             {
                 return Result<object>.Failure(
-                    "CONFLICT: Kỳ thi đã bàn giao bộ đề cho Khảo thí. Hãy thu hồi bàn giao trước khi phân công thêm giảng viên soạn đề.");
+                    "CONFLICT: Kỳ thi đã bàn giao đủ bộ đề cho Khảo thí theo yêu cầu hiện tại.");
             }
             if (session.ExamStructureId.HasValue && session.ExamStructureId.Value != req.StructureId)
             {
@@ -926,9 +940,25 @@ public sealed class RevokeHandedOverSessionSetCommandHandler(IApplicationDbConte
             return Result<object>.Failure(OfficialExamErrors.Forbidden);
         }
 
+        if (string.Equals(session.Status, "concluded", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(session.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+        {
+            return Result<object>.Failure("CONFLICT: SESSION_CONCLUDED_OR_CANCELLED: Kỳ thi đã kết thúc hoặc đã hủy, không thể thu hồi bộ đề.");
+        }
+
         if (!string.Equals(session.Status, "scheduled", StringComparison.OrdinalIgnoreCase))
         {
             return Result<object>.Failure("CONFLICT: Kỳ thi đã bắt đầu hoặc kết thúc, không thể thu hồi bộ đề.");
+        }
+
+        var semesterOpenError = await Common.OfficialExamSchedulingHelper.ValidateSemesterOpenForSetupAsync(
+            db,
+            session.SemesterId,
+            session.CourseId,
+            ct);
+        if (semesterOpenError is not null)
+        {
+            return Result<object>.Failure(semesterOpenError);
         }
 
         var hasPublishedShift = await db.RealExamSessionShifts.AsNoTracking()
@@ -963,9 +993,10 @@ public sealed class RevokeHandedOverSessionSetCommandHandler(IApplicationDbConte
         sessionSet.RevokedBy = command.ActorUserId;
         sessionSet.RevokeReason = reason;
 
-        var hasOtherActiveSessionSets = await db.OfficialExamSessionSets.AsNoTracking()
-            .AnyAsync(ss => ss.SessionId == session.Id && ss.Id != sessionSet.Id && ss.RevokedAt == null, ct);
-        if (!hasOtherActiveSessionSets)
+        var remainingActiveSessionSets = await db.OfficialExamSessionSets.AsNoTracking()
+            .CountAsync(ss => ss.SessionId == session.Id && ss.Id != sessionSet.Id && ss.RevokedAt == null, ct);
+        if (remainingActiveSessionSets == 0
+            || (session.RequiredSetCount.HasValue && remainingActiveSessionSets < session.RequiredSetCount.Value))
         {
             session.HandedOverAt = null;
             session.HandedOverBy = null;

@@ -100,11 +100,32 @@ public sealed class MarkAbsentTicketsCommandHandler(
                         "CONFLICT: Chỉ có thể chốt vắng thi sau khi ca thi đã kết thúc.");
                 }
 
+                if (await RecoveryGate.BlocksClose(context, shift.Id, ct, now))
+                {
+                    return Result<MarkAbsentTicketsResponseDto>.Failure(
+                        "CONFLICT: Ca thi vẫn còn sự cố khôi phục hoặc bài thi đang đồng bộ chưa xử lý xong, chưa thể chốt vắng thi.");
+                }
+
+                var closeResult = new ShiftCloseFinalizationResult(0, 0);
+                var statusUpdatedToCompleted = false;
+                if (string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase))
+                {
+                    closeResult = await OfficialExamShiftCloseHelper.FinalizeInProgressTicketsAsync(
+                        context,
+                        shift.Id,
+                        actor.Id,
+                        now,
+                        ct);
+                    shift.Status = ExamShiftWindow.Completed;
+                    statusUpdatedToCompleted = true;
+                }
+
                 var tickets = await context.StudentExamTickets
                     .AsSplitQuery()
                     .Include(t => t.Student)
                     .Include(t => t.LecturerAudit)
                     .Include(t => t.Submissions)
+                        .ThenInclude(s => s.GradingJob)
                     .Where(t => t.ShiftId == shift.Id)
                     .OrderBy(t => t.SeatNumber)
                     .ToListAsync(ct);
@@ -118,9 +139,28 @@ public sealed class MarkAbsentTicketsCommandHandler(
                 var absentTickets = tickets
                     .Where(OfficialExamTicketScoreHelper.IsEligibleForAbsentMarking)
                     .ToList();
+                var unlockedExistingAbsentTickets = tickets
+                    .Where(t => !t.IsLocked && OfficialExamTicketScoreHelper.IsAbsent(t))
+                    .ToList();
 
-                if (absentTickets.Count == 0)
+                var allAbsentTicketIdSet = absentTickets
+                    .Concat(unlockedExistingAbsentTickets)
+                    .Select(t => t.Id)
+                    .ToHashSet();
+                var allNonAbsentTicketsLocked = tickets
+                    .Where(t => !allAbsentTicketIdSet.Contains(t.Id))
+                    .All(t => t.IsLocked);
+                var shouldSealAbsentTicketsNow = string.Equals(actor.Role, UserRole.ExaminationOfficer, StringComparison.OrdinalIgnoreCase)
+                    || shift.GradingFinalizedAt.HasValue
+                    || allNonAbsentTicketsLocked;
+
+                if (absentTickets.Count == 0 && (!shouldSealAbsentTicketsNow || unlockedExistingAbsentTickets.Count == 0))
                 {
+                    if (statusUpdatedToCompleted || closeResult.AutoSubmittedCount > 0 || closeResult.DemotedToScheduledCount > 0)
+                    {
+                        await context.SaveChangesAsync(ct);
+                    }
+
                     return Result<MarkAbsentTicketsResponseDto>.Success(
                         new MarkAbsentTicketsResponseDto(
                             shift.Id,
@@ -135,12 +175,16 @@ public sealed class MarkAbsentTicketsCommandHandler(
                     ? reasonBody
                     : $"[ABSENT] {reasonBody}";
 
-                var markedCodes = new List<string>(absentTickets.Count);
+                var markedCodes = new List<string>(absentTickets.Count + unlockedExistingAbsentTickets.Count);
 
                 foreach (var ticket in absentTickets)
                 {
-                    ticket.Status = ExamTicketStatus.Audited;
+                    ticket.Status = shouldSealAbsentTicketsNow ? ExamTicketStatus.Locked : ExamTicketStatus.Audited;
                     ticket.SubmittedAt = now;
+                    if (shouldSealAbsentTicketsNow)
+                    {
+                        ticket.IsLocked = true;
+                    }
 
                     var audit = new LecturerAudit
                     {
@@ -150,13 +194,37 @@ public sealed class MarkAbsentTicketsCommandHandler(
                         OriginalAiScore = 0.00m,
                         AuditedScore = 0.00m,
                         OverrideReason = formattedReason,
-                        IsLocked = false,
+                        IsLocked = shouldSealAbsentTicketsNow,
                         AuditedAt = now
                     };
 
                     context.LecturerAudits.Add(audit);
                     ticket.LecturerAudit = audit;
                     markedCodes.Add(ticket.Student?.StudentCode ?? ticket.StudentId.ToString("D"));
+                }
+
+                if (shouldSealAbsentTicketsNow)
+                {
+                    foreach (var existingAbsent in unlockedExistingAbsentTickets)
+                    {
+                        existingAbsent.IsLocked = true;
+                        existingAbsent.Status = ExamTicketStatus.Locked;
+                        if (existingAbsent.LecturerAudit is not null)
+                        {
+                            existingAbsent.LecturerAudit.IsLocked = true;
+                        }
+                        markedCodes.Add(existingAbsent.Student?.StudentCode ?? existingAbsent.StudentId.ToString("D"));
+                    }
+                }
+
+                if (shouldSealAbsentTicketsNow
+                    && !shift.GradingFinalizedAt.HasValue
+                    && tickets.Count > 0
+                    && tickets.All(t => t.IsLocked)
+                    && tickets.All(OfficialExamTicketScoreHelper.HasCompleteScore)
+                    && !tickets.Any(OfficialExamTicketScoreHelper.HasPendingAiRoleplayOutageReview))
+                {
+                    shift.GradingFinalizedAt = now;
                 }
 
                 context.AuditLogs.Add(new AuditLog
@@ -168,8 +236,9 @@ public sealed class MarkAbsentTicketsCommandHandler(
                     EntityId = shift.Id,
                     NewValues = JsonSerializer.Serialize(new
                     {
-                        markedCount = absentTickets.Count,
+                        markedCount = markedCodes.Count,
                         studentCodes = markedCodes,
+                        sealedLocked = shouldSealAbsentTicketsNow,
                         reason = formattedReason
                     }, AuditJsonOptions),
                     CreatedAt = now
@@ -180,10 +249,10 @@ public sealed class MarkAbsentTicketsCommandHandler(
                 return Result<MarkAbsentTicketsResponseDto>.Success(
                     new MarkAbsentTicketsResponseDto(
                         shift.Id,
-                        absentTickets.Count,
+                        markedCodes.Count,
                         markedCodes,
                         now,
-                        $"Đã chốt vắng thi (0.00 điểm) cho {absentTickets.Count} thí sinh."));
+                        $"Đã chốt vắng thi (0.00 điểm) cho {markedCodes.Count} thí sinh."));
             },
             cancellationToken);
     }

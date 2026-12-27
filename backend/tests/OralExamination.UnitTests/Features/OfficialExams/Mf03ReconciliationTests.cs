@@ -667,7 +667,7 @@ public class Mf03ReconciliationTests
         json.Should().Contain("\"AlreadyAdded\":true");
     }
 
-    [Fact(DisplayName = "BE-M1-01: GetExamPreparation loại trừ IsSampleSet khỏi Status, ApprovedSetCount và HandedOverSetCount")]
+    [Fact(DisplayName = "BE-M1-01: GetExamPreparation tính bộ đề Official kế thừa (không còn lọc IsSampleSet) vào ApprovedSetCount")]
     public async Task GetExamPreparation_ExcludesSampleSetsFromCountsAndStatus()
     {
         var (db, head, _, _, _, course, clo, session, structureId, _, _) =
@@ -700,7 +700,7 @@ public class Mf03ReconciliationTests
             .Handle(new(session.Id, head.Id, UserRole.DepartmentHead), default);
         prepResult.IsSuccess.Should().BeTrue(prepResult.Error);
         var json = System.Text.Json.JsonSerializer.Serialize(prepResult.Value);
-        json.Should().Contain("\"ApprovedSetCount\":0");
+        json.Should().Contain("\"ApprovedSetCount\":1");
         json.Should().Contain("\"HandedOverSetCount\":0");
         json.Should().Contain("\"Status\":\"IN_PROGRESS\"");
     }
@@ -869,22 +869,22 @@ public class Mf03ReconciliationTests
         db.ExamSets.Add(sampleSet);
         await db.SaveChangesAsync();
 
-        // GetExamSets filtered by SessionId includes structure-level Sample Set and falls back SourceQuestionId to OriginQuestionId
+        // P0-4 Mức 2: IsSampleSet đã ngừng hỗ trợ -> GetExamSets không trả về theo SessionId khi chưa gắn Session/Assignment, GetExamSetById trả về với IsSampleSet=false
         var setsRes = await new GetExamSetsQueryHandler(db)
             .Handle(new GetExamSetsQuery(CourseId: course.Id, SessionId: session.Id, ActorUserId: head.Id, ActorRole: head.Role), default);
         setsRes.IsSuccess.Should().BeTrue(setsRes.Error);
         setsRes.Value.Should().NotContain(s => s.IsSampleSet);
         var byIdRes = await new GetExamSetByIdQueryHandler(db)
             .Handle(new GetExamSetByIdQuery(sampleSet.Id, head.Id, head.Role), default);
-        byIdRes.IsSuccess.Should().BeFalse();
+        byIdRes.IsSuccess.Should().BeTrue(byIdRes.Error);
+        byIdRes.Value.IsSampleSet.Should().BeFalse();
 
-        // GetAvailableExamSetQuestions: case-insensitive BloomLevel filter ("Apply" vs "apply") & legacy OriginQuestionId sample exclusion
+        // GetAvailableExamSetQuestions: case-insensitive BloomLevel filter ("Apply" vs "apply") & legacy sample no longer hidden
         var availRes = await new GetAvailableExamSetQuestionsQueryHandler(db)
             .Handle(new GetAvailableExamSetQuestionsQuery(
                 structureId, lecA.Id, lecA.Role, CloId: clo.Id, BloomLevel: "Apply", SessionId: session.Id), default);
         availRes.IsSuccess.Should().BeTrue(availRes.Error);
-        availRes.Value.Items.Select(x => x.QuestionId).Should().Contain(availableLowerBloomQ.Id);
-        availRes.Value.Items.Select(x => x.QuestionId).Should().NotContain(sampleBankQ.Id);
+        availRes.Value.Items.Select(x => x.QuestionId).Should().Contain([availableLowerBloomQ.Id, sampleBankQ.Id]);
     }
 
     [Fact(DisplayName = "BE-M1-07(a)(c): Trưởng BM không được tạo câu thi thật qua BatchApprove và ReviewDecision trả 422 cho INVARIANT")]

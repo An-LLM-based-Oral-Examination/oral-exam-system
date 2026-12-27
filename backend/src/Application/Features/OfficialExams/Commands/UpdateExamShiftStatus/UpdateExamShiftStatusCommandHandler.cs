@@ -139,17 +139,30 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
 
                 if (shift.SessionId != Guid.Empty)
                 {
-                    var sessionStatus = await context.OfficialExamSessions
+                    var sessionInfo = await context.OfficialExamSessions
                         .AsNoTracking()
                         .Where(s => s.Id == shift.SessionId)
-                        .Select(s => s.Status)
+                        .Select(s => new { s.Status, s.SemesterId, s.CourseId })
                         .FirstOrDefaultAsync(ct);
 
-                    if (string.Equals(sessionStatus, "concluded", StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(sessionStatus, "cancelled", StringComparison.OrdinalIgnoreCase))
+                    if (sessionInfo is not null)
                     {
-                        return Result<ExamShiftResponse>.Failure(
-                            "CONFLICT: Kỳ thi đã kết thúc hoặc đã hủy, không thể bắt đầu ca thi.");
+                        if (string.Equals(sessionInfo.Status, "concluded", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(sessionInfo.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+                        {
+                            return Result<ExamShiftResponse>.Failure(
+                                "CONFLICT: SESSION_CONCLUDED_OR_CANCELLED: Kỳ thi đã kết thúc hoặc đã hủy, không thể bắt đầu ca thi.");
+                        }
+
+                        var semesterOpenError = await OfficialExamSchedulingHelper.ValidateSemesterOpenForSetupAsync(
+                            context,
+                            sessionInfo.SemesterId,
+                            sessionInfo.CourseId,
+                            ct);
+                        if (semesterOpenError is not null)
+                        {
+                            return Result<ExamShiftResponse>.Failure(semesterOpenError);
+                        }
                     }
                 }
 
@@ -259,6 +272,35 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
             }
             else if (targetStatus == ExamShiftWindow.Cancelled)
             {
+                if (shift.SessionId != Guid.Empty)
+                {
+                    var sessionInfo = await context.OfficialExamSessions
+                        .AsNoTracking()
+                        .Where(s => s.Id == shift.SessionId)
+                        .Select(s => new { s.Status, s.SemesterId, s.CourseId })
+                        .FirstOrDefaultAsync(ct);
+
+                    if (sessionInfo is not null)
+                    {
+                        if (string.Equals(sessionInfo.Status, "concluded", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(sessionInfo.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+                        {
+                            return Result<ExamShiftResponse>.Failure(
+                                "CONFLICT: SESSION_CONCLUDED_OR_CANCELLED: Kỳ thi đã kết thúc hoặc đã hủy, không thể hủy ca thi.");
+                        }
+
+                        var semesterOpenError = await OfficialExamSchedulingHelper.ValidateSemesterOpenForSetupAsync(
+                            context,
+                            sessionInfo.SemesterId,
+                            sessionInfo.CourseId,
+                            ct);
+                        if (semesterOpenError is not null)
+                        {
+                            return Result<ExamShiftResponse>.Failure(semesterOpenError);
+                        }
+                    }
+                }
+
                 var shiftTicketsQuery = context.StudentExamTickets.Where(t => t.ShiftId == shift.Id);
                 var hasProtectedActivity = await ShiftMutationGuard.HasProtectedTicketActivityAsync(
                     context, shiftTicketsQuery, ct);

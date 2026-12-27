@@ -211,7 +211,18 @@ public sealed class UpdateExamTicketCommandHandler : IRequestHandler<UpdateExamT
             || string.Equals(session.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
         {
             return Result<ExamTicketResponse>.Failure(
-                "CONFLICT: Đợt thi đã kết thúc hoặc đã hủy, không thể đổi ghế hoặc chuyển phòng.");
+                "CONFLICT: SESSION_CONCLUDED_OR_CANCELLED: Đợt thi đã kết thúc hoặc đã hủy, không thể đổi ghế hoặc chuyển phòng.");
+        }
+
+        var semesterOpenError = await OfficialExamSchedulingHelper.ValidateSemesterOpenForSetupAsync(
+            _context,
+            session.SemesterId,
+            session.CourseId,
+            cancellationToken,
+            _clock);
+        if (semesterOpenError is not null)
+        {
+            return Result<ExamTicketResponse>.Failure(semesterOpenError);
         }
 
         if (sourceShift.IsExamPublished
@@ -276,6 +287,22 @@ public sealed class UpdateExamTicketCommandHandler : IRequestHandler<UpdateExamT
             {
                 return Result<ExamTicketResponse>.Failure(
                     $"CONFLICT: Sinh viên đã có vé thi tại phòng {loadedTarget.RoomLab}.");
+            }
+
+            var demandError = await ExamSetAllocationPlan.CheckDemandAsync(
+                _context,
+                sourceShift.SessionId,
+                session.ExamDistributionMode,
+                session.RequiredSetCount,
+                new System.Collections.Generic.Dictionary<Guid, int>
+                {
+                    [loadedTarget.Id] = 1,
+                    [sourceShift.Id] = -1
+                },
+                cancellationToken);
+            if (demandError is not null)
+            {
+                return Result<ExamTicketResponse>.Failure(demandError);
             }
 
             targetShift = loadedTarget;

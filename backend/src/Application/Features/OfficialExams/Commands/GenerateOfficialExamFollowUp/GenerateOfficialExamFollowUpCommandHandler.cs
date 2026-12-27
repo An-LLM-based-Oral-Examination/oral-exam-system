@@ -1198,25 +1198,19 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         tracked.FollowUpGenerationCompletedAt = nowUtc;
         tracked.FollowUpCompensatedSeconds = 0;
 
-        if (terminalStatus == OfficialExamRules.FollowUpStatusSkippedSystemError &&
-            tracked.FinalScore == null && tracked.AiScore == null && tracked.GradingStatus != "audited" &&
-            await context.ExamStructureSlots.AnyAsync(s => s.Id == slotId &&
-                s.QuestionType.ArchetypeCode == QuestionArchetype.AiRoleplay, cancellationToken))
+        if (terminalStatus == OfficialExamRules.FollowUpStatusSkippedSystemError)
         {
-            // Route incomplete conversations through the existing lecturer audit path.
-            tracked.GradingStatus = "failed";
-            tracked.IsSuspicious = true;
-            if (string.IsNullOrWhiteSpace(tracked.SuspiciousReason))
+            // Keep the grading job pending (preserving WaitForSectionStateId) so OfficialExamGradingWorker
+            // still runs STT + AI grading on any spoken turns and flags 0-turn / partial AI Roleplay outages.
+            var pendingJob = await context.GradingJobs
+                .FirstOrDefaultAsync(j => j.SubmissionId == tracked.Id, cancellationToken);
+            if (pendingJob is not null
+                && string.Equals(pendingJob.Status, "pending", StringComparison.OrdinalIgnoreCase)
+                && pendingJob.NextAttemptAt.HasValue
+                && pendingJob.NextAttemptAt.Value > nowUtc)
             {
-                tracked.SuspiciousReason = "[SYSTEM_FALLBACK] Lượt hỏi phụ AI Roleplay không khả dụng — cần Giảng viên hậu kiểm.";
-            }
-            var job = await context.GradingJobs.FirstOrDefaultAsync(j => j.SubmissionId == tracked.Id, cancellationToken);
-            if (job != null)
-            {
-                job.Status = "completed";
-                job.NextAttemptAt = job.LockedUntil = null;
-                job.CompletedAt = job.UpdatedAt = nowUtc;
-                job.LastError = "FOLLOW_UP_UNAVAILABLE: Lecturer review required";
+                pendingJob.NextAttemptAt = nowUtc;
+                pendingJob.UpdatedAt = nowUtc;
             }
         }
 

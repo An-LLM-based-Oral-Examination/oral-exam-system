@@ -46,7 +46,7 @@ public sealed class RemoveSessionCandidateCommandHandler(IApplicationDbContext c
         var session = await context.OfficialExamSessions
             .AsNoTracking()
             .Where(s => s.Id == request.SessionId)
-            .Select(s => new { s.Id, s.Status, s.ExamAttemptType })
+            .Select(s => new { s.Id, s.Status, s.ExamAttemptType, s.SemesterId, s.CourseId })
             .FirstOrDefaultAsync(cancellationToken);
 
         if (session is null)
@@ -55,10 +55,26 @@ public sealed class RemoveSessionCandidateCommandHandler(IApplicationDbContext c
         }
 
         var normalizedSessionStatus = session.Status?.Trim().ToLowerInvariant() ?? "scheduled";
-        if (normalizedSessionStatus is "concluded" or "cancelled" or "grading" or "auditing")
+        if (normalizedSessionStatus is "concluded" or "cancelled")
         {
             return Result<bool>.Failure(
-                "CONFLICT: Không thể xóa thí sinh khỏi kỳ thi đã kết thúc, đã hủy hoặc đang trong giai đoạn chấm/hậu kiểm.");
+                "CONFLICT: SESSION_CONCLUDED_OR_CANCELLED: Không thể xóa thí sinh khỏi kỳ thi đã kết thúc hoặc đã hủy.");
+        }
+
+        if (normalizedSessionStatus is "grading" or "auditing")
+        {
+            return Result<bool>.Failure(
+                "CONFLICT: Không thể xóa thí sinh khỏi kỳ thi đang trong giai đoạn chấm/hậu kiểm.");
+        }
+
+        var semesterOpenError = await Common.OfficialExamSchedulingHelper.ValidateSemesterOpenForSetupAsync(
+            context,
+            session.SemesterId,
+            session.CourseId,
+            cancellationToken);
+        if (semesterOpenError is not null)
+        {
+            return Result<bool>.Failure(semesterOpenError);
         }
 
         var candidate = await context.OfficialExamCandidates

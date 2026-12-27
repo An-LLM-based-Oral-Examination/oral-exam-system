@@ -48,6 +48,30 @@ public sealed class DeleteExamShiftCommandHandler(IApplicationDbContext context)
     {
             var shift = await context.RealExamSessionShifts.FirstOrDefaultAsync(s => s.Id == request.ShiftId, ct);
             if (shift is null) return Result.Failure(OfficialExamErrors.ShiftNotFound);
+            var sessionInfo = await context.OfficialExamSessions
+                .AsNoTracking()
+                .Where(s => s.Id == shift.SessionId)
+                .Select(s => new { s.Status, s.SemesterId, s.CourseId, s.RequiredSetCount, s.HandedOverAt, s.ExamDistributionMode })
+                .FirstOrDefaultAsync(ct);
+            if (sessionInfo is not null)
+            {
+                if (string.Equals(sessionInfo.Status, "concluded", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(sessionInfo.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+                {
+                    return Result.Failure("CONFLICT: SESSION_CONCLUDED_OR_CANCELLED: Kỳ thi đã kết thúc hoặc đã hủy, không thể xóa ca thi.");
+                }
+
+                var semesterOpenError = await Common.OfficialExamSchedulingHelper.ValidateSemesterOpenForSetupAsync(
+                    context,
+                    sessionInfo.SemesterId,
+                    sessionInfo.CourseId,
+                    ct);
+                if (semesterOpenError is not null)
+                {
+                    return Result.Failure(semesterOpenError);
+                }
+            }
+
             var conflict = await ShiftMutationGuard.Conflict(
                 context,
                 shift,
@@ -60,11 +84,6 @@ public sealed class DeleteExamShiftCommandHandler(IApplicationDbContext context)
             int? previousRequiredSetCount = null;
             int? updatedRequiredSetCount = null;
 
-            var sessionInfo = await context.OfficialExamSessions
-                .AsNoTracking()
-                .Where(s => s.Id == shift.SessionId)
-                .Select(s => new { s.RequiredSetCount, s.HandedOverAt, s.ExamDistributionMode })
-                .FirstOrDefaultAsync(ct);
             if (sessionInfo is not null && (sessionInfo.HandedOverAt.HasValue || sessionInfo.RequiredSetCount.HasValue))
             {
                 var remainingRooms = await ExamPaperRules.ActiveRooms(context, [shift.SessionId])

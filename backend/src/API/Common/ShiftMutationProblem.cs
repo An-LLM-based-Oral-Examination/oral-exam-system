@@ -21,6 +21,8 @@ public static class ShiftMutationProblem
 
     public static ObjectResult Create(string error)
     {
+        var stripped = StripInternalPrefix(error);
+        var (parsedMachineCode, _, cleanDetail) = OfficialExamProblemHelper.ParseMachineCodeAndMetadata(stripped);
         var code = ShiftMutationErrors.Code(error);
         var status = code is not null || error.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) ? 409
             : error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase)
@@ -31,6 +33,7 @@ public static class ShiftMutationProblem
                 || error == OfficialExamErrors.SessionNotFound || error == InClassShiftErrors.ClassNotFound ? 404
             : error.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase)
                 || InClassShiftErrors.IsUnprocessablePoolError(error) ? 422 : 400;
+        code ??= parsedMachineCode;
         code ??= status switch
         {
             403 => "SHIFT_FORBIDDEN",
@@ -39,7 +42,9 @@ public static class ShiftMutationProblem
             422 => InClassShiftErrors.IsPoolSpecificError(error) ? "SHIFT_UNPROCESSABLE_POOL" : "SHIFT_UNPROCESSABLE",
             _ => "SHIFT_INVALID_INPUT"
         };
-        var detail = StripInternalPrefix(error);
+        var detail = parsedMachineCode is not null && !string.IsNullOrWhiteSpace(cleanDetail)
+            ? cleanDetail
+            : stripped;
         var problem = new ProblemDetails
         {
             Status = status,

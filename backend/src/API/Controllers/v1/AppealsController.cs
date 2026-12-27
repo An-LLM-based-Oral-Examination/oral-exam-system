@@ -304,7 +304,7 @@ public class AppealsController : ControllerBase
     [HttpGet("{appealId:guid}/evidence")]
     [HttpGet("/api/v1/lecturer/appeals/{appealId:guid}/evidence")]
     [HttpGet("/api/v1/examination-officer/appeals/{appealId:guid}/evidence")]
-    [Authorize(Roles = "lecturer,examination_officer")]
+    [Authorize(Roles = "lecturer,department_head,examination_officer")]
     [ProducesResponseType(typeof(AuditEvidenceItemDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
@@ -343,7 +343,7 @@ public class AppealsController : ControllerBase
     /// </summary>
     [HttpPut("{id:guid}/regrade")]
     [HttpPut("/api/v1/lecturer/appeals/{id:guid}/regrade")]
-    [Authorize(Roles = "lecturer")]
+    [Authorize(Roles = "lecturer,department_head")]
     public async Task<IActionResult> Regrade(
         Guid id,
         [FromBody] RegradeAppealRequestDto request,

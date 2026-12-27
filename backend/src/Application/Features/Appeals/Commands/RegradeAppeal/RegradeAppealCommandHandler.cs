@@ -46,7 +46,7 @@ public sealed class RegradeAppealCommandHandler(
     {
         var lecturer = await _context.Users.AsNoTracking()
             .FirstOrDefaultAsync(u => u.Id == request.LecturerId, cancellationToken);
-        if (lecturer is null || !lecturer.IsActive || lecturer.Role != UserRole.Lecturer)
+        if (lecturer is null || !lecturer.IsActive || lecturer.Role is not (UserRole.Lecturer or UserRole.DepartmentHead))
         {
             return Result<AppealResponseDto>.Failure("FORBIDDEN: Chỉ giảng viên đang hoạt động mới được gửi kết quả chấm lại.");
         }

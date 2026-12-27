@@ -71,4 +71,5 @@ public sealed record ReorganizeSessionShiftsResponse(
     int? CurrentRequiredSetCount,
     int MinimumRequiredSetCount,
     List<ReorganizeShiftConflictDto> Conflicts,
-    List<ReorganizeRoomPreviewDto> RoomPreviews);
+    List<ReorganizeRoomPreviewDto> RoomPreviews,
+    string? BufferWarning = null);

@@ -37,7 +37,7 @@ public sealed class GetDepartmentActivityHandler(IApplicationDbContext db)
                 g.Key.CourseId, g.Key.FullName, g.Key.ReviewedAt!.Value, g.Count())).ToListAsync(ct);
 
         var papers = await db.ExamSets
-            .Where(p => courses.Contains(p.CourseId) && p.IsActive && !p.IsSampleSet &&
+            .Where(p => courses.Contains(p.CourseId) && p.IsActive &&
                 (p.Assignment == null || p.Assignment.SessionId == null) && p.ApprovedAt.HasValue &&
                 (p.Status == ExamSetStatus.Official || p.Status == ExamSetStatus.HandedOver))
             .OrderByDescending(p => p.ApprovedAt).ThenBy(p => p.Id).Take(limit)

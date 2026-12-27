@@ -814,17 +814,17 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
         };
         var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
         course.SemesterId = semester.Id;
-        // Only OFFICIAL (not handed over via OfficialExamSessionSet) and sample set exist -> must NOT be picked!
+        // Only OFFICIAL (not handed over via OfficialExamSessionSet) and inactive set exist -> must NOT be picked!
         var officialOnlySet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "OFF-01", Status = ExamSetStatus.Official, IsActive = true };
-        var sampleSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "SAMPLE-01", Status = ExamSetStatus.Official, IsSampleSet = true, IsActive = true };
+        var inactiveSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "INACTIVE-01", Status = ExamSetStatus.Official, IsSampleSet = false, IsActive = false };
         var session = new OfficialExamSession { Id = Guid.NewGuid(), SemesterId = semester.Id, CourseId = course.Id, ExamStructureId = structure.Id, Title = "Session", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow) };
-        var sampleSessionSet = new OfficialExamSessionSet
+        var inactiveSessionSet = new OfficialExamSessionSet
         {
             Id = Guid.NewGuid(),
             SessionId = session.Id,
             SemesterId = semester.Id,
             CourseId = course.Id,
-            ExamSetId = sampleSet.Id,
+            ExamSetId = inactiveSet.Id,
             StructureId = structure.Id,
             SourceType = SessionSetSourceType.FromBank,
             HandedOverBy = officer.Id,
@@ -837,9 +837,9 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
         db.Courses.Add(course);
         db.ExamStructures.Add(structure);
         db.ExamQuestions.Add(approvedQuestion);
-        db.ExamSets.AddRange(officialOnlySet, sampleSet);
+        db.ExamSets.AddRange(officialOnlySet, inactiveSet);
         db.OfficialExamSessions.Add(session);
-        db.OfficialExamSessionSets.Add(sampleSessionSet);
+        db.OfficialExamSessionSets.Add(inactiveSessionSet);
         db.RealExamSessionShifts.Add(shift);
         await db.SaveChangesAsync();
 

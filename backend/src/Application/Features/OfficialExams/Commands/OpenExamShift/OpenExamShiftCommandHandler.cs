@@ -2,8 +2,10 @@ using System.Text.Json;
 using FluentValidation;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common.Authorization;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.Notifications;
 using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
@@ -47,12 +49,14 @@ public sealed class OpenExamShiftCommandHandler : IRequestHandler<OpenExamShiftC
         }
 
         return await _context.ExecuteOfficialShiftScheduleBatchAsync(
-            async ct =>
-            {
+            batchCt => _context.ExecuteOfficialSessionAllocationAsync(
+                request.SessionId,
+                async ct =>
+                {
                 var session = await _context.OfficialExamSessions
                     .AsNoTracking()
                     .Where(s => s.Id == request.SessionId)
-                    .Select(s => new { s.Id, s.Status, s.ExamAttemptType, s.SemesterId, s.CourseId, s.ExamStructureId, s.RequiredSetCount, s.ExamDistributionMode })
+                    .Select(s => new { s.Id, s.Status, s.Title, s.ExamAttemptType, s.SemesterId, s.CourseId, s.ExamStructureId, s.RequiredSetCount, s.HandedOverAt, s.PreparationDeadline, s.ExamDistributionMode })
                     .FirstOrDefaultAsync(ct);
                 if (session is null)
                 {
@@ -63,7 +67,17 @@ public sealed class OpenExamShiftCommandHandler : IRequestHandler<OpenExamShiftC
                     || string.Equals(session.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
                 {
                     return Result<ExamShiftResponse>.Failure(
-                        "CONFLICT: Không thể mở thêm ca thi cho kỳ thi đã kết thúc hoặc đã hủy.");
+                        "CONFLICT: SESSION_CONCLUDED_OR_CANCELLED: Không thể mở thêm ca thi cho kỳ thi đã kết thúc hoặc đã hủy.");
+                }
+
+                var semesterOpenError = await OfficialExamSchedulingHelper.ValidateSemesterOpenForSetupAsync(
+                    _context,
+                    session.SemesterId,
+                    session.CourseId,
+                    ct);
+                if (semesterOpenError is not null)
+                {
+                    return Result<ExamShiftResponse>.Failure(semesterOpenError);
                 }
 
                 var semesterWindowError = await OfficialExamSchedulingHelper.ValidateShiftWithinSemesterAsync(
@@ -83,6 +97,25 @@ public sealed class OpenExamShiftCommandHandler : IRequestHandler<OpenExamShiftC
                     return Result<ExamShiftResponse>.Failure(
                         $"UNPROCESSABLE: SHIFT_DURATION_TOO_SHORT: Độ dài ca thi ({(int)Math.Floor(shiftDurationMinutes)} phút) phải tối thiểu {OfficialExamRules.MinShiftDurationMinutes} phút.");
                 }
+
+                var blueprintMinutes = await ExamPaperRules.ResolveBlueprintDurationMinutesAsync(
+                    _context,
+                    session.Id,
+                    session.ExamStructureId,
+                    ct);
+                if (blueprintMinutes.HasValue && shiftDurationMinutes < blueprintMinutes.Value)
+                {
+                    return Result<ExamShiftResponse>.Failure(
+                        ExamPaperRules.BuildShortShiftDurationError(shiftDurationMinutes, blueprintMinutes.Value));
+                }
+
+                var bufferWarning = await ExamPaperRules.ResolveShiftBufferWarningAsync(
+                    _context,
+                    session.Id,
+                    blueprintMinutes,
+                    session.CourseId,
+                    shiftDurationMinutes,
+                    ct);
 
                 if (request.ExaminerUserId == request.ProctorUserId)
                 {
@@ -134,6 +167,7 @@ public sealed class OpenExamShiftCommandHandler : IRequestHandler<OpenExamShiftC
                     && session.ExamDistributionMode is ExamDistributionModes.SharedPerShift or ExamDistributionModes.UniquePerStudent)
                 {
                     var rooms = await ExamPaperRules.ActiveRooms(_context, [session.Id]).ToListAsync(ct);
+                    var hasPublishedShift = rooms.Any(r => r.IsExamPublished);
                     rooms.Add(new ExamPaperRules.RoomDemand(
                         session.Id,
                         request.MaxSeats,
@@ -153,10 +187,65 @@ public sealed class OpenExamShiftCommandHandler : IRequestHandler<OpenExamShiftC
                         : (candidateCount > 0 ? Math.Max(demand.Minimum, demand.Suggested) : demand.Minimum);
                     if (requiredForNewShift > requested)
                     {
-                        var message = session.ExamDistributionMode == ExamDistributionModes.SharedPerShift
-                            ? $"CONFLICT: Cần ít nhất {demand.Minimum} bộ đề cho {demand.Minimum} ca thi. Số bộ đề đã yêu cầu là {requested}."
-                            : $"CONFLICT: Cần ít nhất {requiredForNewShift} bộ đề cho chế độ phát đề riêng từng sinh viên (UNIQUE_PER_STUDENT) với lịch thi mới. Số bộ đề đã yêu cầu là {requested}.";
-                        return Result<ExamShiftResponse>.Failure(message);
+                        if (session.ExamDistributionMode == ExamDistributionModes.SharedPerShift
+                            && string.Equals(session.Status, "scheduled", StringComparison.OrdinalIgnoreCase)
+                            && !hasPublishedShift)
+                        {
+                            var hasActiveHandover = session.HandedOverAt.HasValue
+                                || await _context.OfficialExamSessionSets.AsNoTracking()
+                                    .AnyAsync(ss => ss.SessionId == session.Id && ss.RevokedAt == null, ct);
+                            if (!hasActiveHandover)
+                            {
+                                var trackedSession = await _context.OfficialExamSessions
+                                    .Include(s => s.Course)
+                                        .ThenInclude(c => c.AcademicProgram)
+                                    .FirstOrDefaultAsync(s => s.Id == session.Id, ct);
+                                if (trackedSession is not null)
+                                {
+                                    trackedSession.RequiredSetCount = requiredForNewShift;
+                                    _context.AuditLogs.Add(new AuditLog
+                                    {
+                                        UserId = request.ActorUserId,
+                                        EntityName = "official_exam_sessions",
+                                        EntityId = session.Id,
+                                        Action = "UPDATE_PREPARATION_COUNT",
+                                        OldValues = requested.ToString(),
+                                        NewValues = requiredForNewShift.ToString(),
+                                        CreatedAt = DateTime.UtcNow
+                                    });
+                                    var departmentHeadId = AcademicCourseOwnership.EffectiveDepartmentHead(trackedSession.Course);
+                                    if (departmentHeadId.HasValue
+                                        && departmentHeadId.Value != request.ActorUserId
+                                        && await _context.Users.AsNoTracking().AnyAsync(u => u.Id == departmentHeadId.Value && u.IsActive, ct))
+                                    {
+                                        var deadlineLabel = session.PreparationDeadline.HasValue
+                                            ? $" (hạn bàn giao: {session.PreparationDeadline.Value.AddHours(7):dd/MM/yyyy HH:mm})"
+                                            : string.Empty;
+                                        _context.Notifications.Add(WorkflowNotificationFactory.Create(
+                                            departmentHeadId.Value,
+                                            WorkflowNotificationTypes.ExamPreparationRequested,
+                                            $"Điều chỉnh số đề thi {trackedSession.Course.Code}",
+                                            $"Phòng Khảo thí mở thêm ca thi nên số đề đợt thi {trackedSession.Title} tự động tăng từ {requested} thành {requiredForNewShift} bộ{deadlineLabel}.",
+                                            "official_exam_session",
+                                            session.Id,
+                                            new Dictionary<string, string?>
+                                            {
+                                                ["sessionId"] = session.Id.ToString(),
+                                                ["courseCode"] = trackedSession.Course.Code
+                                            }));
+                                    }
+                                }
+                            }
+                            // Sau bàn giao (hasActiveHandover == true): cho phép mở ca mới để tăng số nhóm ca (MaxAllowedSets),
+                            // Khảo thí sau đó gọi UpdateRequest để nâng RequiredSetCount và Trưởng BM bàn giao bổ sung nối tiếp.
+                        }
+                        else
+                        {
+                            var message = session.ExamDistributionMode == ExamDistributionModes.SharedPerShift
+                                ? $"CONFLICT: Cần ít nhất {demand.Minimum} bộ đề cho {demand.Minimum} ca thi. Số bộ đề đã yêu cầu là {requested}."
+                                : $"CONFLICT: Cần ít nhất {requiredForNewShift} bộ đề cho chế độ phát đề riêng từng sinh viên (UNIQUE_PER_STUDENT) với lịch thi mới. Số bộ đề đã yêu cầu là {requested}.";
+                            return Result<ExamShiftResponse>.Failure(message);
+                        }
                     }
                 }
 
@@ -233,8 +322,10 @@ public sealed class OpenExamShiftCommandHandler : IRequestHandler<OpenExamShiftC
                     EnableFocusMonitoring: shift.EnableFocusMonitoring,
                     PolicyVersion: shift.PolicyVersion,
                     OriginalStartTime: shift.OriginalStartTime,
-                    OriginalEndTime: shift.OriginalEndTime));
-            },
+                    OriginalEndTime: shift.OriginalEndTime,
+                    BufferWarning: bufferWarning));
+                },
+                batchCt),
             cancellationToken);
     }
 }

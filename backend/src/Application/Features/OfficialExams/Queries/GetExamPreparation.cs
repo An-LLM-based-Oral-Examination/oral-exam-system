@@ -36,7 +36,7 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
             if (!await OfficialExamAuthorization.CanAccessCourseForExamSetAsync(db, set.CourseId, r.ActorId, r.ActorRole, true, ct) ||
                 (r.ActorRole == UserRole.Lecturer && set.CreatedBy != r.ActorId) ||
                 (r.ActorRole == UserRole.ExaminationOfficer && !isHandedOver) ||
-                (r.ActorRole == UserRole.DepartmentHead && !set.IsSampleSet && set.Status == ExamSetStatus.Draft && set.CreatedBy != r.ActorId))
+                (r.ActorRole == UserRole.DepartmentHead && set.Status == ExamSetStatus.Draft && set.CreatedBy != r.ActorId))
                 return Result<object>.Failure(OfficialExamErrors.Forbidden);
 
             if (r.Duplicates)
@@ -242,7 +242,7 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
             .ToDictionary(g => g.Key, g => g.ToList());
 
         var officialSetsByCourse = (await db.ExamSets.AsNoTracking()
-            .Where(e => visibleCourseIds.Contains(e.CourseId) && e.IsActive && !e.IsSampleSet && e.Status == ExamSetStatus.Official)
+            .Where(e => visibleCourseIds.Contains(e.CourseId) && e.IsActive && e.Status == ExamSetStatus.Official)
             .Select(e => new { e.CourseId, e.Id, e.StructureId })
             .ToListAsync(ct))
             .GroupBy(e => e.CourseId)
@@ -323,8 +323,35 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
                 (null, int ho) => ho,
                 _ => (int?)null
             };
+            var validShiftDurations = shifts
+                .Where(sh => sh.StartTime != default && sh.EndTime != default)
+                .Select(sh => (sh.EndTime - sh.StartTime).TotalMinutes)
+                .ToList();
             var hasShiftDurationMismatch = effectiveRequiredDurationMinutes.HasValue
-                && shifts.Any(sh => (sh.EndTime - sh.StartTime).TotalMinutes < effectiveRequiredDurationMinutes.Value);
+                && validShiftDurations.Any(d => d < effectiveRequiredDurationMinutes.Value);
+            string? bufferWarning = null;
+            if (effectiveRequiredDurationMinutes.HasValue && validShiftDurations.Count > 0)
+            {
+                var isBoundBlueprint = x.ExamStructure is not null || maxHandedOverDurationMinutes.HasValue;
+                if (!isBoundBlueprint)
+                {
+                    bufferWarning = ExamPaperRules.BuildAdvisoryTightBufferWarning(
+                        validShiftDurations,
+                        effectiveRequiredDurationMinutes.Value);
+                }
+                else if (hasShiftDurationMismatch)
+                {
+                    bufferWarning = ExamPaperRules.BuildShortShiftDurationHumanMessage(
+                        validShiftDurations.Min(),
+                        effectiveRequiredDurationMinutes.Value);
+                }
+                else
+                {
+                    bufferWarning = ExamPaperRules.BuildTightBufferWarning(
+                        validShiftDurations,
+                        effectiveRequiredDurationMinutes.Value);
+                }
+            }
 
             var handedOverCount = handedOverSets.Count;
             var requiredSetCount = x.RequiredSetCount ?? 0;
@@ -368,8 +395,8 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
                 RequiredSetCount = requiredSetCount,
                 x.ExamDistributionMode,
                 CanUpdateRequiredSetCount = r.ActorRole == UserRole.ExaminationOfficer && sessionIsRevocable
-                    && x.PreparationRequestedAt.HasValue && !x.HandedOverAt.HasValue && handedOverCount == 0,
-                MinimumRequiredSetCount = requiredMinimum,
+                    && x.PreparationRequestedAt.HasValue,
+                MinimumRequiredSetCount = Math.Max(requiredMinimum, handedOverCount),
                 MaximumRequiredSetCount = maxAllowed,
                 SuggestedRequiredSetCount = demand.Suggested,
                 IsSetCountEstimate = demand.IsEstimate,
@@ -378,6 +405,7 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
                 BlueprintVersion = blueprintVersion,
                 BlueprintDurationMinutes = blueprintDurationMinutes,
                 HasShiftDurationMismatch = hasShiftDurationMismatch,
+                BufferWarning = bufferWarning,
                 HandedOverSets = handedOverSets,
                 x.ReusePercent,
                 Deadline = x.PreparationDeadline,

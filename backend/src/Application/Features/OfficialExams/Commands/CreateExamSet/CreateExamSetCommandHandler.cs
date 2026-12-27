@@ -34,7 +34,10 @@ public sealed class CreateExamSetCommandHandler(IApplicationDbContext db) : IReq
                 db, r.CourseId, r.ActorUserId, r.ActorRole, allowExaminationOfficer: false, ct))
             return Result<ExamSetDto>.Failure(OfficialExamErrors.Forbidden);
 
-        if (r.IsSampleSet || r.ActorRole == UserRole.DepartmentHead)
+        if (r.IsSampleSet)
+            return Result<ExamSetDto>.Failure("FORBIDDEN: Tính năng tạo Đề mẫu (IsSampleSet) đã ngừng hỗ trợ.");
+
+        if (r.ActorRole == UserRole.DepartmentHead)
             return Result<ExamSetDto>.Failure("FORBIDDEN: Chỉ giảng viên được tạo bộ đề thi thật.");
 
         var structure = await db.ExamStructures
@@ -68,9 +71,43 @@ public sealed class CreateExamSetCommandHandler(IApplicationDbContext db) : IReq
                 return Result<ExamSetDto>.Failure(OfficialExamErrors.Forbidden);
             }
 
-            if (assignment.SessionId.HasValue && (assignment.Session is null || assignment.Session.Status != "scheduled"))
+            if (assignment.SessionId.HasValue)
             {
-                return Result<ExamSetDto>.Failure("CONFLICT: Kỳ thi gắn với phân công đã qua giai đoạn chuẩn bị.");
+                if (assignment.Session is null)
+                {
+                    return Result<ExamSetDto>.Failure("CONFLICT: Kỳ thi gắn với phân công đã qua giai đoạn chuẩn bị.");
+                }
+
+                if (string.Equals(assignment.Session.Status, "concluded", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(assignment.Session.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+                {
+                    return Result<ExamSetDto>.Failure(
+                        "CONFLICT: SESSION_CONCLUDED_OR_CANCELLED: Kỳ thi gắn với phân công đã kết thúc hoặc đã hủy, không thể tạo bộ đề.");
+                }
+
+                if (assignment.Session.Status != "scheduled")
+                {
+                    return Result<ExamSetDto>.Failure("CONFLICT: Kỳ thi gắn với phân công đã qua giai đoạn chuẩn bị.");
+                }
+
+                var assignmentSemesterError = await OfficialExamSchedulingHelper.ValidateSemesterOpenForSetupAsync(
+                    db,
+                    assignment.Session.SemesterId,
+                    assignment.Session.CourseId,
+                    ct);
+                if (assignmentSemesterError is not null)
+                {
+                    return Result<ExamSetDto>.Failure(assignmentSemesterError);
+                }
+            }
+
+            if (assignment.SessionId.HasValue
+                && assignment.Session is not null
+                && assignment.Session.ExamStructureId.HasValue
+                && assignment.StructureId != assignment.Session.ExamStructureId.Value)
+            {
+                return Result<ExamSetDto>.Failure(
+                    "CONFLICT: ASSIGNMENT_BLUEPRINT_OUTDATED: Bộ đề/phân công thuộc phiên bản Khung đề cũ không còn khớp với Khung đề hiện tại của kỳ thi.");
             }
 
             effectiveSessionId = assignment.SessionId;
@@ -82,13 +119,38 @@ public sealed class CreateExamSetCommandHandler(IApplicationDbContext db) : IReq
 
         if (!r.AssignmentId.HasValue && r.SessionId.HasValue && r.SessionId.Value != Guid.Empty)
         {
-            var validSession = await db.OfficialExamSessions.AsNoTracking()
-                .AnyAsync(s => s.Id == r.SessionId.Value && s.CourseId == r.CourseId, ct);
-            if (!validSession)
+            var session = await db.OfficialExamSessions.AsNoTracking()
+                .Where(s => s.Id == r.SessionId.Value && s.CourseId == r.CourseId)
+                .Select(s => new { s.Id, s.Status, s.SemesterId, s.CourseId })
+                .FirstOrDefaultAsync(ct);
+            if (session is null)
             {
                 return Result<ExamSetDto>.Failure("UNPROCESSABLE: Kỳ thi (SessionId) không tồn tại hoặc không thuộc cùng môn học với Bộ đề.");
             }
-            effectiveSessionId = r.SessionId.Value;
+
+            if (string.Equals(session.Status, "concluded", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(session.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+            {
+                return Result<ExamSetDto>.Failure(
+                    "CONFLICT: SESSION_CONCLUDED_OR_CANCELLED: Kỳ thi đã kết thúc hoặc đã hủy, không thể tạo bộ đề cho kỳ thi này.");
+            }
+
+            if (session.Status != "scheduled")
+            {
+                return Result<ExamSetDto>.Failure("CONFLICT: Kỳ thi đã qua giai đoạn chuẩn bị.");
+            }
+
+            var sessionSemesterError = await OfficialExamSchedulingHelper.ValidateSemesterOpenForSetupAsync(
+                db,
+                session.SemesterId,
+                session.CourseId,
+                ct);
+            if (sessionSemesterError is not null)
+            {
+                return Result<ExamSetDto>.Failure(sessionSemesterError);
+            }
+
+            effectiveSessionId = session.Id;
         }
 
         var code = string.Empty;
@@ -171,6 +233,7 @@ public sealed class CreateExamSetCommandHandler(IApplicationDbContext db) : IReq
             CreatedBy = r.ActorUserId,
             SetCode = code,
             Status = ExamSetStatus.Draft,
+            IsSampleSet = false,
             IsActive = true,
             GeneratedAt = now
         };
@@ -217,10 +280,6 @@ public sealed class CreateExamSetCommandHandler(IApplicationDbContext db) : IReq
         try
         {
             await db.SaveChangesAsync(ct);
-        }
-        catch (DbUpdateException ex) when (IsActiveSampleSetUniqueConflict(ex))
-        {
-            return Result<ExamSetDto>.Failure("CONFLICT: Mỗi phiên bản Khung đề chỉ được có tối đa 1 Bộ Đề Mẫu (Sample Set) đang hoạt động.");
         }
         catch (DbUpdateException ex) when (IsActiveSetCodeUniqueConflict(ex))
         {
@@ -282,7 +341,7 @@ public sealed class CreateExamSetCommandHandler(IApplicationDbContext db) : IReq
             ApprovedAt = set.ApprovedAt,
             HandedOverAt = null,
             GeneratedAt = set.GeneratedAt,
-            IsSampleSet = set.IsSampleSet,
+            IsSampleSet = false,
             IsActive = set.IsActive,
             OverlapSeverity = "NONE",
             YellowOverlapRatio = 0m,
@@ -372,21 +431,6 @@ public sealed class CreateExamSetCommandHandler(IApplicationDbContext db) : IReq
                 })
                 .ToList()
         });
-    }
-
-    private static bool IsActiveSampleSetUniqueConflict(DbUpdateException ex)
-    {
-        for (Exception? current = ex; current is not null; current = current.InnerException)
-        {
-            var constraintName = current.GetType().GetProperty("ConstraintName")?.GetValue(current) as string;
-            if (string.Equals(constraintName, "uq_exam_sets_active_sample_structure", StringComparison.OrdinalIgnoreCase)
-                || current.Message.Contains("uq_exam_sets_active_sample_structure", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private static bool IsActiveSetCodeUniqueConflict(DbUpdateException ex)

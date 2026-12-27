@@ -8,6 +8,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
@@ -61,32 +62,49 @@ public sealed class UpdateOfficialExamSessionCommandHandler(
             return Result<OfficialExamSessionResponse>.Failure($"NOT_FOUND: {OfficialExamErrors.SessionNotFound}");
         }
 
+        if (string.Equals(session.Status, "concluded", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(session.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+        {
+            return Result<OfficialExamSessionResponse>.Failure(
+                "CONFLICT: SESSION_CONCLUDED_OR_CANCELLED: Kỳ thi đã kết thúc hoặc đã hủy, không thể chỉnh sửa thông tin kỳ thi.");
+        }
+
         if (!string.Equals(session.Status, "scheduled", StringComparison.OrdinalIgnoreCase))
         {
             return Result<OfficialExamSessionResponse>.Failure(
                 "CONFLICT: Chỉ có thể chỉnh sửa đợt thi đang ở trạng thái Đã lên lịch.");
         }
 
-        var hasNonCancelledShifts = await context.RealExamSessionShifts
+        var hasPublishedOrStartedShift = await context.RealExamSessionShifts
             .AsNoTracking()
             .AnyAsync(
-                sh => sh.SessionId == session.Id && sh.Status.ToLower() != ExamShiftWindow.Cancelled,
+                sh => sh.SessionId == session.Id
+                    && sh.Status.ToLower() != ExamShiftWindow.Cancelled
+                    && (sh.IsExamPublished
+                        || sh.PublishedAt != null
+                        || sh.Status.ToLower() != ExamShiftWindow.Scheduled),
                 cancellationToken);
 
-        if (hasNonCancelledShifts)
+        if (hasPublishedOrStartedShift)
         {
             return Result<OfficialExamSessionResponse>.Failure(
-                "CONFLICT: Kỳ thi đã có ca thi phòng Lab đang hoạt động, không thể chỉnh sửa thông tin kỳ thi.");
+                "CONFLICT: Kỳ thi đã có ca thi mở đề hoặc đã bắt đầu diễn ra, không thể chỉnh sửa thông tin kỳ thi.");
         }
 
-        var hasTickets = await context.StudentExamTickets
-            .AsNoTracking()
-            .AnyAsync(t => t.Shift.SessionId == session.Id, cancellationToken);
+        var sessionTicketsQuery = context.StudentExamTickets.Where(t => t.Shift.SessionId == session.Id);
+        var hasProtectedActivity = await context.ExamQuestionSubmissions.AsNoTracking()
+                .AnyAsync(sub => sessionTicketsQuery.Any(t => t.Id == sub.TicketId), cancellationToken)
+            || await context.ExamAntiCheatLogs.AsNoTracking()
+                .AnyAsync(log => sessionTicketsQuery.Any(t => t.Id == log.TicketId), cancellationToken)
+            || await ShiftMutationGuard.HasProtectedTicketActivityAsync(
+                context,
+                sessionTicketsQuery,
+                cancellationToken);
 
-        if (hasTickets)
+        if (hasProtectedActivity)
         {
             return Result<OfficialExamSessionResponse>.Failure(
-                "CONFLICT: Kỳ thi đã có vé thi được cấp, không thể chỉnh sửa thông tin kỳ thi.");
+                "CONFLICT: Kỳ thi đã có thí sinh điểm danh, gắn thiết bị hoặc làm bài, không thể chỉnh sửa thông tin kỳ thi.");
         }
 
         var effectiveSemesterId = session.SemesterId != Guid.Empty
@@ -94,6 +112,16 @@ public sealed class UpdateOfficialExamSessionCommandHandler(
             : (session.Course?.SemesterId ?? Guid.Empty);
         if (effectiveSemesterId != Guid.Empty)
         {
+            var semesterOpenError = await OfficialExamSchedulingHelper.ValidateSemesterOpenForSetupAsync(
+                context,
+                effectiveSemesterId,
+                session.CourseId,
+                cancellationToken);
+            if (semesterOpenError is not null)
+            {
+                return Result<OfficialExamSessionResponse>.Failure(semesterOpenError);
+            }
+
             var semester = await context.Semesters
                 .AsNoTracking()
                 .Where(s => s.Id == effectiveSemesterId)

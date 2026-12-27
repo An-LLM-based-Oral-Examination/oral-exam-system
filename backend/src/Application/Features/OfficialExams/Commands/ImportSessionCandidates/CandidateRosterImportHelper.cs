@@ -97,10 +97,16 @@ internal static class CandidateRosterImportEvaluator
         }
 
         var normalizedSessionStatus = session.Status?.Trim().ToLowerInvariant() ?? "scheduled";
-        if (normalizedSessionStatus is "concluded" or "cancelled" or "grading" or "auditing")
+        if (normalizedSessionStatus is "concluded" or "cancelled")
         {
             return Result<CandidateRosterEvaluation>.Failure(
-                "CONFLICT: Đợt thi đã kết thúc, đã hủy hoặc đang trong giai đoạn chấm/hậu kiểm nên không thể cập nhật danh sách thí sinh.");
+                "CONFLICT: SESSION_CONCLUDED_OR_CANCELLED: Đợt thi đã kết thúc hoặc đã hủy nên không thể cập nhật danh sách thí sinh.");
+        }
+
+        if (normalizedSessionStatus is "grading" or "auditing")
+        {
+            return Result<CandidateRosterEvaluation>.Failure(
+                "CONFLICT: Đợt thi đang trong giai đoạn chấm/hậu kiểm nên không thể cập nhật danh sách thí sinh.");
         }
 
         var resolvedSemesterId = session.SemesterId;
@@ -111,6 +117,16 @@ internal static class CandidateRosterImportEvaluator
                 .Where(c => c.Id == session.CourseId)
                 .Select(c => c.SemesterId)
                 .FirstOrDefaultAsync(cancellationToken);
+        }
+
+        var semesterOpenError = await OfficialExamSchedulingHelper.ValidateSemesterOpenForSetupAsync(
+            context,
+            resolvedSemesterId,
+            session.CourseId,
+            cancellationToken);
+        if (semesterOpenError is not null)
+        {
+            return Result<CandidateRosterEvaluation>.Failure(semesterOpenError);
         }
 
         var activeShifts = await context.RealExamSessionShifts

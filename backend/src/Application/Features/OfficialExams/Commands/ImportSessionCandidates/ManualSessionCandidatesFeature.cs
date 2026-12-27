@@ -107,7 +107,7 @@ public sealed class AddSessionCandidatesCommandHandler(IApplicationDbContext con
         var session = await context.OfficialExamSessions
             .AsNoTracking()
             .Where(s => s.Id == sessionId)
-            .Select(s => new { s.Id, s.Status, s.ExamAttemptType })
+            .Select(s => new { s.Id, s.Status, s.ExamAttemptType, s.SemesterId, s.CourseId })
             .FirstOrDefaultAsync(cancellationToken);
 
         if (session is null)
@@ -115,11 +115,28 @@ public sealed class AddSessionCandidatesCommandHandler(IApplicationDbContext con
             return Result<AddSessionCandidatesResponse>.Failure($"NOT_FOUND: {OfficialExamErrors.SessionNotFound}");
         }
 
+        if (string.Equals(session.Status, "concluded", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(session.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+        {
+            return Result<AddSessionCandidatesResponse>.Failure(
+                "CONFLICT: SESSION_CONCLUDED_OR_CANCELLED: Đợt thi đã kết thúc hoặc đã hủy nên không thể thêm thí sinh.");
+        }
+
         if (!string.Equals(session.Status, "scheduled", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(session.Status, "in_progress", StringComparison.OrdinalIgnoreCase))
         {
             return Result<AddSessionCandidatesResponse>.Failure(
                 "CONFLICT: Chỉ có thể thêm thí sinh khi đợt thi đang ở trạng thái Đã lên lịch hoặc Đang diễn ra.");
+        }
+
+        var semesterOpenError = await OfficialExamSchedulingHelper.ValidateSemesterOpenForSetupAsync(
+            context,
+            session.SemesterId,
+            session.CourseId,
+            cancellationToken);
+        if (semesterOpenError is not null)
+        {
+            return Result<AddSessionCandidatesResponse>.Failure(semesterOpenError);
         }
 
         var activeStudents = await context.Users

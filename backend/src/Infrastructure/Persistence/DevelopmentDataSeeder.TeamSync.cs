@@ -674,7 +674,7 @@ public static partial class DevelopmentDataSeeder
             var referencedIds = new HashSet<Guid>();
 
             foreach (var id in await context.ExamSets.AsNoTracking()
-                .Where(s => candidateStructureIds.Contains(s.StructureId) && !s.IsSampleSet && (s.IsActive || s.SessionSets.Any()))
+                .Where(s => candidateStructureIds.Contains(s.StructureId) && (s.IsActive || s.SessionSets.Any()))
                 .Select(s => s.StructureId)
                 .Distinct()
                 .ToListAsync(cancellationToken))

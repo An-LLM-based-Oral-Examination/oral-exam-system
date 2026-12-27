@@ -76,12 +76,24 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
             return Result<ExamTicketResponse>.Failure(OfficialExamErrors.ShiftNotFound);
         }
 
-        if (shift.Session is not null
-            && (string.Equals(shift.Session.Status, "concluded", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(shift.Session.Status, "cancelled", StringComparison.OrdinalIgnoreCase)))
+        if (shift.Session is not null)
         {
-            return Result<ExamTicketResponse>.Failure(
-                "CONFLICT: Không thể gán vé cho kỳ thi đã kết thúc hoặc bị hủy.");
+            if (string.Equals(shift.Session.Status, "concluded", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(shift.Session.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+            {
+                return Result<ExamTicketResponse>.Failure(
+                    "CONFLICT: SESSION_CONCLUDED_OR_CANCELLED: Không thể gán vé cho kỳ thi đã kết thúc hoặc bị hủy.");
+            }
+
+            var semesterOpenError = await OfficialExamSchedulingHelper.ValidateSemesterOpenForSetupAsync(
+                _context,
+                shift.Session.SemesterId,
+                shift.Session.CourseId,
+                cancellationToken);
+            if (semesterOpenError is not null)
+            {
+                return Result<ExamTicketResponse>.Failure(semesterOpenError);
+            }
         }
 
         if (shift.IsExamPublished

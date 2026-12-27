@@ -94,9 +94,29 @@ public sealed class WorkflowNotificationsAndManualSeatTests
             (await db.AuditLogs.CountAsync(a => a.Action == "UPDATE_PREPARATION_COUNT")).Should().Be(0);
             (await db.Notifications.CountAsync(n => n.UserId == head.Id)).Should().Be(1);
         }
+        // P0-2: Khi đã bàn giao `actual` bộ đề -> không được hạ thấp hơn số bộ đã bàn giao, còn tăng lên (nếu mode cho phép) vẫn hợp lệ
+        for (var i = 0; i < actual; i++)
+        {
+            db.OfficialExamSessionSets.Add(new OfficialExamSessionSet
+            {
+                Id = Guid.NewGuid(),
+                SessionId = session.Id,
+                SemesterId = session.SemesterId,
+                CourseId = course.Id,
+                ExamSetId = Guid.NewGuid(),
+                StructureId = Guid.NewGuid(),
+                SourceType = SessionSetSourceType.FromBank,
+                HandedOverBy = head.Id,
+                HandedOverAt = DateTime.UtcNow
+            });
+        }
         session.HandedOverAt = DateTime.UtcNow;
         await db.SaveChangesAsync();
-        (await workflow.Handle(update with { Request = new(initialCount, deadline) }, default)).IsSuccess.Should().BeFalse();
+        (await workflow.Handle(update with { Request = new(Math.Max(1, actual - 1), deadline) }, default)).IsSuccess.Should().BeFalse();
+        if (actual < initialCount)
+        {
+            (await workflow.Handle(update with { Request = new(initialCount, deadline) }, default)).IsSuccess.Should().BeTrue();
+        }
     }
 
     [Fact]

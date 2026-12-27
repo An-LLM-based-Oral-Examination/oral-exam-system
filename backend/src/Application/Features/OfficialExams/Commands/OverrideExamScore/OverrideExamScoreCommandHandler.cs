@@ -396,8 +396,8 @@ public sealed class OverrideExamScoreCommandHandler
             targetSubmission.FinalScore = roundedAuditedScore;
             targetSubmission.GradingStatus = "audited";
 
-            // Đồng bộ các câu phụ (follow-up) con đã từng bị ghi đè/hậu kiểm trước đó (vd. sau Override toàn vé hoặc Suspend 0đ)
-            // để OfficialExamScoreAggregator không bị giá trị FinalScore cũ của follow-up kéo lệch điểm mới của câu chính.
+            // Đồng bộ các câu phụ (follow-up) con đã từng bị ghi đè/hậu kiểm trước đó hoặc đang treo cờ SKIPPED_SYSTEM_ERROR
+            // để OfficialExamScoreAggregator không bị giá trị cũ kéo lệch và gỡ chốt chờ xác nhận outage của câu AI_ROLEPLAY nhiều lượt.
             if (!targetSubmission.IsFollowUp)
             {
                 foreach (var followUp in nonDraftSubmissions.Where(s =>
@@ -408,15 +408,30 @@ public sealed class OverrideExamScoreCommandHandler
                     var wasFollowUpOverridden = string.Equals(followUp.GradingStatus, "audited", StringComparison.OrdinalIgnoreCase)
                         || (followUp.FinalScore.HasValue && followUp.AiScore.HasValue && followUp.FinalScore.Value != followUp.AiScore.Value)
                         || (followUp.FinalScore.HasValue && !followUp.AiScore.HasValue);
-                    if (wasFollowUpOverridden)
+                    if (wasFollowUpOverridden || OfficialExamTicketScoreHelper.IsUnconfirmedAiRoleplayOutageSubmission(followUp))
                     {
                         followUp.FinalScore = roundedAuditedScore;
                         followUp.GradingStatus = "audited";
                     }
                 }
             }
+            else
+            {
+                foreach (var sameSlotTurn in nonDraftSubmissions.Where(s =>
+                    s.Id != targetSubmission.Id
+                    && s.ExamQuestionId == targetSubmission.ExamQuestionId
+                    && s.QuestionItemId == targetSubmission.QuestionItemId
+                    && OfficialExamTicketScoreHelper.IsUnconfirmedAiRoleplayOutageSubmission(s)))
+                {
+                    sameSlotTurn.FinalScore ??= sameSlotTurn.AiScore ?? roundedAuditedScore;
+                    sameSlotTurn.GradingStatus = "audited";
+                }
+            }
 
-            foreach (var sibling in nonDraftSubmissions.Where(s => s.Id != targetSubmission.Id && !s.RequiresPronunciationReview))
+            foreach (var sibling in nonDraftSubmissions.Where(s =>
+                s.Id != targetSubmission.Id
+                && !s.RequiresPronunciationReview
+                && !OfficialExamTicketScoreHelper.IsUnconfirmedAiRoleplayOutageSubmission(s)))
             {
                 sibling.FinalScore ??= sibling.AiScore;
             }

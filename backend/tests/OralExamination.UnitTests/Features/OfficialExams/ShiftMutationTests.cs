@@ -94,20 +94,30 @@ public class ShiftMutationTests
         await using var context = Context();
         var (actor, shift) = await Seed(context);
         var sessionId = shift.SessionId;
-        var ticket = new StudentExamTicket { ShiftId = shift.Id, StudentId = Guid.NewGuid(), SeatNumber = 7, SessionSetId = Guid.NewGuid() };
+        var sessionSetId = Guid.NewGuid();
+        var ticket = new StudentExamTicket { ShiftId = shift.Id, StudentId = Guid.NewGuid(), SeatNumber = 7, SessionSetId = sessionSetId };
         context.StudentExamTickets.Add(ticket);
         await context.SaveChangesAsync();
         var command = Update(actor, shift);
+
+        // KT-15: Khi ca đã công bố đề (IsExamPublished == true), cấm chỉnh sửa/dời giờ
+        shift.IsExamPublished = true;
+        await context.SaveChangesAsync();
         var rejected = await new UpdateExamShiftCommandHandler(context).Handle(command, default);
-        rejected.Error.Should().Contain("đã cấp đề");
-        command = command with { StartTime = shift.StartTime, EndTime = shift.EndTime };
+        rejected.IsSuccess.Should().BeFalse();
+        rejected.Error.Should().Be(ShiftMutationErrors.Published);
+
+        // KT-15: Khi ca chưa mở đề (!IsExamPublished && !PublishedAt), cho phép dời giờ và giữ nguyên phân bổ vé nháp
+        shift.IsExamPublished = false;
+        await context.SaveChangesAsync();
         var result = await new UpdateExamShiftCommandHandler(context).Handle(command, default);
-        result.IsSuccess.Should().BeTrue();
+        result.IsSuccess.Should().BeTrue(result.Error);
         shift.ShiftName.Should().Be("Updated");
         shift.RoomLab.Should().Be("Room 2");
         shift.StartTime.Should().Be(command.StartTime);
         shift.SessionId.Should().Be(sessionId);
         ticket.SeatNumber.Should().Be(7);
+        ticket.SessionSetId.Should().Be(sessionSetId);
         (await context.StudentExamTickets.CountAsync()).Should().Be(1);
     }
 

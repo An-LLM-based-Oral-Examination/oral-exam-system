@@ -12,10 +12,12 @@ internal static class TestData
     public static async Task<AcademicData> AcademicAsync(OralExamDbContext context)
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
+        var minEndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(30));
         var semester = new Semester
         {
             Code = "IT" + suffix, Name = "Integration semester",
-            StartDate = new DateOnly(2026, 1, 1), EndDate = new DateOnly(2026, 12, 31)
+            StartDate = new DateOnly(2026, 1, 1),
+            EndDate = minEndDate > new DateOnly(2026, 12, 31) ? minEndDate : new DateOnly(2026, 12, 31)
         };
         var student = new User { Email = suffix + "@student.example.test", FullName = "Integration Student" };
         var lecturer = new User { Email = suffix + "@lecturer.example.test", FullName = "Integration Lecturer", Role = "lecturer" };

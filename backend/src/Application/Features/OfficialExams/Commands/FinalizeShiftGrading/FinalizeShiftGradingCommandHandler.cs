@@ -188,6 +188,13 @@ public sealed class FinalizeShiftGradingCommandHandler(
                         $"CONFLICT: Còn {incompleteCount} thí sinh chưa có điểm hoàn chỉnh (hoặc vắng thi chưa chốt / vé bị khóa Kiosk chưa xử lý). Vui lòng hoàn tất trước khi chốt điểm toàn ca.");
                 }
 
+                var pendingOutageReviewCount = tickets.Count(OfficialExamTicketScoreHelper.HasPendingAiRoleplayOutageReview);
+                if (pendingOutageReviewCount > 0)
+                {
+                    return Result<FinalizeShiftGradingResponseDto>.Failure(
+                        $"CONFLICT: AI_ROLEPLAY_OUTAGE_REVIEW_REQUIRED: Còn {pendingOutageReviewCount} bài thi hội thoại AI gặp sự cố gián đoạn hệ thống chưa được Giám khảo chấm hoặc xác nhận điểm riêng trước khi chốt điểm toàn ca.");
+                }
+
                 var alreadyFinalizedCount = tickets.Count(t => t.IsLocked);
                 var finalizedCount = 0;
 

@@ -49,7 +49,61 @@ internal static class OfficialExamSchedulingHelper
         _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
     };
 
-    private static readonly TimeSpan VietnamUtcOffset = TimeSpan.FromHours(7);
+    internal static readonly TimeSpan VietnamUtcOffset = TimeSpan.FromHours(7);
+
+    public static DateOnly GetTodayVietnam(TimeProvider? clock = null)
+    {
+        var utcNow = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+        return DateOnly.FromDateTime(NormalizeUtc(utcNow) + VietnamUtcOffset);
+    }
+
+    public static async Task<string?> ValidateSemesterOpenForSetupAsync(
+        IApplicationDbContext context,
+        Guid semesterId,
+        Guid courseId,
+        CancellationToken cancellationToken,
+        TimeProvider? clock = null,
+        DateOnly? referenceTodayVn = null)
+    {
+        var effectiveSemesterId = semesterId;
+        if (effectiveSemesterId == Guid.Empty && courseId != Guid.Empty)
+        {
+            effectiveSemesterId = await context.Courses
+                .AsNoTracking()
+                .Where(c => c.Id == courseId)
+                .Select(c => c.SemesterId)
+                .FirstOrDefaultAsync(cancellationToken);
+        }
+
+        if (effectiveSemesterId == Guid.Empty)
+        {
+            return null;
+        }
+
+        var semester = await context.Semesters
+            .AsNoTracking()
+            .Where(s => s.Id == effectiveSemesterId)
+            .Select(s => new { s.Code, s.IsActive, s.EndDate })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (semester is null)
+        {
+            return null;
+        }
+
+        if (!semester.IsActive)
+        {
+            return $"UNPROCESSABLE: SEMESTER_CLOSED_OR_ENDED: Học kỳ {semester.Code} đã đóng nên không thể thiết lập hoặc thay đổi dữ liệu chuẩn bị thi.";
+        }
+
+        var effectiveTodayVn = referenceTodayVn ?? GetTodayVietnam(clock);
+        if (semester.EndDate != default && semester.EndDate < effectiveTodayVn)
+        {
+            return $"UNPROCESSABLE: SEMESTER_CLOSED_OR_ENDED: Học kỳ {semester.Code} đã kết thúc vào ngày {semester.EndDate:dd/MM/yyyy}, không thể thiết lập mới hoặc thay đổi dữ liệu chuẩn bị thi.";
+        }
+
+        return null;
+    }
 
     public static string FormatVietnamTimeRange(DateTime startTime, DateTime endTime)
     {
@@ -75,10 +129,20 @@ internal static class OfficialExamSchedulingHelper
         var semester = await context.Semesters
             .AsNoTracking()
             .Where(s => s.Id == semesterId)
-            .Select(s => new { s.Code, s.StartDate, s.EndDate })
+            .Select(s => new { s.Code, s.IsActive, s.StartDate, s.EndDate })
             .FirstOrDefaultAsync(cancellationToken);
 
-        if (semester is null || semester.StartDate == default || semester.EndDate == default)
+        if (semester is null)
+        {
+            return null;
+        }
+
+        if (!semester.IsActive)
+        {
+            return $"UNPROCESSABLE: SEMESTER_CLOSED_OR_ENDED: Học kỳ {semester.Code} đã đóng nên không thể tạo hoặc thay đổi ca thi.";
+        }
+
+        if (semester.StartDate == default || semester.EndDate == default)
         {
             return null;
         }
