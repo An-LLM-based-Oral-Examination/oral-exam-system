@@ -74,7 +74,7 @@ const PAGE_META: Record<string, { label: string; icon: LucideIcon }> = {
   '/department-head/exam-structures': { label: 'Chuẩn bị đề', icon: ClipboardList },
   '/official-exams/manage': { label: 'Kỳ thi chính thức', icon: TicketCheck },
   '/appeals': { label: 'Phúc khảo', icon: ClipboardCheck },
-  '/proctor': { label: 'Ca coi thi', icon: UsersRound },
+  '/proctor': { label: 'Lịch phân công', icon: UsersRound },
   '/proctor/attendance': { label: 'Phòng thi', icon: UsersRound },
   '/dlq': { label: 'Bài chấm cần xử lý', icon: AlertTriangle },
   '/admin': { label: 'Tổng quan quản trị', icon: LayoutDashboard },

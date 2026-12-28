@@ -68,7 +68,10 @@ describe('portal navigation boundaries', () => {
         '/department-head/exam-structures',
       ],
     ],
-    ['Proctor', ['/proctor']],
+    [
+      'Proctor',
+      ['/proctor/overview', '/proctor', '/proctor/history'],
+    ],
     [
       'Admin',
       [

@@ -49,6 +49,11 @@ vi.mock('@/services/officialExam.service', () => ({
 }))
 
 vi.mock('@/services/examRecovery.service', () => ({ readRecovery: async () => [] }))
+vi.mock('@/services/incidentCenter.service', () => ({
+  listIncidents: vi.fn(async () => []),
+  roomReviews: vi.fn(async () => []),
+  reportGroup: vi.fn(async () => []),
+}))
 
 vi.mock('@/services/proctor.service', () => ({
   proctorService: {
@@ -978,6 +983,7 @@ describe('ProductionHardeningEoProctor (#76)', () => {
     })
 
     it('removes dead EO suspend UI even when accessed by ExaminationOfficer', async () => {
+      window.history.replaceState({}, '', '/proctor/attendance?shiftId=shift-a')
       mockUseAuth.mockReturnValue({
         user: {
           id: 'eo-1',

@@ -57,6 +57,8 @@ export function RoomMonitorHeader({
   staff,
   expandStaff = false,
   readableCountdown = false,
+  sectionClassName,
+  headerClassName,
 }: {
   title: string
   room: string
@@ -71,6 +73,8 @@ export function RoomMonitorHeader({
   staff?: ReactNode
   expandStaff?: boolean
   readableCountdown?: boolean
+  sectionClassName?: string
+  headerClassName?: string
 }) {
   const shiftHeaderStatusUpper = shiftHeaderStatus.trim().toUpperCase()
 
@@ -93,8 +97,16 @@ export function RoomMonitorHeader({
   const formatHeaderDate = (iso: string) => new Date(iso).toLocaleDateString('vi-VN')
 
   return (
-    <section className={cn(ds.section, 'overflow-hidden')} aria-labelledby={id}>
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-gradient-to-r from-sky-100 to-cyan-50 px-4 py-1.5">
+    <section
+      className={cn(ds.section, 'overflow-hidden', sectionClassName)}
+      aria-labelledby={id}
+    >
+      <div
+        className={cn(
+          'flex flex-wrap items-center justify-between gap-2 bg-gradient-to-r from-sky-100 to-cyan-50 px-4 py-1.5',
+          headerClassName,
+        )}
+      >
         <div className="min-w-0 flex-[1_1_24rem] space-y-1">
           <div className="flex flex-wrap items-center gap-3">
             {back}

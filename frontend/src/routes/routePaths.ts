@@ -38,7 +38,9 @@ export const ROUTE_PATHS = {
     aiCalibration: '/admin/ai-calibration',
   },
   proctor: {
+    overview: '/proctor/overview',
     shifts: '/proctor',
     attendance: '/proctor/attendance',
+    history: '/proctor/history',
   },
 } as const

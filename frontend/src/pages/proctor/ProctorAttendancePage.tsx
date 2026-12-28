@@ -1,5 +1,6 @@
 import { ErrorState } from '@/components/common/ErrorState'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import {
   AlertTriangle,
   Armchair,
@@ -118,10 +119,15 @@ const NON_EDITABLE_ATTENDANCE_STATUSES = new Set([
 
 function getProctorShiftPriorityRank(shift: ExamShift): number {
   const normalized = (shift.status ?? '').trim().toUpperCase()
-  if (normalized === 'IN_PROGRESS' || normalized === 'ACTIVE') return 0
+  if (isActiveProctorShift(shift)) return 0
   if (normalized === 'SCHEDULED') return 1
   if (normalized === 'COMPLETED' || normalized === 'CLOSED') return 2
   return 3
+}
+
+function isActiveProctorShift(shift: ExamShift): boolean {
+  const normalizedStatus = (shift.status ?? '').trim().toUpperCase()
+  return normalizedStatus === 'IN_PROGRESS' || normalizedStatus === 'ACTIVE'
 }
 
 function sortProctorShiftsByPriority(
@@ -151,6 +157,7 @@ function sortProctorShiftsByPriority(
 
 export function ProctorAttendancePage() {
   const { user } = useAuth()
+  const location = useLocation()
   const [availableShifts, setAvailableShifts] = useState<ExamShift[]>([])
   const [loadingShifts, setLoadingShifts] = useState(false)
   const [shiftsError, setShiftsError] = useState('')
@@ -336,10 +343,12 @@ export function ProctorAttendancePage() {
         if (epoch !== shiftsEpochRef.current) return
         const normalizedList = Array.isArray(list) ? sortProctorShiftsByPriority(list) : []
         setAvailableShifts(normalizedList)
-        if (!initialShiftId && normalizedList.length > 0) {
-          const priorityShiftId = normalizedList[0].id
-          setShiftId(priorityShiftId)
-          void loadAttendanceFor(priorityShiftId)
+        if (!initialShiftId) {
+          const activeShifts = normalizedList.filter(isActiveProctorShift)
+          if (activeShifts.length === 1) {
+            setShiftId(activeShifts[0].id)
+            void loadAttendanceFor(activeShifts[0].id)
+          }
         }
       } catch (loadShiftsError) {
         if (epoch !== shiftsEpochRef.current) return
@@ -362,10 +371,10 @@ export function ProctorAttendancePage() {
   useEffect(() => {
     if (!canView) return
     const timer = window.setTimeout(() => {
-      const params = new URLSearchParams(window.location.search)
+      const params = new URLSearchParams(location.search)
       const initialShiftId = params.get('shiftId') ?? ''
+      setShiftId(initialShiftId)
       if (initialShiftId) {
-        setShiftId(initialShiftId)
         void loadAttendanceFor(initialShiftId)
       }
       void loadAvailableShifts(initialShiftId)
@@ -376,7 +385,7 @@ export function ProctorAttendancePage() {
       shiftsEpochRef.current += 1
       loadingShiftIdRef.current = null
     }
-  }, [canView, loadAttendanceFor, loadAvailableShifts])
+  }, [canView, loadAttendanceFor, loadAvailableShifts, location.search])
 
   const mergedAlerts = useMemo(() => {
     const seen = new Map<string, ExamAntiCheatLog>()
@@ -605,6 +614,7 @@ export function ProctorAttendancePage() {
   }
 
   const currentShift = availableShifts.find((item) => item.id === shiftId) ?? null
+  const activeShifts = availableShifts.filter(isActiveProctorShift)
   const shiftHeaderName =
     monitor?.shiftName ??
     currentShift?.shiftName ??
@@ -915,6 +925,8 @@ export function ProctorAttendancePage() {
         status={shiftHeaderStatus}
         interrupted={['offline', 'reconnecting'].includes(antiCheatHub.status)}
         back={<BackLink to="/proctor">Ca coi thi</BackLink>}
+        sectionClassName="shadow-md"
+        headerClassName="border-b border-[#CBD8E6] bg-none bg-[#F4FBFD] px-4 py-3 sm:px-5 sm:py-4"
         actions={
           <>
             {canRecordAttendance &&
@@ -1021,20 +1033,42 @@ export function ProctorAttendancePage() {
           live={monitor.shiftStatus.toLowerCase() === 'in_progress'}
         />
       )}
-      {loading && !monitor ? (
+      {(loading || loadingShifts) && !monitor && !shiftId ? (
+        <LoadingState label="Đang tải ca coi thi…" className="min-h-48" />
+      ) : loading && !monitor ? (
         <LoadingState label="Đang tải sơ đồ phòng thi…" className="min-h-48" />
+      ) : !shiftId && activeShifts.length > 1 ? (
+        <EmptyState
+          icon={Armchair}
+          title="Chọn ca đang diễn ra"
+          description="Bạn có nhiều ca đang diễn ra. Chọn đúng ca để mở sơ đồ phòng thi."
+          action={activeShifts.map((shift) => (
+            <Link
+              key={shift.id}
+              to={`/proctor/attendance?shiftId=${encodeURIComponent(shift.id)}`}
+              className={cn(ds.outlineButton, 'min-h-11 max-w-full no-underline')}
+            >
+              {shift.shiftName} · {shift.roomLab}
+            </Link>
+          ))}
+        />
       ) : !shiftId ? (
         <EmptyState
           icon={Armchair}
-          title="Chưa chọn ca thi"
-          description="Quay lại danh sách ca của tôi và chọn một ca để mở sơ đồ ghế phòng thi."
+          title="Không có ca đang diễn ra"
+          description="Xem Lịch phân công để tìm ca sắp tới, hoặc Lịch sử coi thi để xem lại ca đã kết thúc."
           action={
-            <BackLink
-              to="/proctor"
-              className={cn(ds.primaryButton, 'no-underline hover:no-underline')}
-            >
-              Về danh sách ca
-            </BackLink>
+            <>
+              <BackLink
+                to="/proctor"
+                className={cn(ds.primaryButton, 'no-underline hover:no-underline')}
+              >
+                Về danh sách ca
+              </BackLink>
+              <Link to="/proctor/history" className={cn(ds.outlineButton, 'min-h-10 no-underline')}>
+                Xem lịch sử coi thi
+              </Link>
+            </>
           }
         />
       ) : !monitor ? (
