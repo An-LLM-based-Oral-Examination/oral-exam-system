@@ -194,7 +194,10 @@ public class AdversarialPostgresSchemaReconcilerChallengerTests
             "20261221065440_AddBlueprintRubricsAndBandDescriptors",
             "20261222044127_RestoreUniqueOfficialExamSessionSemesterCourseAttempt",
             "20261222115647_EnforceSingleActiveOfficialBlueprintPerCourse",
-            "20261222143000_FollowUpVoiceWait");
+            "20261222143000_FollowUpVoiceWait",
+            "20261226100000_ResultSections",
+            "20261226110000_RemovePracticeSections",
+            "20261228100000_AppealAnswerScores");
 
         var migrator = db.GetService<IMigrator>();
         var upSql = migrator.GenerateScript(fromMigration: Migration.InitialDatabase, toMigration: migrations[^1]);
@@ -202,6 +205,12 @@ public class AdversarialPostgresSchemaReconcilerChallengerTests
         var downSql = migrator.GenerateScript(fromMigration: migrations[^1], toMigration: Migration.InitialDatabase);
         const string beforeVoiceWait = "20261222115647_EnforceSingleActiveOfficialBlueprintPerCourse";
         const string voiceWait = "20261222143000_FollowUpVoiceWait";
+        var resultAndAppealSql = migrator.GenerateScript(voiceWait, migrations[^1]);
+        resultAndAppealSql.Should().Contain("ALTER TABLE practice_sessions ADD result_sections jsonb");
+        resultAndAppealSql.Should().NotContain("DROP COLUMN result_sections");
+        resultAndAppealSql.Should().Contain("ALTER TABLE appeal_requests ADD answer_scores jsonb");
+        downSql.Should().Contain("ALTER TABLE appeal_requests DROP COLUMN answer_scores");
+
         var voiceWaitUp = migrator.GenerateScript(beforeVoiceWait, voiceWait);
         var voiceWaitDown = migrator.GenerateScript(voiceWait, beforeVoiceWait);
 
