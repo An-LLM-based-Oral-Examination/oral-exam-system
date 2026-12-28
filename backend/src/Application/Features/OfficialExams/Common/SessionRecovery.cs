@@ -207,7 +207,7 @@ public sealed partial class RecoveryHandler
         var deadline = TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, ticket.Shift);
         if (deadline == null || deadline <= detectedAt) return "EXAM_ENDED";
         // Approval alone does not restore access. Compensate until the device resumes.
-        var rawSeconds = cause == "SYSTEM" ? Math.Max(0, (int)(now - detectedAt).TotalSeconds) : 0;
+        var rawSeconds = cause == "SYSTEM" ? await ExamSystemFault.UncoveredSecondsAsync(db, ticket.Id, detectedAt, now, ct) : 0;
 
         var maxByNextShift = await SecondsBeforeNextShiftAsync(db, ticket, deadline.Value, ct);
         var remainingRecoveryCap = await ExamSystemFault.RemainingSecondsAsync(db, ticket.Id, ct);
@@ -242,6 +242,15 @@ public sealed partial class RecoveryHandler
         item.CompensationSeconds = seconds;
         item.ConsumedAt = now;
         item.Status = "RESUMED";
+        // Only an approved, consumed recovery permits restart of interrupted playback.
+        if (newTicketDeadline > now)
+        {
+            var interrupted = await db.ExamQuestionSubmissions
+                .Where(row => row.TicketId == ticket.Id && row.RoleplayPlaybackState == "PLAYING")
+                .ToListAsync(ct);
+            foreach (var row in interrupted)
+                row.RoleplayPlaybackState = "NOT_PLAYED";
+        }
         ticket.ResumeState = newTicketDeadline <= now ? "SEALED_SYNC" : "ACTIVE";
         AuditSession(item.Id, ticket.StudentId, new RecoveryDecision("RESUME", $"Bù {seconds} giây"), now);
         return null;

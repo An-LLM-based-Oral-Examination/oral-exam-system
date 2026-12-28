@@ -177,14 +177,15 @@ public static class TicketSectionClockHelper
         IEnumerable<TicketSectionState>? states,
         Guid? sectionId,
         DateTime nowUtc,
-        DateTime? effectiveExamDeadlineUtc = null)
+        DateTime? effectiveExamDeadlineUtc = null,
+        bool timeBasedRoleplay = false)
     {
         var stateList = states as ICollection<TicketSectionState> ?? states?.ToList();
         if (stateList is null || stateList.Count == 0)
         {
             if (effectiveExamDeadlineUtc.HasValue)
             {
-                return (AsUtc(effectiveExamDeadlineUtc.Value) - AsUtc(nowUtc)).TotalSeconds >= OfficialExamRules.FollowUpCutoffSeconds;
+                return (AsUtc(effectiveExamDeadlineUtc.Value) - AsUtc(nowUtc)).TotalSeconds >= (timeBasedRoleplay ? double.Epsilon : OfficialExamRules.FollowUpCutoffSeconds);
             }
 
             return true;
@@ -207,7 +208,7 @@ public static class TicketSectionClockHelper
             return false;
         }
 
-        return (AsUtc(state.DeadlineUtc.Value) - AsUtc(nowUtc)).TotalSeconds >= OfficialExamRules.FollowUpCutoffSeconds;
+        return (AsUtc(state.DeadlineUtc.Value) - AsUtc(nowUtc)).TotalSeconds >= (timeBasedRoleplay ? double.Epsilon : OfficialExamRules.FollowUpCutoffSeconds);
     }
 
     internal static void FastForwardFollowingSections(

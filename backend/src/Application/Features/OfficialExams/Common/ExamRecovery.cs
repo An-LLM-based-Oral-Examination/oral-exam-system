@@ -271,7 +271,7 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
                 || input.CaptureId?.Length > 128 || input.DetectedAt.UtcDateTime > now.AddMinutes(5))
                 return Fail("INVALID_INCIDENT");
             var upload = input.Kind is "SYNC_TIMEOUT" or "UPLOAD_PENDING";
-            if (input.FollowUpIndex is < 0 or > 100 || (input.FollowUpIndex != 0 && !input.QuestionId.HasValue) ||
+            if (input.FollowUpIndex is < 0 or int.MaxValue || (input.FollowUpIndex != 0 && !input.QuestionId.HasValue) ||
                 (input.Kind is "UPLOAD_PENDING" or "NO_VALID_RECORDING" && input.QuestionId == null))
                 return Fail("INVALID_INCIDENT");
             if (upload && input.QuestionId != null &&
