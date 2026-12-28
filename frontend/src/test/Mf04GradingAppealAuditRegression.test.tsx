@@ -198,6 +198,7 @@ describe('MF-04 Grading & Appeal Audit Regressions', () => {
       </MemoryRouter>,
     )
 
+    fireEvent.click(await screen.findByRole('tab', { name: /Tất cả/ }))
     expect(await screen.findByText('Đình chỉ thi')).toBeInTheDocument()
 
     render(

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter, Route, RouterProvider, Routes, createMemoryRouter, useLocation } from 'react-router-dom'
 import { apiClient } from '@/services/api.client'
@@ -299,7 +299,7 @@ describe('MF-05 End-to-End Frontend Hardening (Follow-up Ordering, Score Compens
       </MemoryRouter>,
     )
 
-    const viewBtn = await screen.findByRole('button', { name: /Xem kết quả chốt/i })
+    const viewBtn = await screen.findByRole('button', { name: /^Xem kết quả$/i })
     fireEvent.click(viewBtn)
 
     // Điểm bù chuẩn: (max(5.0, 8.0) + 9.0) / 2 = 8.50 (KHÔNG phải trung bình phẳng (5+8+9)/3 = 7.33)
@@ -307,13 +307,17 @@ describe('MF-05 End-to-End Frontend Hardening (Follow-up Ordering, Score Compens
     expect(screen.queryByText('7.33')).not.toBeInTheDocument()
     expect(screen.queryByText('7.3')).not.toBeInTheDocument()
     expect(screen.queryByText(/Công bố thời gian thực/i)).not.toBeInTheDocument()
-    const headingMain1 = screen.getByRole('tab', { name: 'Câu 1' })
-    const headingFu1 = screen.getByRole('tab', { name: 'Câu 1 · Phụ #1' })
-    const headingMain2 = screen.getByRole('tab', { name: 'Câu 2' })
+    const result = within(screen.getByRole('dialog', { name: 'Bảng điểm' }))
+    const headingMain1 = result.getByText(/^Câu 1(?: · Câu hỏi 1)?$/, { selector: 'summary span' })
+    const headingMain2 = result.getByText(/^Câu 2(?: · Câu hỏi 2)?$/, { selector: 'summary span' })
+    const firstQuestion = headingMain1.closest('details')!
+    expect(firstQuestion).toHaveAttribute('open')
+    expect(firstQuestion.querySelector('summary')).toHaveTextContent('4.00/5.00 đ')
+    expect(headingMain2.closest('summary')).toHaveTextContent('4.50/5.00 đ')
+    const headingFu1 = within(firstQuestion).getByText('Câu 1 · Phụ #1')
     expect(headingMain1.compareDocumentPosition(headingFu1) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(headingFu1.compareDocumentPosition(headingMain2) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    fireEvent.click(headingFu1)
-    expect(screen.getByText(/Câu hỏi phụ AI: Câu hỏi phụ bù điểm cho câu 1\?/i)).toBeInTheDocument()
+    expect(within(firstQuestion).getByText(/Câu hỏi phụ AI: Câu hỏi phụ bù điểm cho câu 1\?/i)).toBeVisible()
   })
 
   it('shows honest post-submission message on InClassExamSessionPage stating scores appear after lecturer finalization', async () => {

@@ -8,9 +8,12 @@ namespace OralExamination.Infrastructure.Migrations;
 [Migration("20261226110000_RemovePracticeSections")]
 public sealed class RemovePracticeSections : Migration
 {
-    protected override void Up(MigrationBuilder migrationBuilder) =>
-        migrationBuilder.DropColumn("result_sections", "practice_sessions");
+    protected override void Up(MigrationBuilder migrationBuilder)
+    {
+        // Practice no longer maps this column. Keep existing data during Expand.
+    }
 
+    // Earlier deployments of this migration may already have dropped the column.
     protected override void Down(MigrationBuilder migrationBuilder) =>
-        migrationBuilder.AddColumn<string>("result_sections", "practice_sessions", type: "jsonb", nullable: true);
+        migrationBuilder.Sql("ALTER TABLE practice_sessions ADD COLUMN IF NOT EXISTS result_sections jsonb;");
 }

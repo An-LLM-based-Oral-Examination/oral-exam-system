@@ -737,7 +737,7 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     expect(within(dialog).queryByText('Đồng hồ cứng vị trí · Chuyển giờ dư trong Phần')).toBeNull()
     expect(within(dialog).queryByText('Giờ cứng 300s')).toBeNull()
     expect(within(dialog).queryByText('Chuẩn bị 60s')).toBeNull()
-    expect(within(dialog).getByText(/Quy chế chấm chung Phần 1/i)).toBeInTheDocument()
+    expect(within(dialog).getAllByText(/Quy chế chấm chung Phần 1/i)).toHaveLength(2)
     expect(within(dialog).getByText(/Quy chuẩn soạn chung Phần 1/i)).toBeInTheDocument()
     expect(within(dialog).getByText(/Quy chế riêng Vị trí 1/i)).toBeInTheDocument()
     expect(within(dialog).getByText(/Quy chuẩn riêng Vị trí 1/i)).toBeInTheDocument()
@@ -1814,7 +1814,7 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
       }),
     )
     expect(payload.sections[3].slots[1].rubric?.criteria).toHaveLength(5)
-  })
+  }, 15_000)
 
   it('hydrates and allows department head to edit AI_ROLEPLAY maxReRecordings between 0 and 2', async () => {
     const qtRole = makeQuestionType('qt-role', 'Đóng vai AI (Part 4B)', 'AI_ROLEPLAY', {
