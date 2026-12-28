@@ -42,6 +42,8 @@ public sealed class ReviewQuestionDecisionCommandHandler
 
         // 2. Tìm câu hỏi trong ExamQuestions hoặc PracticeQuestions (hỗ trợ cả 2 kho độc lập theo R8)
         var question = await _context.ExamQuestions
+            .Include(q => q.Items)
+            .AsSplitQuery()
             .Include(q => q.Rubric)
                 .ThenInclude(r => r.Criteria)
             .FirstOrDefaultAsync(q => !q.IsPaperCopy && q.Id == request.QuestionId && !q.IsDeleted, cancellationToken);
@@ -223,6 +225,10 @@ public sealed class ReviewQuestionDecisionCommandHandler
                 if (question.SubmittedBy == reviewer.Id)
                     return Result<QuestionReviewDecisionResponseDto>.Failure("FORBIDDEN: Không được tự phê duyệt câu hỏi của mình.");
 
+                var errors = await QuestionPresentationValidator.CheckAsync(_context, [question], true, cancellationToken);
+                if (errors.TryGetValue(question.Id, out var error))
+                    return Result<QuestionReviewDecisionResponseDto>.Failure($"VALIDATION: {error}");
+
                 NormalizeRubricWeights(question.Rubric!);
 
                 var keepInactive = question.BankCurationStatus is BankCurationStatus.PendingCuration
@@ -307,6 +313,8 @@ public sealed class ReviewQuestionDecisionCommandHandler
         {
             return "Barem Rubric có tiêu chí con vượt quá 2 chữ số thập phân (numeric(4,2)), không thể phê duyệt.";
         }
+        if (QuestionPresentationValidator.CheckBands(rubric) is { } bandError)
+            return $"VALIDATION: {bandError}";
         if (!string.IsNullOrWhiteSpace(imageUrl) &&
             !string.Equals((source ?? "manual").Trim(), "manual", StringComparison.OrdinalIgnoreCase))
         {

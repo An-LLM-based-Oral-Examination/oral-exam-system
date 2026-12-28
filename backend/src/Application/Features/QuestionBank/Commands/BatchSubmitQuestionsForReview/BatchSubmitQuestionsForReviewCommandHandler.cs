@@ -121,6 +121,11 @@ public sealed class BatchSubmitQuestionsForReviewCommandHandler
             }
         }
 
+        var errors = await QuestionPresentationValidator.CheckAsync(_context, examQuestions, true, cancellationToken);
+        if (errors.Count > 0)
+            return Result<BatchSubmitQuestionsForReviewResponseDto>.Failure("UNPROCESSABLE: " +
+                string.Join("\n", errors.Select(pair => $"{pair.Key}: {pair.Value}")));
+
         // 4. Cập nhật trạng thái sang SUBMITTED_FOR_REVIEW cho cả 2 kho
         var now = DateTime.UtcNow;
         var reviewRequest = new QuestionReviewRequest
@@ -227,6 +232,6 @@ public sealed class BatchSubmitQuestionsForReviewCommandHandler
             return $"Câu hỏi '{title}' có tiêu chí con trong Barem Rubric mang điểm nhỏ hơn hoặc bằng 0.";
         }
 
-        return null;
+        return QuestionPresentationValidator.CheckBands(rubric);
     }
 }

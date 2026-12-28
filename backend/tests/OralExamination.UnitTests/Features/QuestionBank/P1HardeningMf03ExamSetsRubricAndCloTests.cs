@@ -837,6 +837,7 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
             Id = Guid.NewGuid(),
             CourseId = course.Id,
             RubricId = rubric.Id,
+            QuestionType = new CourseQuestionType { CourseId = course.Id, Name = "Oral", CreatedBy = head.Id },
             Title = "Exam Concurrency Q",
             Content = "Content",
             SampleAnswer = ValidSampleAnswer,

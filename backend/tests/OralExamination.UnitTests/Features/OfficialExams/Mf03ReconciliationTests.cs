@@ -147,7 +147,7 @@ public class Mf03ReconciliationTests
         OfficialExamSession Session,
         Guid StructureId,
         Guid AssignmentAId,
-        Guid AssignmentBId)> CreateAssignedPreparationAsync(int requiredSetCount = 2, int reusePercent = 30, int totalQuestions = 1)
+        Guid AssignmentBId)> CreateAssignedPreparationAsync(int requiredSetCount = 2, int reusePercent = 30, int totalQuestions = 1, int hardCount = 0)
     {
         var db = CreateDb();
         var head = new User { Id = Guid.NewGuid(), Email = "head@reconcile.local", FullName = "Trưởng BM", Role = UserRole.DepartmentHead, IsActive = true };
@@ -188,7 +188,7 @@ public class Mf03ReconciliationTests
             (await workflow.Handle(new(session.Id, head.Id, head.Role, PreparationAction.UpdateReuse, ReusePercent: reusePercent), default)).IsSuccess.Should().BeTrue();
         }
         (await workflow.Handle(new(session.Id, head.Id, head.Role, PreparationAction.Configure,
-            Blueprint: new("Cấu trúc chuẩn", totalQuestions, 30, 0, totalQuestions, 0, [clo.Id])), default)).IsSuccess.Should().BeTrue();
+            Blueprint: new("Cấu trúc chuẩn", totalQuestions, 30, 0, totalQuestions - hardCount, hardCount, [clo.Id])), default)).IsSuccess.Should().BeTrue();
 
         var structureId = session.ExamStructureId!.Value;
         (await workflow.Handle(new(session.Id, head.Id, head.Role, PreparationAction.Assign,
@@ -1080,6 +1080,7 @@ public class Mf03ReconciliationTests
             CourseId = course.Id,
             CloId = clo.Id,
             Rubric = rubric,
+            QuestionTypeId = await GetDefaultQuestionTypeIdAsync(db, course.Id),
             Title = $"Review {bankCurationStatus}",
             Content = "Explain how ReviewQuestionDecision respects BankCurationStatus.",
             SampleAnswer = new string('S', 65),
@@ -1380,8 +1381,10 @@ public class Mf03ReconciliationTests
             }
         };
 
+        var questionTypeId = await GetDefaultQuestionTypeIdAsync(db, course.Id);
         var eqPending = new ExamQuestion
         {
+            QuestionTypeId = questionTypeId,
             CourseId = course.Id,
             CloId = clo.Id,
             StructureId = structureId,
@@ -1400,6 +1403,7 @@ public class Mf03ReconciliationTests
         };
         var eqExcluded = new ExamQuestion
         {
+            QuestionTypeId = questionTypeId,
             CourseId = course.Id,
             CloId = clo.Id,
             StructureId = structureId,
@@ -1418,6 +1422,7 @@ public class Mf03ReconciliationTests
         };
         var eqBankReady = new ExamQuestion
         {
+            QuestionTypeId = questionTypeId,
             CourseId = course.Id,
             CloId = clo.Id,
             StructureId = structureId,
@@ -1520,8 +1525,10 @@ public class Mf03ReconciliationTests
             }
         };
 
+        var questionTypeId = await GetDefaultQuestionTypeIdAsync(db, course.Id);
         var draftNullOwner = new ExamQuestion
         {
+            QuestionTypeId = questionTypeId,
             CourseId = course.Id,
             CloId = clo.Id,
             Rubric = MakeRubric("R-NullOwner-Draft"),
@@ -1539,6 +1546,7 @@ public class Mf03ReconciliationTests
         };
         var approvedNullOwner = new ExamQuestion
         {
+            QuestionTypeId = questionTypeId,
             CourseId = course.Id,
             CloId = clo.Id,
             Rubric = MakeRubric("R-NullOwner-Approved"),
@@ -1605,7 +1613,7 @@ public class Mf03ReconciliationTests
     public async Task CreateDraftQuestion_RejectsProgressiveDifficultyAndOver50Source_InValidatorAndHandler()
     {
         var (db, _, lecA, _, _, course, clo, _, structureId, _, _) =
-            await CreateAssignedPreparationAsync(requiredSetCount: 2, reusePercent: 30, totalQuestions: 1);
+            await CreateAssignedPreparationAsync(requiredSetCount: 2, reusePercent: 30, totalQuestions: 2, hardCount: 1);
         await using var _ = db;
 
         var questionTypeId = await GetDefaultQuestionTypeIdAsync(db, course.Id);

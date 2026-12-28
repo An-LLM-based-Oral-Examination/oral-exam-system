@@ -161,6 +161,7 @@ public sealed class QuestionReviewRequestService(IApplicationDbContext context)
             .AsSplitQuery()
             .Where(q => questionIds.Contains(q.Id) && !q.IsDeleted && !q.IsPaperCopy)
             .ToDictionaryAsync(q => q.Id, ct);
+        var errors = new List<string>();
         foreach (var item in items)
         {
             var p = item.UsageScope == "practice" ? practice.GetValueOrDefault(item.QuestionId) : null;
@@ -189,9 +190,16 @@ public sealed class QuestionReviewRequestService(IApplicationDbContext context)
                     var prefixedError = error.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase)
                         ? error
                         : $"UNPROCESSABLE: {error}";
-                    return Result<bool>.Failure(prefixedError);
+                    errors.Add($"{item.QuestionId}: {prefixedError}");
                 }
             }
+        }
+        if (input.Decision == ApprovalStatus.Approved)
+        {
+            var presentation = await QuestionPresentationValidator.CheckAsync(context, exam.Values, true, ct);
+            errors.AddRange(presentation.Select(pair => $"{pair.Key}: {pair.Value}"));
+            if (errors.Count > 0)
+                return Result<bool>.Failure("UNPROCESSABLE: " + string.Join("\n", errors));
         }
         var now = DateTime.UtcNow;
         foreach (var item in items)

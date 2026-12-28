@@ -125,6 +125,7 @@ public class ReviewQuestionDecisionCommandHandlerTests
         var handler = new ReviewQuestionDecisionCommandHandler(context);
 
         var question = CreateExamQuestion(course.Id);
+        question.QuestionType = new CourseQuestionType { CourseId = course.Id, Name = "Oral", CreatedBy = reviewer.Id };
         context.ExamQuestions.Add(question);
         await context.SaveChangesAsync();
 
