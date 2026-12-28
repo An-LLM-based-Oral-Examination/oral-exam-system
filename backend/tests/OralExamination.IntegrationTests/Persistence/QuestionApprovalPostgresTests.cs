@@ -2,7 +2,10 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
+using OralExamination.Application.Common;
+using OralExamination.Application.Features.QuestionBank.Commands.BatchApproveQuestions;
 using OralExamination.Application.Features.QuestionBank.Commands.ReviewQuestionDecision;
+using OralExamination.Application.Features.QuestionBank.DTOs;
 using OralExamination.Application.Features.QuestionBank.Queries.GetQuestionById;
 using OralExamination.Application.Features.QuestionBank.Queries.GetQuestions;
 using OralExamination.Domain.Entities;
@@ -16,6 +19,105 @@ namespace OralExamination.IntegrationTests.Persistence;
 [Trait("Category", "PostgresIntegration")]
 public sealed class QuestionApprovalPostgresTests(PostgresFixture fixture)
 {
+    private static ApprovedQuestionItemDto PracticeItem(Guid cloId, string title, string? bands) =>
+        new(title, "Explain when to use a transaction.", "medium", "Apply", "practice", "manual",
+            "A transaction ensures related changes either all succeed or all fail.", [], false, null,
+            new RubricDraftDto(title, null, 10m,
+            [
+                new("Accuracy", 5m, .5m, "Apply", "Correct reasoning", 1, bands),
+                new("Clarity", 5m, .5m, "Understand", "Clear explanation", 2)
+            ]), CloId: cloId);
+
+    [Fact]
+    public async Task BatchApprove_PersistsNormalizedBandsOnTheirOwnCriterionOnly()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        await using var context = database.CreateContext();
+        var academic = await TestData.AcademicAsync(context);
+        var head = new User { Email = "head@example.test", FullName = "Head", Role = UserRole.DepartmentHead };
+        context.Users.Add(head);
+        academic.Course.DepartmentHeadUserId = head.Id;
+        await context.SaveChangesAsync();
+
+        const string bands = """[{"band":" B1 ","descriptor":" Partial "},{"band":"B2","descriptor":"Complete"}]""";
+        var result = await new BatchApproveQuestionsCommandHandler(context).Handle(
+            new(academic.Course.Id, head.Id, [PracticeItem(academic.Clo.Id, "With bands", bands),
+                PracticeItem(academic.Clo.Id, "Without bands", null)]), default);
+        result.IsSuccess.Should().BeTrue(result.Error);
+
+        await using var verify = database.CreateContext();
+        var questions = await verify.PracticeQuestions.AsNoTracking().Include(q => q.Rubric).ThenInclude(r => r.Criteria)
+            .Where(q => q.CourseId == academic.Course.Id).ToDictionaryAsync(q => q.Title);
+        questions.Should().HaveCount(2);
+        questions.Values.Should().OnlyContain(q => q.ApprovalStatus == ApprovalStatus.Approved);
+        var criteria = questions["With bands"].Rubric.Criteria.OrderBy(c => c.OrderIndex).ToArray();
+        criteria.Should().HaveCount(2);
+        RubricBandDescriptorHelper.Parse(criteria[0].BandDescriptorsJson).Should().Equal(
+            new RubricBandDescriptorDto("B1", "Partial"), new RubricBandDescriptorDto("B2", "Complete"));
+        criteria[1].BandDescriptorsJson.Should().BeNull();
+        questions["Without bands"].Rubric.Criteria.Should().OnlyContain(c => c.BandDescriptorsJson == null);
+    }
+
+    [Fact]
+    public async Task BatchApprove_InvalidBandsAfterValidItem_PersistsNeitherQuestionsNorRubrics()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        await using var context = database.CreateContext();
+        var academic = await TestData.AcademicAsync(context);
+        var head = new User { Email = "head@example.test", FullName = "Head", Role = UserRole.DepartmentHead };
+        context.Users.Add(head);
+        academic.Course.DepartmentHeadUserId = head.Id;
+        await context.SaveChangesAsync();
+
+        const string duplicate = """[{"band":"B1","descriptor":"Partial"},{"band":" b1 ","descriptor":"Complete"}]""";
+        var result = await new BatchApproveQuestionsCommandHandler(context).Handle(
+            new(academic.Course.Id, head.Id, [PracticeItem(academic.Clo.Id, "Valid", null),
+                PracticeItem(academic.Clo.Id, "Duplicate", duplicate)]), default);
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().ContainEquivalentOf("B1");
+        context.ChangeTracker.HasChanges().Should().BeFalse();
+
+        await using var verify = database.CreateContext();
+        (await verify.PracticeQuestions.AnyAsync(q => q.CourseId == academic.Course.Id)).Should().BeFalse();
+        (await verify.Rubrics.Where(r => r.CourseId == academic.Course.Id).Select(r => r.Id).ToListAsync())
+            .Should().Equal(academic.Rubric.Id);
+        (await verify.RubricCriteria.AnyAsync(c => c.Rubric.CourseId == academic.Course.Id)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Review_LegacyRoleplayWithoutRoles_CannotBeApprovedButCanBeReturned()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        await using var context = database.CreateContext();
+        var academic = await TestData.AcademicAsync(context);
+        var head = new User { Email = "head@example.test", FullName = "Head", Role = UserRole.DepartmentHead };
+        academic.Course.DepartmentHeadUserId = head.Id;
+        var type = new CourseQuestionType { CourseId = academic.Course.Id, Code = "ROLE", Name = "Roleplay",
+            ArchetypeCode = QuestionArchetype.AiRoleplay, CreatedBy = head.Id };
+        var question = new ExamQuestion { CourseId = academic.Course.Id, QuestionTypeId = type.Id,
+            CloId = academic.Clo.Id, Rubric = academic.Rubric, Title = "Roleplay", Content = "Book a room.",
+            SampleAnswer = new string('a', 60), ApprovalStatus = ApprovalStatus.SubmittedForReview,
+            SubmittedBy = academic.Lecturer.Id };
+        context.AddRange(head, type, question,
+            new RubricCriterion { Rubric = academic.Rubric, CriterionName = "A", MaxScore = 5, Weight = .5m, OrderIndex = 1 },
+            new RubricCriterion { Rubric = academic.Rubric, CriterionName = "B", MaxScore = 5, Weight = .5m, OrderIndex = 2 });
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        var handler = new ReviewQuestionDecisionCommandHandler(context);
+        var approval = await handler.Handle(new(question.Id, head.Id, ApprovalStatus.Approved, "Accepted", "exam"), default);
+        approval.IsSuccess.Should().BeFalse();
+        var pending = await context.ExamQuestions.AsNoTracking().SingleAsync(q => q.Id == question.Id);
+        pending.ApprovalStatus.Should().Be(ApprovalStatus.SubmittedForReview);
+        pending.ApprovedAt.Should().BeNull();
+        pending.ApprovedBy.Should().BeNull();
+        var revision = await handler.Handle(new(question.Id, head.Id, ApprovalStatus.NeedsRevision,
+            "Please specify both roles and the conversation cues.", "exam"), default);
+        revision.IsSuccess.Should().BeTrue(revision.Error);
+        (await context.ExamQuestions.AsNoTracking().SingleAsync(q => q.Id == question.Id))
+            .ApprovalStatus.Should().Be(ApprovalStatus.NeedsRevision);
+    }
+
     [Fact]
     public async Task Migration_LeavesLegacyApprovalTimeUnknown_AndCanRollBackAndReapply()
     {
