@@ -130,6 +130,30 @@ public class BatchSubmitQuestionsForReviewCommandHandlerTests
         };
     }
 
+    [Fact]
+    public async Task IncompleteRoleplay_BlocksWholeSubmissionBeforeCreatingRequest()
+    {
+        using var context = CreateDbContext();
+        var (lecturer, course) = await SeedUserAndCourseAsync(context);
+        var valid = CreateExamQuestion(course.Id, lecturer.Id);
+        var incomplete = CreateExamQuestion(course.Id, lecturer.Id);
+        valid.QuestionType = incomplete.QuestionType = new CourseQuestionType
+        {
+            CourseId = course.Id, Name = "Roleplay", CreatedBy = lecturer.Id, ArchetypeCode = QuestionArchetype.AiRoleplay
+        };
+        valid.AuthoringConfigJson = """{"presentation":{"version":1,"studentRole":"Guest","examinerRole":"Host","cues":["Book a room"]}}""";
+        context.ExamQuestions.AddRange(valid, incomplete);
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        var result = await new BatchSubmitQuestionsForReviewCommandHandler(context).Handle(
+            new(course.Id, lecturer.Id, [valid.Id, incomplete.Id], null), default);
+
+        result.Error.Should().Contain(incomplete.Id.ToString()).And.NotContain(valid.Id.ToString());
+        context.ChangeTracker.HasChanges().Should().BeFalse();
+        (await context.QuestionReviewRequests.AnyAsync()).Should().BeFalse();
+    }
+
     [Fact(DisplayName = "1. Handle cập nhật trạng thái mẻ câu hỏi sang SUBMITTED_FOR_REVIEW thành công")]
     public async Task Handle_Should_Submit_Questions_Successfully_When_Valid()
     {
@@ -139,6 +163,7 @@ public class BatchSubmitQuestionsForReviewCommandHandlerTests
 
         var q1 = CreateExamQuestion(course.Id, lecturer.Id);
         var q2 = CreateExamQuestion(course.Id, lecturer.Id);
+        q1.QuestionType = q2.QuestionType = new CourseQuestionType { CourseId = course.Id, Name = "Oral", CreatedBy = lecturer.Id };
         context.ExamQuestions.AddRange(q1, q2);
         await context.SaveChangesAsync();
 
