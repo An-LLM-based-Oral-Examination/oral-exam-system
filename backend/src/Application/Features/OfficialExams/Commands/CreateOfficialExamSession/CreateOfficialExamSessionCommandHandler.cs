@@ -157,10 +157,14 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
                 $"CONFLICT: Môn {course.Code} đã có đợt {attemptDisplayLabel} trong học kỳ này. Nếu muốn tạo lại, vui lòng xóa đợt {attemptDisplayLabel} hiện có trước khi xuất bản mở ca thi.");
         }
 
-        if (request.ExamStructureId.HasValue && request.ExamStructureId.Value != Guid.Empty)
+        Guid? resolvedExamStructureId = request.ExamStructureId.HasValue && request.ExamStructureId.Value != Guid.Empty
+            ? request.ExamStructureId.Value
+            : null;
+
+        if (resolvedExamStructureId.HasValue)
         {
             var structureMatchesCourse = await _context.ExamStructures.AnyAsync(
-                structure => structure.Id == request.ExamStructureId.Value
+                structure => structure.Id == resolvedExamStructureId.Value
                     && structure.CourseId == request.CourseId
                     && structure.StructureKind == ExamStructureKind.Official
                     && structure.IsActive,
@@ -170,6 +174,18 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
                 return Result<OfficialExamSessionResponse>.Failure(OfficialExamErrors.StructureNotFound);
             }
         }
+        else
+        {
+            resolvedExamStructureId = await _context.ExamStructures
+                .AsNoTracking()
+                .Where(structure => structure.CourseId == request.CourseId
+                    && structure.StructureKind == ExamStructureKind.Official
+                    && structure.IsActive)
+                .OrderByDescending(structure => structure.Version)
+                .ThenByDescending(structure => structure.CreatedAt)
+                .Select(structure => (Guid?)structure.Id)
+                .FirstOrDefaultAsync(cancellationToken);
+        }
 
         var session = new OfficialExamSession
         {
@@ -177,7 +193,7 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
             ExamDistributionMode = ExamDistributionModes.Resolve(course.ProgramCode, course.Code),
             SemesterId = effectiveSemesterId,
             ExamAttemptType = normalizedAttemptType,
-            ExamStructureId = request.ExamStructureId,
+            ExamStructureId = resolvedExamStructureId,
             Title = request.Title!.Trim(),
             ExamDate = request.ExamDate,
             Status = "scheduled",

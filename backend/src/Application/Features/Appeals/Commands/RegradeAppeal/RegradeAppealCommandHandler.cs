@@ -98,15 +98,39 @@ public sealed class RegradeAppealCommandHandler(
         // ASSIGNED_TO_LECTURER -> APPROVED, cập nhật điểm bài nộp + LecturerAudit + CertificateHash
         // dưới kiểm soát chặt của OneWayLockInterceptor.
         var scoped = appeal.SubmissionId.HasValue || appeal.TargetQuestionId.HasValue;
-        if (scoped == (request.AnswerScores != null) || (!scoped && request.NewScore != 0m))
-            return Result<AppealResponseDto>.Failure("VALIDATION: Hãy nhập điểm từng câu hoặc ý đúng phạm vi phúc khảo.");
+        var hasAssignedPaperQuestions = !scoped
+            && appeal.Ticket?.SessionSetId != null
+            && await _context.StudentExamTickets
+                .AsNoTracking()
+                .Where(t => t.Id == appeal.TicketId && t.SessionSetId.HasValue)
+                .SelectMany(t => t.SessionSet!.ExamSet.ExamSetQuestions)
+                .AnyAsync(cancellationToken);
+
+        if (scoped)
+        {
+            if (request.AnswerScores != null)
+            {
+                return Result<AppealResponseDto>.Failure("VALIDATION: Hãy nhập điểm từng câu hoặc ý đúng phạm vi phúc khảo.");
+            }
+        }
+        else if (hasAssignedPaperQuestions)
+        {
+            if (request.AnswerScores == null || request.NewScore != 0m)
+            {
+                return Result<AppealResponseDto>.Failure("VALIDATION: Hãy nhập điểm từng câu hoặc ý đúng phạm vi phúc khảo.");
+            }
+        }
+        else if (request.AnswerScores != null)
+        {
+            return Result<AppealResponseDto>.Failure("CONFLICT: Chưa có đề thi để xác định từng câu hoặc ý.");
+        }
 
         var previousStatus = appeal.Status;
         var normalizedScore = Math.Round(request.NewScore, 2, MidpointRounding.AwayFromZero);
         var normalizedNotes = request.ReviewNotes.Trim();
         var nowUtc = DateTime.UtcNow;
 
-        if (scoped) appeal.ProposedScore = normalizedScore;
+        if (scoped || request.AnswerScores == null) appeal.ProposedScore = normalizedScore;
 
         var applied = await AppealGradeApplicationHelper.ApplyApprovedAppealGradeAndRehashAsync(
             _context,

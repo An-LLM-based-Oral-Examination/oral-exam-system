@@ -858,11 +858,13 @@ public sealed class OfficialExamGradingWorker : BackgroundService
             ? submission.WrittenAnswerText?.Trim()
             : transcriptWhisper;
 
+        var recoveredFromAzureOnEmptyWhisper = false;
         if (string.IsNullOrWhiteSpace(answerTextForGrading) && !isTextRubric && pronunciationSnapshot is not null)
         {
             var azureRecoveredTranscript = ExtractRecoveredTranscriptFromPronunciation(pronunciationSnapshot);
             if (!string.IsNullOrWhiteSpace(azureRecoveredTranscript))
             {
+                recoveredFromAzureOnEmptyWhisper = true;
                 answerTextForGrading = azureRecoveredTranscript;
                 // Confidence cũ thuộc về transcript Whisper rỗng; dùng độ chính xác Azure của các từ được phục hồi.
                 sttConfidenceScore = ResolveRecoveredTranscriptConfidence(pronunciationSnapshot);
@@ -894,6 +896,13 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                 pronunciationSnapshot,
                 pronunciationServiceErrorReason,
                 wordTarget);
+            if (recoveredFromAzureOnEmptyWhisper)
+            {
+                requiresReview = true;
+                readingFeedback = reading.ContentScore == 10m
+                    ? "Đọc đúng từ theo bản chữ phục hồi từ Azure Speech (Whisper STT trả rỗng ở lượt đọc ngắn). Giảng viên bắt buộc nghe bản thu để xác nhận điểm."
+                    : $"{readingFeedback} (Bản chữ được phục hồi từ Azure Speech do Whisper STT trả rỗng — Giảng viên bắt buộc nghe kiểm tra bản thu.)";
+            }
             if (transcriptTamperSuspected)
             {
                 requiresReview = true;

@@ -653,4 +653,89 @@ public class StartMockExamCommandHandlerTests
         resumeRes.Value.TranscriptBufferSeconds.Should().Be(configuredBuffer);
         resumeRes.Value.MaxFollowUps.Should().Be(expectedMaxFollowUps);
     }
+
+    [Fact(DisplayName = "17. Khi cấu trúc đề thi thử có nhiều Phần (Section), câu hỏi luôn giữ đúng ranh giới độ khó theo Slot và không bị xáo lệch nhãn Phần")]
+    public async Task Handle_WhenMockStructureHasMultipleSections_PreservesSlotDifficultyPerSection()
+    {
+        using var context = CreateDbContext();
+        var (course, student, structure, practiceQuestions, _) = await SeedDataAsync(context, practiceQuestionCount: 6);
+        structure.TotalQuestions = 2;
+        structure.BloomDistribution = "{}";
+
+        practiceQuestions[0].Difficulty = "easy";
+        practiceQuestions[0].BloomLevel = "Remember";
+        practiceQuestions[1].Difficulty = "medium";
+        practiceQuestions[1].BloomLevel = "Understand";
+        practiceQuestions[2].Difficulty = "medium";
+        practiceQuestions[2].BloomLevel = "Understand";
+        practiceQuestions[3].Difficulty = "easy";
+        practiceQuestions[3].BloomLevel = "Apply";
+        practiceQuestions[4].Difficulty = "hard";
+        practiceQuestions[4].BloomLevel = "Apply";
+        practiceQuestions[5].Difficulty = "hard";
+        practiceQuestions[5].BloomLevel = "Analyze";
+
+        var questionType = new OralExamination.Domain.Entities.CourseQuestionType
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            Code = "MOCK_STD",
+            Name = "Standard",
+            ArchetypeCode = "ORAL_STANDARD",
+            IsActive = true
+        };
+        var part1 = new OralExamination.Domain.Entities.ExamStructureSection
+        {
+            Id = Guid.NewGuid(),
+            StructureId = structure.Id,
+            OrderIndex = 1,
+            Title = "Phần 1 - Cơ bản",
+            DurationMinutes = 10
+        };
+        var part2 = new OralExamination.Domain.Entities.ExamStructureSection
+        {
+            Id = Guid.NewGuid(),
+            StructureId = structure.Id,
+            OrderIndex = 2,
+            Title = "Phần 2 - Nâng cao",
+            DurationMinutes = 15
+        };
+        part1.Slots.Add(new OralExamination.Domain.Entities.ExamStructureSlot
+        {
+            Id = Guid.NewGuid(),
+            StructureId = structure.Id,
+            SectionId = part1.Id,
+            SlotOrderInSection = 1,
+            GlobalOrderIndex = 1,
+            QuestionTypeId = questionType.Id,
+            Difficulty = "easy",
+            GradingMode = "TRANSCRIPT_RUBRIC",
+            MaxPoints = 4m
+        });
+        part2.Slots.Add(new OralExamination.Domain.Entities.ExamStructureSlot
+        {
+            Id = Guid.NewGuid(),
+            StructureId = structure.Id,
+            SectionId = part2.Id,
+            SlotOrderInSection = 1,
+            GlobalOrderIndex = 2,
+            QuestionTypeId = questionType.Id,
+            Difficulty = "hard",
+            GradingMode = "TRANSCRIPT_RUBRIC",
+            MaxPoints = 6m
+        });
+        context.AddRange(questionType, part1, part2);
+        course.MaxMockExamsPerDay = 20;
+        await context.SaveChangesAsync();
+
+        var handler = new StartMockExamCommandHandler(context);
+        for (int attempt = 0; attempt < 10; attempt++)
+        {
+            var res = await handler.Handle(new StartMockExamCommand(course.Id, student.Id, HasFollowUp: false), CancellationToken.None);
+            res.IsSuccess.Should().BeTrue(res.Error);
+            res.Value!.Questions.Should().HaveCount(2);
+            res.Value.Questions[0].Difficulty.Should().Be("easy");
+            res.Value.Questions[1].Difficulty.Should().Be("hard");
+        }
+    }
 }

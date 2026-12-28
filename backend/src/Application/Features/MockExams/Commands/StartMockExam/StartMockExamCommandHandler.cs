@@ -206,10 +206,13 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
             selectedQuestions = selectedQuestions.Take(targetTotalQuestions).ToList();
         }
 
-        // Xáo ngẫu nhiên thứ tự các câu hỏi đã chọn trong đề thi
+        // Gắn câu hỏi theo đúng ranh giới Phần (Section) để nhãn Phần trên bảng điểm luôn khớp câu hỏi thực tế
         string? layout;
         var slots = structure.Sections.SelectMany(part => part.Slots
-            .Select(slot => (slot.GlobalOrderIndex, Part: new ResultSection(part.Id, part.OrderIndex, part.Title))))
+            .Select(slot => (
+                slot.GlobalOrderIndex,
+                SlotDifficulty: slot.Difficulty,
+                Part: new ResultSection(part.Id, part.OrderIndex, part.Title))))
             .OrderBy(x => x.GlobalOrderIndex).ToList();
         if (slots.Count > 0)
         {
@@ -219,9 +222,50 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
                 ? System.Text.Json.JsonSerializer.Serialize(slots.Select(x => x.Part)) : null;
         }
         else if (!ResultSection.TryCreate(request.Sections, selectedQuestions.Count, out layout))
-            return Result<StartMockExamResponse>.Failure(ResultSection.Invalid);
+            return Result<StartMockExamResponse>.Failure("UNPROCESSABLE: " + ResultSection.Invalid);
 
-        var selectedIds = selectedQuestions.Select(q => q.Id).OrderBy(_ => Guid.NewGuid()).ToList();
+        List<Guid> selectedIds;
+        if (slots.Count > 0)
+        {
+            var shuffledPool = selectedQuestions.OrderBy(_ => Guid.NewGuid()).ToList();
+            var shuffledAllAvailable = allAvailableQuestions.OrderBy(_ => Guid.NewGuid()).ToList();
+            var assignedBySlot = new PracticeQuestion?[slots.Count];
+            var takenIds = new HashSet<Guid>();
+
+            for (int idx = 0; idx < slots.Count; idx++)
+            {
+                var desiredDifficulty = slots[idx].SlotDifficulty;
+                if (string.IsNullOrWhiteSpace(desiredDifficulty)) continue;
+                var match = shuffledPool.FirstOrDefault(q =>
+                        !takenIds.Contains(q.Id)
+                        && string.Equals(q.Difficulty, desiredDifficulty, StringComparison.OrdinalIgnoreCase))
+                    ?? shuffledAllAvailable.FirstOrDefault(q =>
+                        !takenIds.Contains(q.Id)
+                        && string.Equals(q.Difficulty, desiredDifficulty, StringComparison.OrdinalIgnoreCase));
+                if (match != null)
+                {
+                    assignedBySlot[idx] = match;
+                    takenIds.Add(match.Id);
+                }
+            }
+
+            var remainingPool = shuffledPool
+                .Concat(shuffledAllAvailable)
+                .Where(q => !takenIds.Contains(q.Id))
+                .DistinctBy(q => q.Id)
+                .ToList();
+            var remainingCursor = 0;
+            for (int idx = 0; idx < slots.Count; idx++)
+            {
+                assignedBySlot[idx] ??= remainingPool[remainingCursor++];
+            }
+
+            selectedIds = assignedBySlot.Select(q => q!.Id).ToList();
+        }
+        else
+        {
+            selectedIds = selectedQuestions.Select(q => q.Id).OrderBy(_ => Guid.NewGuid()).ToList();
+        }
         var selectedEntitiesMap = await _context.PracticeQuestions
             .AsNoTracking()
             .Include(q => q.Clo)

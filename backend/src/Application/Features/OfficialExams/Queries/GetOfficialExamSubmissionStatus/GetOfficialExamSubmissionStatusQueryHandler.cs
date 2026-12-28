@@ -40,7 +40,7 @@ public sealed class GetOfficialExamSubmissionStatusQueryHandler(IApplicationDbCo
         string? version = null;
         IReadOnlyList<RequiredAnswerReceipt>? manifest = null;
         if (ticket.SessionSet != null && ticket.SubmittedAt.HasValue &&
-            ticket.Status is ExamTicketStatus.Submitted or ExamTicketStatus.AiGraded or ExamTicketStatus.Published)
+            ticket.Status is ExamTicketStatus.Submitted or ExamTicketStatus.AiGraded or ExamTicketStatus.Audited or ExamTicketStatus.Locked or ExamTicketStatus.Published)
         {
             version = TicketConfiguration.Version(ticket);
             var paper = await context.ExamSetQuestions.AsNoTracking()

@@ -34,4 +34,15 @@ public class ResultSectionTests
         Assert.Null(json);
         Assert.Empty(ResultSection.Read(null));
     }
+
+    [Fact]
+    public void GradingModelIdentity_HandlesTruncatedOrInvalidJsonGracefully()
+    {
+        Assert.Equal(
+            "gemini-fallback",
+            OralExamination.Infrastructure.Services.GradingModelIdentity.Read("{truncated", "modelVersion", "gemini-fallback"));
+        Assert.Equal(
+            "UNAVAILABLE",
+            OralExamination.Infrastructure.Services.GradingModelIdentity.Read("", "modelVersion", null));
+    }
 }

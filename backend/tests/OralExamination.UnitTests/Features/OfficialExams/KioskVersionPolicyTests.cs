@@ -78,4 +78,118 @@ public sealed class KioskVersionPolicyTests
         heartbeat.IsSuccess.Should().BeFalse();
         heartbeat.Error.Should().StartWith("UPGRADE_REQUIRED:");
     }
+
+    [Fact]
+    public async Task SubmissionStatus_ReturnsManifestForAuditedTicket_AndFallbackConfigWorksBeforePaperHandover()
+    {
+        await using var context = new OralExamDbContext(
+            new DbContextOptionsBuilder<OralExamDbContext>()
+                .UseInMemoryDatabase($"kiosk-audited-manifest-{Guid.NewGuid():N}")
+                .Options);
+        var studentId = Guid.NewGuid();
+        var structure = new OralExamination.Domain.Entities.ExamStructure
+        {
+            Id = Guid.NewGuid(),
+            CourseId = Guid.NewGuid(),
+            Name = "Official Blueprint",
+            StructureKind = OralExamination.Domain.Enums.ExamStructureKind.Official,
+            Version = 1,
+            IsActive = true
+        };
+        var question = new OralExamination.Domain.Entities.ExamQuestion
+        {
+            Id = Guid.NewGuid(),
+            CourseId = structure.CourseId,
+            Title = "Q1",
+            Content = "Prompt 1",
+            IsActive = true
+        };
+        var examSet = new OralExamination.Domain.Entities.ExamSet
+        {
+            Id = Guid.NewGuid(),
+            CourseId = structure.CourseId,
+            StructureId = structure.Id,
+            SetCode = "SET-AUD",
+            IsActive = true
+        };
+        examSet.ExamSetQuestions.Add(new OralExamination.Domain.Entities.ExamSetQuestion
+        {
+            Id = Guid.NewGuid(),
+            ExamSetId = examSet.Id,
+            ExamQuestionId = question.Id,
+            ExamQuestion = question,
+            OrderIndex = 1
+        });
+        var sessionSet = new OralExamination.Domain.Entities.OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            ExamSetId = examSet.Id,
+            ExamSet = examSet,
+            CourseId = structure.CourseId,
+            StructureId = structure.Id,
+            Structure = structure
+        };
+        var submittedAt = DateTime.UtcNow;
+        var ticket = new OralExamination.Domain.Entities.StudentExamTicket
+        {
+            Id = Guid.NewGuid(),
+            StudentId = studentId,
+            SessionSetId = sessionSet.Id,
+            SessionSet = sessionSet,
+            Status = OralExamination.Domain.Enums.ExamTicketStatus.Audited,
+            SubmittedAt = submittedAt
+        };
+        ticket.Submissions.Add(new OralExamination.Domain.Entities.ExamQuestionSubmission
+        {
+            Id = Guid.NewGuid(),
+            TicketId = ticket.Id,
+            ExamQuestionId = question.Id,
+            FollowUpIndex = 0,
+            IsFollowUp = false,
+            WrittenAnswerText = "Final essay answer",
+            GradingStatus = "audited",
+            SubmittedAt = submittedAt
+        });
+        context.AddRange(structure, question, examSet, sessionSet, ticket);
+        await context.SaveChangesAsync();
+
+        var statusResult = await new OralExamination.Application.Features.OfficialExams.Queries.GetOfficialExamSubmissionStatus.GetOfficialExamSubmissionStatusQueryHandler(context)
+            .Handle(new(ActorUserId: studentId, TicketId: ticket.Id), CancellationToken.None);
+
+        statusResult.IsSuccess.Should().BeTrue();
+        statusResult.Value!.Status.Should().Be(OralExamination.Domain.Enums.ExamTicketStatus.Audited);
+        statusResult.Value.ExamConfigVersion.Should().Be($"{structure.Id:N}.1");
+        statusResult.Value.RequiredAnswers.Should().ContainSingle();
+
+        ticket.Status = OralExamination.Domain.Enums.ExamTicketStatus.Locked;
+        ticket.IsLocked = true;
+        await context.SaveChangesAsync();
+
+        var lockedResult = await new OralExamination.Application.Features.OfficialExams.Queries.GetOfficialExamSubmissionStatus.GetOfficialExamSubmissionStatusQueryHandler(context)
+            .Handle(new(ActorUserId: studentId, TicketId: ticket.Id), CancellationToken.None);
+        lockedResult.IsSuccess.Should().BeTrue();
+        lockedResult.Value!.Status.Should().Be(OralExamination.Domain.Enums.ExamTicketStatus.Locked);
+        lockedResult.Value.RequiredAnswers.Should().ContainSingle();
+
+        var unsubmittedLockedTicket = new OralExamination.Domain.Entities.StudentExamTicket
+        {
+            Id = Guid.NewGuid(),
+            StudentId = studentId,
+            SessionSetId = sessionSet.Id,
+            SessionSet = sessionSet,
+            Status = OralExamination.Domain.Enums.ExamTicketStatus.Locked,
+            SubmittedAt = null
+        };
+        context.StudentExamTickets.Add(unsubmittedLockedTicket);
+        await context.SaveChangesAsync();
+
+        var suspendedResult = await new OralExamination.Application.Features.OfficialExams.Queries.GetOfficialExamSubmissionStatus.GetOfficialExamSubmissionStatusQueryHandler(context)
+            .Handle(new(ActorUserId: studentId, TicketId: unsubmittedLockedTicket.Id), CancellationToken.None);
+        suspendedResult.IsSuccess.Should().BeTrue();
+        suspendedResult.Value!.RequiredAnswers.Should().BeNull();
+
+        KioskSecurityOptions.DefaultRequiredVersion.Should().Be("0.3.0");
+        var unallocatedTicket = new OralExamination.Domain.Entities.StudentExamTicket { Id = Guid.NewGuid() };
+        TicketConfiguration.Version(unallocatedTicket, structure).Should().Be($"{structure.Id:N}.1");
+    }
 }

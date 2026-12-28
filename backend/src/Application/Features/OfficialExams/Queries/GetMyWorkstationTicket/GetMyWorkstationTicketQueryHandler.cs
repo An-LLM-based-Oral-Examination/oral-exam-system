@@ -558,6 +558,22 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
             ExamTicketStatus.Published or
             ExamTicketStatus.Locked;
 
+        ExamStructure? fallbackCourseStructure = null;
+        if (!ticket.SessionSetId.HasValue
+            && ticket.Shift.Session?.ExamStructure is null
+            && ticket.Shift.Session?.CourseId is Guid sessionCourseId
+            && sessionCourseId != Guid.Empty)
+        {
+            fallbackCourseStructure = await _context.ExamStructures
+                .AsNoTracking()
+                .Where(structure => structure.CourseId == sessionCourseId
+                    && structure.StructureKind == ExamStructureKind.Official
+                    && structure.IsActive)
+                .OrderByDescending(structure => structure.Version)
+                .ThenByDescending(structure => structure.CreatedAt)
+                .FirstOrDefaultAsync(cancellationToken);
+        }
+
         var remainingStrikes = Math.Max(0, OfficialExamRules.WindowBlurLockThreshold - blurCount);
         var remainingExamSeconds = TicketSectionClockHelper.ComputeRemainingSeconds(effectiveExamDeadline, nowUtc);
 
@@ -618,7 +634,9 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
             DirectCheckInVerificationConfirmedAtUtc: ticket.DirectCheckInVerificationConfirmedAt,
             ResumeState: ticket.ResumeState,
             CompensatedSeconds: ticket.CompensatedSeconds,
-            RequiredKioskVersion: _kioskSecurityOptions.RequiredVersion,
-            ExamConfigVersion: TicketConfiguration.Version(ticket)));
+            RequiredKioskVersion: string.IsNullOrWhiteSpace(_kioskSecurityOptions.RequiredVersion)
+                ? KioskSecurityOptions.DefaultRequiredVersion
+                : _kioskSecurityOptions.RequiredVersion,
+            ExamConfigVersion: TicketConfiguration.Version(ticket, fallbackCourseStructure)));
     }
 }

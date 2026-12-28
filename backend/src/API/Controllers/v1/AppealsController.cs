@@ -356,7 +356,15 @@ public class AppealsController : ControllerBase
         }
 
         if (request.HasScalarScore == (request.AnswerScores != null))
-            return BadRequest("Chỉ gửi điểm theo phạm vi câu hoặc ý phúc khảo.");
+        {
+            return CreateAppealProblemDetails(
+                "VALIDATION: INVALID_APPEAL_SCORE_SCOPE: Chỉ gửi điểm theo phạm vi câu hoặc ý phúc khảo.",
+                StatusCodes.Status400BadRequest,
+                "Dữ liệu đầu vào không hợp lệ.",
+                "https://oralexam.fpt.edu.vn/errors/regrade-validation",
+                fallbackErrorCode: "INVALID_APPEAL_SCORE_SCOPE",
+                useBadRequestResult: true);
+        }
 
         var result = await _sender.Send(
             new RegradeAppealCommand(id, lecturerId, request.NewScore, request.ReviewNotes, request.AnswerScores),

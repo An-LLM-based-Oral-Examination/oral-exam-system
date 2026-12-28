@@ -39,6 +39,9 @@ describe('user-facing API errors', () => {
     ['INVALID_QUESTION', 'bộ đề'],
     ['INVALID_ITEM', 'Ý câu hỏi'],
     ['INVALID_COUNT', 'đồng bộ'],
+    ['DELIVERY_LOCKED', 'khóa đồng bộ'],
+    ['RETRY_WINDOW_ACTIVE', 'còn hiệu lực'],
+    ['KIOSK_VERSION_UNAVAILABLE', 'phiên bản ứng dụng Kiosk'],
     ['FORBIDDEN', 'Bạn không có quyền thực hiện thao tác này.'],
     ['NOT_FOUND', 'Không tìm thấy vé thi hoặc dữ liệu yêu cầu.'],
   ])('maps raw BE recovery error code %s to Vietnamese', (code, expectedSnippet) => {

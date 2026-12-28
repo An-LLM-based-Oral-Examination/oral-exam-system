@@ -43,6 +43,9 @@ export const RECOVERY_AND_LOCK_ERROR_MESSAGES: Readonly<Record<string, string>> 
   INVALID_QUESTION: 'Câu hỏi không thuộc bộ đề của vé thi này.',
   INVALID_ITEM: 'Ý câu hỏi không hợp lệ hoặc không thuộc câu hỏi đã chọn.',
   INVALID_COUNT: 'Số lượng câu hỏi đang chờ đồng bộ không hợp lệ.',
+  DELIVERY_LOCKED: 'Yêu cầu tải lên câu trả lời này đã bị từ chối hoặc khóa đồng bộ. Vui lòng kiểm tra trạng thái sự cố.',
+  RETRY_WINDOW_ACTIVE: 'Phiên làm bài hoặc thời gian đồng bộ của thí sinh vẫn còn hiệu lực.',
+  KIOSK_VERSION_UNAVAILABLE: 'Không thể xác minh phiên bản ứng dụng Kiosk trên máy chủ. Vui lòng thử lại sau.',
   VOICE_ONLY_MODE:
     'Môn học áp dụng chế độ chỉ thu giọng nói (VoiceOnly) — không cho phép chỉnh sửa hoặc nhập văn bản thủ công. Vui lòng ghi âm lại.',
 }
