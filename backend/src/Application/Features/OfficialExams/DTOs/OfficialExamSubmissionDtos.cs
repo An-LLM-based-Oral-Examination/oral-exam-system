@@ -92,7 +92,8 @@ public sealed record OfficialExamNextFollowUpResponse(
     string? FollowUpPrompt,
     Guid? QuestionItemId = null,
     bool IsProcessing = false,
-    string? Outcome = null);
+    string? Outcome = null,
+    string RoleplayPlaybackState = "NOT_PLAYED");
 
 public static class OfficialExamFollowUpOutcome
 {

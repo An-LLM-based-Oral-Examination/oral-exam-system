@@ -15,7 +15,7 @@ public sealed record StartExamTicketCommand(
     string? DeviceId,
     string? KioskSessionToken,
     string? KioskVersion = null,
-    bool SupportsRecovery = false, bool RequireApproval = false) : IRequest<Result<StartExamTicketResponse>>;
+    bool SupportsRecovery = false, bool RequireApproval = false, bool SupportsRoleplay = false) : IRequest<Result<StartExamTicketResponse>>;
 
 public sealed record StartExamTicketResponse(
     Guid TicketId,
@@ -60,6 +60,7 @@ public sealed class StartExamTicketCommandHandler(
             {
                 var ticket = await context.StudentExamTickets
                     .Include(item => item.Shift)
+                    .Include(item => item.SessionSet)
                     .FirstOrDefaultAsync(item => item.Id == request.TicketId, ct);
                 if (ticket is null)
                 {
@@ -113,6 +114,16 @@ public sealed class StartExamTicketCommandHandler(
                 }
 
                 // Protect the ticket even if connectivity is lost before the first recovery poll.
+                if (!request.SupportsRoleplay && ticket.SessionSet is not null)
+                {
+                    var questions = await context.ExamSetQuestions.AsNoTracking()
+                        .Include(x => x.StructureSlot).ThenInclude(x => x!.QuestionType)
+                        .Where(x => x.ExamSetId == ticket.SessionSet.ExamSetId && x.StructureSlot != null &&
+                            x.StructureSlot.RoleplayRulesJson != null).ToListAsync(ct);
+                    if (questions.Any(x => OfficialExamHandedOverSetResolver.ResolveSlotConfig(x).RoleplayResponseMode != null))
+                        return Result<StartExamTicketResponse>.Failure("CONFLICT: ROLEPLAY_CLIENT_REQUIRED");
+                }
+
                 if (request.RequireApproval && ticket.ResumeState is null) ticket.ResumeState = "ACTIVE";
                 if ((request.SupportsRecovery || request.RequireApproval) && ticket.LastSyncAt is null)
                 {

@@ -135,12 +135,16 @@ public sealed class GetOfficialExamTicketStateQueryHandler(
                     s.ParentSubmissionId,
                     s.ExamQuestionId,
                     s.FollowUpIndex,
-                    s.FollowUpPrompt,
-                    s.GeneratedFollowUpPrompt,
-                    s.TranscriptWhisper,
+                    s.RoleplayResponseMode == null ? s.FollowUpPrompt : null,
+                    s.RoleplayResponseMode == null ? s.GeneratedFollowUpPrompt :
+                        s.RoleplayResponseMode == "AUDIO_ONLY" || ticket.FinishedRoleplayQuestionIds.Contains(s.ExamQuestionId) ||
+                        context.ExamQuestionSubmissions.Any(later => later.TicketId == s.TicketId &&
+                            later.ExamQuestionId == s.ExamQuestionId && later.FollowUpIndex > s.FollowUpIndex)
+                            ? null : s.GeneratedFollowUpPrompt,
+                    s.RoleplayResponseMode == null ? s.TranscriptWhisper : null,
                     s.AudioObjectKey ?? s.AudioR2Url,
                     s.AudioHashSha256,
-                    s.QuestionItemId))
+                    s.QuestionItemId, s.RoleplayResponseMode, s.FollowUpGenerationStatus, s.RoleplayPlaybackState))
                 .ToListAsync(cancellationToken)
             : [];
 

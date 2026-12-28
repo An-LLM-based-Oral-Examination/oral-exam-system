@@ -190,6 +190,7 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
                         .ThenInclude(c => c!.AcademicProgram)
                 .Include(esq => esq.StructureSlot)
                     .ThenInclude(sl => sl!.Section)
+                .Include(esq => esq.StructureSlot).ThenInclude(sl => sl!.QuestionType)
                 .AsSplitQuery()
                 .Where(esq => esq.ExamSetId == ticket.SessionSet.ExamSetId && esq.ExamQuestion != null)
                 .OrderBy(esq => esq.OrderIndex)
@@ -208,6 +209,10 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
                     .ToDictionaryAsync(qt => qt.Id, cancellationToken);
             }
         }
+
+        if (!request.SupportsRoleplay && ticket.ResumeState is not ("SYNC_ONLY" or "SEALED_SYNC") &&
+            examSetQuestions.Any(q => OfficialExamHandedOverSetResolver.ResolveSlotConfig(q).RoleplayResponseMode != null))
+            return Result<StudentWorkstationTicketResponse>.Failure("CONFLICT: ROLEPLAY_CLIENT_REQUIRED");
 
         var aggregateConfig = OfficialExamHandedOverSetResolver.ResolveTicketAggregateFallback(examSetQuestions);
 
@@ -476,6 +481,8 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
                     Items: kioskItems,
                     MaxReRecordings: sc.MaxReRecordings,
                     AllowRecordingPlayback: sc.AllowRecordingPlayback,
+                    RoleplayResponseMode: sc.RoleplayResponseMode,
+                    RoleplayFinished: ticket.FinishedRoleplayQuestionIds.Contains(esq.ExamQuestionId),
                     RecordingStates: recordingStates,
                     SavedWritingDraft: savedDraft,
                     EnglishStt: SpeechCourseLanguage.UsesEnglishStt(esq.ExamQuestion.Course?.AcademicProgram?.Code, esq.ExamQuestion.Course?.Code)));
@@ -523,12 +530,16 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
                     s.ParentSubmissionId,
                     s.ExamQuestionId,
                     s.FollowUpIndex,
-                    s.FollowUpPrompt,
-                    s.GeneratedFollowUpPrompt,
-                    s.TranscriptWhisper,
+                    s.RoleplayResponseMode == null ? s.FollowUpPrompt : null,
+                    s.RoleplayResponseMode == null ? s.GeneratedFollowUpPrompt :
+                        s.RoleplayResponseMode == "AUDIO_ONLY" || ticket.FinishedRoleplayQuestionIds.Contains(s.ExamQuestionId) ||
+                        _context.ExamQuestionSubmissions.Any(later => later.TicketId == s.TicketId &&
+                            later.ExamQuestionId == s.ExamQuestionId && later.FollowUpIndex > s.FollowUpIndex)
+                            ? null : s.GeneratedFollowUpPrompt,
+                    s.RoleplayResponseMode == null ? s.TranscriptWhisper : null,
                     s.AudioObjectKey ?? s.AudioR2Url,
                     s.AudioHashSha256,
-                    s.QuestionItemId))
+                    s.QuestionItemId, s.RoleplayResponseMode, s.FollowUpGenerationStatus, s.RoleplayPlaybackState))
                 .ToListAsync(cancellationToken)
             : new List<WorkstationFollowUpItemDto>();
 
