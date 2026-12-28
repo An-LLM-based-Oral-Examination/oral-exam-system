@@ -36,6 +36,10 @@ public sealed class GetOfficialExamSubmissionStatusQueryHandler(IApplicationDbCo
             .Where(x => !string.Equals(x.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
             .ToList();
 
+        // V3 verifies one receipt per persisted submission, even though a conversation
+        // produces only one grading job. Keep the delivery count independent of grading.
+        var gradedItems = submittedSubmissions.Where(x => !x.IsFollowUp || x.RoleplayResponseMode == null).ToList();
+
         // Do not expose paper identifiers before the exam has been submitted.
         string? version = null;
         IReadOnlyList<RequiredAnswerReceipt>? manifest = null;
@@ -63,9 +67,9 @@ public sealed class GetOfficialExamSubmissionStatusQueryHandler(IApplicationDbCo
             ticket.Status,
             ticket.SubmittedAt,
             submittedSubmissions.Count,
-            submittedSubmissions.Count(x => x.GradingStatus is "pending" or "transcribing" or "transcribed"),
-            submittedSubmissions.Count(x => x.GradingStatus is "ai_graded" or "audited"),
-            submittedSubmissions.Count(x => x.GradingStatus == "failed"),
+            gradedItems.Count(x => x.GradingStatus is "pending" or "transcribing" or "transcribed"),
+            gradedItems.Count(x => x.GradingStatus is "ai_graded" or "audited"),
+            gradedItems.Count(x => x.GradingStatus == "failed"),
             version, manifest));
     }
 
@@ -96,7 +100,7 @@ public sealed class GetOfficialExamSubmissionStatusQueryHandler(IApplicationDbCo
                 else return null;
             }
             // Only generated, unanswered prompts count as skipped. Never expand to a configured maximum.
-            if (!string.IsNullOrWhiteSpace(turns[^1].GeneratedFollowUpPrompt))
+            if (turns[^1].RoleplayResponseMode is null && !string.IsNullOrWhiteSpace(turns[^1].GeneratedFollowUpPrompt))
                 result.Add(new(question, item, turns.Count, "NOT_ATTEMPTED"));
         }
         return consumed.Count == rows.Count ? result : null;

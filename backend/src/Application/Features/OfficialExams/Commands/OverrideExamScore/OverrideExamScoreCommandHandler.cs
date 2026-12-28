@@ -253,6 +253,7 @@ public sealed class OverrideExamScoreCommandHandler
         }
 
         var nonDraftSubmissions = ticket.Submissions
+            .Where(OfficialExamTicketScoreHelper.IsScoreTarget)
             .Where(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
             .ToList();
 
@@ -283,6 +284,10 @@ public sealed class OverrideExamScoreCommandHandler
                 return Result<OverrideExamScoreResponseDto>.Failure(
                     "NOT_FOUND: Bài nộp câu hỏi (SubmissionId) không tồn tại hoặc không thuộc vé thi này.");
             }
+
+            if (!OfficialExamTicketScoreHelper.IsScoreTarget(targetSubmission))
+                return Result<OverrideExamScoreResponseDto>.Failure(
+                    "VALIDATION: Hãy chấm toàn hội thoại trên bản nộp gốc.");
 
             if (string.Equals(targetSubmission.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
             {
@@ -438,13 +443,33 @@ public sealed class OverrideExamScoreCommandHandler
                     .Where(q => scopedQuestionIds.Contains(q.Id))
                     .ToListAsync(cancellationToken);
 
+                // A time-based conversation is graded with the assigned Slot's rubric, including
+                // when the lecturer has to score manually after a provider outage.
+                var conversations = nonDraftSubmissions.Where(s => s.RoleplayResponseMode is not null &&
+                    scopedQuestionIds.Contains(s.ExamQuestionId)).Select(s => s.ExamQuestionId).ToHashSet();
+                var conversationRubrics = new Dictionary<Guid, Guid?>();
+                if (conversations.Count > 0 && ticket.SessionSet is not null)
+                    conversationRubrics = await _context.ExamSetQuestions.AsNoTracking()
+                        .Where(q => q.ExamSetId == ticket.SessionSet.ExamSetId && conversations.Contains(q.ExamQuestionId)
+                            && q.StructureSlot != null)
+                        .Select(q => new { q.ExamQuestionId, RubricId = q.StructureSlot!.RubricId ?? q.StructureSlot!.Section.RubricId })
+                        .ToDictionaryAsync(q => q.ExamQuestionId, q => q.RubricId, cancellationToken);
+                var rubricIds = conversationRubrics.Values.OfType<Guid>().Distinct().ToArray();
+                var slotCriteria = new List<RubricCriterion>();
+                if (rubricIds.Length > 0)
+                    slotCriteria = await _context.RubricCriteria.AsNoTracking()
+                        .Where(c => rubricIds.Contains(c.RubricId)).ToListAsync(cancellationToken);
+
                 foreach (var q in scopedQuestions)
                 {
-                    if (q.Rubric?.Criteria is { Count: > 0 })
+                    var criteria = conversationRubrics.GetValueOrDefault(q.Id) is Guid rubricId
+                        ? slotCriteria.Where(c => c.RubricId == rubricId).ToList()
+                        : q.Rubric?.Criteria;
+                    if (criteria is { Count: > 0 })
                     {
-                        var map = q.Rubric.Criteria.ToDictionary(c => c.Id);
+                        var map = criteria.ToDictionary(c => c.Id);
                         criteriaByQuestionId[q.Id] = map;
-                        foreach (var c in q.Rubric.Criteria)
+                        foreach (var c in criteria)
                         {
                             allScopedCriteriaById[c.Id] = c;
                         }
@@ -613,6 +638,14 @@ public sealed class OverrideExamScoreCommandHandler
                 submission.GradingStatus = "audited";
             }
         }
+
+        // An outage on a child turn is acknowledged with the root, without a separate score.
+        foreach (var child in ticket.Submissions.Where(s =>
+                     !OfficialExamTicketScoreHelper.IsScoreTarget(s) &&
+                     OfficialExamTicketScoreHelper.IsUnconfirmedAiRoleplayOutageSubmission(s) &&
+                     (targetSubmission == null || (s.ExamQuestionId == targetSubmission.ExamQuestionId &&
+                         s.QuestionItemId == targetSubmission.QuestionItemId))))
+            child.GradingStatus = "audited";
 
         var effectiveTicketAuditedScore = roundedAuditedScore;
         if (targetSubmission is not null || (preserveWeightedSubScores && nonDraftSubmissions.Count > 0))

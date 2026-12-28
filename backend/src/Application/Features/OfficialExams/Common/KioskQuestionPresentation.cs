@@ -258,6 +258,12 @@ public static class KioskQuestionPresentation
         }
     }
 
+    public static string RoleplayGradingRoles(string? json)
+    {
+        var card = Read(json);
+        return card is null ? string.Empty : "\n" + JsonSerializer.Serialize(new { card.StudentRole, card.ExaminerRole }, Options);
+    }
+
     public static string RoleplayContext(string? json)
     {
         var card = Read(json);

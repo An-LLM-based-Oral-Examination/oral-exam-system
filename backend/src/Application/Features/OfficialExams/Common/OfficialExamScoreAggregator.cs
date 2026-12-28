@@ -188,7 +188,7 @@ public static class OfficialExamScoreAggregator
             return 0m;
         }
 
-        if (itemFollowUps.Count == 0)
+        if (itemMain?.RoleplayResponseMode is not null || itemFollowUps.Count == 0)
         {
             return Math.Clamp(ResolveSubmissionScore(itemMain, useFinalScore) ?? 0m, 0m, 10m);
         }
@@ -228,7 +228,7 @@ public static class OfficialExamScoreAggregator
     {
         // When an examiner explicitly overrode the main submission's FinalScore (differs from AiScore) and there is no follow-up override,
         // or when there are no follow-ups at all, respect the direct score cleanly.
-        if (followUps.Count == 0)
+        if (main?.RoleplayResponseMode is not null || followUps.Count == 0)
         {
             return Math.Clamp(ResolveSubmissionScore(main, useFinalScore) ?? 0m, 0m, 10m);
         }
@@ -385,6 +385,7 @@ public static class OfficialExamScoreAggregator
         }
 
         return submissions
+            .Where(s => !s.IsFollowUp || s.RoleplayResponseMode == null)
             .Where(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
             .ToList();
     }

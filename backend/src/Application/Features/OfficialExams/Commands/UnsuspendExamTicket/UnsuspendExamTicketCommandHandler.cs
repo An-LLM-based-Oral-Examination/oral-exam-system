@@ -280,7 +280,8 @@ public sealed class UnsuspendExamTicketCommandHandler(
         DateTime now)
     {
         var requeuedCount = 0;
-        foreach (var submission in nonDraftSubmissions.Where(s => !OfficialExamTicketScoreHelper.IsValidScore(s.AiScore)))
+        foreach (var submission in nonDraftSubmissions.Where(s =>
+                     OfficialExamTicketScoreHelper.IsScoreTarget(s) && !OfficialExamTicketScoreHelper.IsValidScore(s.AiScore)))
         {
             if (submission.GradingJob is null)
             {
