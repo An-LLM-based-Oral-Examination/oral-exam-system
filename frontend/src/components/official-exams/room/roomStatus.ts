@@ -1,3 +1,4 @@
+import { isDeliveryIncident, requiresOfficerReview } from '@/lib/examRecoveryRules'
 import type { ShiftAttendanceMonitor } from '@/types/proctor.types'
 import { formatAntiCheatEventLabel } from '@/components/examination-officer/eoFormatters'
 import type { RecoveryBlock } from '@/components/official-exams/ExamRecoveryPanel'
@@ -22,7 +23,7 @@ export function resolveSeatStatus(seat: ProctorSeatItem, recovery?: RecoveryBloc
   const received = !!id && !!recovery?.confirmed?.has(id)
   const suspended = seat.isSuspended || status === 'SUSPENDED'
   const forwarded =
-    !!recovery?.forwarded?.has(id) || !!row?.incidents.some((i) => i.status === 'FORWARDED')
+    !!recovery?.forwarded?.has(id) || !!row?.incidents.some((i) => requiresOfficerReview(i.status))
   // A live ticket can still be waiting for verification or submission confirmation.
   const active =
     status === 'IN_PROGRESS' &&
@@ -44,6 +45,8 @@ export function resolveSeatStatus(seat: ProctorSeatItem, recovery?: RecoveryBloc
   if (status === 'ABSENT') return meta('Vắng thi', neutral, false)
   if (received) return meta('Đã nộp bài', green, false)
   if (status === 'LOCKED' && !seat.isLocked) return meta('Kiosk tự khóa', amber)
+  if (row?.incidents.some((i) => isDeliveryIncident(i.kind) && i.status === 'OPEN'))
+    return meta('Cần xác minh', amber, true)
   if (forwarded) return meta('Chờ Khảo thí', amber)
   if (state === 'BLOCKED') return meta('Từ chối vào lại', red, false)
   if (state === 'HOLD') return meta('Cần xác minh', amber)
@@ -53,6 +56,7 @@ export function resolveSeatStatus(seat: ProctorSeatItem, recovery?: RecoveryBloc
   if (seat.directCheckInVerificationStatus === 'PENDING') return meta('Cần đối chiếu', amber)
   if (
     pending ||
+    row?.incidents.some((i) => i.status === 'LATE_ALLOWED') ||
     seat.submittedAt ||
     ['SUBMITTED', 'AI_GRADED', 'AUDITED', 'PUBLISHED'].includes(status ?? '')
   )

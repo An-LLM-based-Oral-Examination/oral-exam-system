@@ -115,6 +115,10 @@ public sealed class SaveWritingDraftCommandHandler(
 
         var nowUtc = TicketSectionClockHelper.AsUtc(_clock.GetUtcNow().UtcDateTime);
         var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc, ticket);
+        if (await RecoveryGate.BlocksUpload(context, ticket.Id, request.QuestionId, request.QuestionItemId, 0,
+                normalizedText.Length == 0 ? RecoveryGate.WritingHash(string.Empty) : null, cancellationToken))
+            return Result<SaveWritingDraftResponse>.Failure(ticket.ResumeState == "SYNC_ONLY"
+                ? "CONFLICT: SESSION_SYNC_ONLY" : "CONFLICT: DELIVERY_LOCKED");
         // Only a verified deletion may clear an old essay after the writing window.
         var emptyApproval = normalizedText.Length == 0 && ExamShiftWindow.IsOpenStatus(ticket.Shift.Status)
             ? await OfflineDelivery.Check(context, ticket, request.QuestionId, request.QuestionItemId,

@@ -79,7 +79,10 @@ const NON_SUSPENDABLE_TICKET_STATUSES = new Set([
   'AUDITED',
   'PUBLISHED',
 ])
-const EO_MONITOR_POLL_INTERVAL_MS = 15_000
+// Trạng thái vé có thể chuyển sang SUBMITTED ngay sau khi Desktop nộp bài.
+// Poll ngắn giữ bộ đếm và sơ đồ ghế của Khảo thí đồng bộ với Backend mà
+// không phụ thuộc vào lần người dùng bấm "Làm mới".
+const EO_MONITOR_POLL_INTERVAL_MS = 3_000
 const filters = {
   all: 'Tất cả',
   not_checked_in: 'Chưa điểm danh',
@@ -434,14 +437,23 @@ export function ExaminationOfficerShiftMonitorPage() {
 
   useEffect(() => {
     if (!shiftId || normalizedShiftStatus !== 'in_progress') return
-    const intervalId = window.setInterval(() => {
+    const refreshIfVisible = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
       const currentShiftId = activeShiftIdRef.current
       if (currentShiftId) {
         void refreshAttendanceQuietly(currentShiftId)
       }
-    }, EO_MONITOR_POLL_INTERVAL_MS)
-    return () => window.clearInterval(intervalId)
+    }
+    const intervalId = window.setInterval(refreshIfVisible, EO_MONITOR_POLL_INTERVAL_MS)
+    window.addEventListener('focus', refreshIfVisible)
+    window.addEventListener('online', refreshIfVisible)
+    document.addEventListener('visibilitychange', refreshIfVisible)
+    return () => {
+      window.clearInterval(intervalId)
+      window.removeEventListener('focus', refreshIfVisible)
+      window.removeEventListener('online', refreshIfVisible)
+      document.removeEventListener('visibilitychange', refreshIfVisible)
+    }
   }, [normalizedShiftStatus, refreshAttendanceQuietly, shiftId])
   const canSuspendTickets = typeof proctorService.suspendTicket === 'function'
   const canUnsuspendTickets = typeof officialExamService.unsuspendTicket === 'function'

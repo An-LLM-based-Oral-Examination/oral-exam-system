@@ -58,6 +58,34 @@ describe('Shared room seat indicators', () => {
       help: true,
     })
   })
+  it.each([
+    ['OPEN', 'Cần xác minh', false],
+    ['FORWARDED', 'Chờ Khảo thí', true],
+    ['LATE_ALLOWED', 'Chờ xác nhận', false],
+    ['UPLOAD_REJECTED', 'Chờ Khảo thí', true],
+  ] as const)('shows %s on the affected seat only', (status, label, forwarded) => {
+    const row = {
+      ticketId: 't',
+      studentId: 'a',
+      status: 'IN_PROGRESS',
+      lastSyncAt: null,
+      seatNumber: 1,
+      pendingCount: 1,
+      incidents: [
+        {
+          id: 'i',
+          kind: 'UPLOAD_PENDING',
+          status,
+          reportedAt: '09:01',
+          detectedAt: '09:01',
+          history: [],
+        },
+      ],
+    }
+    const recovery = { ...snapshot, tickets: new Map([['t', row]]) }
+    expect(seatState(seat, recovery)).toMatchObject({ label, forwarded, received: false })
+    expect(seatState({ ...seat, ticketId: 'other' }, recovery).label).toBe('Đang thi')
+  })
   it('groups repeats while preserving severity and source', () => {
     const a = { eventType: 'WINDOW_BLUR', severity: 'HIGH', clientEventId: '1' } as ExamAntiCheatLog
     const report = { ...a, clientEventId: 'proctor-2' }

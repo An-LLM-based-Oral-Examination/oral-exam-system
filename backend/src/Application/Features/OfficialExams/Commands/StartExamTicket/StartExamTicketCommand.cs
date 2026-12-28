@@ -40,11 +40,10 @@ public sealed class StartExamTicketCommandHandler(
         StartExamTicketCommand request,
         CancellationToken cancellationToken)
     {
-        if (_kioskSecurityOptions.EnforceMinimumVersion
-            && !KioskVersionPolicy.IsSupported(request.KioskVersion, _kioskSecurityOptions.MinimumSupportedVersion))
+        if (_kioskSecurityOptions.ValidateEntry(request.KioskVersion) is { } entryError)
         {
             return Result<StartExamTicketResponse>.Failure(
-                KioskVersionPolicy.UpgradeRequiredError(_kioskSecurityOptions.MinimumSupportedVersion));
+                entryError);
         }
 
         var actorIsStudent = request.ActorUserId != Guid.Empty && await context.Users

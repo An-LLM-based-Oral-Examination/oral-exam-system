@@ -231,6 +231,8 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
             if (existingRubric.Criteria.Any(c => !RubricNormalization.HasValidScorePrecision(c.MaxScore)))
                 return Result<Guid>.Failure("Điểm tối đa của từng tiêu chí con trong Barem Rubric chỉ chấp nhận tối đa 2 chữ số thập phân (numeric(4,2)).");
 
+            if (QuestionPresentationValidator.CheckBands(existingRubric) is { } bandError)
+                return Result<Guid>.Failure($"VALIDATION: {bandError}");
             rubric = existingRubric;
         }
         else if (isClozeDraft && request.Rubric == null)
@@ -271,7 +273,6 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
                 OrderIndex = 2,
                 CreatedAt = now
             });
-            _context.Rubrics.Add(rubric);
         }
         else
         {
@@ -350,7 +351,6 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
                 });
             }
 
-            _context.Rubrics.Add(rubric);
         }
 
         // 2. Tạo Question tách biệt độc lập hoàn toàn giữa 2 kho: practice_questions và exam_questions (R8)
@@ -452,6 +452,8 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
                 IsActive = false,
                 CreatedAt = DateTime.UtcNow
             };
+            var errors = await QuestionPresentationValidator.CheckAsync(_context, [eq], false, cancellationToken);
+            if (errors.TryGetValue(eq.Id, out var error)) return Result<Guid>.Failure($"VALIDATION: {error}");
             _context.ExamQuestions.Add(eq);
         }
 
