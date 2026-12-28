@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
@@ -9,11 +10,13 @@ using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.InClassShifts.Commands.EnterInClassShift;
 using OralExamination.Application.Features.InClassShifts.DTOs;
+using OralExamination.Domain.Entities;
 namespace OralExamination.Application.Features.InClassShifts.Commands.ResumeInClassShift;
 
 public sealed class ResumeInClassShiftCommandHandler(
     IApplicationDbContext context,
-    IGradingQueueChannel gradingQueue)
+    IGradingQueueChannel gradingQueue,
+    IInClassShiftSecurityMonitor? securityMonitor = null)
     : IRequestHandler<ResumeInClassShiftCommand, Result<JoinInClassShiftResponse>>
 {
     public async Task<Result<JoinInClassShiftResponse>> Handle(
@@ -40,6 +43,7 @@ public sealed class ResumeInClassShiftCommandHandler(
         if (InClassShiftLifecycle.TryCloseIfDue(shift, DateTime.UtcNow))
         {
             await context.SaveChangesAsync(cancellationToken);
+            securityMonitor?.ClearShiftHolds(shift.Id);
             await InClassShiftAutoSubmit.SubmitMissingAsync(
                 context,
                 gradingQueue,
@@ -122,6 +126,7 @@ public sealed class ResumeInClassShiftCommandHandler(
 
         if (InClassShiftLifecycle.IsPersonalExamAnswerWindowExpired(participant, shift, utcNow))
         {
+            securityMonitor?.ClearParticipantHold(shift.Id, participant.StudentId);
             await InClassShiftAutoSubmit.FinalizeParticipantAsync(
                 context,
                 gradingQueue,
@@ -146,6 +151,54 @@ public sealed class ResumeInClassShiftCommandHandler(
                 TimedOut: true));
         }
 
+        var isOnHold = false;
+        string? holdReason = null;
+        if (securityMonitor is not null)
+        {
+            await securityMonitor.EnsureShiftHydratedAsync(context, shift.Id, cancellationToken);
+            isOnHold = securityMonitor.IsParticipantOnHold(shift.Id, request.StudentId, out holdReason);
+
+            var studentInfo = await context.Users
+                .AsNoTracking()
+                .Where(u => u.Id == request.StudentId)
+                .Select(u => new { u.StudentCode, u.FullName })
+                .FirstOrDefaultAsync(cancellationToken);
+
+            var deviceAlert = securityMonitor.VerifyDeviceOnResume(
+                shift.Id,
+                request.StudentId,
+                studentInfo?.StudentCode,
+                studentInfo?.FullName,
+                request.DeviceId,
+                request.ClientIpAddress);
+
+            if (deviceAlert is not null)
+            {
+                context.AuditLogs.Add(new AuditLog
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = request.StudentId,
+                    Action = "IN_CLASS_RESUME_DEVICE_ALERT",
+                    EntityName = "in_class_exam_shifts",
+                    EntityId = shift.Id,
+                    NewValues = JsonSerializer.Serialize(new
+                    {
+                        alertId = deviceAlert.AlertId,
+                        studentId = request.StudentId,
+                        studentCode = deviceAlert.StudentCode,
+                        studentName = deviceAlert.StudentName,
+                        severity = deviceAlert.Severity,
+                        message = deviceAlert.Message,
+                        deviceId = deviceAlert.DeviceId,
+                        occurrenceCount = deviceAlert.OccurrenceCount
+                    }),
+                    IpAddress = deviceAlert.IpAddress,
+                    CreatedAt = deviceAlert.OccurredAtUtc
+                });
+                await context.SaveChangesAsync(cancellationToken);
+            }
+        }
+
         return Result<JoinInClassShiftResponse>.Success(new JoinInClassShiftResponse(
             shift.Id,
             participant.StudentId,
@@ -161,7 +214,9 @@ public sealed class ResumeInClassShiftCommandHandler(
             shift.HasFollowUp ? shift.MaxFollowUpQuestions : 0,
             examEndsAt,
             InClassShiftLifecycle.GetRemainingExamSeconds(examEndsAt, utcNow),
-            TimedOut: false));
+            TimedOut: false,
+            IsOnHold: isOnHold,
+            HoldReason: holdReason));
     }
 
     private async Task<List<InClassAssignedQuestionDto>> LoadQuestionDtosAsync(

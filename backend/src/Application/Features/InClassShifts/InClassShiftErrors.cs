@@ -36,6 +36,11 @@ public static class InClassShiftErrors
     public const string ExamTimeExpired = "Đã hết thời gian làm bài. Bài làm được nộp tự động để AI chấm.";
     public const string ShiftMustBeClosedBeforeFinalizing = "Phải đóng ca thi trước khi chốt sổ điểm.";
     public const string PendingGradingBeforeFinalizing = "Chưa thể chốt sổ vì vẫn còn bài chưa nộp đủ hoặc đang chờ chấm điểm.";
+    public const string ParticipantOnHoldCode = "PARTICIPANT_ON_HOLD";
+
+    public static string BuildParticipantOnHoldError(string? holdReason) =>
+        "FORBIDDEN: PARTICIPANT_ON_HOLD: Bài làm của bạn đang được Giảng viên tạm khóa để xác minh tại lớp"
+        + (!string.IsNullOrWhiteSpace(holdReason) ? $" ({holdReason.Trim()})." : ".");
 
     public static bool IsPoolSpecificError(string? error)
     {

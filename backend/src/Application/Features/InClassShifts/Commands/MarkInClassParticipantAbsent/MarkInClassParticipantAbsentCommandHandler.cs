@@ -14,7 +14,8 @@ using OralExamination.Domain.Enums;
 namespace OralExamination.Application.Features.InClassShifts.Commands.MarkInClassParticipantAbsent;
 
 public sealed class MarkInClassParticipantAbsentCommandHandler(
-    IApplicationDbContext context)
+    IApplicationDbContext context,
+    IInClassShiftSecurityMonitor? securityMonitor = null)
     : IRequestHandler<MarkInClassParticipantAbsentCommand, Result<InClassShiftParticipantResponse>>
 {
     public Task<Result<InClassShiftParticipantResponse>> Handle(
@@ -103,6 +104,7 @@ public sealed class MarkInClassParticipantAbsentCommandHandler(
                 {
                     if (string.Equals(participant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase))
                     {
+                        securityMonitor?.ClearParticipantHold(shift.Id, request.StudentId);
                         return Result<InClassShiftParticipantResponse>.Success(MapDto(participant, enrollment.Student));
                     }
 
@@ -121,6 +123,7 @@ public sealed class MarkInClassParticipantAbsentCommandHandler(
                     participant.TotalAiScore = null;
                     participant.TotalFinalScore = null;
                     await context.SaveChangesAsync(ct);
+                    securityMonitor?.ClearParticipantHold(shift.Id, request.StudentId);
 
                     return Result<InClassShiftParticipantResponse>.Success(MapDto(participant, enrollment.Student));
                 }
@@ -141,6 +144,7 @@ public sealed class MarkInClassParticipantAbsentCommandHandler(
 
                 context.InClassShiftParticipants.Add(participant);
                 await context.SaveChangesAsync(ct);
+                securityMonitor?.ClearParticipantHold(shift.Id, request.StudentId);
 
                 return Result<InClassShiftParticipantResponse>.Success(MapDto(participant, enrollment.Student));
             },

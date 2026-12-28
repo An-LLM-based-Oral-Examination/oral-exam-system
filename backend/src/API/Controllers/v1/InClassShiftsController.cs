@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Security.Claims;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
@@ -25,13 +26,16 @@ using OralExamination.Application.Features.InClassShifts.Commands.EnterInClassSh
 using OralExamination.Application.Features.InClassShifts.Commands.FinalizeInClassShiftGrades;
 using OralExamination.Application.Features.InClassShifts.Commands.FinishStudentInClassExam;
 using OralExamination.Application.Features.InClassShifts.Commands.MarkInClassParticipantAbsent;
+using OralExamination.Application.Features.InClassShifts.Commands.ReportInClassSecurityEvent;
 using OralExamination.Application.Features.InClassShifts.Commands.ResumeInClassShift;
+using OralExamination.Application.Features.InClassShifts.Commands.SetInClassParticipantHold;
 using OralExamination.Application.Features.InClassShifts.Commands.SubmitInClassShiftAnswer;
 using OralExamination.Application.Features.InClassShifts.DTOs;
 using OralExamination.Application.Features.InClassShifts.Queries.ExportInClassShiftGrades;
 using OralExamination.Application.Features.InClassShifts.Queries.GetInClassShiftById;
 using OralExamination.Application.Features.InClassShifts.Queries.GetInClassShiftCurrentPassword;
 using OralExamination.Application.Features.InClassShifts.Queries.GetInClassShiftPoolStats;
+using OralExamination.Application.Features.InClassShifts.Queries.GetInClassShiftSecurityAlerts;
 using OralExamination.Application.Features.InClassShifts.Queries.GetInClassShiftSubmissions;
 using OralExamination.Application.Features.InClassShifts.Queries.GetInClassShiftsByClass;
 using OralExamination.Application.Features.InClassShifts.Queries.GetMyInClassShifts;
@@ -49,7 +53,8 @@ namespace API.Controllers.v1;
 [Authorize]
 public class InClassShiftsController(
     ISender sender,
-    IHubContext<InClassShiftHub, IInClassShiftClient>? inClassHubContext = null) : ControllerBase
+    IHubContext<InClassShiftHub, IInClassShiftClient>? inClassHubContext = null,
+    IInClassShiftSecurityMonitor? securityMonitor = null) : ControllerBase
 {
     [HttpPut("{id:guid}")]
     [HttpPut("/api/v1/lecturer/in-class-shifts/{id:guid}")]
@@ -98,6 +103,103 @@ public class InClassShiftsController(
         }
 
         return Guid.Empty;
+    }
+
+    private string? ResolveClientIpAddress() =>
+        IInClassShiftSecurityMonitor.SanitizeAuditIpAddress(
+            HttpContext?.Connection?.RemoteIpAddress?.ToString());
+
+    private async Task<string?> ResolveClientDeviceIdAsync(string? explicitDeviceId, CancellationToken cancellationToken)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitDeviceId))
+        {
+            return explicitDeviceId.Trim();
+        }
+
+        var request = HttpContext?.Request;
+        if (request is null)
+        {
+            return null;
+        }
+
+        var headerDeviceId = request.Headers["X-Device-Id"].FirstOrDefault()
+            ?? request.Headers["X-In-Class-Device-Id"].FirstOrDefault()
+            ?? request.Headers["X-Client-Device-Id"].FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(headerDeviceId))
+        {
+            return headerDeviceId.Trim();
+        }
+
+        var queryDeviceId = request.Query["deviceId"].FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(queryDeviceId))
+        {
+            return queryDeviceId.Trim();
+        }
+
+        if ((request.ContentLength is > 0 ||
+             request.ContentType?.Contains("json", StringComparison.OrdinalIgnoreCase) == true) &&
+            request.Body is not null &&
+            request.Body.CanRead)
+        {
+            try
+            {
+                using var doc = await JsonDocument.ParseAsync(request.Body, cancellationToken: cancellationToken);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var prop in doc.RootElement.EnumerateObject())
+                    {
+                        if (string.Equals(prop.Name, "deviceId", StringComparison.OrdinalIgnoreCase) &&
+                            prop.Value.ValueKind == JsonValueKind.String)
+                        {
+                            var bodyDeviceId = prop.Value.GetString();
+                            if (!string.IsNullOrWhiteSpace(bodyDeviceId))
+                            {
+                                return bodyDeviceId.Trim();
+                            }
+                        }
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                // Bỏ qua nếu body không phải JSON hợp lệ
+            }
+        }
+
+        return null;
+    }
+
+    private async Task BroadcastSecurityAlertAsync(Guid shiftId, InClassSecurityAlertDto alert)
+    {
+        if (inClassHubContext is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await inClassHubContext.Clients
+                .Group(InClassShiftHub.StaffGroupName(shiftId))
+                .InClassSecurityAlert(alert);
+        }
+        catch
+        {
+            // Không chặn phản hồi HTTP nếu kết nối SignalR MF-05 tạm thời gián đoạn
+        }
+    }
+
+    private async Task BroadcastPendingSecurityAlertsAsync(Guid shiftId)
+    {
+        var pending = securityMonitor?.DrainPendingBroadcastAlerts(shiftId);
+        if (inClassHubContext is null || pending is null || pending.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var alert in pending)
+        {
+            await BroadcastSecurityAlertAsync(shiftId, alert);
+        }
     }
 
     /// <summary>
@@ -311,6 +413,8 @@ public class InClassShiftsController(
                 Status = StatusCodes.Status400BadRequest
             }, result.Error));
         }
+
+        securityMonitor?.ClearShiftHolds(id);
 
         if (inClassHubContext is not null)
         {
@@ -562,7 +666,143 @@ public class InClassShiftsController(
             return MapShiftFailure(result.Error);
         }
 
+        securityMonitor?.ClearParticipantHold(id, studentId);
         return Ok(result.Value);
+    }
+
+    /// <summary>
+    /// Giảng viên phụ trách lớp tạm khóa hoặc mở khóa thủ công bài làm của một sinh viên trong ca thi để xác minh tại lớp (MF-05 CT-7).
+    /// </summary>
+    [HttpPost("{id:guid}/participants/{studentId:guid}/hold")]
+    [HttpPost("/api/v1/lecturer/in-class-shifts/{id:guid}/participants/{studentId:guid}/hold")]
+    [Authorize(Roles = "lecturer")]
+    [ProducesResponseType(typeof(InClassParticipantHoldStateDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> SetParticipantHold(
+        [FromRoute] Guid id,
+        [FromRoute] Guid studentId,
+        [FromBody] SetInClassParticipantHoldRequest request,
+        CancellationToken cancellationToken)
+    {
+        var actorId = GetAuthenticatedUserId();
+        if (actorId == Guid.Empty)
+        {
+            return Unauthorized();
+        }
+
+        var result = await sender.Send(
+            new SetInClassParticipantHoldCommand(
+                actorId,
+                id,
+                studentId,
+                request.IsOnHold,
+                request.Reason,
+                ResolveClientIpAddress()),
+            cancellationToken);
+
+        if (!result.IsSuccess)
+        {
+            return MapShiftFailure(result.Error);
+        }
+
+        if (inClassHubContext is not null)
+        {
+            try
+            {
+                await inClassHubContext.Clients
+                    .Group(InClassShiftHub.StudentGroupName(id, studentId))
+                    .InClassParticipantHoldChanged(result.Value);
+                await inClassHubContext.Clients
+                    .Group(InClassShiftHub.StaffGroupName(id))
+                    .InClassParticipantHoldChanged(result.Value);
+            }
+            catch
+            {
+                // Không chặn phản hồi HTTP nếu kết nối SignalR MF-05 tạm thời gián đoạn
+            }
+        }
+
+        return Ok(result.Value);
+    }
+
+    /// <summary>
+    /// Giảng viên phụ trách lớp / Trưởng bộ môn lấy danh sách cảnh báo an ninh của ca kiểm tra trên lớp (MF-05 CT-7).
+    /// </summary>
+    [HttpGet("{id:guid}/security-alerts")]
+    [HttpGet("/api/v1/lecturer/in-class-shifts/{id:guid}/security-alerts")]
+    [Authorize(Roles = "lecturer,department_head")]
+    [ProducesResponseType(typeof(IReadOnlyList<InClassSecurityAlertDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetSecurityAlerts(
+        [FromRoute] Guid id,
+        CancellationToken cancellationToken)
+    {
+        var actorId = GetAuthenticatedUserId();
+        if (actorId == Guid.Empty)
+        {
+            return Unauthorized();
+        }
+
+        var result = await sender.Send(new GetInClassShiftSecurityAlertsQuery(actorId, id), cancellationToken);
+        if (!result.IsSuccess)
+        {
+            return MapShiftFailure(result.Error);
+        }
+
+        return Ok(result.Value);
+    }
+
+    /// <summary>
+    /// Sinh viên báo cáo sự kiện đổi tab / mất focus trong lúc làm bài ca kiểm tra trên lớp (chỉ cảnh báo cho GV, không tự khóa bài).
+    /// </summary>
+    [HttpPost("{id:guid}/security-events")]
+    [HttpPost("/api/v1/student/in-class-shifts/{id:guid}/security-events")]
+    [Authorize(Roles = "student")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ReportSecurityEvent(
+        [FromRoute] Guid id,
+        [FromBody] ReportInClassSecurityEventRequest? request,
+        CancellationToken cancellationToken)
+    {
+        var studentId = GetAuthenticatedUserId();
+        if (studentId == Guid.Empty)
+        {
+            return Unauthorized();
+        }
+
+        var effectiveRequest = request ?? new ReportInClassSecurityEventRequest();
+        var result = await sender.Send(
+            new ReportInClassSecurityEventCommand(
+                studentId,
+                id,
+                effectiveRequest.EventType,
+                effectiveRequest.FocusLossCount,
+                effectiveRequest.AwayDurationSeconds,
+                ResolveClientIpAddress()),
+            cancellationToken);
+
+        if (!result.IsSuccess)
+        {
+            return MapShiftFailure(result.Error);
+        }
+
+        if (result.Value.Alert is not null)
+        {
+            await BroadcastSecurityAlertAsync(id, result.Value.Alert);
+        }
+
+        return Ok(new
+        {
+            recorded = result.Value.Recorded,
+            alertTriggered = result.Value.AlertTriggered,
+            occurrenceCount = result.Value.OccurrenceCount
+        });
     }
 
     /// <summary>
@@ -686,6 +926,8 @@ public class InClassShiftsController(
             return MapShiftFailure(result.Error);
         }
 
+        securityMonitor?.ClearShiftHolds(id);
+
         if (inClassHubContext is not null)
         {
             try
@@ -761,8 +1003,15 @@ public class InClassShiftsController(
             return Unauthorized();
         }
 
-        var command = new EnterInClassShiftCommand(studentId, id, request.OtpCode);
+        var deviceId = await ResolveClientDeviceIdAsync(request.DeviceId, cancellationToken);
+        var command = new EnterInClassShiftCommand(
+            studentId,
+            id,
+            request.OtpCode,
+            deviceId,
+            ResolveClientIpAddress());
         var result = await sender.Send(command, cancellationToken);
+        await BroadcastPendingSecurityAlertsAsync(id);
 
         if (!result.IsSuccess)
         {
@@ -802,7 +1051,11 @@ public class InClassShiftsController(
             return Unauthorized();
         }
 
-        var result = await sender.Send(new ResumeInClassShiftCommand(studentId, id), cancellationToken);
+        var deviceId = await ResolveClientDeviceIdAsync(explicitDeviceId: null, cancellationToken);
+        var result = await sender.Send(
+            new ResumeInClassShiftCommand(studentId, id, deviceId, ResolveClientIpAddress()),
+            cancellationToken);
+        await BroadcastPendingSecurityAlertsAsync(id);
         if (!result.IsSuccess)
         {
             return MapShiftFailure(result.Error);
@@ -1014,7 +1267,18 @@ public sealed record CreateInClassShiftRequest(
     IReadOnlyList<ResultSectionInput>? Sections = null
 );
 
-public sealed record EnterInClassShiftRequest(string OtpCode);
+public sealed record EnterInClassShiftRequest(string OtpCode, string? DeviceId = null);
+
+public sealed record ReportInClassSecurityEventRequest(
+    string EventType = "FOCUS_LOSS",
+    int FocusLossCount = 1,
+    int AwayDurationSeconds = 0
+);
+
+public sealed record SetInClassParticipantHoldRequest(
+    bool IsOnHold,
+    string? Reason = null
+);
 
 public sealed record UpdateInClassShiftRequest(
     string ShiftName, DateTime StartTime, DateTime EndTime, string? Description = null,

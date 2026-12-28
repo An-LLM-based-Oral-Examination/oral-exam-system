@@ -187,6 +187,7 @@ public static class DependencyInjection
         services.AddSingleton<IStorageService, OralExamination.Infrastructure.Services.CloudflareR2StorageService>();
         services.AddScoped<IOfficialExamDataResetService, OralExamination.Infrastructure.Services.OfficialExamDataResetService>();
         services.AddSingleton<IInClassGradingCompletionTracker, OralExamination.Infrastructure.Channels.InClassGradingCompletionTracker>();
+        services.AddSingleton<IInClassShiftSecurityMonitor, OralExamination.Infrastructure.Services.InClassShiftSecurityMonitor>();
         services.AddSingleton<IGradingQueueChannel, OralExamination.Infrastructure.Channels.BoundedGradingQueueChannel>();
         services.AddSingleton<IRuntimeMetricsTracker, RuntimeMetricsTracker>();
         services.AddSingleton<IOfficialExamGradingQueue, OralExamination.Infrastructure.Channels.BoundedOfficialExamGradingQueue>();

@@ -19,7 +19,8 @@ namespace OralExamination.Application.Features.InClassShifts.Commands.SubmitInCl
 public sealed class SubmitInClassShiftAnswerCommandHandler(
     IApplicationDbContext context,
     IGradingQueueChannel gradingQueueChannel,
-    IValidator<SubmitInClassShiftAnswerCommand> validator)
+    IValidator<SubmitInClassShiftAnswerCommand> validator,
+    IInClassShiftSecurityMonitor? securityMonitor = null)
     : IRequestHandler<SubmitInClassShiftAnswerCommand, Result<SubmitInClassAnswerResponse>>
 {
     public async Task<Result<SubmitInClassAnswerResponse>> Handle(
@@ -30,6 +31,11 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
         if (!validation.IsValid)
         {
             return Result<SubmitInClassAnswerResponse>.Failure(validation.Errors[0].ErrorMessage);
+        }
+
+        if (securityMonitor is not null)
+        {
+            await securityMonitor.EnsureShiftHydratedAsync(context, request.ShiftId, cancellationToken);
         }
 
         var outcome = await context.ExecuteInClassSubmissionAsync(
@@ -108,6 +114,11 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
         }
 
         var closed = shiftStatus is "CLOSED" or "ENDED";
+        if (closed)
+        {
+            securityMonitor?.ClearShiftHolds(snapshot.ShiftId);
+        }
+
         if (snapshot.IsLocked || shiftStatus == "FINALIZED")
         {
             return Failure(InClassShiftErrors.ShiftLocked);
@@ -128,6 +139,13 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
         if (participant is null)
         {
             return Failure(InClassShiftErrors.ParticipantNotFound);
+        }
+
+        if (!closed &&
+            securityMonitor is not null &&
+            securityMonitor.IsParticipantOnHold(snapshot.ShiftId, request.StudentId, out var holdReason))
+        {
+            return Failure(InClassShiftErrors.BuildParticipantOnHoldError(holdReason));
         }
 
         // Khóa vĩnh viễn sau POST /finish hoặc khi participant đã ở trạng thái kết thúc/vắng mặt.

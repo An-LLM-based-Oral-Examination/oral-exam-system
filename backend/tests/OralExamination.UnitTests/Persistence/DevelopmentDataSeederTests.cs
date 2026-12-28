@@ -705,13 +705,14 @@ public class DevelopmentDataSeederTests
             shift.EndTime.Should().BeAfter(DateTime.UtcNow);
             shift.TotpSecretKey.Should().NotBeNullOrWhiteSpace();
 
-            // Kiểm tra mật khẩu tĩnh dự phòng "123456"
+            // Kiểm tra mật khẩu tĩnh dự phòng "123456" (không lưu chuỗi rõ trong PlainCode)
             var staticPassword = await context.InClassShiftPasswords
                 .AsNoTracking()
-                .FirstOrDefaultAsync(p => p.ShiftId == shift.Id && p.PlainCode == "123456");
+                .FirstOrDefaultAsync(p => p.ShiftId == shift.Id && p.PlainCode == OralExamination.Application.Common.Security.TotpPasswordHelper.RedactedPlainCode);
 
             staticPassword.Should().NotBeNull($"Ca thi {shift.ShiftName} phải có mật khẩu tĩnh fallback 123456");
-            staticPassword!.ValidFrom.Should().BeBefore(DateTime.UtcNow);
+            OralExamination.Application.Common.Security.TotpPasswordHelper.VerifyPbkdf2Hash("123456", staticPassword!.PasswordHash).Should().BeTrue();
+            staticPassword.ValidFrom.Should().BeBefore(DateTime.UtcNow);
             staticPassword.ValidTo.Should().BeAfter(DateTime.UtcNow);
         }
     }
@@ -913,9 +914,10 @@ public class DevelopmentDataSeederTests
         healedInClass.StartTime.Should().BeBefore(DateTime.UtcNow);
         healedInClass.EndTime.Should().BeAfter(DateTime.UtcNow);
 
-        var staticPassword = await context.InClassShiftPasswords.FirstOrDefaultAsync(p => p.ShiftId == healedInClass.Id && p.PlainCode == "123456");
+        var staticPassword = await context.InClassShiftPasswords.FirstOrDefaultAsync(p => p.ShiftId == healedInClass.Id && p.PlainCode == OralExamination.Application.Common.Security.TotpPasswordHelper.RedactedPlainCode);
         staticPassword.Should().NotBeNull();
-        staticPassword!.ValidFrom.Should().BeBefore(DateTime.UtcNow);
+        OralExamination.Application.Common.Security.TotpPasswordHelper.VerifyPbkdf2Hash("123456", staticPassword!.PasswordHash).Should().BeTrue();
+        staticPassword.ValidFrom.Should().BeBefore(DateTime.UtcNow);
         staticPassword.ValidTo.Should().BeAfter(DateTime.UtcNow);
 
         // 6. Niêm phong khóa một chiều (IsLocked = true) -> chạy lại SeedAsync KHÔNG được crash OneWayLockException và phải giữ nguyên trạng thái khóa

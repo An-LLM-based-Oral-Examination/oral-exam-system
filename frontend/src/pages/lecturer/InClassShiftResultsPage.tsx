@@ -14,6 +14,8 @@ import {
   ArrowRight,
   CalendarClock,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   CircleDashed,
   CircleStop,
   ClipboardList,
@@ -21,9 +23,11 @@ import {
   GraduationCap,
   LoaderCircle,
   Lock,
+  LockOpen,
   Pencil,
   Presentation,
   Save,
+  ShieldAlert,
   Timer,
   UsersRound,
   UserX,
@@ -49,7 +53,147 @@ import { inClassShiftService } from '@/services/inClassShift.service'
 import { ensureFreshAccessToken } from '@/services/api.client'
 import { createInClassShiftHubConnection } from '@/services/signalr.service'
 import type { ClassStudent } from '@/types/class.types'
-import type { InClassQuestionAnswer, InClassShift, InClassSubmission } from '@/types/inClassShift.types'
+import type {
+  InClassParticipantHoldState,
+  InClassQuestionAnswer,
+  InClassSecurityAlert,
+  InClassSecurityAlertType,
+  InClassShift,
+  InClassSubmission,
+} from '@/types/inClassShift.types'
+
+const QUICK_HOLD_REASONS = [
+  'Kiểm tra trao đổi tại lớp',
+  'Kiểm tra đổi thiết bị làm bài',
+  'Rời màn hình làm bài nhiều lần',
+] as const
+
+function parseRealtimeSecurityAlert(
+  raw: unknown,
+  expectedShiftId: string,
+): InClassSecurityAlert | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
+  const record = raw as Record<string, unknown>
+  const pickStr = (...keys: string[]) => {
+    for (const key of keys) {
+      const val = record[key]
+      if (typeof val === 'string' && val.trim()) return val.trim()
+    }
+    return ''
+  }
+  const pickNum = (...keys: string[]) => {
+    for (const key of keys) {
+      const val = record[key]
+      if (typeof val === 'number' && Number.isFinite(val)) return val
+      if (typeof val === 'string' && val.trim() && !Number.isNaN(Number(val))) return Number(val)
+    }
+    return null
+  }
+  const rawType = pickStr('alertType', 'AlertType', 'eventType', 'EventType').toUpperCase()
+  let alertType: InClassSecurityAlertType | null = null
+  if (rawType === 'FOCUS_LOSS' || rawType === 'TAB_SWITCH') alertType = 'FOCUS_LOSS'
+  else if (rawType === 'OTP_BRUTE_FORCE') alertType = 'OTP_BRUTE_FORCE'
+  else if (rawType === 'RESUME_DEVICE_MISMATCH') alertType = 'RESUME_DEVICE_MISMATCH'
+  if (!alertType) return null
+
+  const shiftId = pickStr('shiftId', 'ShiftId') || expectedShiftId
+  if (shiftId !== expectedShiftId) return null
+  const studentId = pickStr('studentId', 'StudentId')
+  const occurredAtUtc =
+    pickStr('occurredAtUtc', 'OccurredAtUtc', 'createdAt', 'CreatedAt') ||
+    new Date().toISOString()
+  const alertId =
+    pickStr('alertId', 'AlertId', 'id', 'Id') ||
+    `${shiftId}:${studentId}:${alertType}:${occurredAtUtc}`
+  const rawSeverity = pickStr('severity', 'Severity').toLowerCase()
+  const severity: 'warning' | 'high' =
+    rawSeverity === 'high'
+      ? 'high'
+      : rawSeverity === 'warning'
+        ? 'warning'
+        : alertType === 'FOCUS_LOSS'
+          ? 'warning'
+          : 'high'
+  const occurrenceCount = Math.max(
+    1,
+    pickNum('occurrenceCount', 'OccurrenceCount', 'focusLossCount', 'FocusLossCount') ?? 1,
+  )
+  const awayDurationSeconds = pickNum('awayDurationSeconds', 'AwayDurationSeconds')
+  const fallbackMsg =
+    alertType === 'OTP_BRUTE_FORCE'
+      ? `Nhập sai mã vào phòng ${occurrenceCount} lần liên tiếp.`
+      : alertType === 'RESUME_DEVICE_MISMATCH'
+        ? 'Vào lại bài làm từ thiết bị khác.'
+        : awayDurationSeconds != null && awayDurationSeconds > 10
+          ? `Rời màn hình làm bài ${awayDurationSeconds} giây (${occurrenceCount} lần).`
+          : `Rời màn hình làm bài ${occurrenceCount} lần.`
+  return {
+    alertId,
+    shiftId,
+    studentId,
+    studentCode: pickStr('studentCode', 'StudentCode') || null,
+    studentName: pickStr('studentName', 'StudentName', 'fullName', 'FullName') || null,
+    alertType,
+    severity,
+    message: pickStr('message', 'Message') || fallbackMsg,
+    occurrenceCount,
+    awayDurationSeconds,
+    deviceId: pickStr('deviceId', 'DeviceId') || null,
+    ipAddress: pickStr('ipAddress', 'IpAddress') || null,
+    occurredAtUtc,
+  }
+}
+
+function parseRealtimeHoldChanged(
+  raw: unknown,
+  expectedShiftId: string,
+): InClassParticipantHoldState | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
+  const record = raw as Record<string, unknown>
+  const shiftId =
+    typeof record.shiftId === 'string' && record.shiftId.trim()
+      ? record.shiftId.trim()
+      : typeof record.ShiftId === 'string' && record.ShiftId.trim()
+        ? record.ShiftId.trim()
+        : expectedShiftId
+  if (shiftId !== expectedShiftId) return null
+  const studentId =
+    typeof record.studentId === 'string' && record.studentId.trim()
+      ? record.studentId.trim()
+      : typeof record.StudentId === 'string' && record.StudentId.trim()
+        ? record.StudentId.trim()
+        : ''
+  if (!studentId) return null
+  const isOnHold =
+    typeof record.isOnHold === 'boolean'
+      ? record.isOnHold
+      : typeof record.IsOnHold === 'boolean'
+        ? record.IsOnHold
+        : null
+  if (isOnHold === null) return null
+  const rawReason = record.reason ?? record.Reason ?? record.holdReason ?? record.HoldReason ?? null
+  return {
+    shiftId,
+    studentId,
+    isOnHold,
+    reason: typeof rawReason === 'string' && rawReason.trim() ? rawReason.trim() : null,
+  }
+}
+
+function securityAlertTypeLabel(alertType: InClassSecurityAlertType): string {
+  if (alertType === 'OTP_BRUTE_FORCE') return 'Nhập sai mã vào phòng ≥ 5 lần'
+  if (alertType === 'RESUME_DEVICE_MISMATCH') return 'Vào lại từ thiết bị khác'
+  return 'Rời màn hình'
+}
+
+function formatAlertStudentLabel(alert: InClassSecurityAlert): string {
+  const name = alert.studentName?.trim()
+  const code = alert.studentCode?.trim()
+  if (code && name) return `${code} · ${name}`
+  if (name) return name
+  if (code) return code
+  return 'Sinh viên chưa xác định'
+}
 
 type SubmissionFilter = 'ALL' | 'PENDING' | 'GRADING' | 'AI' | 'OVERRIDE' | 'LOCKED' | 'ABSENT'
 
@@ -301,12 +445,22 @@ export function InClassShiftResultsPage() {
   const [projectorOpen, setProjectorOpen] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
   const [answerCursor, setAnswerCursor] = useState(0)
+  const [securityAlerts, setSecurityAlerts] = useState<InClassSecurityAlert[]>([])
+  const [alertsExpanded, setAlertsExpanded] = useState(true)
+  const [holdDialogTarget, setHoldDialogTarget] = useState<{
+    studentId: string
+    studentName: string
+    studentCode: string
+  } | null>(null)
+  const [holdReasonDraft, setHoldReasonDraft] = useState('')
+  const [holdActionStudentId, setHoldActionStudentId] = useState<string | null>(null)
   const closeReviewButtonRef = useRef<HTMLButtonElement>(null)
   const gradePendingRef = useRef(false)
   const finalizePendingRef = useRef(false)
   const shiftActionPendingRef = useRef(false)
   const absentPendingRef = useRef(false)
   const exportPendingRef = useRef(false)
+  const holdPendingRef = useRef(false)
 
   const locked = shift?.status === 'FINALIZED' || Boolean(shift?.isLocked)
   const effectiveClassId = classId || shift?.classId || ''
@@ -326,12 +480,20 @@ export function InClassShiftResultsPage() {
       setLoadError('')
     }
     try {
-      const [shiftResult, submissionResult] = await Promise.all([
+      const alertsPromise: Promise<InClassSecurityAlert[] | null> =
+        typeof inClassShiftService.listSecurityAlerts === 'function'
+          ? Promise.resolve(inClassShiftService.listSecurityAlerts(shiftId)).catch(() => null)
+          : Promise.resolve([])
+      const [shiftResult, submissionResult, alertResult] = await Promise.all([
         inClassShiftService.getShift(shiftId),
         inClassShiftService.listSubmissions(shiftId),
+        alertsPromise,
       ])
       setShift(shiftResult)
       setSubmissions(submissionResult)
+      if (alertResult !== null) {
+        setSecurityAlerts(alertResult)
+      }
       setLoadError('')
       setSelectedId((current) => {
         if (current && submissionResult.some((item) => item.id === current)) return current
@@ -398,10 +560,40 @@ export function InClassShiftResultsPage() {
       }
     }
 
+    const handleSecurityAlert = (rawPayload: unknown) => {
+      if (disposed) return
+      const alert = parseRealtimeSecurityAlert(rawPayload, shiftId)
+      if (!alert) return
+      setSecurityAlerts((current) => {
+        const remaining = current.filter((item) => item.alertId !== alert.alertId)
+        return [alert, ...remaining]
+      })
+      toast.warning(`Cảnh báo an ninh · ${formatAlertStudentLabel(alert)}: ${alert.message}`)
+    }
+
+    const handleParticipantHoldChanged = (rawPayload: unknown) => {
+      if (disposed) return
+      const holdUpdate = parseRealtimeHoldChanged(rawPayload, shiftId)
+      if (!holdUpdate) return
+      setSubmissions((current) =>
+        current.map((item) =>
+          item.studentId === holdUpdate.studentId
+            ? {
+                ...item,
+                isOnHold: holdUpdate.isOnHold,
+                holdReason: holdUpdate.isOnHold ? (holdUpdate.reason ?? null) : null,
+              }
+            : item,
+        ),
+      )
+    }
+
     connection.on('InClassSubmissionGraded', refresh)
     connection.on('ReceiveGradingResult', refresh)
     connection.on('InClassShiftGradesFinalized', refresh)
     connection.on('InClassShiftClosed', refresh)
+    connection.on('InClassSecurityAlert', handleSecurityAlert)
+    connection.on('InClassParticipantHoldChanged', handleParticipantHoldChanged)
     connection.onreconnected(() => {
       reconnectAttempt = 0
       if (!disposed) {
@@ -429,6 +621,8 @@ export function InClassShiftResultsPage() {
       connection.off('ReceiveGradingResult', refresh)
       connection.off('InClassShiftGradesFinalized', refresh)
       connection.off('InClassShiftClosed', refresh)
+      connection.off('InClassSecurityAlert', handleSecurityAlert)
+      connection.off('InClassParticipantHoldChanged', handleParticipantHoldChanged)
       void connection.stop().catch(() => undefined)
     }
   }, [load, shiftId])
@@ -456,6 +650,47 @@ export function InClassShiftResultsPage() {
 
   const viewingInProgress = selected ? isInProgress(selected.status) : false
   const viewingAbsent = selected ? isAbsent(selected.status) : false
+
+  const submissionByStudentId = useMemo(() => {
+    const map = new Map<string, InClassSubmission>()
+    for (const item of submissions) {
+      map.set(item.studentId, item)
+    }
+    return map
+  }, [submissions])
+
+  const alertCountByStudentId = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const alert of securityAlerts) {
+      if (!alert.studentId) continue
+      counts.set(alert.studentId, (counts.get(alert.studentId) ?? 0) + 1)
+    }
+    return counts
+  }, [securityAlerts])
+
+  const securityAlertStats = useMemo(() => {
+    let focusLoss = 0
+    let otpBruteForce = 0
+    let deviceMismatch = 0
+    for (const alert of securityAlerts) {
+      if (alert.alertType === 'OTP_BRUTE_FORCE') otpBruteForce += 1
+      else if (alert.alertType === 'RESUME_DEVICE_MISMATCH') deviceMismatch += 1
+      else focusLoss += 1
+    }
+    return { focusLoss, otpBruteForce, deviceMismatch }
+  }, [securityAlerts])
+
+  const heldStudentsCount = useMemo(
+    () => submissions.filter((item) => Boolean(item.isOnHold)).length,
+    [submissions],
+  )
+
+  const selectedStudentAlerts = useMemo(() => {
+    if (!selected) return []
+    return securityAlerts.filter((alert) => alert.studentId === selected.studentId)
+  }, [securityAlerts, selected])
+
+  const showSecurityPanel = securityAlerts.length > 0 || heldStudentsCount > 0
 
   const filtered = useMemo(() => {
     const query = search.trim().toLocaleLowerCase('vi-VN')
@@ -826,6 +1061,73 @@ export function InClassShiftResultsPage() {
     }
   }
 
+  const openHoldDialog = (target: {
+    studentId: string
+    studentName: string
+    studentCode: string
+  }) => {
+    if (locked || busy || holdPendingRef.current) return
+    setHoldDialogTarget(target)
+    setHoldReasonDraft('')
+  }
+
+  const closeHoldDialog = () => {
+    if (holdPendingRef.current) return
+    setHoldDialogTarget(null)
+    setHoldReasonDraft('')
+  }
+
+  const applyParticipantHoldMutation = async (
+    target: { studentId: string; studentName: string; studentCode: string },
+    nextIsOnHold: boolean,
+    reason?: string,
+  ) => {
+    if (!shiftId || locked || holdPendingRef.current) return
+    if (typeof inClassShiftService.setParticipantHold !== 'function') return
+    holdPendingRef.current = true
+    setHoldActionStudentId(target.studentId)
+    try {
+      const updated = await inClassShiftService.setParticipantHold(shiftId, target.studentId, {
+        isOnHold: nextIsOnHold,
+        reason,
+      })
+      setSubmissions((current) =>
+        current.map((item) =>
+          item.studentId === target.studentId
+            ? {
+                ...item,
+                isOnHold: updated.isOnHold,
+                holdReason: updated.isOnHold ? (updated.reason ?? null) : null,
+              }
+            : item,
+        ),
+      )
+      const who =
+        target.studentCode && target.studentCode !== '—'
+          ? `${target.studentName} (${target.studentCode})`
+          : target.studentName
+      if (updated.isOnHold) {
+        toast.success(`Đã tạm khóa bài làm của ${who}.`)
+        setHoldDialogTarget(null)
+        setHoldReasonDraft('')
+      } else {
+        toast.success(`Đã mở khóa bài làm cho ${who}.`)
+      }
+    } catch (holdError) {
+      toast.error(
+        userMessage(
+          holdError,
+          nextIsOnHold
+            ? 'Không tạm khóa được bài làm. Vui lòng thử lại.'
+            : 'Không mở khóa được bài làm. Vui lòng thử lại.',
+        ),
+      )
+    } finally {
+      holdPendingRef.current = false
+      setHoldActionStudentId(null)
+    }
+  }
+
   const finalize = async () => {
     if (!shiftId || locked || busy || finalizePendingRef.current) return
     finalizePendingRef.current = true
@@ -984,6 +1286,166 @@ export function InClassShiftResultsPage() {
           </div>
           </div>
         </div>
+        {showSecurityPanel && (
+          <div className="border-t border-[#CBD8E6] bg-[#F8FBFD] px-4 py-3 sm:px-5">
+            <div className="overflow-hidden rounded-2xl border border-[#E5C99B] bg-white shadow-[0_2px_10px_rgba(15,40,84,0.06)]">
+              <button
+                type="button"
+                aria-expanded={alertsExpanded}
+                onClick={() => setAlertsExpanded((current) => !current)}
+                className="flex w-full flex-wrap items-center justify-between gap-2.5 bg-[linear-gradient(180deg,#FFF8EB_0%,#FFFDF8_100%)] px-4 py-3 text-left transition hover:bg-[#FFF5E0]"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="flex size-8 shrink-0 items-center justify-center rounded-xl border border-[#E5C99B] bg-[#FFF0D4] text-[#9A5B13]">
+                    <ShieldAlert className="size-4" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <p className="text-sm font-bold text-[#0F2854]">
+                      Giám sát an ninh ca kiểm tra
+                    </p>
+                    <p className="text-xs text-[#5B6B84]">
+                      Cảnh báo chỉ ghi nhận để Giảng viên theo dõi tại lớp, không tự động khóa bài sinh viên.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {securityAlertStats.focusLoss > 0 && (
+                    <span className="inline-flex items-center rounded-full border border-[#F1CE87] bg-[#FFF5DE] px-2.5 py-0.5 text-xs font-bold text-[#885008]">
+                      Rời màn hình: {securityAlertStats.focusLoss}
+                    </span>
+                  )}
+                  {securityAlertStats.otpBruteForce > 0 && (
+                    <span className="inline-flex items-center rounded-full border border-[#f3c2c8] bg-[#fdecec] px-2.5 py-0.5 text-xs font-bold text-[#b8344b]">
+                      Nhập sai mã vào phòng ≥ 5 lần: {securityAlertStats.otpBruteForce}
+                    </span>
+                  )}
+                  {securityAlertStats.deviceMismatch > 0 && (
+                    <span className="inline-flex items-center rounded-full border border-[#f3c2c8] bg-[#fdecec] px-2.5 py-0.5 text-xs font-bold text-[#b8344b]">
+                      Vào lại từ thiết bị khác: {securityAlertStats.deviceMismatch}
+                    </span>
+                  )}
+                  {heldStudentsCount > 0 && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#E2A86F] bg-[#FFF0DE] px-2.5 py-0.5 text-xs font-bold text-[#8A4409]">
+                      <Lock className="size-3" aria-hidden="true" />
+                      Đang tạm khóa: {heldStudentsCount}
+                    </span>
+                  )}
+                  <span className="ml-1 inline-flex items-center gap-1 text-xs font-bold text-[#1C4D8D]">
+                    {alertsExpanded ? 'Thu gọn' : 'Mở rộng'}
+                    {alertsExpanded ? (
+                      <ChevronUp className="size-4" aria-hidden="true" />
+                    ) : (
+                      <ChevronDown className="size-4" aria-hidden="true" />
+                    )}
+                  </span>
+                </div>
+              </button>
+              {alertsExpanded && (
+                <div className="divide-y divide-[#E6EEF6] border-t border-[#EED9B7]">
+                  {securityAlerts.length === 0 ? (
+                    <p className="px-4 py-3 text-xs font-medium text-[#5B6B84]">
+                      Hiện có {heldStudentsCount} sinh viên đang được tạm khóa thủ công. Bạn có thể mở khóa trực tiếp trên dòng sinh viên bên dưới.
+                    </p>
+                  ) : (
+                    <ul className="max-h-60 divide-y divide-[#E6EEF6] overflow-y-auto">
+                      {securityAlerts.map((alert) => {
+                        const participant = alert.studentId
+                          ? submissionByStudentId.get(alert.studentId)
+                          : undefined
+                        const canHoldFromAlert = Boolean(
+                          participant &&
+                            !participant.isOnHold &&
+                            isInProgress(participant.status) &&
+                            !locked &&
+                            shift?.status === 'ACTIVE',
+                        )
+                        const canReleaseFromAlert = Boolean(
+                          participant && participant.isOnHold && !locked,
+                        )
+                        const isMutatingThisStudent =
+                          Boolean(participant) && holdActionStudentId === participant?.studentId
+                        const timeLabel =
+                          formatClock(alert.occurredAtUtc) || formatStamp(alert.occurredAtUtc)
+                        return (
+                          <li
+                            key={alert.alertId}
+                            className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 text-xs"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span
+                                  className={cn(
+                                    'inline-flex rounded-full border px-2 py-0.5 text-[11px] font-bold',
+                                    alert.severity === 'high'
+                                      ? 'border-[#f3c2c8] bg-[#fdecec] text-[#b8344b]'
+                                      : 'border-[#F1CE87] bg-[#FFF5DE] text-[#885008]',
+                                  )}
+                                >
+                                  {securityAlertTypeLabel(alert.alertType)}
+                                </span>
+                                <span className="font-bold text-[#0F2854]">
+                                  {formatAlertStudentLabel(alert)}
+                                </span>
+                                {timeLabel && (
+                                  <span className="font-mono text-[11px] text-[#5B6B84]">
+                                    {timeLabel}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-1 text-xs leading-relaxed text-[#24364F]">
+                                {alert.message}
+                              </p>
+                            </div>
+                            {participant && (canHoldFromAlert || canReleaseFromAlert) && (
+                              <div className="flex shrink-0 items-center gap-2">
+                                {canReleaseFromAlert ? (
+                                  <button
+                                    type="button"
+                                    disabled={busy || isMutatingThisStudent}
+                                    onClick={() =>
+                                      void applyParticipantHoldMutation(
+                                        {
+                                          studentId: participant.studentId,
+                                          studentName: participant.studentName,
+                                          studentCode: participant.studentCode,
+                                        },
+                                        false,
+                                      )
+                                    }
+                                    className="inline-flex min-h-8 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] disabled:opacity-50"
+                                  >
+                                    <LockOpen className="size-3.5" aria-hidden="true" />
+                                    {isMutatingThisStudent ? 'Đang mở...' : 'Mở khóa'}
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={busy || isMutatingThisStudent}
+                                    onClick={() =>
+                                      openHoldDialog({
+                                        studentId: participant.studentId,
+                                        studentName: participant.studentName,
+                                        studentCode: participant.studentCode,
+                                      })
+                                    }
+                                    className="inline-flex min-h-8 items-center gap-1.5 rounded-xl border border-[#E2A86F] bg-[#FFF5E8] px-3 text-xs font-bold text-[#8A4409] transition enabled:hover:border-[#B86E1E] enabled:hover:bg-[#FFEAD1] disabled:opacity-50"
+                                  >
+                                    <Lock className="size-3.5" aria-hidden="true" />
+                                    Tạm khóa bài
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
         {!loading && loadError && <SectionListError title="Không tải được kết quả kiểm tra" onRetry={() => void load()} />}
         {loading ? (
           <SectionListLoading label="Đang tải bài nộp..." />
@@ -1009,6 +1471,11 @@ export function InClassShiftResultsPage() {
                 inProgress || absent || grading || item.finalScore == null ? '—' : item.finalScore.toFixed(1)
               const badge = submissionStatusBadge(item, shift?.status === 'CLOSED')
               const eligibleAbsent = canMutateAttendance && canMarkRowAbsent(item)
+              const studentAlertCount = alertCountByStudentId.get(item.studentId) ?? 0
+              const canHoldRow =
+                !item.isOnHold && inProgress && !locked && shift?.status === 'ACTIVE'
+              const canUnholdRow = Boolean(item.isOnHold) && !locked
+              const isHoldingRow = holdActionStudentId === item.studentId
               return (
                 <article
                   key={item.id}
@@ -1048,15 +1515,31 @@ export function InClassShiftResultsPage() {
                       >
                         {badge.label}
                       </span>
+                      {item.isOnHold && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[#E2A86F] bg-[#FFF0DE] px-2 py-0.5 text-[11px] font-bold text-[#8A4409]">
+                          <Lock className="size-3" aria-hidden="true" />
+                          Đang tạm khóa
+                        </span>
+                      )}
+                      {studentAlertCount > 0 && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[#F1CE87] bg-[#FFF5DE] px-2 py-0.5 text-[11px] font-bold text-[#885008]">
+                          <ShieldAlert className="size-3" aria-hidden="true" />
+                          {studentAlertCount} cảnh báo an ninh
+                        </span>
+                      )}
                     </div>
                     <p className="mt-1 text-sm text-[#8794a6]">
                       {absent
                         ? 'Vắng mặt · Không dự thi'
-                        : inProgress
-                          ? 'Đang làm bài'
-                          : item.submittedAt
-                            ? `Nộp ${formatStamp(item.submittedAt)}`
-                            : 'Chưa có giờ nộp'}
+                        : item.isOnHold
+                          ? item.holdReason
+                            ? `Đang tạm khóa · ${item.holdReason}`
+                            : 'Đang tạm khóa bài làm'
+                          : inProgress
+                            ? 'Đang làm bài'
+                            : item.submittedAt
+                              ? `Nộp ${formatStamp(item.submittedAt)}`
+                              : 'Chưa có giờ nộp'}
                     </p>
                   </div>
 
@@ -1087,6 +1570,45 @@ export function InClassShiftResultsPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    {canUnholdRow && (
+                      <button
+                        type="button"
+                        disabled={busy || isHoldingRow}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          void applyParticipantHoldMutation(
+                            {
+                              studentId: item.studentId,
+                              studentName: item.studentName,
+                              studentCode: item.studentCode,
+                            },
+                            false,
+                          )
+                        }}
+                        className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:opacity-50"
+                      >
+                        <LockOpen className="size-3.5" aria-hidden="true" />
+                        {isHoldingRow ? 'Đang mở...' : 'Mở khóa bài'}
+                      </button>
+                    )}
+                    {canHoldRow && (
+                      <button
+                        type="button"
+                        disabled={busy || isHoldingRow}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          openHoldDialog({
+                            studentId: item.studentId,
+                            studentName: item.studentName,
+                            studentCode: item.studentCode,
+                          })
+                        }}
+                        className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-[#E2A86F] bg-[#FFF5E8] px-3 text-xs font-bold text-[#8A4409] transition enabled:hover:border-[#B86E1E] enabled:hover:bg-[#FFEAD1] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B86E1E] disabled:opacity-50"
+                      >
+                        <Lock className="size-3.5" aria-hidden="true" />
+                        Tạm khóa bài
+                      </button>
+                    )}
                     {eligibleAbsent && (
                       <button
                         type="button"
@@ -1192,7 +1714,72 @@ export function InClassShiftResultsPage() {
                             ? `Nộp ${formatStamp(selected.submittedAt)}`
                             : 'Chưa có giờ nộp'}
                     </span>
+                    {selected.isOnHold && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-[#E2A86F] bg-[#FFF0DE] px-2 py-0.5 text-[11px] font-bold text-[#8A4409]">
+                        <Lock className="size-3" aria-hidden="true" />
+                        Đang tạm khóa
+                      </span>
+                    )}
+                    {selectedStudentAlerts.length > 0 && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-[#F1CE87] bg-[#FFF5DE] px-2 py-0.5 text-[11px] font-bold text-[#885008]">
+                        <ShieldAlert className="size-3" aria-hidden="true" />
+                        {selectedStudentAlerts.length} cảnh báo an ninh
+                      </span>
+                    )}
                   </div>
+                  {(selected.isOnHold ||
+                    (!selected.isOnHold &&
+                      viewingInProgress &&
+                      !locked &&
+                      shift?.status === 'ACTIVE')) && (
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E5C99B] bg-[#FFF8EC] px-3 py-2">
+                      <p className="text-xs font-medium text-[#754815]">
+                        {selected.isOnHold
+                          ? selected.holdReason
+                            ? `Đang tạm khóa: ${selected.holdReason}`
+                            : 'Bài làm của sinh viên đang ở trạng thái tạm khóa.'
+                          : 'Sinh viên đang trong phòng thi. Có thể tạm khóa bài nếu cần kiểm tra tại lớp.'}
+                      </p>
+                      {!locked && (
+                        selected.isOnHold ? (
+                          <button
+                            type="button"
+                            disabled={busy || holdActionStudentId === selected.studentId}
+                            onClick={() =>
+                              void applyParticipantHoldMutation(
+                                {
+                                  studentId: selected.studentId,
+                                  studentName: selected.studentName,
+                                  studentCode: selected.studentCode,
+                                },
+                                false,
+                              )
+                            }
+                            className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#4988C4] bg-white px-2.5 text-xs font-bold text-[#1C4D8D] transition enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] disabled:opacity-50"
+                          >
+                            <LockOpen className="size-3.5" aria-hidden="true" />
+                            {holdActionStudentId === selected.studentId ? 'Đang mở...' : 'Mở khóa bài'}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busy || holdActionStudentId === selected.studentId}
+                            onClick={() =>
+                              openHoldDialog({
+                                studentId: selected.studentId,
+                                studentName: selected.studentName,
+                                studentCode: selected.studentCode,
+                              })
+                            }
+                            className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#E2A86F] bg-white px-2.5 text-xs font-bold text-[#8A4409] transition enabled:hover:border-[#B86E1E] enabled:hover:bg-[#FFF3E3] disabled:opacity-50"
+                          >
+                            <Lock className="size-3.5" aria-hidden="true" />
+                            Tạm khóa bài
+                          </button>
+                        )
+                      )}
+                    </div>
+                  )}
                   {!viewingInProgress && !viewingAbsent && (
                     <div className="mt-2 grid grid-cols-2 gap-2">
                       <div className="rounded-xl bg-[#D7F1F8] px-3 py-2 transition hover:bg-[#BDE8F5]">
@@ -1243,6 +1830,31 @@ export function InClassShiftResultsPage() {
 
                 <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
                   <div className="space-y-4 px-5 pt-5 pb-6">
+                    {selectedStudentAlerts.length > 0 && (
+                      <section className="rounded-2xl border border-[#E5C99B] bg-[#FFFDF8] p-3.5">
+                        <p className="text-xs font-bold text-[#885008]">
+                          Nhật ký cảnh báo an ninh ({selectedStudentAlerts.length})
+                        </p>
+                        <ul className="mt-2 space-y-1.5 text-xs text-[#24364F]">
+                          {selectedStudentAlerts.map((alert) => (
+                            <li
+                              key={alert.alertId}
+                              className="rounded-xl border border-[#F1E0BE] bg-white px-3 py-2"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-bold text-[#885008]">
+                                  {securityAlertTypeLabel(alert.alertType)}
+                                </span>
+                                <span className="font-mono text-[11px] text-[#5B6B84]">
+                                  {formatClock(alert.occurredAtUtc) || formatStamp(alert.occurredAtUtc)}
+                                </span>
+                              </div>
+                              <p className="mt-0.5 leading-relaxed">{alert.message}</p>
+                            </li>
+                          ))}
+                        </ul>
+                      </section>
+                    )}
                     {viewingAbsent ? (
                       <section className="rounded-2xl border border-[#f0c5c9] bg-[#fff5f6] p-4">
                         <p className="text-xs font-bold text-[#a43c47]">Sinh viên vắng mặt</p>
@@ -1695,6 +2307,84 @@ export function InClassShiftResultsPage() {
             if (!busy) setAbsentTarget(null)
           }}
         />
+      )}
+
+      {holdDialogTarget && !locked && (
+        <FormDialog
+          titleId="hold-participant-dialog-title"
+          eyebrow={
+            holdDialogTarget.studentCode && holdDialogTarget.studentCode !== '—'
+              ? `${holdDialogTarget.studentCode} · ${holdDialogTarget.studentName}`
+              : holdDialogTarget.studentName
+          }
+          title="Tạm khóa bài làm sinh viên"
+          icon={Lock}
+          variant="calm"
+          size="sm"
+          align="center"
+          nested
+          busy={holdActionStudentId === holdDialogTarget.studentId}
+          onClose={closeHoldDialog}
+          footer={
+            <DialogFooter variant="calm">
+              <button
+                type="button"
+                disabled={holdActionStudentId === holdDialogTarget.studentId}
+                onClick={closeHoldDialog}
+                className={ds.outlineButton}
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={holdActionStudentId === holdDialogTarget.studentId}
+                onClick={() =>
+                  void applyParticipantHoldMutation(holdDialogTarget, true, holdReasonDraft)
+                }
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[#9A5B13] px-4 text-sm font-bold text-white shadow-[0_8px_16px_rgba(154,91,19,0.22)] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-[#7A4409] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9A5B13] disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none"
+              >
+                {holdActionStudentId === holdDialogTarget.studentId ? (
+                  <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
+                ) : (
+                  <Lock className="size-4" />
+                )}
+                Tạm khóa bài
+              </button>
+            </DialogFooter>
+          }
+        >
+          <p className="text-xs leading-relaxed text-[#1E3A5F]">
+            Sinh viên sẽ tạm thời không thể ghi âm, chỉnh sửa hoặc nộp câu trả lời cho đến khi bạn mở khóa. Nội dung nháp đã trả lời trên trình duyệt của sinh viên vẫn được giữ nguyên.
+          </p>
+          <div className="mt-3">
+            <label
+              htmlFor="hold-participant-reason"
+              className={fieldLabelClass(false)}
+            >
+              Lý do tạm khóa (tùy chọn)
+            </label>
+            <textarea
+              id="hold-participant-reason"
+              rows={2}
+              value={holdReasonDraft}
+              onChange={(event) => setHoldReasonDraft(event.target.value)}
+              placeholder="Kiểm tra trao đổi / đổi thiết bị tại lớp"
+              className="mt-1 min-h-16 w-full resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2 text-sm text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30"
+            />
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {QUICK_HOLD_REASONS.map((suggestion) => (
+                <button
+                  key={suggestion}
+                  type="button"
+                  onClick={() => setHoldReasonDraft(suggestion)}
+                  className="rounded-full border border-[#CBD8E6] bg-[#F4FBFD] px-2.5 py-1 text-xs font-semibold text-[#1C4D8D] transition hover:border-[#4988C4] hover:bg-[#E7F3FB]"
+                >
+                  {suggestion}
+                </button>
+              ))}
+            </div>
+          </div>
+        </FormDialog>
       )}
 
       {confirmCloseShift && shift && (

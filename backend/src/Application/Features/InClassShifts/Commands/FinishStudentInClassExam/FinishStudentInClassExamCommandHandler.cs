@@ -13,13 +13,19 @@ namespace OralExamination.Application.Features.InClassShifts.Commands.FinishStud
 
 public sealed class FinishStudentInClassExamCommandHandler(
     IApplicationDbContext context,
-    IGradingQueueChannel gradingQueue)
+    IGradingQueueChannel gradingQueue,
+    IInClassShiftSecurityMonitor? securityMonitor = null)
     : IRequestHandler<FinishStudentInClassExamCommand, Result<FinishStudentInClassExamResponse>>
 {
     public async Task<Result<FinishStudentInClassExamResponse>> Handle(
         FinishStudentInClassExamCommand request,
         CancellationToken cancellationToken)
     {
+        if (securityMonitor is not null)
+        {
+            await securityMonitor.EnsureShiftHydratedAsync(context, request.ShiftId, cancellationToken);
+        }
+
         var outcome = await context.ExecuteInClassSubmissionAsync(
             request.ShiftId,
             request.StudentId,
@@ -67,6 +73,22 @@ public sealed class FinishStudentInClassExamCommandHandler(
                 }
 
                 var utcNow = DateTime.UtcNow;
+                var shiftClosed = shift.Status is "CLOSED" or "ENDED" ||
+                    (InClassShiftLifecycle.IsClosable(shift.Status) && shift.EndTime <= utcNow);
+                if (shiftClosed)
+                {
+                    securityMonitor?.ClearShiftHolds(shift.Id);
+                }
+                else if (string.Equals(shift.Status, "IN_PROGRESS", StringComparison.OrdinalIgnoreCase) &&
+                         securityMonitor is not null &&
+                         securityMonitor.IsParticipantOnHold(shift.Id, request.StudentId, out var holdReason))
+                {
+                    return new FinishOutcome(
+                        Result<FinishStudentInClassExamResponse>.Failure(
+                            InClassShiftErrors.BuildParticipantOnHoldError(holdReason)),
+                        []);
+                }
+
                 if (participant.Status is "GRADED" or "FINALIZED" or "COMPLETED")
                 {
                     if (!participant.FinishedAt.HasValue)

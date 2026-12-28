@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -19,7 +21,9 @@ namespace OralExamination.Application.Features.InClassShifts.Commands.EnterInCla
 public sealed class EnterInClassShiftCommandHandler(
     IApplicationDbContext context,
     IValidator<EnterInClassShiftCommand> validator,
-    IGradingQueueChannel gradingQueue)
+    IGradingQueueChannel gradingQueue,
+    IPasswordHasher? passwordHasher = null,
+    IInClassShiftSecurityMonitor? securityMonitor = null)
     : IRequestHandler<EnterInClassShiftCommand, Result<JoinInClassShiftResponse>>
 {
     private const int GracePeriodSeconds = TotpPasswordHelper.DefaultGracePeriodSeconds;
@@ -39,14 +43,98 @@ public sealed class EnterInClassShiftCommandHandler(
             ct => HandleSerialized(request, ct),
             cancellationToken);
 
+        if (outcome.IsInvalidOtp && securityMonitor is not null)
+        {
+            await securityMonitor.EnsureShiftHydratedAsync(context, request.ShiftId, cancellationToken);
+
+            var studentInfo = await context.Users
+                .AsNoTracking()
+                .Where(u => u.Id == request.StudentId)
+                .Select(u => new { u.StudentCode, u.FullName })
+                .FirstOrDefaultAsync(cancellationToken);
+
+            var otpAlert = securityMonitor.RecordFailedOtpAttempt(
+                request.ShiftId,
+                request.StudentId,
+                studentInfo?.StudentCode,
+                studentInfo?.FullName,
+                request.ClientIpAddress);
+
+            if (otpAlert is not null)
+            {
+                context.AuditLogs.Add(new AuditLog
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = request.StudentId,
+                    Action = "IN_CLASS_OTP_BRUTE_FORCE_ALERT",
+                    EntityName = "in_class_exam_shifts",
+                    EntityId = request.ShiftId,
+                    NewValues = JsonSerializer.Serialize(new
+                    {
+                        alertId = otpAlert.AlertId,
+                        studentId = request.StudentId,
+                        studentCode = otpAlert.StudentCode,
+                        studentName = otpAlert.StudentName,
+                        severity = otpAlert.Severity,
+                        message = otpAlert.Message,
+                        failedCount = otpAlert.OccurrenceCount
+                    }),
+                    IpAddress = otpAlert.IpAddress,
+                    CreatedAt = otpAlert.OccurredAtUtc
+                });
+                await context.SaveChangesAsync(cancellationToken);
+            }
+        }
+
         // Queue publication is deliberately outside the retryable database transaction.
         if (outcome.ExpiredParticipant is not null)
         {
+            securityMonitor?.ClearParticipantHold(request.ShiftId, request.StudentId);
             await InClassShiftAutoSubmit.FinalizeParticipantAsync(
                 context,
                 gradingQueue,
                 outcome.ExpiredParticipant,
                 cancellationToken);
+        }
+
+        if (outcome.Result.IsSuccess && securityMonitor is not null)
+        {
+            await securityMonitor.EnsureShiftHydratedAsync(context, request.ShiftId, cancellationToken);
+            securityMonitor.ResetFailedOtpAttempts(request.ShiftId, request.StudentId);
+            var newlyBoundDevice = securityMonitor.RecordOrVerifyDeviceOnEnter(
+                request.ShiftId,
+                request.StudentId,
+                request.DeviceId,
+                request.ClientIpAddress);
+
+            if (newlyBoundDevice)
+            {
+                var sanitizedDeviceId = IInClassShiftSecurityMonitor.SanitizeDeviceId(request.DeviceId);
+                var sanitizedIp = IInClassShiftSecurityMonitor.SanitizeAuditIpAddress(request.ClientIpAddress);
+                context.AuditLogs.Add(new AuditLog
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = request.StudentId,
+                    Action = "IN_CLASS_DEVICE_BOUND",
+                    EntityName = "in_class_exam_shifts",
+                    EntityId = request.ShiftId,
+                    NewValues = JsonSerializer.Serialize(new
+                    {
+                        studentId = request.StudentId,
+                        deviceId = sanitizedDeviceId,
+                        ipAddress = sanitizedIp
+                    }),
+                    IpAddress = sanitizedIp,
+                    CreatedAt = DateTime.UtcNow
+                });
+                await context.SaveChangesAsync(cancellationToken);
+            }
+
+            if (securityMonitor.IsParticipantOnHold(request.ShiftId, request.StudentId, out var holdReason))
+            {
+                return Result<JoinInClassShiftResponse>.Success(
+                    outcome.Result.Value with { IsOnHold = true, HoldReason = holdReason });
+            }
         }
 
         return outcome.Result;
@@ -76,6 +164,7 @@ public sealed class EnterInClassShiftCommandHandler(
         if (InClassShiftLifecycle.TryCloseIfDue(shift, DateTime.UtcNow))
         {
             await context.SaveChangesAsync(cancellationToken);
+            securityMonitor?.ClearShiftHolds(shift.Id);
         }
 
         if (shift.Status is "CLOSED" or "ENDED")
@@ -114,24 +203,43 @@ public sealed class EnterInClassShiftCommandHandler(
             utcNow,
             gracePeriodSeconds: GracePeriodSeconds);
 
-        // 2. Fallback đối chiếu với bản ghi mật khẩu lưu trong DB (ưu tiên cột 3NF grace_until, fallback ValidTo + 45s cho dữ liệu cũ)
+        // 2. Fallback đối chiếu với bản ghi mật khẩu lưu trong DB (qua PasswordHash PBKDF2-SHA256, kèm tương thích ngược PlainCode 6 chữ số trong test cũ)
         if (!isValidOtp)
         {
             DateTime graceCutoff = utcNow.AddSeconds(-GracePeriodSeconds);
-            isValidOtp = await context.InClassShiftPasswords
+            var activePasswords = await context.InClassShiftPasswords
                 .AsNoTracking()
-                .AnyAsync(
-                    p => p.ShiftId == shift.Id &&
-                         p.PlainCode == normalizedOtp &&
-                         p.ValidFrom <= utcNow &&
-                         ((p.GraceUntil.HasValue && p.GraceUntil.Value >= utcNow) ||
-                          (!p.GraceUntil.HasValue && p.ValidTo >= graceCutoff)),
-                    cancellationToken);
+                .Where(p => p.ShiftId == shift.Id &&
+                            p.ValidFrom <= utcNow &&
+                            ((p.GraceUntil.HasValue && p.GraceUntil.Value >= utcNow) ||
+                             (!p.GraceUntil.HasValue && p.ValidTo >= graceCutoff)))
+                .Select(p => new { p.PlainCode, p.PasswordHash })
+                .ToListAsync(cancellationToken);
+
+            foreach (var p in activePasswords)
+            {
+                if ((passwordHasher is not null &&
+                     !string.IsNullOrWhiteSpace(p.PasswordHash) &&
+                     passwordHasher.Verify(normalizedOtp, p.PasswordHash)) ||
+                    TotpPasswordHelper.VerifyPbkdf2Hash(normalizedOtp, p.PasswordHash) ||
+                    (!string.Equals(p.PlainCode, TotpPasswordHelper.RedactedPlainCode, StringComparison.Ordinal) &&
+                     p.PlainCode.Length == TotpPasswordHelper.DefaultDigits &&
+                     normalizedOtp.Length == TotpPasswordHelper.DefaultDigits &&
+                     CryptographicOperations.FixedTimeEquals(
+                         Encoding.UTF8.GetBytes(p.PlainCode),
+                         Encoding.UTF8.GetBytes(normalizedOtp))))
+                {
+                    isValidOtp = true;
+                    break;
+                }
+            }
         }
 
         if (!isValidOtp)
         {
-            return Failure(InClassShiftErrors.InvalidOtp);
+            return new JoinMutationOutcome(
+                Result<JoinInClassShiftResponse>.Failure(InClassShiftErrors.InvalidOtp),
+                IsInvalidOtp: true);
         }
 
         int targetQuestionCount = Math.Clamp(shift.TotalQuestionsPerStudent <= 0 ? 1 : shift.TotalQuestionsPerStudent, 1, 10);
@@ -250,7 +358,8 @@ public sealed class EnterInClassShiftCommandHandler(
 
     private sealed record JoinMutationOutcome(
         Result<JoinInClassShiftResponse> Result,
-        InClassShiftParticipant? ExpiredParticipant = null);
+        InClassShiftParticipant? ExpiredParticipant = null,
+        bool IsInvalidOtp = false);
 
     /// <summary>
     /// Phân bổ bộ N câu hỏi từ kho câu hỏi luyện tập (PracticeQuestions) đã APPROVED của môn học (cô lập R8),

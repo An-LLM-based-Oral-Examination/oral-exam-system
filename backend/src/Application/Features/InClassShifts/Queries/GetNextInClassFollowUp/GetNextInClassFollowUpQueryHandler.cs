@@ -17,7 +17,8 @@ public sealed class GetNextInClassFollowUpQueryHandler(
     IApplicationDbContext context,
     IAiGradingService? aiGradingService = null,
     ILogger<GetNextInClassFollowUpQueryHandler>? logger = null,
-    IInClassGradingCompletionTracker? gradingCompletionTracker = null)
+    IInClassGradingCompletionTracker? gradingCompletionTracker = null,
+    IInClassShiftSecurityMonitor? securityMonitor = null)
     : IRequestHandler<GetNextInClassFollowUpQuery, Result<InClassNextFollowUpResponse>>
 {
     /// <summary>
@@ -93,6 +94,16 @@ public sealed class GetNextInClassFollowUpQueryHandler(
         if (participant is null)
         {
             return Result<InClassNextFollowUpResponse>.Failure(InClassShiftErrors.SubmissionNotFound);
+        }
+
+        if (!shiftClosed && securityMonitor is not null)
+        {
+            await securityMonitor.EnsureShiftHydratedAsync(context, shift.Id, cancellationToken);
+            if (securityMonitor.IsParticipantOnHold(shift.Id, request.StudentUserId, out var holdReason))
+            {
+                return Result<InClassNextFollowUpResponse>.Failure(
+                    InClassShiftErrors.BuildParticipantOnHoldError(holdReason));
+            }
         }
 
         var autoGradedWithoutFollowUp = await TryResolveAutoGradedWithoutFollowUpAsync(
@@ -374,6 +385,14 @@ public sealed class GetNextInClassFollowUpQueryHandler(
                     if (latestParticipant is null)
                     {
                         return Result<InClassNextFollowUpResponse>.Failure(InClassShiftErrors.SubmissionNotFound);
+                    }
+
+                    if (!lockShiftClosed &&
+                        securityMonitor is not null &&
+                        securityMonitor.IsParticipantOnHold(request.ShiftId, request.StudentUserId, out var lockedHoldReason))
+                    {
+                        return Result<InClassNextFollowUpResponse>.Failure(
+                            InClassShiftErrors.BuildParticipantOnHoldError(lockedHoldReason));
                     }
 
                     var lockedAutoGradedWithoutFollowUp = await TryResolveAutoGradedWithoutFollowUpAsync(

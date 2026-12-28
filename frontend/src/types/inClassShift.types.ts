@@ -153,6 +153,8 @@ export interface InClassSubmission {
   studentEmail?: string | null
   studentName: string
   status: InClassSubmissionStatus
+  isOnHold?: boolean
+  holdReason?: string | null
   aiScore: number | null
   finalScore: number | null
   overridden: boolean
@@ -190,6 +192,42 @@ export interface EnterInClassExamResult {
   remainingSeconds: number
   timedOut: boolean
   status: string
+  isOnHold?: boolean
+  holdReason?: string | null
+}
+
+export type InClassSecurityAlertType =
+  | 'FOCUS_LOSS'
+  | 'OTP_BRUTE_FORCE'
+  | 'RESUME_DEVICE_MISMATCH'
+
+export type InClassSecurityAlertSeverity = 'warning' | 'high'
+
+export type InClassSecurityEventType = 'FOCUS_LOSS' | 'TAB_SWITCH'
+
+export interface InClassSecurityAlert {
+  alertId: string
+  shiftId: string
+  studentId: string
+  studentCode?: string | null
+  studentName?: string | null
+  alertType: InClassSecurityAlertType
+  severity: InClassSecurityAlertSeverity
+  message: string
+  occurrenceCount: number
+  awayDurationSeconds?: number | null
+  deviceId?: string | null
+  ipAddress?: string | null
+  occurredAtUtc: string
+}
+
+export interface InClassParticipantHoldState {
+  shiftId: string
+  studentId: string
+  isOnHold: boolean
+  reason?: string | null
+  updatedByUserId?: string | null
+  updatedAtUtc?: string | null
 }
 
 export interface StudentExamResult extends ResultSection {

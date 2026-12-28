@@ -10,12 +10,16 @@ import {
   ArrowRight,
   Clock3,
   LoaderCircle,
+  Lock,
   MessageSquarePlus,
   Mic,
+  RefreshCw,
   Settings,
+  ShieldAlert,
   Volume2,
   VolumeX,
   WifiOff,
+  X,
 } from 'lucide-react'
 import { toast } from '@/components/common/toastStore'
 import { QuestionImage } from '@/components/question/QuestionImage'
@@ -33,7 +37,7 @@ import {
 import { isLikelySilentOrInvalidTranscript, looksLikeQuestionEcho } from '@/lib/transcriptGuards'
 import { cn } from '@/lib/utils'
 import { renderTtsFormattedPrompt } from '@/lib/ttsPromptFormat'
-import { userMessage } from '@/lib/userMessage'
+import { extractProblemErrorCode, userMessage } from '@/lib/userMessage'
 import { ensureFreshAccessToken } from '@/services/api.client'
 import { inClassShiftService } from '@/services/inClassShift.service'
 import { createInClassShiftHubConnection } from '@/services/signalr.service'
@@ -45,7 +49,11 @@ import {
   transcribeSpeech,
   type SpeechTranscriptionResponse,
 } from '@/services/speech.service'
-import type { InClassShift, StudentExamQuestion } from '@/types/inClassShift.types'
+import type {
+  InClassParticipantHoldState,
+  InClassShift,
+  StudentExamQuestion,
+} from '@/types/inClassShift.types'
 import {
   clearInClassExamDrafts,
   clearInClassExamSession,
@@ -195,7 +203,149 @@ function isParticipationCompleted(status?: string | null) {
   )
 }
 
+function readCurrentSessionUserId(): string | null {
+  if (typeof sessionStorage === 'undefined') return null
+  try {
+    const rawProfile = sessionStorage.getItem('user_profile')
+    if (!rawProfile) return null
+    const parsed: unknown = JSON.parse(rawProfile)
+    if (typeof parsed !== 'object' || parsed === null) return null
+    const idValue = (parsed as { id?: unknown }).id
+    return typeof idValue === 'string' && idValue.trim() ? idValue.trim() : null
+  } catch {
+    return null
+  }
+}
+
+function parseParticipantHoldPayload(
+  raw: unknown,
+  expectedShiftId: string,
+): InClassParticipantHoldState | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
+  const record = raw as Record<string, unknown>
+  const shiftIdRaw =
+    typeof record.shiftId === 'string'
+      ? record.shiftId.trim()
+      : typeof record.ShiftId === 'string'
+        ? record.ShiftId.trim()
+        : ''
+  if (shiftIdRaw && shiftIdRaw !== expectedShiftId) return null
+  const studentIdRaw =
+    typeof record.studentId === 'string'
+      ? record.studentId.trim()
+      : typeof record.StudentId === 'string'
+        ? record.StudentId.trim()
+        : ''
+  const isOnHold =
+    typeof record.isOnHold === 'boolean'
+      ? record.isOnHold
+      : typeof record.IsOnHold === 'boolean'
+        ? record.IsOnHold
+        : null
+  if (isOnHold === null) return null
+  const reasonValue =
+    record.reason ?? record.Reason ?? record.holdReason ?? record.HoldReason ?? null
+  const reason =
+    typeof reasonValue === 'string' && reasonValue.trim() ? reasonValue.trim() : null
+  return {
+    shiftId: shiftIdRaw || expectedShiftId,
+    studentId: studentIdRaw,
+    isOnHold,
+    reason,
+  }
+}
+
+function extractParticipantHoldError(error: unknown): {
+  isHoldError: boolean
+  reason: string | null
+} {
+  const status = getErrorStatus(error)
+  const extractedCode = (extractProblemErrorCode(error) ?? '').trim().toUpperCase()
+  const message = getErrorMessage(error)
+  let rawCombined = `${extractedCode} ${message}`
+  if (typeof error === 'object' && error !== null) {
+    const candidate = error as {
+      errorCode?: unknown
+      ErrorCode?: unknown
+      code?: unknown
+      Code?: unknown
+      detail?: unknown
+      Detail?: unknown
+      title?: unknown
+      Title?: unknown
+    }
+    rawCombined = [
+      extractedCode,
+      candidate.errorCode,
+      candidate.ErrorCode,
+      candidate.code,
+      candidate.Code,
+      candidate.title,
+      candidate.Title,
+      candidate.detail,
+      candidate.Detail,
+      message,
+    ]
+      .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
+      .join(' ')
+  }
+  const hasHoldCode = /PARTICIPANT_ON_HOLD/i.test(rawCombined)
+  const hasHoldPhrase = status === 403 && /tạm khóa/i.test(rawCombined)
+  if (extractedCode === 'PARTICIPANT_ON_HOLD' || hasHoldCode || hasHoldPhrase) {
+    const cleanReason =
+      message && !/Không thể xử lý ca thi trên lớp/i.test(message) ? message : null
+    return { isHoldError: true, reason: cleanReason }
+  }
+  return { isHoldError: false, reason: null }
+}
+
 const STOP_RECORDING_TIMEOUT_MS = 5_000
+const FOCUS_STATE_STORAGE_PREFIX = 'oes_in_class_focus_state:'
+
+function loadPersistedFocusState(shiftId: string): { count: number; warned: boolean } {
+  if (!shiftId || typeof sessionStorage === 'undefined') {
+    return { count: 0, warned: false }
+  }
+  try {
+    const raw = sessionStorage.getItem(`${FOCUS_STATE_STORAGE_PREFIX}${shiftId}`)
+    if (!raw) return { count: 0, warned: false }
+    const parsed: unknown = JSON.parse(raw)
+    if (typeof parsed !== 'object' || parsed === null) return { count: 0, warned: false }
+    const rawCount = (parsed as { count?: unknown }).count
+    const count =
+      typeof rawCount === 'number' && Number.isFinite(rawCount) && rawCount > 0
+        ? Math.min(999, Math.floor(rawCount))
+        : 0
+    const warned = (parsed as { warned?: unknown }).warned === true
+    return { count, warned }
+  } catch {
+    return { count: 0, warned: false }
+  }
+}
+
+function savePersistedFocusState(shiftId: string, count: number, warned: boolean) {
+  if (!shiftId || typeof sessionStorage === 'undefined') return
+  try {
+    sessionStorage.setItem(
+      `${FOCUS_STATE_STORAGE_PREFIX}${shiftId}`,
+      JSON.stringify({
+        count: Math.max(0, Math.min(999, Math.floor(count))),
+        warned,
+      }),
+    )
+  } catch {
+    // Bỏ qua nếu trình duyệt chặn ghi sessionStorage
+  }
+}
+
+function clearPersistedFocusState(shiftId: string) {
+  if (!shiftId || typeof sessionStorage === 'undefined') return
+  try {
+    sessionStorage.removeItem(`${FOCUS_STATE_STORAGE_PREFIX}${shiftId}`)
+  } catch {
+    // Bỏ qua nếu trình duyệt chặn xóa sessionStorage
+  }
+}
 
 export function InClassExamSessionPage() {
   const navigate = useNavigate()
@@ -256,6 +406,23 @@ export function InClassExamSessionPage() {
   const [isRetryingFollowUp, setIsRetryingFollowUp] = useState(false)
   const [isTranscribing, setIsTranscribing] = useState(false)
   const [isStartingRecording, setIsStartingRecording] = useState(false)
+  const [holdState, setHoldState] = useState<{ isOnHold: boolean; reason: string | null }>({
+    isOnHold: false,
+    reason: null,
+  })
+  const holdStateRef = useRef(holdState)
+  const [isCheckingHoldStatus, setIsCheckingHoldStatus] = useState(false)
+  const [focusLossCount, setFocusLossCount] = useState(
+    () => loadPersistedFocusState(targetShiftId).count,
+  )
+  const [focusWarningVisible, setFocusWarningVisible] = useState(
+    () => loadPersistedFocusState(targetShiftId).warned,
+  )
+  const focusLossCountRef = useRef(0)
+  const isCurrentlyAwayRef = useRef(false)
+  const awayStartedAtMsRef = useRef<number | null>(null)
+  const awayLongTimerRef = useRef<number | null>(null)
+  const reportedCurrentEpisodeRef = useRef(false)
   const segmentPromisesRef = useRef<Array<Promise<SttSegmentOutcome>>>([])
   const lastSegmentBlobRef = useRef<Blob | null>(null)
   const vocabularyHintRef = useRef('')
@@ -336,9 +503,11 @@ export function InClassExamSessionPage() {
       ? currentTurn.followUpPrompt
       : question?.content || question?.title || ''
   const isUrgent = secondsLeft <= 60
+  const isHeldByLecturer = holdState.isOnHold
   // MF-05 đồng bộ MF-01/02/04: MediaRecorder phân đoạn 20s → POST /api/v1/speech/stt là nguồn STT duy nhất trên mọi trình duyệt.
   const isRecordingNow = recorder.isRecording
-  const isInteractionLocked = isRecordingNow || isStartingRecording || isTranscribing || busy
+  const isInteractionLocked =
+    isRecordingNow || isStartingRecording || isTranscribing || busy || isHeldByLecturer
   const hasTranscript = Boolean(turnKey && (Object.hasOwn(drafts, turnKey) || submitted[turnKey]))
   const showTranscript = hasTranscript && !isRecordingNow && !isTranscribing && !reRecording
   const showFirstMic =
@@ -353,6 +522,7 @@ export function InClassExamSessionPage() {
       if (finishedShiftId) {
         markInClassShiftCompleted(finishedShiftId)
         clearInClassExamDrafts(finishedShiftId)
+        clearPersistedFocusState(finishedShiftId)
       }
       clearInClassExamSession()
       navigate('/in-class-exam', {
@@ -722,6 +892,33 @@ export function InClassExamSessionPage() {
     setIsStartingRecording(false)
   }, [])
 
+  const applyParticipantHoldState = useCallback(
+    (
+      nextIsOnHold: boolean,
+      nextReason?: string | null,
+      options?: { notifyUnlock?: boolean },
+    ) => {
+      const wasOnHold = holdStateRef.current.isOnHold
+      const normalizedReason = nextIsOnHold ? (nextReason?.trim() || null) : null
+      const nextState = { isOnHold: nextIsOnHold, reason: normalizedReason }
+      holdStateRef.current = nextState
+      setHoldState(nextState)
+      if (nextIsOnHold) {
+        cancelActiveRecorder()
+        stopReadingQuestion()
+        setReRecording(false)
+        setConfirmSubmit(false)
+      } else if (wasOnHold) {
+        setAnswerError('')
+        if (options?.notifyUnlock) {
+          toast.info('Giảng viên đã mở khóa bài làm. Bạn có thể tiếp tục trả lời.')
+        }
+      }
+    },
+    [cancelActiveRecorder, stopReadingQuestion],
+  )
+  const applyParticipantHoldStateRef = useRef(applyParticipantHoldState)
+
   /** Dừng bản ghi đang chạy (hoặc chờ lượt bóc băng đang bay) trước khi gom bài nộp; lỗi STT không chặn nộp bài. */
   const settleActiveRecordingBeforeSubmit = useCallback(async () => {
     if (stopTranscribePromiseRef.current) {
@@ -778,6 +975,10 @@ export function InClassExamSessionPage() {
           setSubmitted(submittedRef.current)
           continue
         }
+        const holdErr = extractParticipantHoldError(submitError)
+        if (holdErr.isHoldError) {
+          applyParticipantHoldState(true, holdErr.reason)
+        }
         if (!firstErrorMessage) {
           firstErrorMessage = getErrorMessage(submitError)
         }
@@ -796,6 +997,7 @@ export function InClassExamSessionPage() {
       await inClassShiftService.finishStudentExam(activeShift.id)
       markInClassShiftCompleted(activeShift.id)
       clearInClassExamDrafts(activeShift.id)
+      clearPersistedFocusState(activeShift.id)
       clearInClassExamSession()
       return true
     } catch (finishError) {
@@ -804,8 +1006,13 @@ export function InClassExamSessionPage() {
       if (finishStatus === 409 && /(đã nộp|already|hoàn tất|submitted)/i.test(finishMessage)) {
         markInClassShiftCompleted(activeShift.id)
         clearInClassExamDrafts(activeShift.id)
+        clearPersistedFocusState(activeShift.id)
         clearInClassExamSession()
         return true
+      }
+      const holdErr = extractParticipantHoldError(finishError)
+      if (holdErr.isHoldError) {
+        applyParticipantHoldState(true, holdErr.reason)
       }
       saveInClassExamDrafts(activeShift.id, {
         drafts: draftsRef.current,
@@ -815,7 +1022,12 @@ export function InClassExamSessionPage() {
       setAnswerError(finishMessage)
       return false
     }
-  }, [collectPendingAnswers, settleActiveRecordingBeforeSubmit, stopReadingQuestion])
+  }, [
+    applyParticipantHoldState,
+    collectPendingAnswers,
+    settleActiveRecordingBeforeSubmit,
+    stopReadingQuestion,
+  ])
 
   const flushPendingDraftsBestEffort = useCallback(
     async (
@@ -1130,6 +1342,11 @@ export function InClassExamSessionPage() {
         return merged
       })
 
+      const serverIsOnHold = Boolean(resumeRes.isOnHold)
+      applyParticipantHoldState(serverIsOnHold, resumeRes.holdReason ?? null, {
+        notifyUnlock: holdStateRef.current.isOnHold && !serverIsOnHold,
+      })
+
       const effectiveQuestions =
         resumeRes.questions.length > 0 ? resumeRes.questions : questionsRef.current
       saveInClassExamSession({
@@ -1156,7 +1373,42 @@ export function InClassExamSessionPage() {
     } finally {
       setHydrating(false)
     }
-  }, [flushPendingDraftsBestEffort, leaveWithMessage, targetShiftId])
+  }, [
+    applyParticipantHoldState,
+    flushPendingDraftsBestEffort,
+    leaveWithMessage,
+    targetShiftId,
+  ])
+
+  const refreshHoldStatusFromServer = useCallback(async () => {
+    const activeShift = shiftRef.current
+    if (!activeShift || isCheckingHoldStatus || endedRef.current) return
+    setIsCheckingHoldStatus(true)
+    try {
+      const latestResume = await inClassShiftService.resumeStudentShift(
+        activeShift.id,
+        activeShift.examDurationMinutes ?? 20,
+      )
+      if (endedRef.current) return
+      if (latestResume.timedOut || isParticipationCompleted(latestResume.status)) {
+        await syncSessionFromServer()
+        return
+      }
+      const stillHeld = Boolean(latestResume.isOnHold)
+      applyParticipantHoldState(stillHeld, latestResume.holdReason ?? null, {
+        notifyUnlock: true,
+      })
+      if (stillHeld) {
+        toast.info('Bài làm vẫn đang ở trạng thái tạm khóa. Vui lòng chờ Giảng viên mở khóa.')
+      }
+    } catch (checkError) {
+      toast.error(getErrorMessage(checkError))
+    } finally {
+      if (isMountedRef.current) {
+        setIsCheckingHoldStatus(false)
+      }
+    }
+  }, [applyParticipantHoldState, isCheckingHoldStatus, syncSessionFromServer])
 
   useEffect(() => {
     if (!targetShiftId) return
@@ -1210,6 +1462,8 @@ export function InClassExamSessionPage() {
     questionsRef.current = questions
     questionIndexRef.current = questionIndex
     followUpTurnsRef.current = followUpTurns
+    holdStateRef.current = holdState
+    applyParticipantHoldStateRef.current = applyParticipantHoldState
     endExamRef.current = endExam
     submitExamForGradingRef.current = submitExamForGrading
     persistDraftsRef.current = persistDrafts
@@ -1217,6 +1471,133 @@ export function InClassExamSessionPage() {
   })
 
   const shiftId = shift?.id
+
+  const reportSecurityEventBestEffort = useCallback(
+    (
+      activeShiftId: string,
+      payload: {
+        eventType: 'FOCUS_LOSS' | 'TAB_SWITCH'
+        focusLossCount: number
+        awayDurationSeconds: number
+      },
+    ) => {
+      if (typeof inClassShiftService.reportSecurityEvent !== 'function') return
+      void Promise.resolve(
+        inClassShiftService.reportSecurityEvent(activeShiftId, payload),
+      ).catch(() => undefined)
+    },
+    [],
+  )
+
+  useEffect(() => {
+    if (!shiftId || hydrating) return
+
+    const clearAwayTimer = () => {
+      if (awayLongTimerRef.current !== null) {
+        window.clearTimeout(awayLongTimerRef.current)
+        awayLongTimerRef.current = null
+      }
+    }
+
+    const markScreenLeft = () => {
+      if (endedRef.current || remoteCloseHandledRef.current || !shiftRef.current) return
+      if (isCurrentlyAwayRef.current) return
+      isCurrentlyAwayRef.current = true
+      const leftAtMs = Date.now()
+      awayStartedAtMsRef.current = leftAtMs
+      reportedCurrentEpisodeRef.current = false
+      const persisted = loadPersistedFocusState(shiftRef.current.id)
+      const nextCount = Math.max(focusLossCountRef.current, persisted.count) + 1
+      focusLossCountRef.current = nextCount
+      setFocusLossCount(nextCount)
+      savePersistedFocusState(shiftRef.current.id, nextCount, persisted.warned)
+
+      clearAwayTimer()
+      awayLongTimerRef.current = window.setTimeout(() => {
+        awayLongTimerRef.current = null
+        if (!isCurrentlyAwayRef.current || endedRef.current || remoteCloseHandledRef.current) {
+          return
+        }
+        const activeShift = shiftRef.current
+        if (!activeShift) return
+        const startedMs = awayStartedAtMsRef.current ?? leftAtMs
+        const awaySeconds = Math.max(11, Math.round((Date.now() - startedMs) / 1000))
+        reportedCurrentEpisodeRef.current = true
+        setFocusWarningVisible(true)
+        savePersistedFocusState(activeShift.id, focusLossCountRef.current, true)
+        reportSecurityEventBestEffort(activeShift.id, {
+          eventType: 'FOCUS_LOSS',
+          focusLossCount: focusLossCountRef.current,
+          awayDurationSeconds: awaySeconds,
+        })
+      }, 10_500)
+    }
+
+    const markScreenReturned = () => {
+      if (!isCurrentlyAwayRef.current) return
+      clearAwayTimer()
+      const startedMs = awayStartedAtMsRef.current
+      isCurrentlyAwayRef.current = false
+      awayStartedAtMsRef.current = null
+      if (endedRef.current || remoteCloseHandledRef.current) return
+      const activeShift = shiftRef.current
+      if (!activeShift) return
+      const awaySeconds =
+        startedMs !== null ? Math.max(0, Math.round((Date.now() - startedMs) / 1000)) : 0
+      const persisted = loadPersistedFocusState(activeShift.id)
+      const currentCount = Math.max(focusLossCountRef.current, persisted.count)
+      focusLossCountRef.current = currentCount
+      if (!reportedCurrentEpisodeRef.current) {
+        reportedCurrentEpisodeRef.current = true
+        const reachedAlertThreshold = currentCount >= 3 || awaySeconds > 10
+        if (reachedAlertThreshold) {
+          setFocusWarningVisible(true)
+        }
+        savePersistedFocusState(
+          activeShift.id,
+          currentCount,
+          persisted.warned || reachedAlertThreshold,
+        )
+        reportSecurityEventBestEffort(activeShift.id, {
+          eventType: 'FOCUS_LOSS',
+          focusLossCount: currentCount,
+          awayDurationSeconds: awaySeconds,
+        })
+      }
+    }
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        markScreenLeft()
+      } else if (document.visibilityState === 'visible') {
+        markScreenReturned()
+      }
+    }
+
+    const handleWindowBlur = () => {
+      markScreenLeft()
+    }
+
+    const handleWindowFocus = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return
+      }
+      markScreenReturned()
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    window.addEventListener('blur', handleWindowBlur)
+    window.addEventListener('focus', handleWindowFocus)
+
+    return () => {
+      clearAwayTimer()
+      isCurrentlyAwayRef.current = false
+      awayStartedAtMsRef.current = null
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+      window.removeEventListener('blur', handleWindowBlur)
+      window.removeEventListener('focus', handleWindowFocus)
+    }
+  }, [hydrating, reportSecurityEventBestEffort, shiftId])
 
   useEffect(() => {
     if (!shiftId) return
@@ -1433,12 +1814,29 @@ export function InClassExamSessionPage() {
         })
         .catch(() => undefined)
     }
+    const handleParticipantHoldEvent = (rawPayload: unknown) => {
+      if (cancelled || endedRef.current || remoteCloseHandledRef.current) return
+      const parsed = parseParticipantHoldPayload(rawPayload, shiftId)
+      if (!parsed) return
+      const currentUserId = readCurrentSessionUserId()
+      if (
+        currentUserId &&
+        parsed.studentId &&
+        currentUserId.toLowerCase() !== parsed.studentId.toLowerCase()
+      ) {
+        return
+      }
+      applyParticipantHoldStateRef.current(parsed.isOnHold, parsed.reason, {
+        notifyUnlock: true,
+      })
+    }
     if (connection) {
       connection.on('InClassShiftGradesFinalized', handleRemoteStateEvent)
       connection.on('InClassShiftClosed', handleRemoteStateEvent)
       connection.on('ShiftClosed', handleRemoteStateEvent)
       connection.on('InClassSubmissionGraded', handleSubmissionGradedEvent)
       connection.on('ReceiveGradingResult', handleSubmissionGradedEvent)
+      connection.on('InClassParticipantHoldChanged', handleParticipantHoldEvent)
       connection.onreconnected(() => {
         if (cancelled || !connection) return
         void Promise.resolve(connection.invoke('JoinShift', shiftId))
@@ -1491,6 +1889,7 @@ export function InClassExamSessionPage() {
         connection.off('ShiftClosed', handleRemoteStateEvent)
         connection.off('InClassSubmissionGraded', handleSubmissionGradedEvent)
         connection.off('ReceiveGradingResult', handleSubmissionGradedEvent)
+        connection.off('InClassParticipantHoldChanged', handleParticipantHoldEvent)
         void Promise.resolve(connection.invoke('LeaveShift', shiftId))
           .catch(() => undefined)
           .finally(() => {
@@ -1548,7 +1947,16 @@ export function InClassExamSessionPage() {
         return
       }
       event.preventDefault()
-      if (busy || isStartingRecording || isTranscribing || !question || submitted[turnKey]) return
+      if (
+        busy ||
+        isHeldByLecturer ||
+        isStartingRecording ||
+        isTranscribing ||
+        !question ||
+        submitted[turnKey]
+      ) {
+        return
+      }
       if (isRecordingNow) {
         void stopAndTranscribeRecording()
         return
@@ -1566,6 +1974,7 @@ export function InClassExamSessionPage() {
     busy,
     confirmSubmit,
     hasTranscript,
+    isHeldByLecturer,
     isRecordingNow,
     isStartingRecording,
     isTranscribing,
@@ -1591,7 +2000,17 @@ export function InClassExamSessionPage() {
   }
 
   const toggleRecording = () => {
-    if (!shift || !question || submitted[turnKey] || busy || isStartingRecording || isTranscribing) return
+    if (
+      !shift ||
+      !question ||
+      submitted[turnKey] ||
+      busy ||
+      isHeldByLecturer ||
+      isStartingRecording ||
+      isTranscribing
+    ) {
+      return
+    }
     setAnswerError('')
     setSegmentWarning('')
     if (recorder.isRecording) {
@@ -1602,7 +2021,17 @@ export function InClassExamSessionPage() {
   }
 
   const beginReRecord = () => {
-    if (!question || submitted[turnKey] || busy || isStartingRecording || isTranscribing || secondsLeft <= 0) return
+    if (
+      !question ||
+      submitted[turnKey] ||
+      busy ||
+      isHeldByLecturer ||
+      isStartingRecording ||
+      isTranscribing ||
+      secondsLeft <= 0
+    ) {
+      return
+    }
     cancelActiveRecorder()
     stopReadingQuestion()
     setAnswerError('')
@@ -1617,6 +2046,7 @@ export function InClassExamSessionPage() {
 
   const submitCurrent = async (): Promise<'DONE' | 'FOLLOW_UP_READY' | 'FAILED'> => {
     if (!shift || !question || submitted[turnKey]) return 'DONE'
+    if (holdStateRef.current.isOnHold) return 'FAILED'
     cancelActiveRecorder()
     const transcript = (draftsRef.current[turnKey] ?? drafts[turnKey] ?? '').trim()
     if (!transcript) return 'FAILED'
@@ -1671,6 +2101,10 @@ export function InClassExamSessionPage() {
             return 'FOLLOW_UP_READY'
           }
         } catch (followUpError) {
+          const holdErr = extractParticipantHoldError(followUpError)
+          if (holdErr.isHoldError) {
+            applyParticipantHoldState(true, holdErr.reason)
+          }
           const message = getErrorMessage(followUpError)
           setPendingFollowUpByQuestion((current) => {
             const next = {
@@ -1693,6 +2127,10 @@ export function InClassExamSessionPage() {
 
       return 'DONE'
     } catch (submitError) {
+      const holdErr = extractParticipantHoldError(submitError)
+      if (holdErr.isHoldError) {
+        applyParticipantHoldState(true, holdErr.reason)
+      }
       setAnswerError(getErrorMessage(submitError))
       return 'FAILED'
     } finally {
@@ -1701,7 +2139,7 @@ export function InClassExamSessionPage() {
   }
 
   const retryPendingFollowUp = async () => {
-    if (!shift || !question || isRetryingFollowUp || busy) return
+    if (!shift || !question || isRetryingFollowUp || busy || holdStateRef.current.isOnHold) return
     const pending = pendingFollowUpByQuestion[question.questionId]
     if (!pending?.submissionId) return
     setIsRetryingFollowUp(true)
@@ -1729,6 +2167,10 @@ export function InClassExamSessionPage() {
         setSegmentWarning('')
       }
     } catch (retryError) {
+      const holdErr = extractParticipantHoldError(retryError)
+      if (holdErr.isHoldError) {
+        applyParticipantHoldState(true, holdErr.reason)
+      }
       setAnswerError(
         `Đã lưu câu trả lời chính, nhưng tạm chưa tải được câu hỏi phụ: ${getErrorMessage(retryError)}`,
       )
@@ -1929,6 +2371,75 @@ export function InClassExamSessionPage() {
                   </span>
                 </div>
               )}
+              {focusWarningVisible && focusLossCount > 0 && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="flex items-start justify-between gap-3 rounded-xl border border-[#F1CE87] bg-[#FFF8E8] px-3.5 py-2.5 text-xs leading-relaxed font-semibold text-[#885008]"
+                >
+                  <div className="flex items-start gap-2.5">
+                    <ShieldAlert className="mt-0.5 size-4 shrink-0 text-[#b7740c]" aria-hidden="true" />
+                    <span>
+                      Hệ thống ghi nhận bạn vừa rời màn hình làm bài ({focusLossCount} lần). Cảnh báo đã gửi tới Giảng viên — bài làm của bạn không bị tự khóa, hãy tập trung hoàn thành bài.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    data-space-ignore="true"
+                    aria-label="Đóng thông báo rời màn hình"
+                    onClick={() => {
+                      setFocusWarningVisible(false)
+                      savePersistedFocusState(shift.id, focusLossCount, false)
+                    }}
+                    className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-[#885008] transition hover:bg-[#F5E4BC]/60 focus-visible:outline-2 focus-visible:outline-[#885008]"
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              )}
+              {isHeldByLecturer && (
+                <div
+                  role="alert"
+                  className="rounded-2xl border border-[#E5B887] bg-[linear-gradient(180deg,#FFF8EE_0%,#FFFDF9_100%)] p-3.5 text-[#5F370E] shadow-[0_6px_18px_rgba(136,80,8,0.08)]"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                      <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-xl border border-[#E5B887] bg-[#FFF0D6] text-[#9A5B13]">
+                        <Lock className="size-4" aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0 space-y-1">
+                        <p className="text-sm font-bold text-[#6E3E0B]">
+                          Bài làm đang được Giảng viên tạm khóa
+                        </p>
+                        <p className="text-xs leading-relaxed text-[#7A4A16]">
+                          Thao tác ghi âm, chỉnh sửa và nộp bài đang tạm dừng để Giảng viên kiểm tra tại lớp. Toàn bộ nội dung nháp đã làm vẫn được giữ an toàn trên trình duyệt này.
+                        </p>
+                        {holdState.reason && (
+                          <p className="rounded-xl border border-[#ECCD9E] bg-white/85 px-3 py-1.5 text-xs font-semibold text-[#6E3E0B]">
+                            Ghi chú từ Giảng viên: {holdState.reason}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      data-space-ignore="true"
+                      disabled={isCheckingHoldStatus}
+                      onClick={() => void refreshHoldStatusFromServer()}
+                      className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl border border-[#C98A3B] bg-white px-3 text-xs font-bold text-[#7A4409] transition enabled:hover:border-[#9A5B13] enabled:hover:bg-[#FFF5E4] disabled:opacity-55"
+                    >
+                      <RefreshCw
+                        className={cn(
+                          'size-3.5',
+                          isCheckingHoldStatus && 'animate-spin motion-reduce:animate-none',
+                        )}
+                        aria-hidden="true"
+                      />
+                      {isCheckingHoldStatus ? 'Đang kiểm tra...' : 'Kiểm tra lại trạng thái'}
+                    </button>
+                  </div>
+                </div>
+              )}
               <div className="flex flex-wrap items-center justify-between gap-2.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="text-sm font-semibold text-[#1E3A5F]">{question.title}</p>
@@ -1994,7 +2505,13 @@ export function InClassExamSessionPage() {
                     elapsedLabel={formatClock(recordingSeconds)}
                     level={recorder.inputLevel}
                     spectrum={recorder.inputSpectrum}
-                    disabled={busy || isStartingRecording || isTranscribing || (!isRecordingNow && secondsLeft <= 0)}
+                    disabled={
+                      busy ||
+                      isHeldByLecturer ||
+                      isStartingRecording ||
+                      isTranscribing ||
+                      (!isRecordingNow && secondsLeft <= 0)
+                    }
                     onClick={toggleRecording}
                   />
                   {!isTranscribing && (
@@ -2034,7 +2551,7 @@ export function InClassExamSessionPage() {
                           type="button"
                           data-space-ignore="true"
                           onClick={beginReRecord}
-                          disabled={busy || isStartingRecording || isTranscribing}
+                          disabled={busy || isHeldByLecturer || isStartingRecording || isTranscribing}
                           className="ml-auto inline-flex min-h-10 w-fit shrink-0 items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-3.5 text-sm font-bold text-[#1C4D8D] transition enabled:hover:-translate-y-0.5 enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] enabled:hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] disabled:opacity-50 motion-reduce:transform-none"
                         >
                           <Mic className="size-4" aria-hidden="true" />
@@ -2054,6 +2571,7 @@ export function InClassExamSessionPage() {
                         isRecordingNow ||
                         isStartingRecording ||
                         isTranscribing ||
+                        isHeldByLecturer ||
                         submitted[turnKey] ||
                         busy ||
                         secondsLeft <= 0 ||
@@ -2085,6 +2603,7 @@ export function InClassExamSessionPage() {
                         spectrum={recorder.inputSpectrum}
                         disabled={
                           busy ||
+                          isHeldByLecturer ||
                           isStartingRecording ||
                           isTranscribing ||
                           (!isRecordingNow && secondsLeft <= 0)
@@ -2137,7 +2656,7 @@ export function InClassExamSessionPage() {
                   <button
                     type="button"
                     data-space-ignore="true"
-                    disabled={isRetryingFollowUp || busy}
+                    disabled={isRetryingFollowUp || busy || isHeldByLecturer}
                     onClick={() => void retryPendingFollowUp()}
                     className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-amber-600 bg-white px-3 text-xs font-bold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
                   >

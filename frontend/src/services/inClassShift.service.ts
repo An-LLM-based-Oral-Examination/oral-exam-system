@@ -10,8 +10,12 @@ import type {
   InClassDifficulty,
   InClassDifficultyCounts,
   InClassNextFollowUp,
+  InClassParticipantHoldState,
   InClassQuestionAnswer,
   InClassQuestionPoolMode,
+  InClassSecurityAlert,
+  InClassSecurityAlertType,
+  InClassSecurityEventType,
   InClassShift,
   InClassShiftPoolStats,
   InClassSubmission,
@@ -21,6 +25,70 @@ import type {
   StudentExamResult,
   SubmitStudentInClassAnswerResponse,
 } from '@/types/inClassShift.types'
+
+const IN_CLASS_DEVICE_ID_STORAGE_KEY = 'oes_in_class_device_id'
+let memoryFallbackInClassDeviceId: string | null = null
+let inClassDeviceStorageUnavailable = false
+
+function generateFallbackHexId(): string {
+  const bytes = new Uint8Array(16)
+  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes)
+  } else {
+    let seed = Date.now()
+    for (let idx = 0; idx < bytes.length; idx += 1) {
+      seed = (seed * 1664525 + 1013904223 + idx * 97) >>> 0
+      bytes[idx] = seed & 0xff
+    }
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
+}
+
+export function getOrCreateInClassDeviceId(): string {
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const existing = localStorage.getItem(IN_CLASS_DEVICE_ID_STORAGE_KEY)?.trim()
+      if (existing) {
+        memoryFallbackInClassDeviceId = existing
+        inClassDeviceStorageUnavailable = false
+        return existing
+      }
+      if (inClassDeviceStorageUnavailable && memoryFallbackInClassDeviceId) {
+        return memoryFallbackInClassDeviceId
+      }
+    } catch {
+      inClassDeviceStorageUnavailable = true
+      if (memoryFallbackInClassDeviceId) {
+        return memoryFallbackInClassDeviceId
+      }
+    }
+  } else if (memoryFallbackInClassDeviceId) {
+    return memoryFallbackInClassDeviceId
+  }
+
+  const generated =
+    typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID()
+      : generateFallbackHexId()
+
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(IN_CLASS_DEVICE_ID_STORAGE_KEY, generated)
+      inClassDeviceStorageUnavailable = false
+      memoryFallbackInClassDeviceId = null
+    } catch {
+      inClassDeviceStorageUnavailable = true
+      memoryFallbackInClassDeviceId = generated
+    }
+  } else {
+    memoryFallbackInClassDeviceId = generated
+  }
+
+  return generated
+}
 
 const CANONICAL_DIFFICULTIES: readonly InClassDifficulty[] = ['easy', 'medium', 'hard']
 
@@ -273,21 +341,165 @@ function parseAssignedQuestions(data: Record<string, unknown>): StudentExamQuest
 
 function parseEnterResult(data: unknown, fallbackDurationMinutes: number): EnterInClassExamResult {
   const record = isRecord(data) ? data : {}
-  const joinedAt = readString(record, 'joinedAt') || new Date().toISOString()
-  const remainingSeconds = Math.max(0, readNumber(record, 'remainingSeconds'))
-  const examEndsAtRaw = readString(record, 'examEndsAt')
+  const joinedAt = readString(record, 'joinedAt', 'JoinedAt') || new Date().toISOString()
+  const remainingSeconds = Math.max(0, readNumber(record, 'remainingSeconds', 'RemainingSeconds'))
+  const examEndsAtRaw = readString(record, 'examEndsAt', 'ExamEndsAt')
   const examEndsAt =
     examEndsAtRaw ||
     new Date(
       Date.parse(joinedAt) + Math.max(1, fallbackDurationMinutes) * 60 * 1000,
     ).toISOString()
+  const isOnHold = readBool(record, 'isOnHold', 'IsOnHold')
+  const holdReason = readString(record, 'holdReason', 'HoldReason') || null
   return {
     questions: parseAssignedQuestions(record),
     joinedAt,
     examEndsAt,
     remainingSeconds,
-    timedOut: Boolean(record.timedOut),
-    status: readString(record, 'status') || 'JOINED',
+    timedOut: readBool(record, 'timedOut', 'TimedOut'),
+    status: readString(record, 'status', 'Status') || 'JOINED',
+    isOnHold,
+    holdReason,
+  }
+}
+
+function normalizeSecurityAlertType(rawType: string): InClassSecurityAlertType | null {
+  const normalized = rawType.trim().toUpperCase()
+  if (normalized === 'FOCUS_LOSS' || normalized === 'TAB_SWITCH') return 'FOCUS_LOSS'
+  if (normalized === 'OTP_BRUTE_FORCE') return 'OTP_BRUTE_FORCE'
+  if (normalized === 'RESUME_DEVICE_MISMATCH') return 'RESUME_DEVICE_MISMATCH'
+  return null
+}
+
+function buildDefaultSecurityAlertMessage(
+  alertType: InClassSecurityAlertType,
+  occurrenceCount: number,
+  awayDurationSeconds: number | null,
+): string {
+  if (alertType === 'OTP_BRUTE_FORCE') {
+    return `Nhập sai mã vào phòng ${occurrenceCount} lần liên tiếp.`
+  }
+  if (alertType === 'RESUME_DEVICE_MISMATCH') {
+    return 'Phát hiện đăng nhập tiếp tục bài làm từ thiết bị khác.'
+  }
+  if (awayDurationSeconds != null && awayDurationSeconds > 10) {
+    return `Rời màn hình làm bài ${awayDurationSeconds} giây (${occurrenceCount} lần).`
+  }
+  return `Rời màn hình làm bài ${occurrenceCount} lần.`
+}
+
+export function normalizeInClassSecurityAlert(
+  raw: unknown,
+  fallbackShiftId = '',
+): InClassSecurityAlert | null {
+  if (!isRecord(raw)) return null
+  const alertType = normalizeSecurityAlertType(
+    readString(raw, 'alertType', 'AlertType', 'eventType', 'EventType'),
+  )
+  if (!alertType) return null
+  const shiftId = readString(raw, 'shiftId', 'ShiftId') || fallbackShiftId
+  const studentId = readString(raw, 'studentId', 'StudentId')
+  const occurredAtUtc =
+    readString(raw, 'occurredAtUtc', 'OccurredAtUtc', 'createdAt', 'CreatedAt') ||
+    new Date().toISOString()
+  const alertId =
+    readString(raw, 'alertId', 'AlertId', 'id', 'Id') ||
+    `${shiftId}:${studentId}:${alertType}:${occurredAtUtc}`
+  const severityRaw = readString(raw, 'severity', 'Severity').toLowerCase()
+  const severity: 'warning' | 'high' =
+    severityRaw === 'high'
+      ? 'high'
+      : severityRaw === 'warning'
+        ? 'warning'
+        : alertType === 'FOCUS_LOSS'
+          ? 'warning'
+          : 'high'
+  const occurrenceCount = Math.max(
+    1,
+    readNumber(raw, 'occurrenceCount', 'OccurrenceCount', 'focusLossCount', 'FocusLossCount') || 1,
+  )
+  const awayDurationSeconds = readNullableNumber(
+    raw,
+    'awayDurationSeconds',
+    'AwayDurationSeconds',
+  )
+  const message =
+    readString(raw, 'message', 'Message') ||
+    buildDefaultSecurityAlertMessage(alertType, occurrenceCount, awayDurationSeconds)
+  return {
+    alertId,
+    shiftId,
+    studentId,
+    studentCode: readString(raw, 'studentCode', 'StudentCode') || null,
+    studentName:
+      readString(raw, 'studentName', 'StudentName', 'fullName', 'FullName') || null,
+    alertType,
+    severity,
+    message,
+    occurrenceCount,
+    awayDurationSeconds,
+    deviceId: readString(raw, 'deviceId', 'DeviceId') || null,
+    ipAddress: readString(raw, 'ipAddress', 'IpAddress') || null,
+    occurredAtUtc,
+  }
+}
+
+function parseSecurityAlertList(payload: unknown, fallbackShiftId: string): InClassSecurityAlert[] {
+  let candidateList: unknown[] = []
+  if (Array.isArray(payload)) {
+    candidateList = payload
+  } else if (isRecord(payload)) {
+    for (const key of [
+      'securityAlerts',
+      'SecurityAlerts',
+      'alerts',
+      'Alerts',
+      'items',
+      'Items',
+      'data',
+      'Data',
+    ]) {
+      const candidate = payload[key]
+      if (Array.isArray(candidate)) {
+        candidateList = candidate
+        break
+      }
+    }
+  }
+
+  const byId = new Map<string, InClassSecurityAlert>()
+  for (const rawItem of candidateList) {
+    const parsed = normalizeInClassSecurityAlert(rawItem, fallbackShiftId)
+    if (!parsed) continue
+    byId.set(parsed.alertId, parsed)
+  }
+
+  return [...byId.values()].sort((left, right) => {
+    const leftMs = Date.parse(left.occurredAtUtc)
+    const rightMs = Date.parse(right.occurredAtUtc)
+    if (Number.isFinite(leftMs) && Number.isFinite(rightMs) && leftMs !== rightMs) {
+      return rightMs - leftMs
+    }
+    return 0
+  })
+}
+
+export function normalizeInClassParticipantHoldState(
+  raw: unknown,
+  fallbackShiftId = '',
+  fallbackStudentId = '',
+): InClassParticipantHoldState | null {
+  if (!isRecord(raw)) return null
+  const shiftId = readString(raw, 'shiftId', 'ShiftId') || fallbackShiftId
+  const studentId = readString(raw, 'studentId', 'StudentId') || fallbackStudentId
+  if (!shiftId && !studentId) return null
+  return {
+    shiftId,
+    studentId,
+    isOnHold: readBool(raw, 'isOnHold', 'IsOnHold'),
+    reason: readString(raw, 'reason', 'Reason', 'holdReason', 'HoldReason') || null,
+    updatedByUserId: readString(raw, 'updatedByUserId', 'UpdatedByUserId') || null,
+    updatedAtUtc: readString(raw, 'updatedAtUtc', 'UpdatedAtUtc') || null,
   }
 }
 
@@ -385,6 +597,8 @@ function groupStudents(
       joinedAt: string
       submittedAt: string | null
       participantStatus: string
+      isOnHold: boolean
+      holdReason: string | null
       answers: ParsedSubmissionAnswerRow[]
       assigned: InClassQuestionAnswer[]
     }
@@ -400,6 +614,8 @@ function groupStudents(
         joinedAt: new Date().toISOString(),
         submittedAt: null,
         participantStatus: '',
+        isOnHold: false,
+        holdReason: null,
         answers: [],
         assigned: [],
       }
@@ -410,14 +626,16 @@ function groupStudents(
 
   participantRows.forEach((raw) => {
     if (!isRecord(raw)) return
-    const studentId = readString(raw, 'studentId')
+    const studentId = readString(raw, 'studentId', 'StudentId')
     if (!studentId) return
     const row = ensure(studentId)
-    row.name = readString(raw, 'studentName', 'fullName') || row.name
-    row.code = readString(raw, 'studentCode') || row.code
-    row.email = readString(raw, 'studentEmail', 'email') || row.email
-    row.joinedAt = readString(raw, 'joinedAt') || row.joinedAt
-    row.participantStatus = readString(raw, 'status').toUpperCase()
+    row.name = readString(raw, 'studentName', 'StudentName', 'fullName', 'FullName') || row.name
+    row.code = readString(raw, 'studentCode', 'StudentCode') || row.code
+    row.email = readString(raw, 'studentEmail', 'StudentEmail', 'email', 'Email') || row.email
+    row.joinedAt = readString(raw, 'joinedAt', 'JoinedAt') || row.joinedAt
+    row.participantStatus = readString(raw, 'status', 'Status').toUpperCase()
+    row.isOnHold = readBool(raw, 'isOnHold', 'IsOnHold')
+    row.holdReason = readString(raw, 'holdReason', 'HoldReason') || null
     unwrapList(raw.assignedQuestions).forEach((item, index) => {
       if (!isRecord(item)) return
       const questionId = readString(item, 'questionId', 'id')
@@ -597,6 +815,8 @@ function groupStudents(
       studentEmail: row.email || null,
       studentName: row.name,
       status,
+      isOnHold: row.isOnHold,
+      holdReason: row.holdReason,
       aiScore,
       finalScore,
       overridden,
@@ -1015,6 +1235,50 @@ export const inClassShiftService = {
     )
   },
 
+  async listSecurityAlerts(shiftId: string): Promise<InClassSecurityAlert[]> {
+    const encodedShiftId = encodeURIComponent(shiftId)
+    try {
+      const response = await apiClient.get<unknown>(
+        `/lecturer/in-class-shifts/${encodedShiftId}/security-alerts`,
+      )
+      return parseSecurityAlertList(response.data, shiftId)
+    } catch (primaryError) {
+      const errStatus = isRecord(primaryError) ? readNumber(primaryError, 'status') : 0
+      if (errStatus !== 404) {
+        throw primaryError
+      }
+      const fallbackResponse = await apiClient.get<unknown>(
+        `/lecturer/in-class-shifts/${encodedShiftId}`,
+      )
+      return parseSecurityAlertList(fallbackResponse.data, shiftId)
+    }
+  },
+
+  async setParticipantHold(
+    shiftId: string,
+    studentId: string,
+    payload: { isOnHold: boolean; reason?: string },
+  ): Promise<InClassParticipantHoldState> {
+    const trimmedReason = payload.reason?.trim() || null
+    const response = await apiClient.post<unknown>(
+      `/lecturer/in-class-shifts/${encodeURIComponent(shiftId)}/participants/${encodeURIComponent(studentId)}/hold`,
+      {
+        isOnHold: payload.isOnHold,
+        reason: trimmedReason,
+      },
+    )
+    return (
+      normalizeInClassParticipantHoldState(response.data, shiftId, studentId) ?? {
+        shiftId,
+        studentId,
+        isOnHold: payload.isOnHold,
+        reason: trimmedReason,
+        updatedByUserId: null,
+        updatedAtUtc: new Date().toISOString(),
+      }
+    )
+  },
+
   async exportShiftGrades(shiftId: string): Promise<InClassShiftExportFile> {
     const response = await apiClient.get<Blob>(
       `/lecturer/in-class-shifts/${encodeURIComponent(shiftId)}/export`,
@@ -1084,9 +1348,17 @@ export const inClassShiftService = {
     otpCode: string,
     fallbackDurationMinutes = 20,
   ): Promise<EnterInClassExamResult> {
-    const response = await apiClient.post<unknown>(`/student/in-class-shifts/${shiftId}/enter`, {
-      otpCode: otpCode.trim(),
-    })
+    const response = await apiClient.post<unknown>(
+      `/student/in-class-shifts/${encodeURIComponent(shiftId)}/enter`,
+      {
+        otpCode: otpCode.trim(),
+      },
+      {
+        headers: {
+          'X-Device-Id': getOrCreateInClassDeviceId(),
+        },
+      },
+    )
     return parseEnterResult(response.data, fallbackDurationMinutes)
   },
 
@@ -1094,8 +1366,40 @@ export const inClassShiftService = {
     shiftId: string,
     fallbackDurationMinutes = 20,
   ): Promise<EnterInClassExamResult> {
-    const response = await apiClient.post<unknown>(`/student/in-class-shifts/${shiftId}/resume`)
+    const response = await apiClient.post<unknown>(
+      `/student/in-class-shifts/${encodeURIComponent(shiftId)}/resume`,
+      undefined,
+      {
+        headers: {
+          'X-Device-Id': getOrCreateInClassDeviceId(),
+        },
+      },
+    )
     return parseEnterResult(response.data, fallbackDurationMinutes)
+  },
+
+  async reportSecurityEvent(
+    shiftId: string,
+    payload: {
+      eventType: InClassSecurityEventType
+      focusLossCount: number
+      awayDurationSeconds: number
+    },
+  ): Promise<void> {
+    await apiClient.post(
+      `/student/in-class-shifts/${encodeURIComponent(shiftId)}/security-events`,
+      {
+        eventType: payload.eventType,
+        focusLossCount: Math.max(0, Math.round(payload.focusLossCount)),
+        awayDurationSeconds: Math.max(0, Math.round(payload.awayDurationSeconds)),
+      },
+      {
+        headers: {
+          'X-Device-Id': getOrCreateInClassDeviceId(),
+        },
+        suppressNetworkToast: true,
+      },
+    )
   },
 
   async submitStudentAnswer(

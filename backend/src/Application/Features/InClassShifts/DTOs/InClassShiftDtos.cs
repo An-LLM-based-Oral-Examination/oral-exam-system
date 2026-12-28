@@ -69,7 +69,8 @@ public sealed record InClassShiftDetailResponse(
     IReadOnlyList<string>? SelectedCloCodes = null,
     string? CourseCode = null,
     string? CourseName = null,
-    bool EnglishStt = false
+    bool EnglishStt = false,
+    IReadOnlyList<InClassSecurityAlertDto>? SecurityAlerts = null
 );
 
 public sealed record InClassDifficultyCountsDto(
@@ -122,7 +123,9 @@ public sealed record InClassShiftParticipantResponse(
     IReadOnlyList<InClassAssignedQuestionDto>? AssignedQuestions = null,
     decimal? TotalAiScore = null,
     decimal? TotalFinalScore = null,
-    string? StudentCode = null
+    string? StudentCode = null,
+    bool IsOnHold = false,
+    string? HoldReason = null
 );
 
 public sealed record InClassCriterionScoreResponse(
@@ -190,7 +193,9 @@ public sealed record JoinInClassShiftResponse(
     int MaxFollowUpQuestions = 0,
     DateTime? ExamEndsAt = null,
     int RemainingSeconds = 0,
-    bool TimedOut = false
+    bool TimedOut = false,
+    bool IsOnHold = false,
+    string? HoldReason = null
 );
 
 public sealed record SubmitInClassAnswerResponse(
@@ -256,4 +261,36 @@ public sealed record InClassShiftExportFileDto(
     byte[] FileContents,
     string ContentType,
     string FileName
+);
+
+public sealed record InClassSecurityAlertDto(
+    Guid AlertId,
+    Guid ShiftId,
+    Guid StudentId,
+    string? StudentCode,
+    string? StudentName,
+    string AlertType,
+    string Severity,
+    string Message,
+    int OccurrenceCount,
+    int? AwayDurationSeconds,
+    string? DeviceId,
+    string? IpAddress,
+    DateTime OccurredAtUtc
+);
+
+public sealed record InClassParticipantHoldStateDto(
+    Guid ShiftId,
+    Guid StudentId,
+    bool IsOnHold,
+    string? Reason,
+    Guid? UpdatedByUserId,
+    DateTime UpdatedAtUtc
+);
+
+public sealed record ReportInClassSecurityEventResponse(
+    bool Recorded,
+    bool AlertTriggered,
+    int OccurrenceCount,
+    InClassSecurityAlertDto? Alert = null
 );

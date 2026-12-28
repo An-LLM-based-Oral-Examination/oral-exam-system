@@ -15,7 +15,8 @@ using OralExamination.Domain.Enums;
 namespace OralExamination.Application.Features.InClassShifts.Queries.GetInClassShiftById;
 
 public sealed class GetInClassShiftByIdQueryHandler(
-    IApplicationDbContext context)
+    IApplicationDbContext context,
+    IInClassShiftSecurityMonitor? securityMonitor = null)
     : IRequestHandler<GetInClassShiftByIdQuery, Result<InClassShiftDetailResponse>>
 {
     public async Task<Result<InClassShiftDetailResponse>> Handle(
@@ -165,6 +166,19 @@ public sealed class GetInClassShiftByIdQueryHandler(
             }
         }
 
+        var effectiveStatus = !shift.IsLocked && InClassShiftLifecycle.IsClosable(shift.Status) && shift.EndTime <= utcNow
+            ? "CLOSED"
+            : shift.Status;
+
+        if (securityMonitor is not null)
+        {
+            await securityMonitor.EnsureShiftHydratedAsync(context, shift.Id, cancellationToken);
+            if (effectiveStatus is "CLOSED" or "ENDED" or "FINALIZED")
+            {
+                securityMonitor.ClearShiftHolds(shift.Id);
+            }
+        }
+
         var participants = visibleParticipants
             .OrderBy(p => p.JoinedAt)
             .Select(p =>
@@ -191,6 +205,17 @@ public sealed class GetInClassShiftByIdQueryHandler(
                 }
 
                 var hideAbsentScores = string.Equals(p.Status, "ABSENT", StringComparison.OrdinalIgnoreCase);
+                var isOnHold = false;
+                string? holdReason = null;
+                if (effectiveStatus == "IN_PROGRESS" &&
+                    !p.FinishedAt.HasValue &&
+                    !EnterInClassShiftCommandHandler.IsCompletedParticipation(p.Status) &&
+                    securityMonitor is not null &&
+                    securityMonitor.IsParticipantOnHold(p.ShiftId, p.StudentId, out var reason))
+                {
+                    isOnHold = true;
+                    holdReason = reason;
+                }
 
                 return new InClassShiftParticipantResponse(
                     p.Id,
@@ -206,7 +231,9 @@ public sealed class GetInClassShiftByIdQueryHandler(
                     pDtos,
                     canStudentViewScores && !hideAbsentScores ? p.TotalAiScore : null,
                     canStudentViewScores && !hideAbsentScores ? p.TotalFinalScore : null,
-                    p.Student?.StudentCode
+                    p.Student?.StudentCode,
+                    isOnHold,
+                    holdReason
                 );
             })
             .ToList();
@@ -254,9 +281,9 @@ public sealed class GetInClassShiftByIdQueryHandler(
             })
             .ToList();
 
-        var effectiveStatus = !shift.IsLocked && InClassShiftLifecycle.IsClosable(shift.Status) && shift.EndTime <= utcNow
-            ? "CLOSED"
-            : shift.Status;
+        IReadOnlyList<InClassSecurityAlertDto>? securityAlerts = isStudent
+            ? null
+            : (securityMonitor?.GetAlerts(shift.Id) ?? Array.Empty<InClassSecurityAlertDto>());
 
         var detail = new InClassShiftDetailResponse(
             shift.Id,
@@ -287,7 +314,8 @@ public sealed class GetInClassShiftByIdQueryHandler(
             selectedCloCodes,
             shift.Class.Course?.Code,
             shift.Class.Course?.Name,
-            SpeechCourseLanguage.UsesEnglishStt(shift.Class.Course?.AcademicProgram?.Code, shift.Class.Course?.Code)
+            SpeechCourseLanguage.UsesEnglishStt(shift.Class.Course?.AcademicProgram?.Code, shift.Class.Course?.Code),
+            securityAlerts
         );
         return Result<InClassShiftDetailResponse>.Success(detail);
     }

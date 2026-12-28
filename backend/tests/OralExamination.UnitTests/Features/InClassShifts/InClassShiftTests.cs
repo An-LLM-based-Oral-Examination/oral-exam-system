@@ -353,7 +353,7 @@ public class InClassShiftTests
         // Verify record in InClassShiftPasswords
         var savedPassword = await context.InClassShiftPasswords.FirstOrDefaultAsync(p => p.ShiftId == shift.Id);
         savedPassword.Should().NotBeNull();
-        savedPassword!.PlainCode.Should().Be(result.Value.CurrentPassword);
+        savedPassword!.PlainCode.Should().Be(TotpPasswordHelper.RedactedPlainCode);
         savedPassword.PasswordHash.Should().Be("hashed_otp");
     }
 
