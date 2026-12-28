@@ -17,7 +17,10 @@ const incident = z.object({
   compensationSeconds: z.number().nonnegative().nullish(),
   cause: z.enum(['SYSTEM', 'PERSONAL', 'UNKNOWN']).nullish(),
   evidenceCode: z.string().nullish(),
+  affectedCount: z.number().int().nonnegative().nullish(),
   status: z.enum([
+    'REJECTED',
+    'UPLOAD_REJECTED',
     'FORWARDED',
     'APPROVED',
     'DENIED',
@@ -38,6 +41,7 @@ const incident = z.object({
 
 const ticket = z.object({
   ticketId: z.string(),
+  hasUnverifiedIncidents: z.boolean().optional(),
   examDeadlineUtc: z.string().nullish(),
   resumeState: z
     .enum(['ACTIVE', 'HOLD', 'BLOCKED', 'RESUME_READY', 'SYNC_ONLY', 'SEALED_SYNC'])
@@ -81,7 +85,8 @@ export async function readRecordingHistory(shiftId: string, ticketId: string, si
 }
 
 export type RecoveryTicket = z.infer<typeof ticket>
-export type Decision = 'FORWARD' | 'APPROVE_RESUME' | 'DENY_RESUME' | 'ALLOW_LATE' | 'RESOLVE'
+export type Decision =
+  'FORWARD' | 'APPROVE_RESUME' | 'DENY_RESUME' | 'ALLOW_LATE' | 'RESOLVE' | 'REJECT'
 
 export async function readRecovery(shiftId: string, signal: AbortSignal) {
   const result = await apiClient.get<unknown>(

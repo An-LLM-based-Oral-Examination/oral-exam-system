@@ -1045,6 +1045,7 @@ public sealed class Option1NonFeReadinessRegressionTests
         context.Rubrics.Add(rubric);
         context.RubricCriteria.AddRange(criteria);
         context.ExamStructures.Add(structure);
+        qClo1Inactive.QuestionType = qClo2Active.QuestionType = new CourseQuestionType { CourseId = course.Id, Name = "Oral", CreatedBy = deptHead.Id };
         context.ExamQuestions.AddRange(qClo1Inactive, qClo2Active);
         await context.SaveChangesAsync();
 

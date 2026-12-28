@@ -127,9 +127,26 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
                     cancellationToken);
                 if (validation.Error is not null) return Result<Guid>.Failure($"VALIDATION: {validation.Error}");
                 var draft = request.Draft!;
+                if (exam is not null)
+                {
+                    var candidate = new ExamQuestion
+                    {
+                        Id = exam.Id, CourseId = courseId, Content = draft.Content.Trim(),
+                        Difficulty = validation.Difficulty, BloomLevel = validation.BloomLevel, CloId = validation.CloId,
+                        QuestionTypeId = draft.QuestionTypeId ?? exam.QuestionTypeId,
+                        StructureId = draft.StructureId == Guid.Empty ? null : draft.StructureId ?? exam.StructureId,
+                        AuthoringConfigJson = draft.ClearAuthoringConfig ? null : draft.AuthoringConfigJson ?? exam.AuthoringConfigJson,
+                        Items = draft.Items is null ? exam.Items :
+                            QuestionAuthoringV4Validator.ValidateAndBuildItems(exam.Id, courseId, draft.Items).Items
+                    };
+                    var errors = await QuestionPresentationValidator.CheckAsync(_context, [candidate], false, cancellationToken);
+                    if (errors.TryGetValue(exam.Id, out var error)) return Result<Guid>.Failure($"VALIDATION: {error}");
+                }
                 Rubric rubric;
                 if (validation.ExistingRubric is not null)
                 {
+                    if (QuestionPresentationValidator.CheckBands(validation.ExistingRubric) is { } bandError)
+                        return Result<Guid>.Failure($"VALIDATION: {bandError}");
                     rubric = validation.ExistingRubric;
                 }
                 else if (validation.AutoSynthesizedRubric is not null)

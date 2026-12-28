@@ -1332,6 +1332,9 @@ public sealed class Wave3VoiceModeBufferAndBatchReviewTests
         context.Courses.Add(course);
         context.Rubrics.Add(rubric);
         context.PracticeQuestions.Add(tbmPracticeQ);
+        context.CourseQuestionTypes.AddRange(
+            new CourseQuestionType { Id = tbmExamQ.QuestionTypeId, CourseId = courseId, Name = "Oral", CreatedBy = tbmId },
+            new CourseQuestionType { Id = otherLecExamQ.QuestionTypeId, CourseId = courseId, Name = "Discussion", CreatedBy = tbmId });
         context.ExamQuestions.AddRange(tbmExamQ, otherLecExamQ);
         context.QuestionReviewRequests.AddRange(mixedRequest, examByOtherSubmitterRequest, otherLecRequest);
         await context.SaveChangesAsync();
