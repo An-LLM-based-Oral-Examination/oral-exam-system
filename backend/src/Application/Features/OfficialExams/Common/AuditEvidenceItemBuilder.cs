@@ -136,7 +136,13 @@ internal static class AuditEvidenceItemBuilder
                 ?? new Dictionary<Guid, LecturerAuditDetail>();
 
             question ??= (questionMap.TryGetValue(sub.ExamQuestionId, out var mappedQ) ? mappedQ : sub.ExamQuestion);
-            var questionCriteria = question?.Rubric?.Criteria?
+            // One rubric on the first answer of the conversation, even if the grading job failed.
+            if (sub.IsFollowUp && RoleplayRules.IsConversationMode(sub.RoleplayResponseMode))
+                return null;
+            var blueprintRubric = slot?.Rubric ?? slot?.Section?.Rubric;
+            var gradingRubric = RoleplayRules.IsConversationMode(sub.RoleplayResponseMode)
+                ? blueprintRubric ?? question?.Rubric : question?.Rubric;
+            var questionCriteria = gradingRubric?.Criteria?
                 .OrderBy(c => c.OrderIndex)
                 .ToList() ?? [];
 
@@ -145,7 +151,6 @@ internal static class AuditEvidenceItemBuilder
                 .ThenBy(d => d.CriterionId)
                 .ToList() ?? [];
 
-            var blueprintRubric = slot?.Rubric ?? slot?.Section?.Rubric;
             var orderedBlueprintCriteria = blueprintRubric?.Criteria?
                 .OrderBy(c => c.OrderIndex)
                 .ToList() ?? [];
@@ -719,6 +724,9 @@ internal static class AuditEvidenceItemBuilder
                         ? "RECORDED" : "UNRECORDED",
                 GradingStatus = main.GradingStatus,
                 FollowUpGenerationStatus = main.FollowUpGenerationStatus,
+                RoleplayResponseMode = main.RoleplayResponseMode,
+                RoleplayReplyText = main.RoleplayResponseMode is null ? null : main.GeneratedFollowUpPrompt,
+                RoleplayHasOriginalAudio = !string.IsNullOrWhiteSpace(main.GeneratedFollowUpAudioObjectKey),
                 GradingFailureCode = ExtractSafeMachineFailureCode(main.GradingStatus, main.GradingJob?.LastError),
                 ExamQuestionId = main.ExamQuestionId,
                 OrderIndex = esq?.OrderIndex ?? (idx + 1),
@@ -852,6 +860,9 @@ internal static class AuditEvidenceItemBuilder
                 FollowUpPrompt = fu.FollowUpPrompt,
                 GradingStatus = fu.GradingStatus,
                 FollowUpGenerationStatus = fu.FollowUpGenerationStatus,
+                RoleplayResponseMode = fu.RoleplayResponseMode,
+                RoleplayReplyText = fu.RoleplayResponseMode is null ? null : fu.GeneratedFollowUpPrompt,
+                RoleplayHasOriginalAudio = !string.IsNullOrWhiteSpace(fu.GeneratedFollowUpAudioObjectKey),
                 GradingFailureCode = ExtractSafeMachineFailureCode(fu.GradingStatus, fu.GradingJob?.LastError),
                 IsSuspicious = !fuLegacyBlank && fu.IsSuspicious,
                 SuspiciousReason = fuLegacyBlank
