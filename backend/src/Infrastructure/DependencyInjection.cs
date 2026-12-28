@@ -38,9 +38,7 @@ public static class DependencyInjection
         services.AddSingleton(new OralExamination.Application.Features.OfficialExams.Common.KioskSecurityOptions
         {
             MinimumSupportedVersion = minimumKioskVersion,
-            RequiredVersion = string.IsNullOrWhiteSpace(requiredKioskVersion)
-                ? OralExamination.Application.Features.OfficialExams.Common.KioskSecurityOptions.DefaultRequiredVersion
-                : requiredKioskVersion,
+            RequiredVersion = requiredKioskVersion,
             EnforceMinimumVersion = true,
             EmergencyExitLifetimeSeconds = emergencyExitLifetimeSeconds,
             RequireCheckInPhoto = requireCheckInPhoto

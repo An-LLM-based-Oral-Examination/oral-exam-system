@@ -634,9 +634,7 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
             DirectCheckInVerificationConfirmedAtUtc: ticket.DirectCheckInVerificationConfirmedAt,
             ResumeState: ticket.ResumeState,
             CompensatedSeconds: ticket.CompensatedSeconds,
-            RequiredKioskVersion: string.IsNullOrWhiteSpace(_kioskSecurityOptions.RequiredVersion)
-                ? KioskSecurityOptions.DefaultRequiredVersion
-                : _kioskSecurityOptions.RequiredVersion,
+            RequiredKioskVersion: _kioskSecurityOptions.TicketBuild(request.KioskVersion),
             ExamConfigVersion: TicketConfiguration.Version(ticket, fallbackCourseStructure)));
     }
 }
