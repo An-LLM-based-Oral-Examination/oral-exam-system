@@ -83,6 +83,7 @@ public class AdminImportUsersTests
             var res = await _spreadsheetService.ParseAsync(fakeXlsx, "fake.xlsx", fakeXlsx.Length);
             res.IsSuccess.Should().BeFalse();
             res.ErrorKind.Should().Be(AdminUserImportFileErrorKind.UnsupportedMediaType);
+            res.Errors.Should().ContainSingle(e => e.Contains("Excel Workbook (.xlsx)") && !e.Contains("Magic Bytes") && !e.Contains("50 4B"));
         }
 
         // Exceeds 2MB
@@ -168,7 +169,8 @@ public class AdminImportUsersTests
         result.Value.Rows[2].Status.Should().Be("DUPLICATE");
         result.Value.Rows[3].Status.Should().Be("DUPLICATE");
         result.Value.Rows[4].Status.Should().Be("INVALID");
-        result.Value.Rows[4].ErrorMessage.Should().Contain("admin");
+        result.Value.Rows[4].ErrorMessage.Should().Contain("Quản trị viên");
+        result.Value.Rows[4].ErrorMessage.Should().NotContain("vai trò admin");
         result.Value.Rows[5].Status.Should().Be("INVALID");
         result.Value.Rows[6].Status.Should().Be("INVALID");
 
@@ -244,7 +246,8 @@ public class AdminImportUsersTests
 
             var skippedSheet = package.Workbook.Worksheets["DongBoQua"]!;
             skippedSheet.Cells[2, 2].Text.Should().Be("invalid.admin@fpt.edu.vn");
-            skippedSheet.Cells[2, 6].Text.Should().Contain("admin");
+            skippedSheet.Cells[2, 6].Text.Should().Contain("Quản trị viên");
+            skippedSheet.Cells[2, 6].Text.Should().NotContain("vai trò admin");
         }
 
         // Verify newly imported student can log in with UPPER, lower, or Mixed case username

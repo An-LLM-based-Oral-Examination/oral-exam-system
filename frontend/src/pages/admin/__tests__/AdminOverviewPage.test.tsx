@@ -184,4 +184,23 @@ describe('AdminOverviewPage', () => {
       '/admin/dlq',
     )
   })
+
+  it('sanitizes runtime-diagnostics error text inside grading issues card', async () => {
+    vi.mocked(adminService.getRuntimeDiagnostics).mockRejectedValueOnce({
+      status: 403,
+      detail: 'FORBIDDEN: Bạn không có quyền xem thống kê vận hành (OFFICIAL_EXAM).',
+    })
+
+    render(
+      <MemoryRouter>
+        <AdminOverviewPage />
+      </MemoryRouter>,
+    )
+
+    expect(
+      await screen.findByText('Bạn không có quyền xem thống kê vận hành.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/FORBIDDEN:/i)).toBeNull()
+    expect(screen.queryByText(/OFFICIAL_EXAM/i)).toBeNull()
+  })
 })

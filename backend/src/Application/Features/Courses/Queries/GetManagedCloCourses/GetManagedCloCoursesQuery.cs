@@ -20,7 +20,7 @@ public sealed class GetManagedCloCoursesQueryHandler(IApplicationDbContext conte
         var (role, actorId) = AcademicCourseOwnership.ParseActor(request.ActorRole);
         var isAdmin = string.Equals(role, UserRole.Admin, StringComparison.OrdinalIgnoreCase);
         if (!isAdmin && (!string.Equals(role, UserRole.DepartmentHead, StringComparison.OrdinalIgnoreCase) || !actorId.HasValue))
-            return Result<List<ManagedCloCourseDto>>.Failure("FORBIDDEN: Chỉ Trưởng bộ môn hoặc Admin được quản lý CLO.");
+            return Result<List<ManagedCloCourseDto>>.Failure("FORBIDDEN: Chỉ Trưởng bộ môn hoặc Quản trị viên mới được quản lý chuẩn đầu ra.");
         var courses = context.Courses.AsNoTracking().Where(c => c.IsActive);
         if (!isAdmin)
             courses = courses.Where(c =>

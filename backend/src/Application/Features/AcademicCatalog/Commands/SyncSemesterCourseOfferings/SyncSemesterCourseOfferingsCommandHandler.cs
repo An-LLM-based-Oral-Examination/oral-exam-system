@@ -70,7 +70,7 @@ public sealed class SyncSemesterCourseOfferingsCommandHandler(
             if (hasActiveOfficialShifts)
             {
                 return Result<SyncCourseOfferingsDto>.Failure(
-                    "CONFLICT: Không thể tắt mở môn trong học kỳ khi đang có ca thi thật (scheduled/in_progress) cho môn học này.");
+                    "CONFLICT: Không thể tắt mở môn trong học kỳ khi đang có ca thi chính thức đang lên lịch hoặc đang diễn ra cho môn học này.");
             }
 
             var hasActiveInClassShifts = await context.InClassExamShifts
@@ -84,7 +84,7 @@ public sealed class SyncSemesterCourseOfferingsCommandHandler(
             if (hasActiveInClassShifts)
             {
                 return Result<SyncCourseOfferingsDto>.Failure(
-                    "CONFLICT: Không thể tắt mở môn trong học kỳ khi đang có ca kiểm tra trên lớp (MF-05) đang mở hoặc đã đóng chưa chốt sổ.");
+                    "CONFLICT: Không thể tắt mở môn trong học kỳ khi đang có ca kiểm tra trên lớp đang mở hoặc đã đóng chưa chốt sổ.");
             }
 
             var hasOpenAppeals = await context.AppealRequests

@@ -77,7 +77,7 @@ public sealed class UpdateCourseCommandHandler : IRequestHandler<UpdateCourseCom
             if (hasActiveOfficialShifts)
             {
                 return Result<CourseDto>.Failure(
-                    "CONFLICT: Không thể vô hiệu hóa môn học khi đang có ca thi thật ở trạng thái scheduled hoặc in_progress.");
+                    "CONFLICT: Không thể vô hiệu hóa môn học khi đang có ca thi chính thức đang lên lịch hoặc đang diễn ra.");
             }
 
             var hasActiveInClassShifts = await _context.InClassExamShifts
@@ -90,7 +90,7 @@ public sealed class UpdateCourseCommandHandler : IRequestHandler<UpdateCourseCom
             if (hasActiveInClassShifts)
             {
                 return Result<CourseDto>.Failure(
-                    "CONFLICT: Không thể vô hiệu hóa môn học khi đang có ca kiểm tra trên lớp (MF-05) đang mở hoặc đã đóng chưa chốt sổ.");
+                    "CONFLICT: Không thể vô hiệu hóa môn học khi đang có ca kiểm tra trên lớp đang mở hoặc đã đóng chưa chốt sổ.");
             }
 
             var hasOpenAppeals = await _context.AppealRequests
@@ -233,7 +233,7 @@ public sealed class UpdateCourseCommandHandler : IRequestHandler<UpdateCourseCom
                     if (!string.Equals(deptHead.Role, UserRole.DepartmentHead, StringComparison.OrdinalIgnoreCase))
                     {
                         return Result<CourseDto>.Failure(
-                            $"VALIDATION: Người dùng '{deptHead.FullName}' không có vai trò Trưởng bộ môn ({UserRole.DepartmentHead}).");
+                            $"VALIDATION: Người dùng '{deptHead.FullName}' không có vai trò Trưởng bộ môn.");
                     }
 
                     resolvedDepartmentHeadUserId = deptHead.Id;

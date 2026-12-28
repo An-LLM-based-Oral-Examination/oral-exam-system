@@ -314,13 +314,17 @@ describe('AdminNotificationsPage', () => {
     // Retry -> 403
     fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }))
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent('[403]')
+      const alert = screen.getByRole('alert')
+      expect(alert).toHaveTextContent('Không có quyền.')
+      expect(alert).not.toHaveTextContent(/\[\d{3}\]/)
     })
 
     // Retry -> 429
     fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }))
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent('[429]')
+      const alert = screen.getByRole('alert')
+      expect(alert).toHaveTextContent('Quá giới hạn.')
+      expect(alert).not.toHaveTextContent(/\[\d{3}\]/)
     })
 
     // Retry -> loads 1 notification, then 404 on delete recovers cleanly

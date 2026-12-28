@@ -23,6 +23,8 @@ public sealed class OfficialExamDataResetService(OralExamDbContext context) : IO
         "lecturer_audits",
         "grading_jobs",
         "appeal_requests",
+        "pronunciation_assessments",
+        "recording_takes",
         "ticket_slot_states",
         "ticket_section_states",
         "exam_anti_cheat_logs",
@@ -151,7 +153,7 @@ public sealed class OfficialExamDataResetService(OralExamDbContext context) : IO
             {
                 await transaction.RollbackAsync(cancellationToken);
                 return Result<OfficialExamDataResetSummary>.Failure(
-                    $"CONFLICT: OFFICIAL_EXAM_RESET_ACTIVE_SHIFT — Không thể dọn dữ liệu thi thật khi đang có {activeShiftsCount} ca thi đang diễn ra (in_progress) hoặc đã mở thi (scheduled & published). Vui lòng kết thúc các ca thi trước.");
+                    $"CONFLICT: OFFICIAL_EXAM_RESET_ACTIVE_SHIFT: Không thể dọn dữ liệu thi thật khi vẫn còn {activeShiftsCount} ca thi đang diễn ra hoặc đã mở đề. Vui lòng kết thúc các ca thi trước.");
             }
 
             var activeGradingJobsCount = await CountAsync(
@@ -161,7 +163,7 @@ public sealed class OfficialExamDataResetService(OralExamDbContext context) : IO
             {
                 await transaction.RollbackAsync(cancellationToken);
                 return Result<OfficialExamDataResetSummary>.Failure(
-                    $"CONFLICT: OFFICIAL_EXAM_RESET_ACTIVE_GRADING_JOBS — Không thể dọn dữ liệu thi thật khi đang có {activeGradingJobsCount} tác vụ chấm điểm MF-04 đang chờ hoặc đang xử lý (pending/processing). Vui lòng chờ hệ thống xử lý xong.");
+                    $"CONFLICT: OFFICIAL_EXAM_RESET_ACTIVE_GRADING_JOBS: Không thể dọn dữ liệu thi thật khi vẫn còn {activeGradingJobsCount} bài thi đang chờ chấm hoặc đang xử lý điểm. Vui lòng chờ hệ thống chấm xong.");
             }
 
             var deleted = new Dictionary<string, long>(StringComparer.Ordinal);

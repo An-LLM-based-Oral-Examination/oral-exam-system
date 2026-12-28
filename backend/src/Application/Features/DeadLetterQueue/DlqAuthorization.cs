@@ -10,7 +10,7 @@ namespace OralExamination.Application.Features.DeadLetterQueue;
 
 internal static class DlqAuthorization
 {
-    internal const string Forbidden = "FORBIDDEN: Bạn không có quyền xử lý tác vụ DLQ này.";
+    internal const string Forbidden = "FORBIDDEN: Bạn không có quyền xử lý bài chấm lỗi này.";
 
     internal static async Task<User?> ActorAsync(IApplicationDbContext db, Guid? id, string? claimedRole, bool requireRole, CancellationToken ct)
     {

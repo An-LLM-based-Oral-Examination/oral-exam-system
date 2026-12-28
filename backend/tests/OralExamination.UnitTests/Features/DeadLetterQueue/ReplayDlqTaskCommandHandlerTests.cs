@@ -41,7 +41,7 @@ public class ReplayDlqTaskCommandHandlerTests
 
         // Assert
         result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Contain("Không tìm thấy tác vụ xử lý lại tương ứng")
+        result.Error.Should().Contain("Không tìm thấy bài chấm lỗi")
             .And.NotContain("tác vụ DLQ");
         queueChannelMock.Verify(q => q.EnqueueAsync(It.IsAny<GradingTask>(), It.IsAny<CancellationToken>()), Times.Never);
     }
@@ -74,7 +74,7 @@ public class ReplayDlqTaskCommandHandlerTests
 
         // Assert
         result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Contain("đã được giải quyết");
+        result.Error.Should().Contain("đã được xử lý trước đó");
         queueChannelMock.Verify(q => q.EnqueueAsync(It.IsAny<GradingTask>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -105,7 +105,7 @@ public class ReplayDlqTaskCommandHandlerTests
 
         // Assert
         result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Contain("Không thể giải mã dữ liệu tác vụ");
+        result.Error.Should().Contain("Dữ liệu bài chấm lỗi không hợp lệ");
         queueChannelMock.Verify(q => q.EnqueueAsync(It.IsAny<GradingTask>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -371,7 +371,7 @@ public class ReplayDlqTaskCommandHandlerTests
         var result = await handler.Handle(new ReplayDlqTaskCommand(dlqEntry.Id, DlqTestActors.Admin, "admin"), CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Contain("Chạy lại chấm thi thử thất bại:")
+        result.Error.Should().Contain("Chấm lại bài thi thử thất bại:")
             .And.Contain("sẽ tự động chấm bù trong ít phút")
             .And.NotContain("DEFERRED_GRADING:");
         var refreshedDlq = await context.DeadLetterQueues.FindAsync(dlqEntry.Id);

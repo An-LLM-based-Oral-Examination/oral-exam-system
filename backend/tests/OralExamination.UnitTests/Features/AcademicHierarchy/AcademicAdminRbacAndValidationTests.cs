@@ -395,7 +395,7 @@ public class AcademicAdminRbacAndValidationTests
         var result = await handler.Handle(command, CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Contain("Số tín chỉ (Credits) phải nằm trong khoảng từ 1 đến 10");
+        result.Error.Should().Contain("Số tín chỉ phải nằm trong khoảng từ 1 đến 10");
     }
 
     [Fact(DisplayName = "2.3. CreateCourse thất bại khi mã môn đã tồn tại")]

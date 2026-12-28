@@ -37,7 +37,7 @@ public sealed class GetCourseClosQueryHandler(IApplicationDbContext context)
                         cls => cls.CourseId == course.Id && cls.LecturerId == lecturerId && cls.IsActive,
                         cancellationToken));
             if (!canReadActiveClos)
-                return Result<List<CourseCloDto>>.Failure("FORBIDDEN: Chỉ Trưởng bộ môn, Admin hoặc Giảng viên được phân công môn học được xem CLO.");
+                return Result<List<CourseCloDto>>.Failure("FORBIDDEN: Chỉ Trưởng bộ môn, Quản trị viên hoặc Giảng viên được phân công mới được xem chuẩn đầu ra.");
 
             request = request with { ActiveOnly = true };
         }

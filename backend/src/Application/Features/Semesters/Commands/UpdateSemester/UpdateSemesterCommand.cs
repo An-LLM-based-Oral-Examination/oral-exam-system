@@ -38,13 +38,13 @@ public sealed class UpdateSemesterCommandHandler
         if (string.IsNullOrWhiteSpace(request.Code) || string.IsNullOrWhiteSpace(request.Name))
         {
             return Result<SemesterItemDto>.Failure(
-                "VALIDATION: Mã học kỳ (Code) và tên học kỳ (Name) không được để trống.");
+                "VALIDATION: Mã học kỳ và tên học kỳ không được để trống.");
         }
 
         if (request.EndDate <= request.StartDate)
         {
             return Result<SemesterItemDto>.Failure(
-                "VALIDATION: Ngày kết thúc học kỳ (EndDate) bắt buộc phải sau ngày bắt đầu (StartDate).");
+                "VALIDATION: Ngày kết thúc học kỳ bắt buộc phải sau ngày bắt đầu.");
         }
 
         var normalizedCode = request.Code.Trim().ToUpperInvariant();
@@ -52,13 +52,13 @@ public sealed class UpdateSemesterCommandHandler
         if (normalizedCode.Length > 20)
         {
             return Result<SemesterItemDto>.Failure(
-                "VALIDATION: Mã học kỳ (Code) không được vượt quá 20 ký tự.");
+                "VALIDATION: Mã học kỳ không được vượt quá 20 ký tự.");
         }
 
         if (trimmedName.Length > 100)
         {
             return Result<SemesterItemDto>.Failure(
-                "VALIDATION: Tên học kỳ (Name) không được vượt quá 100 ký tự.");
+                "VALIDATION: Tên học kỳ không được vượt quá 100 ký tự.");
         }
 
         var semester = await _context.Semesters
@@ -95,7 +95,7 @@ public sealed class UpdateSemesterCommandHandler
             if (hasOutOfRangeSession)
             {
                 return Result<SemesterItemDto>.Failure(
-                    "CONFLICT: Không thể thu hẹp thời gian học kỳ vì đang có kỳ thi thật (OfficialExamSession) nằm ngoài khoảng ngày mới.");
+                    "CONFLICT: Không thể thu hẹp thời gian học kỳ vì đang có kỳ thi chính thức nằm ngoài khoảng ngày mới.");
             }
 
             var rangeStartUtc = request.StartDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
@@ -112,7 +112,7 @@ public sealed class UpdateSemesterCommandHandler
             if (hasOutOfRangeOfficialShift)
             {
                 return Result<SemesterItemDto>.Failure(
-                    "CONFLICT: Không thể thu hẹp thời gian học kỳ vì đang có ca thi thật (RealExamSessionShift) nằm ngoài khoảng ngày mới.");
+                    "CONFLICT: Không thể thu hẹp thời gian học kỳ vì đang có ca thi chính thức nằm ngoài khoảng ngày mới.");
             }
 
             var hasOutOfRangeInClassShift = await _context.InClassExamShifts
@@ -124,7 +124,7 @@ public sealed class UpdateSemesterCommandHandler
             if (hasOutOfRangeInClassShift)
             {
                 return Result<SemesterItemDto>.Failure(
-                    "CONFLICT: Không thể thu hẹp thời gian học kỳ vì đang có ca kiểm tra trên lớp (InClassExamShift) nằm ngoài khoảng ngày mới.");
+                    "CONFLICT: Không thể thu hẹp thời gian học kỳ vì đang có ca kiểm tra trên lớp nằm ngoài khoảng ngày mới.");
             }
         }
 
@@ -140,7 +140,7 @@ public sealed class UpdateSemesterCommandHandler
             if (hasActiveOfficialShifts)
             {
                 return Result<SemesterItemDto>.Failure(
-                    "CONFLICT: Không thể vô hiệu hóa học kỳ khi vẫn còn ca thi thật đang lên lịch hoặc đang diễn ra (scheduled/in_progress).");
+                    "CONFLICT: Không thể vô hiệu hóa học kỳ khi vẫn còn ca thi chính thức đang lên lịch hoặc đang diễn ra.");
             }
 
             var hasActiveInClassShifts = await _context.InClassExamShifts
@@ -155,7 +155,7 @@ public sealed class UpdateSemesterCommandHandler
             if (hasActiveInClassShifts)
             {
                 return Result<SemesterItemDto>.Failure(
-                    "CONFLICT: Không thể vô hiệu hóa học kỳ khi vẫn còn ca kiểm tra trên lớp chưa chốt điểm (SCHEDULED/IN_PROGRESS/CLOSED).");
+                    "CONFLICT: Không thể vô hiệu hóa học kỳ khi vẫn còn ca kiểm tra trên lớp chưa chốt điểm.");
             }
 
             var hasOpenAppeals = await _context.AppealRequests

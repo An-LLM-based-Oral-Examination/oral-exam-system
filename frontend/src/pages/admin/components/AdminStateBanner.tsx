@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { AuthContext } from '@/context/auth-context'
 import { cn } from '@/lib/utils'
 import type { NormalizedProblem } from '@/lib/problemDetails'
+import { clarifyToastText } from '@/lib/userMessage'
 import { authService } from '@/services/auth.service'
 
 interface AdminStateBannerProps {
@@ -24,7 +25,8 @@ export function AdminStateBanner({
   className,
 }: AdminStateBannerProps) {
   const auth = useContext(AuthContext)
-  const effectiveError = problem?.detail || errorMessage?.trim() || ''
+  const rawError = problem?.detail?.trim() || errorMessage?.trim() || ''
+  const effectiveError = rawError ? clarifyToastText(rawError) : ''
 
   const handleReLogin = () => {
     if (auth?.logout) {
@@ -39,6 +41,7 @@ export function AdminStateBanner({
   if (effectiveError) {
     const isAuth = problem?.isAuthError
     const isRateLimited = problem?.isRateLimited
+    const isServerError = typeof problem?.status === 'number' && problem.status >= 500
     const Icon = isAuth ? LockKeyhole : isRateLimited ? Timer : AlertTriangle
 
     return (
@@ -55,14 +58,11 @@ export function AdminStateBanner({
         <div className="flex items-start gap-3">
           <Icon className="mt-0.5 size-5 shrink-0" strokeWidth={2} aria-hidden="true" />
           <div className="min-w-0 text-sm">
-            <p className="font-semibold">
-              {problem?.status ? (
-                <span className="mr-1.5 font-mono text-xs tabular-nums">[{problem.status}]</span>
-              ) : null}
-              {effectiveError}
-            </p>
-            {problem?.traceId ? (
-              <p className="mt-1 font-mono text-xs opacity-80">Trace ID: {problem.traceId}</p>
+            <p className="font-semibold">{effectiveError}</p>
+            {isServerError && problem?.traceId ? (
+              <p className="mt-1 text-xs opacity-80">
+                Mã hỗ trợ: <span className="font-mono">{problem.traceId}</span>
+              </p>
             ) : null}
           </div>
         </div>

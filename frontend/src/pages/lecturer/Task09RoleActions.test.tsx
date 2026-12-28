@@ -326,7 +326,7 @@ describe('Task 09 DLQ flows', () => {
 
     await waitFor(() => {
       expect(dialog.querySelector('[role="alert"]')).toHaveTextContent(
-        'Tác vụ DLQ đã được xử lý trước đó.',
+        'Bài chấm lỗi đã được xử lý trước đó.',
       )
     })
   })

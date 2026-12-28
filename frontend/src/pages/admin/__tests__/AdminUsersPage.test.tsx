@@ -158,7 +158,7 @@ describe('AdminUsersPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Lưu vai trò' }))
 
     const roleAlert = await screen.findByRole('alert')
-    expect(roleAlert).toHaveTextContent('[409]')
+    expect(roleAlert).not.toHaveTextContent(/\[\d{3}\]/)
     expect(roleAlert).toHaveTextContent('Không thể hạ quyền quản trị viên cuối cùng.')
 
     fireEvent.keyDown(window, { key: 'Escape' })
@@ -176,7 +176,7 @@ describe('AdminUsersPage', () => {
         reason: undefined,
       })
       const lockAlert = screen.getByRole('alert')
-      expect(lockAlert).toHaveTextContent('[409]')
+      expect(lockAlert).not.toHaveTextContent(/\[\d{3}\]/)
       expect(lockAlert).toHaveTextContent('Không thể khóa tài khoản quản trị viên cuối cùng.')
     })
     expect(screen.getByRole('alertdialog')).toBeInTheDocument()
@@ -207,7 +207,7 @@ describe('AdminUsersPage', () => {
     )
 
     const forbiddenAlert = await screen.findByRole('alert')
-    expect(forbiddenAlert).toHaveTextContent('[403]')
+    expect(forbiddenAlert).not.toHaveTextContent(/\[\d{3}\]/)
     expect(forbiddenAlert).toHaveTextContent('Bạn không có quyền truy cập danh sách người dùng.')
     expect(screen.queryByText(/Chưa có tài khoản nào trong hệ thống/i)).toBeNull()
 
@@ -215,7 +215,7 @@ describe('AdminUsersPage', () => {
 
     await waitFor(() => {
       const rateLimitAlert = screen.getByRole('alert')
-      expect(rateLimitAlert).toHaveTextContent('[429]')
+      expect(rateLimitAlert).not.toHaveTextContent(/\[\d{3}\]/)
       expect(rateLimitAlert).toHaveTextContent('Quá giới hạn yêu cầu.')
       expect(rateLimitAlert.className).toContain('bg-[#fff8eb]')
     })
@@ -492,7 +492,9 @@ describe('AdminUsersPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Tạo tài khoản' }))
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent('[409]')
+      const alert = screen.getByRole('alert')
+      expect(alert).toHaveTextContent('Tên đăng nhập đã tồn tại trong hệ thống.')
+      expect(alert).not.toHaveTextContent(/\[\d{3}\]/)
     })
 
     fireEvent.click(screen.getByRole('button', { name: 'Tạo tài khoản' }))
@@ -639,7 +641,9 @@ describe('AdminUsersPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }))
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent('[409]')
+      const alert = screen.getByRole('alert')
+      expect(alert).toHaveTextContent('Email đã thuộc tài khoản khác.')
+      expect(alert).not.toHaveTextContent(/\[\d{3}\]/)
     })
     expect(screen.getByRole('dialog')).toBeInTheDocument()
 

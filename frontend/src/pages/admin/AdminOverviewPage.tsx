@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { ds } from '@/design/system'
 import { extractProblemDetails, type NormalizedProblem } from '@/lib/problemDetails'
+import { clarifyToastText } from '@/lib/userMessage'
 import { pickCurrentSemester } from '@/lib/semester'
 import { cn } from '@/lib/utils'
 import { ROUTE_PATHS } from '@/routes/routePaths'
@@ -488,7 +489,9 @@ export function AdminOverviewPage() {
                 </div>
 
                 {dlqError ? (
-                  <p className="text-xs font-medium text-rose-800">{dlqError.detail}</p>
+                  <p className="text-xs font-medium text-rose-800">
+                    {clarifyToastText(dlqError.detail)}
+                  </p>
                 ) : dlqFlows ? (
                   <div className="flex flex-wrap gap-2 text-xs font-semibold text-[#1E3A5F] tabular-nums">
                     <span className="rounded-lg border-[1.5px] border-[#7EAAD6] bg-white px-2.5 py-1 shadow-2xs">

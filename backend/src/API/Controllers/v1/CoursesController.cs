@@ -56,7 +56,7 @@ public class CoursesController : ControllerBase
             var problem = new ProblemDetails
             {
                 Status = StatusCodes.Status400BadRequest,
-                Title = "Bad Request",
+                Title = "Yêu cầu không hợp lệ",
                 Detail = cleanDetail,
                 Type = "https://tools.ietf.org/html/rfc7807"
             };
@@ -86,7 +86,7 @@ public class CoursesController : ControllerBase
             var problem = new ProblemDetails
             {
                 Status = StatusCodes.Status400BadRequest,
-                Title = "Bad Request",
+                Title = "Yêu cầu không hợp lệ",
                 Detail = cleanDetail,
                 Type = "https://tools.ietf.org/html/rfc7807"
             };
@@ -186,7 +186,7 @@ public class CoursesController : ControllerBase
             return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
             {
                 Status = StatusCodes.Status403Forbidden,
-                Title = "Forbidden",
+                Title = "Không có quyền truy cập",
                 Detail = "Giảng viên không có quyền cấu hình tham số môn học.",
                 Type = "https://tools.ietf.org/html/rfc7807"
             });
@@ -199,8 +199,8 @@ public class CoursesController : ControllerBase
             return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
             {
                 Status = StatusCodes.Status403Forbidden,
-                Title = "Forbidden",
-                Detail = "Chỉ có Quản trị viên (Admin) mới có quyền cấu hình hạn ngạch thi thử hoặc luyện phỏng vấn Live.",
+                Title = "Không có quyền truy cập",
+                Detail = "Chỉ Quản trị viên mới có quyền cấu hình hạn ngạch thi thử hoặc luyện phỏng vấn trực tiếp.",
                 Type = "https://tools.ietf.org/html/rfc7807"
             });
         }
@@ -234,7 +234,7 @@ public class CoursesController : ControllerBase
                 var forbiddenProblem = new ProblemDetails
                 {
                     Status = StatusCodes.Status403Forbidden,
-                    Title = "Forbidden",
+                    Title = "Không có quyền truy cập",
                     Detail = cleanDetail,
                     Type = "https://tools.ietf.org/html/rfc7807"
                 };
@@ -249,7 +249,7 @@ public class CoursesController : ControllerBase
                 var notFoundProblem = new ProblemDetails
                 {
                     Status = StatusCodes.Status404NotFound,
-                    Title = "Not Found",
+                    Title = "Không tìm thấy dữ liệu",
                     Detail = cleanDetail,
                     Type = "https://tools.ietf.org/html/rfc7807"
                 };
@@ -260,7 +260,7 @@ public class CoursesController : ControllerBase
             var unprocessableProblem = new ProblemDetails
             {
                 Status = StatusCodes.Status422UnprocessableEntity,
-                Title = "Unprocessable Entity",
+                Title = "Dữ liệu không hợp lệ",
                 Detail = cleanDetail,
                 Type = "https://oralexam.fpt.edu.vn/errors/config-failed"
             };
@@ -287,7 +287,7 @@ public class CoursesController : ControllerBase
             var notFoundProblem = new ProblemDetails
             {
                 Status = StatusCodes.Status404NotFound,
-                Title = "Not Found",
+                Title = "Không tìm thấy dữ liệu",
                 Detail = cleanDetail,
                 Type = "https://oralexam.fpt.edu.vn/errors/course-not-found"
             };
@@ -357,7 +357,7 @@ public class CoursesController : ControllerBase
         var problem = new ProblemDetails
         {
             Status = status,
-            Title = status switch { 403 => "Forbidden", 404 => "Not Found", 409 => "Conflict", _ => "Unprocessable Entity" },
+            Title = status switch { 403 => "Không có quyền truy cập", 404 => "Không tìm thấy dữ liệu", 409 => "Xung đột dữ liệu", _ => "Dữ liệu không hợp lệ" },
             Detail = ApiErrorMessageSanitizer.CleanDetail(error),
             Type = "https://tools.ietf.org/html/rfc7807",
         };
@@ -481,7 +481,7 @@ public class CoursesController : ControllerBase
                 var forbiddenProblem = new ProblemDetails
                 {
                     Status = StatusCodes.Status403Forbidden,
-                    Title = "Forbidden",
+                    Title = "Không có quyền truy cập",
                     Detail = cleanDetail,
                     Type = "https://tools.ietf.org/html/rfc7807"
                 };
@@ -492,7 +492,7 @@ public class CoursesController : ControllerBase
             var notFoundProblem = new ProblemDetails
             {
                 Status = StatusCodes.Status404NotFound,
-                Title = "Not Found",
+                Title = "Không tìm thấy dữ liệu",
                 Detail = cleanDetail,
                 Type = "https://tools.ietf.org/html/rfc7807"
             };
@@ -521,10 +521,10 @@ public class CoursesController : ControllerBase
             Status = statusCode,
             Title = statusCode switch
             {
-                StatusCodes.Status403Forbidden => "Forbidden",
-                StatusCodes.Status404NotFound => "Not Found",
-                StatusCodes.Status409Conflict => "Conflict",
-                _ => "Unprocessable Entity"
+                StatusCodes.Status403Forbidden => "Không có quyền truy cập",
+                StatusCodes.Status404NotFound => "Không tìm thấy dữ liệu",
+                StatusCodes.Status409Conflict => "Xung đột dữ liệu",
+                _ => "Dữ liệu không hợp lệ"
             },
             Detail = cleanDetail,
             Type = "https://tools.ietf.org/html/rfc7807"
@@ -557,7 +557,8 @@ public class CoursesController : ControllerBase
         var role = GetActorRole();
         var userId = GetCurrentUserId();
         if (userId != Guid.Empty &&
-            (string.Equals(role, "department_head", StringComparison.OrdinalIgnoreCase) ||
+            (string.Equals(role, "admin", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(role, "department_head", StringComparison.OrdinalIgnoreCase) ||
              string.Equals(role, "lecturer", StringComparison.OrdinalIgnoreCase)))
         {
             return $"{role}:{userId}";

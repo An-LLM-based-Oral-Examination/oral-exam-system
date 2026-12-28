@@ -255,13 +255,13 @@ public class AdversarialMilestone1ChallengerTests
         // Assert
         result.IsValid.Should().BeFalse($"ExamInputMode '{invalidMode}' phải bị từ chối");
         var error = result.Errors.Should().ContainSingle(e => e.PropertyName == nameof(UpdateCourseConfigurationCommand.ExamInputMode)).Subject;
-        error.ErrorMessage.Should().Be("Phương thức thi ExamInputMode không hợp lệ. Chỉ chấp nhận: VoiceOnly, VoiceWithTranscriptEdit.");
+        error.ErrorMessage.Should().Be("Phương thức làm bài thi không hợp lệ. Chỉ chấp nhận: Chỉ thu âm giọng nói hoặc Thu âm kèm chỉnh sửa bản ghi.");
     }
 
     [Theory(DisplayName = "M1-CHALLENGE-09: Validator kiểm tra nghiêm ngặt các dải biên khác (BufferSeconds, MaxFollowUp, CourseId)")]
     [InlineData(0, 60, 1, false, "Mã môn học không được để trống.")] // Guid.Empty
-    [InlineData(1, 9, 1, false, "Thời gian đệm chỉnh sửa transcript phải nằm trong khoảng từ 10 đến 300 giây.")] // Buffer < 10
-    [InlineData(1, 301, 1, false, "Thời gian đệm chỉnh sửa transcript phải nằm trong khoảng từ 10 đến 300 giây.")] // Buffer > 300
+    [InlineData(1, 9, 1, false, "Thời gian đệm chỉnh sửa câu trả lời phải nằm trong khoảng từ 10 đến 300 giây.")] // Buffer < 10
+    [InlineData(1, 301, 1, false, "Thời gian đệm chỉnh sửa câu trả lời phải nằm trong khoảng từ 10 đến 300 giây.")] // Buffer > 300
     [InlineData(1, 60, 0, false, "Số lượng câu hỏi phụ tối đa phải nằm trong khoảng từ 1 đến 5 câu.")] // MaxFollowUp < 1
     [InlineData(1, 60, 6, false, "Số lượng câu hỏi phụ tối đa phải nằm trong khoảng từ 1 đến 5 câu.")] // MaxFollowUp > 5
     public void Validator_Should_Enforce_Other_Domain_Invariants(int idType, int buffer, int maxFollowUp, bool expectedValid, string expectedMessage)

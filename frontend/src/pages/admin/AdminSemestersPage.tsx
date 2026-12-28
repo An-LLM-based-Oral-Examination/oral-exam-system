@@ -15,6 +15,7 @@ import { useUrlQueryState } from '@/hooks/useUrlQueryState'
 import {
   extractProblemDetails,
   mapProblemFieldErrors,
+  omitRedundantFieldProblem,
   type NormalizedProblem,
 } from '@/lib/problemDetails'
 import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
@@ -212,15 +213,14 @@ export function AdminSemestersPage() {
       void loadSemesters()
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Lưu học kỳ thất bại.')
-      setFieldErrors(
-        mapProblemFieldErrors(err, SEMESTER_FIELDS, {
-          code: 'code',
-          name: 'name',
-          startDate: 'startDate',
-          endDate: 'endDate',
-        }),
-      )
-      setDialogProblem(parsed)
+      const mapped = mapProblemFieldErrors(err, SEMESTER_FIELDS, {
+        code: 'code',
+        name: 'name',
+        startDate: 'startDate',
+        endDate: 'endDate',
+      })
+      setFieldErrors(mapped)
+      setDialogProblem(omitRedundantFieldProblem(parsed, mapped))
     } finally {
       savePendingRef.current = false
       setIsSaving(false)

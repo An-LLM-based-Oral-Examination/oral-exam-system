@@ -9,7 +9,6 @@ import {
   CheckCircle2,
   Download,
   Gauge,
-  RefreshCw,
   Scale,
   ShieldAlert,
   SlidersHorizontal,
@@ -23,10 +22,12 @@ import { ds } from '@/design/system'
 import { BannerFact, PageBanner, SectionPanel } from '@/design/ui'
 import { useAuth } from '@/hooks/useAuth'
 import { extractProblemDetails, type NormalizedProblem } from '@/lib/problemDetails'
+import { clarifyToastText } from '@/lib/userMessage'
 import { cn } from '@/lib/utils'
 import { canonicalRole } from '@/routes/routeAccess'
 import { ROUTE_PATHS } from '@/routes/routePaths'
 import { AdminPageHeader } from '@/pages/admin/components/AdminPageHeader'
+import { AdminStateBanner } from '@/pages/admin/components/AdminStateBanner'
 import { adminUi } from '@/pages/admin/components/adminUi'
 import { analyticsService } from '@/services/analytics.service'
 import type {
@@ -277,7 +278,7 @@ export function AiCalibrationDashboardPage() {
         err,
         'Không thể xuất bộ dữ liệu chuẩn. Vui lòng thử lại.',
       )
-      toast.error(problem.detail)
+      toast.error(clarifyToastText(problem.detail))
     } finally {
       if (exportAbortRef.current === controller) {
         exportAbortRef.current = null
@@ -451,33 +452,7 @@ export function AiCalibrationDashboardPage() {
       ) : null}
 
       {/* Trạng thái lỗi RFC 7807 */}
-      {error ? (
-        <section
-          role="alert"
-          className="rounded-2xl border border-[#f3c2c8] bg-[#fdecec] p-5 text-[#9f1239]"
-        >
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div className="flex items-start gap-3">
-              <AlertTriangle className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
-              <div className="space-y-1">
-                <h2 className="text-base font-bold text-[#7f1d1d]">{error.title}</h2>
-                <p className="text-sm text-[#9f1239]">{error.detail}</p>
-                {error.traceId ? (
-                  <p className="text-xs text-[#9f1239]/80">Mã tra cứu: {error.traceId}</p>
-                ) : null}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={handleRefresh}
-              className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#9f1239] bg-white px-4 text-sm font-bold text-[#9f1239] transition hover:bg-[#fff5f5] focus-visible:outline-2 focus-visible:outline-[#9f1239]"
-            >
-              <RefreshCw className="size-4" aria-hidden="true" />
-              Thử lại
-            </button>
-          </div>
-        </section>
-      ) : null}
+      {error ? <AdminStateBanner problem={error} onRetry={handleRefresh} /> : null}
 
       {/* Trạng thái rỗng khi chưa có bài hậu kiểm */}
       {!loading && !error && data && data.summary.totalAuditedSamples === 0 ? (

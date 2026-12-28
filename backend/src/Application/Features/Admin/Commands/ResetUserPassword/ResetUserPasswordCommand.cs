@@ -36,7 +36,7 @@ public sealed class ResetUserPasswordCommandHandler(
         if (request.ActorAdminId != Guid.Empty && request.ActorAdminId == request.TargetUserId)
         {
             return Result<AdminUserItemDto>.Failure(
-                "CONFLICT: Quản trị viên không thể tự cấp lại mật khẩu cho chính tài khoản đang đăng nhập. Vui lòng sử dụng chức năng Đổi mật khẩu (Change Password) để tránh tự thu hồi phiên làm việc.");
+                "CONFLICT: Quản trị viên không thể tự cấp lại mật khẩu cho chính tài khoản đang đăng nhập. Vui lòng sử dụng chức năng Đổi mật khẩu để tránh tự đăng xuất phiên làm việc.");
         }
 
         if (string.IsNullOrWhiteSpace(request.TemporaryPassword) || request.TemporaryPassword.Trim().Length < 8)

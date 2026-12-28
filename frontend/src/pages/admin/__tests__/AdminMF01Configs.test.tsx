@@ -288,7 +288,7 @@ describe('AdminConfigsPage — MF-01 Configs Validation & Management (M3)', () =
       })
       expect(mockToastSuccess).not.toHaveBeenCalled()
       expect(screen.getByRole('status')).toHaveTextContent(
-        'Đã cập nhật cấu hình [MaxPracticeFollowUpQuestions].',
+        'Đã cập nhật cấu hình "Số câu hỏi phụ tối đa".',
       )
     })
   })

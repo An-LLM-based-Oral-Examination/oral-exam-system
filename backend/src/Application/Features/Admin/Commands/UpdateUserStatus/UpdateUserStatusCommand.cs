@@ -205,7 +205,7 @@ internal static class UserOperationalDependencyGuard
                     cancellationToken);
             if (hasActiveProctorShift)
             {
-                return "CONFLICT: Không thể khóa hoặc đổi vai trò Giám thị đang được phân công coi ca thi thật (scheduled/in_progress). Vui lòng điều chuyển giám thị trước.";
+                return "CONFLICT: Không thể khóa hoặc đổi vai trò Giám thị đang được phân công coi ca thi chính thức đang lên lịch hoặc đang diễn ra. Vui lòng điều chuyển giám thị trước.";
             }
 
             return null;
@@ -221,7 +221,7 @@ internal static class UserOperationalDependencyGuard
                     cancellationToken);
             if (hasActiveExaminerShift)
             {
-                return "CONFLICT: Không thể khóa hoặc đổi vai trò Giảng viên đang được phân công làm Giám khảo ca thi thật (scheduled/in_progress).";
+                return "CONFLICT: Không thể khóa hoặc đổi vai trò Giảng viên đang được phân công làm Giám khảo cho ca thi chính thức đang lên lịch hoặc đang diễn ra.";
             }
 
             var hasActiveProctorShift = await context.RealExamSessionShifts
@@ -232,7 +232,7 @@ internal static class UserOperationalDependencyGuard
                     cancellationToken);
             if (hasActiveProctorShift)
             {
-                return "CONFLICT: Không thể khóa hoặc đổi vai trò Giảng viên đang được phân công làm Giám thị ca thi thật (scheduled/in_progress). Vui lòng điều chuyển giám thị trước.";
+                return "CONFLICT: Không thể khóa hoặc đổi vai trò Giảng viên đang được phân công làm Giám thị cho ca thi chính thức đang lên lịch hoặc đang diễn ra. Vui lòng điều chuyển giám thị trước.";
             }
 
             var hasOpenAppeal = await context.AppealRequests
@@ -242,7 +242,7 @@ internal static class UserOperationalDependencyGuard
                     cancellationToken);
             if (hasOpenAppeal)
             {
-                return "CONFLICT: Không thể khóa hoặc đổi vai trò Giảng viên đang được phân công chấm lại đơn phúc khảo (ASSIGNED_TO_LECTURER).";
+                return "CONFLICT: Không thể khóa hoặc đổi vai trò Giảng viên đang được phân công chấm lại đơn phúc khảo.";
             }
 
             var hasActiveAuthoringAssignment = await context.ExamAuthoringAssignments
@@ -269,7 +269,7 @@ internal static class UserOperationalDependencyGuard
                     cancellationToken);
             if (hasUnfinalizedInClassShift)
             {
-                return "CONFLICT: Không thể khóa hoặc đổi vai trò Giảng viên đang phụ trách ca kiểm tra trên lớp đang mở hoặc đã đóng chưa chốt sổ (MF-05).";
+                return "CONFLICT: Không thể khóa hoặc đổi vai trò Giảng viên đang phụ trách ca kiểm tra trên lớp đang mở hoặc đã đóng chưa chốt sổ.";
             }
 
             return null;
@@ -284,7 +284,7 @@ internal static class UserOperationalDependencyGuard
                     cancellationToken);
             if (hasInProgressOfficialTicket)
             {
-                return "CONFLICT: Không thể khóa hoặc đổi vai trò Sinh viên đang làm bài thi chính thức (IN_PROGRESS).";
+                return "CONFLICT: Không thể khóa hoặc đổi vai trò Sinh viên đang làm bài thi chính thức.";
             }
 
             var hasInProgressInClassExam = await context.InClassShiftParticipants
@@ -298,7 +298,7 @@ internal static class UserOperationalDependencyGuard
                     cancellationToken);
             if (hasInProgressInClassExam)
             {
-                return "CONFLICT: Không thể khóa hoặc đổi vai trò Sinh viên đang tham gia hoặc làm bài kiểm tra trên lớp (MF-05).";
+                return "CONFLICT: Không thể khóa hoặc đổi vai trò Sinh viên đang tham gia hoặc làm bài kiểm tra trên lớp.";
             }
         }
 
