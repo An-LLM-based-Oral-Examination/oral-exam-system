@@ -322,7 +322,7 @@ public sealed class Mf04V3BlueprintBankAndKioskRuntimeTests
         (await db.ExamStructures.AsNoTracking().SingleAsync(s => s.Id == v1Id)).IsActive.Should().BeFalse();
     }
 
-    [Fact(DisplayName = "V3-02B: Luật 1 Khung đề OFFICIAL active/môn — chặn Disable khi đang dùng, SwitchBlueprint lịch sử 1 bước & bỏ qua IsSampleSet lưu trữ")]
+    [Fact(DisplayName = "V3-02B: Luật 1 Khung đề OFFICIAL active/môn — chặn Disable khi đang dùng, SwitchBlueprint lịch sử 1 bước & tự nhảy v2 khi có IsSampleSet lưu trữ")]
     public async Task SingleActiveOfficialBlueprint_DisableGuards_OneStepHistoricalSwitch_AndSampleSetIgnore()
     {
         var (db, head, officer, lecturer, _, sem1, _, course, clo1, typeTheory, typeCode, rubric) = await SeedBaseAsync();
@@ -423,21 +423,23 @@ public sealed class Mf04V3BlueprintBankAndKioskRuntimeTests
         });
         await db.SaveChangesAsync();
 
-        // P1-22: IsReferencedAsync và ExamPaperProtection phải bỏ qua archived IsSampleSet -> lưu v1 vẫn cập nhật IN-PLACE (không nhảy v2)
-        var inPlaceWithArchivedSample = await saveHandler.Handle(new SaveOfficialBlueprintCommand(course.Id, BuildReq("Khung v1 sửa tại chỗ"), head.Id, head.Role), default);
-        inPlaceWithArchivedSample.IsSuccess.Should().BeTrue(inPlaceWithArchivedSample.Error);
-        inPlaceWithArchivedSample.Value.CreatedNewVersion.Should().BeFalse();
-        inPlaceWithArchivedSample.Value.Blueprint.Id.Should().Be(v1Id);
-        inPlaceWithArchivedSample.Value.Blueprint.Version.Should().Be(1);
-        inPlaceWithArchivedSample.Value.Blueprint.IsReferenced.Should().BeFalse();
+        // P0-4: IsReferencedAsync KHÔNG được bỏ qua archived IsSampleSet -> lưu v1 phải tự nhảy v2 để tránh lỗi PG16 FK 23503
+        var versionedFromArchivedSample = await saveHandler.Handle(new SaveOfficialBlueprintCommand(course.Id, BuildReq("Khung v2 sau sample"), head.Id, head.Role), default);
+        versionedFromArchivedSample.IsSuccess.Should().BeTrue(versionedFromArchivedSample.Error);
+        versionedFromArchivedSample.Value.CreatedNewVersion.Should().BeTrue();
+        var v2Id = versionedFromArchivedSample.Value.Blueprint.Id;
+        v2Id.Should().NotBe(v1Id);
+        versionedFromArchivedSample.Value.Blueprint.Version.Should().Be(2);
+        versionedFromArchivedSample.Value.Blueprint.IsReferenced.Should().BeFalse();
 
-        // 2. Tạo khung độc lập B (CreateIndependent = true) -> tự tắt v1
+        // 2. Tạo khung độc lập B (CreateIndependent = true) -> tự tắt v2 (v1 đã tắt sẵn)
         var reqB = BuildReq("Khung B");
         reqB.CreateIndependent = true;
         var bRes = await saveHandler.Handle(new SaveOfficialBlueprintCommand(course.Id, reqB, head.Id, head.Role), default);
         bRes.IsSuccess.Should().BeTrue(bRes.Error);
         var bId = bRes.Value.Blueprint.Id;
         (await db.ExamStructures.AsNoTracking().SingleAsync(s => s.Id == v1Id)).IsActive.Should().BeFalse();
+        (await db.ExamStructures.AsNoTracking().SingleAsync(s => s.Id == v2Id)).IsActive.Should().BeFalse();
         (await db.ExamStructures.AsNoTracking().SingleAsync(s => s.Id == bId)).IsActive.Should().BeTrue();
 
         // 3. Chặn Disable khi đang gắn cho OfficialExamSession chưa hoàn tất

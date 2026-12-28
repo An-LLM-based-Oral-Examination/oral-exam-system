@@ -77,12 +77,6 @@ public sealed class ReturnExamSetForRevisionCommandHandler(IApplicationDbContext
                 "CONFLICT: Bộ đề đã bị xóa mềm và không thể trả về chỉnh sửa.");
         }
 
-        if (examSet.IsSampleSet)
-        {
-            return Result<ReturnExamSetForRevisionResultDto>.Failure(
-                "UNPROCESSABLE: Không áp dụng thao tác trả về chỉnh sửa cho Bộ Đề Mẫu (Sample Set).");
-        }
-
         if (examSet.Status != ExamSetStatus.SubmittedForReview)
         {
             return Result<ReturnExamSetForRevisionResultDto>.Failure(

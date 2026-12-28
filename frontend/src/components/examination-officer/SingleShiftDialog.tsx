@@ -49,6 +49,7 @@ import type {
   SemesterEligibleExamCourse,
 } from '@/types/officialExam.types'
 import { sortSemestersNewestFirst } from '@/lib/semester'
+import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { DialogFooter, FormDialog } from '@/design/overlays'
 import { cn } from '@/lib/utils'
 import { preparationError } from '@/lib/examPreparation'
@@ -1899,21 +1900,25 @@ function CreateShiftWizardContent({
                 htmlFor="exam-semester"
               >
                 Học kỳ *
-                <select
+                <FilterDropMenu
                   id="exam-semester"
-                  required
-                  className={eoUi.selectField}
+                  label="Học kỳ *"
                   value={shiftForm.semesterId}
+                  options={[
+                    { value: '', label: 'Chọn học kỳ đang học' },
+                    ...sortedSemesters.map((semester) => ({
+                      value: semester.id,
+                      label: `${semester.name || semester.code} · ${semester.code}`,
+                    })),
+                  ]}
+                  onChange={onSemesterChange}
+                  className="w-full"
+                  buttonClassName={eoUi.filterButton}
+                  matchTriggerWidth
+                  followTrigger
+                  wrapOptions
                   disabled={isLoading}
-                  onChange={(event) => onSemesterChange(event.target.value)}
-                >
-                  <option value="">Chọn học kỳ đang học</option>
-                  {sortedSemesters.map((semester) => (
-                    <option key={semester.id} value={semester.id}>
-                      {semester.name || semester.code} · {semester.code}
-                    </option>
-                  ))}
-                </select>
+                />
                 {selectedSemester ? (
                   <span className="text-[11px] font-medium text-[#64748B] tabular-nums">
                     {selectedSemester.startDate.slice(0, 10)} – {selectedSemester.endDate.slice(0, 10)}
@@ -1926,19 +1931,23 @@ function CreateShiftWizardContent({
                 htmlFor="exam-attempt-type"
               >
                 Đợt thi *
-                <select
+                <FilterDropMenu
                   id="exam-attempt-type"
-                  required
-                  className={eoUi.selectField}
+                  label="Đợt thi *"
                   value={shiftForm.examAttemptType}
-                  disabled={isLoading}
-                  onChange={(event) => {
-                    onChangeField('examAttemptType', event.target.value === 'RE' ? 'RE' : 'FE')
+                  options={[
+                    { value: 'FE', label: 'Thi lần 1 (FE)' },
+                    { value: 'RE', label: 'Thi lại (RE)' },
+                  ]}
+                  onChange={(value) => {
+                    onChangeField('examAttemptType', value === 'RE' ? 'RE' : 'FE')
                   }}
-                >
-                  <option value="FE">Thi lần 1 (FE)</option>
-                  <option value="RE">Thi lại (RE)</option>
-                </select>
+                  className="w-full"
+                  buttonClassName={eoUi.filterButton}
+                  matchTriggerWidth
+                  followTrigger
+                  disabled={isLoading}
+                />
               </label>
 
               {!lockedCourseId ? (
@@ -1947,29 +1956,34 @@ function CreateShiftWizardContent({
                   htmlFor="exam-course"
                 >
                   <span>Môn thi trong học kỳ *</span>
-                  <select
+                  <FilterDropMenu
                     id="exam-course"
-                    required
-                    className={eoUi.selectField}
+                    label="Môn thi trong học kỳ *"
                     value={shiftForm.courseId}
-                    disabled={!shiftForm.semesterId || isLoadingOfferings}
-                    onChange={(event) => {
+                    options={[
+                      {
+                        value: '',
+                        label: isLoadingOfferings
+                          ? 'Đang tải danh sách môn…'
+                          : 'Chọn môn đã được đưa vào học kỳ',
+                      },
+                      ...offerings.map((offering) => ({
+                        value: offering.courseId,
+                        label: `${offering.courseCode} — ${offering.courseName}`,
+                      })),
+                    ]}
+                    onChange={(value) => {
                       autoSelectedSemesterRef.current = shiftForm.semesterId
-                      if (event.target.value === shiftForm.courseId) return
-                      onCourseChange(event.target.value)
+                      if (value === shiftForm.courseId) return
+                      onCourseChange(value)
                     }}
-                  >
-                    <option value="">
-                      {isLoadingOfferings
-                        ? 'Đang tải danh sách môn…'
-                        : 'Chọn môn đã được đưa vào học kỳ'}
-                    </option>
-                    {offerings.map((offering) => (
-                      <option key={offering.courseId} value={offering.courseId}>
-                        {offering.courseCode} — {offering.courseName}
-                      </option>
-                    ))}
-                  </select>
+                    className="w-full"
+                    buttonClassName={eoUi.filterButton}
+                    matchTriggerWidth
+                    followTrigger
+                    wrapOptions
+                    disabled={!shiftForm.semesterId || isLoadingOfferings}
+                  />
                   {offeringsError ? (
                     <span className="text-[11px] font-medium text-rose-700">{offeringsError}</span>
                   ) : null}

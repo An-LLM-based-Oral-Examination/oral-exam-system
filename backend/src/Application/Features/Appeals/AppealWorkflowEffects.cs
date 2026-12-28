@@ -1,10 +1,15 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common.Authorization;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Features.Appeals.DTOs;
 using OralExamination.Application.Features.Notifications;
+using OralExamination.Application.Features.OfficialExams.Commands;
 using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
@@ -224,5 +229,178 @@ internal static class AppealWorkflowEffects
         if (exists) return;
 
         context.Notifications.Add(CreateNotification(userId, appeal, type, title, message));
+    }
+
+    internal static async Task<bool> HasIndependentInSemesterLecturerAsync(
+        IApplicationDbContext context,
+        Guid courseId,
+        Guid? semesterId,
+        Guid? initialExaminerId,
+        Guid? initialAuditorId,
+        CancellationToken cancellationToken)
+    {
+        if (courseId == Guid.Empty)
+        {
+            return false;
+        }
+
+        var hasSemesterScope = semesterId.HasValue && semesterId.Value != Guid.Empty;
+        var scopedSemesterId = semesterId.GetValueOrDefault();
+
+        var courseLecturerIds = await context.CourseLecturers
+            .AsNoTracking()
+            .Where(cl =>
+                cl.CourseId == courseId
+                && cl.IsActive
+                && cl.Course != null
+                && cl.Course.IsActive
+                && (cl.CourseOffering == null || cl.CourseOffering.IsEnabled)
+                && (!hasSemesterScope
+                    || (cl.CourseOffering != null && cl.CourseOffering.SemesterId == scopedSemesterId)
+                    || (cl.CourseOffering == null && cl.SemesterId.HasValue && cl.SemesterId.Value == scopedSemesterId)
+                    || (cl.CourseOffering == null && cl.CourseOfferingId == null && !cl.SemesterId.HasValue)))
+            .Select(cl => cl.LecturerUserId)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
+        var classLecturerIds = await context.Classes
+            .AsNoTracking()
+            .Where(c =>
+                c.CourseId == courseId
+                && c.LecturerId.HasValue
+                && c.LecturerId.Value != Guid.Empty
+                && c.IsActive
+                && c.Course != null
+                && c.Course.IsActive
+                && (c.CourseOffering == null || c.CourseOffering.IsEnabled)
+                && (!hasSemesterScope || c.SemesterId == scopedSemesterId || c.SemesterId == Guid.Empty))
+            .Select(c => c.LecturerId!.Value)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
+        var candidateIds = courseLecturerIds
+            .Concat(classLecturerIds)
+            .Where(id =>
+                id != Guid.Empty
+                && (!initialExaminerId.HasValue || id != initialExaminerId.Value)
+                && (!initialAuditorId.HasValue || id != initialAuditorId.Value))
+            .Distinct()
+            .ToList();
+
+        return candidateIds.Count > 0
+            && await context.Users
+                .AsNoTracking()
+                .AnyAsync(u => candidateIds.Contains(u.Id) && u.IsActive && u.Role == UserRole.Lecturer, cancellationToken);
+    }
+
+    internal static async Task<List<User>> ResolveFallbackAppealReviewersAsync(
+        IApplicationDbContext context,
+        Guid courseId,
+        Guid? initialExaminerId,
+        Guid? initialAuditorId,
+        CancellationToken cancellationToken)
+    {
+        if (courseId == Guid.Empty)
+        {
+            return [];
+        }
+
+        var course = await context.Courses
+            .AsNoTracking()
+            .Include(c => c.AcademicProgram)
+            .FirstOrDefaultAsync(c => c.Id == courseId && c.IsActive, cancellationToken);
+        if (course is null)
+        {
+            return [];
+        }
+
+        var fallbackIds = new HashSet<Guid>();
+        var deptHeadId = AcademicCourseOwnership.EffectiveDepartmentHead(course);
+        if (deptHeadId.HasValue && deptHeadId.Value != Guid.Empty)
+        {
+            fallbackIds.Add(deptHeadId.Value);
+        }
+
+        var historicalCourseLecturerIds = await context.CourseLecturers
+            .AsNoTracking()
+            .Where(cl => cl.CourseId == courseId && cl.IsActive)
+            .Select(cl => cl.LecturerUserId)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+        foreach (var id in historicalCourseLecturerIds)
+        {
+            if (id != Guid.Empty) fallbackIds.Add(id);
+        }
+
+        var historicalClassLecturerIds = await context.Classes
+            .AsNoTracking()
+            .Where(c => c.CourseId == courseId && c.IsActive && c.LecturerId.HasValue && c.LecturerId.Value != Guid.Empty)
+            .Select(c => c.LecturerId!.Value)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+        foreach (var id in historicalClassLecturerIds)
+        {
+            fallbackIds.Add(id);
+        }
+
+        if (initialExaminerId.HasValue) fallbackIds.Remove(initialExaminerId.Value);
+        if (initialAuditorId.HasValue) fallbackIds.Remove(initialAuditorId.Value);
+
+        if (fallbackIds.Count == 0)
+        {
+            return [];
+        }
+
+        var users = await context.Users
+            .AsNoTracking()
+            .Where(u => fallbackIds.Contains(u.Id)
+                && u.IsActive
+                && (u.Role == UserRole.Lecturer || u.Role == UserRole.DepartmentHead))
+            .OrderBy(u => u.FullName)
+            .ToListAsync(cancellationToken);
+
+        return users
+            .Where(u => u.Role == UserRole.Lecturer || AcademicCourseOwnership.IsOwnedBy(course, u.Id))
+            .ToList();
+    }
+
+    internal static async Task<bool> CanAssignAppealReviewerAsync(
+        IApplicationDbContext context,
+        User assignee,
+        Guid courseId,
+        Guid? semesterId,
+        Guid? initialExaminerId,
+        Guid? initialAuditorId,
+        CancellationToken cancellationToken)
+    {
+        if (courseId == Guid.Empty
+            || !assignee.IsActive
+            || assignee.Role is not (UserRole.Lecturer or UserRole.DepartmentHead))
+        {
+            return false;
+        }
+
+        if ((initialExaminerId.HasValue && assignee.Id == initialExaminerId.Value)
+            || (initialAuditorId.HasValue && assignee.Id == initialAuditorId.Value))
+        {
+            return false;
+        }
+
+        if (assignee.Role == UserRole.Lecturer
+            && await OfficialExamAuthorization.CanLecturerAccessCourseAsync(
+                context, courseId, assignee.Id, semesterId, cancellationToken))
+        {
+            return true;
+        }
+
+        if (await HasIndependentInSemesterLecturerAsync(
+                context, courseId, semesterId, initialExaminerId, initialAuditorId, cancellationToken))
+        {
+            return false;
+        }
+
+        var fallbackReviewers = await ResolveFallbackAppealReviewersAsync(
+            context, courseId, initialExaminerId, initialAuditorId, cancellationToken);
+        return fallbackReviewers.Any(u => u.Id == assignee.Id);
     }
 }

@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Authorization;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
@@ -111,6 +112,20 @@ public sealed class CurateExamQuestionBankCommandHandler(IApplicationDbContext c
         {
             return Result<CurateExamQuestionBankResultDto>.Failure(
                 "CONFLICT: Chỉ có thể nạp vào ngân hàng đề chung các câu hỏi đã được phê duyệt (APPROVED).");
+        }
+
+        if (normalizedDecision == BankCurationStatus.CuratedIntoBank)
+        {
+            var retakeLockError = await ExamReuseRules.CheckRetakeExamLockForFeQuestionsAsync(
+                context,
+                request.CourseId,
+                distinctIds,
+                examSetId: null,
+                cancellationToken);
+            if (retakeLockError is not null)
+            {
+                return Result<CurateExamQuestionBankResultDto>.Failure(retakeLockError);
+            }
         }
 
         var now = DateTime.UtcNow;

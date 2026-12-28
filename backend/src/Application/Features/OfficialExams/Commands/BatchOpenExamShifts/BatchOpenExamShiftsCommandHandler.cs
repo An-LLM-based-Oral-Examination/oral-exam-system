@@ -6,8 +6,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common.Authorization;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.Notifications;
 using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Entities;
@@ -127,7 +129,10 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
         }
 
         return await context.ExecuteOfficialShiftScheduleBatchAsync(
-            ct => ExecuteLockedAsync(request, normalizedGroupName, startTimeUtc, endTimeUtc, ct),
+            batchCt => context.ExecuteOfficialSessionAllocationAsync(
+                request.SessionId,
+                allocCt => ExecuteLockedAsync(request, normalizedGroupName, startTimeUtc, endTimeUtc, allocCt),
+                batchCt),
             cancellationToken);
     }
 
@@ -141,7 +146,7 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
         var session = await context.OfficialExamSessions
             .AsNoTracking()
             .Where(item => item.Id == request.SessionId)
-            .Select(item => new { item.Id, item.Status, item.ExamAttemptType, item.SemesterId, item.CourseId, item.ExamStructureId, item.RequiredSetCount, item.ExamDistributionMode })
+            .Select(item => new { item.Id, item.Status, item.Title, item.ExamAttemptType, item.SemesterId, item.CourseId, item.ExamStructureId, item.RequiredSetCount, item.HandedOverAt, item.PreparationDeadline, item.ExamDistributionMode })
             .FirstOrDefaultAsync(cancellationToken);
 
         if (session is null)
@@ -153,7 +158,17 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
             || string.Equals(session.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
         {
             return Result<BatchOpenExamShiftsResponse>.Failure(
-                "CONFLICT: Không thể mở thêm ca thi cho kỳ thi đã kết thúc hoặc đã hủy.");
+                "CONFLICT: SESSION_CONCLUDED_OR_CANCELLED: Không thể mở thêm ca thi cho kỳ thi đã kết thúc hoặc đã hủy.");
+        }
+
+        var semesterOpenError = await OfficialExamSchedulingHelper.ValidateSemesterOpenForSetupAsync(
+            context,
+            session.SemesterId,
+            session.CourseId,
+            cancellationToken);
+        if (semesterOpenError is not null)
+        {
+            return Result<BatchOpenExamShiftsResponse>.Failure(semesterOpenError);
         }
 
         var semesterWindowError = await OfficialExamSchedulingHelper.ValidateShiftWithinSemesterAsync(
@@ -173,6 +188,25 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
             return Result<BatchOpenExamShiftsResponse>.Failure(
                 $"UNPROCESSABLE: SHIFT_DURATION_TOO_SHORT: Độ dài ca thi ({(int)Math.Floor(shiftDurationMinutes)} phút) phải tối thiểu {OfficialExamRules.MinShiftDurationMinutes} phút.");
         }
+
+        var blueprintMinutes = await ExamPaperRules.ResolveBlueprintDurationMinutesAsync(
+            context,
+            session.Id,
+            session.ExamStructureId,
+            cancellationToken);
+        if (blueprintMinutes.HasValue && shiftDurationMinutes < blueprintMinutes.Value)
+        {
+            return Result<BatchOpenExamShiftsResponse>.Failure(
+                ExamPaperRules.BuildShortShiftDurationError(shiftDurationMinutes, blueprintMinutes.Value));
+        }
+
+        var bufferWarning = await ExamPaperRules.ResolveShiftBufferWarningAsync(
+            context,
+            session.Id,
+            blueprintMinutes,
+            session.CourseId,
+            shiftDurationMinutes,
+            cancellationToken);
 
         var proctorIds = request.Rooms!
             .Where(room => room.ProctorUserId.HasValue)
@@ -303,6 +337,7 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
             && session.ExamDistributionMode is ExamDistributionModes.SharedPerShift or ExamDistributionModes.UniquePerStudent)
         {
             var rooms = await ExamPaperRules.ActiveRooms(context, [session.Id]).ToListAsync(cancellationToken);
+            var hasPublishedShift = rooms.Any(r => r.IsExamPublished);
             foreach (var room in request.Rooms!)
             {
                 rooms.Add(new ExamPaperRules.RoomDemand(
@@ -325,10 +360,65 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
                 : (candidateCount > 0 ? Math.Max(demand.Minimum, demand.Suggested) : demand.Minimum);
             if (requiredForNewShifts > requested)
             {
-                var message = session.ExamDistributionMode == ExamDistributionModes.SharedPerShift
-                    ? $"CONFLICT: Cần ít nhất {demand.Minimum} bộ đề cho {demand.Minimum} ca thi. Số bộ đề đã yêu cầu là {requested}."
-                    : $"CONFLICT: Cần ít nhất {requiredForNewShifts} bộ đề cho chế độ phát đề riêng từng sinh viên (UNIQUE_PER_STUDENT) với lịch thi mới. Số bộ đề đã yêu cầu là {requested}.";
-                return Result<BatchOpenExamShiftsResponse>.Failure(message);
+                if (session.ExamDistributionMode == ExamDistributionModes.SharedPerShift
+                    && string.Equals(session.Status, "scheduled", StringComparison.OrdinalIgnoreCase)
+                    && !hasPublishedShift)
+                {
+                    var hasActiveHandover = session.HandedOverAt.HasValue
+                        || await context.OfficialExamSessionSets.AsNoTracking()
+                            .AnyAsync(ss => ss.SessionId == session.Id && ss.RevokedAt == null, cancellationToken);
+                    if (!hasActiveHandover)
+                    {
+                        var trackedSession = await context.OfficialExamSessions
+                            .Include(s => s.Course)
+                                .ThenInclude(c => c.AcademicProgram)
+                            .FirstOrDefaultAsync(s => s.Id == session.Id, cancellationToken);
+                        if (trackedSession is not null)
+                        {
+                            trackedSession.RequiredSetCount = requiredForNewShifts;
+                            context.AuditLogs.Add(new AuditLog
+                            {
+                                UserId = request.ActorUserId,
+                                EntityName = "official_exam_sessions",
+                                EntityId = session.Id,
+                                Action = "UPDATE_PREPARATION_COUNT",
+                                OldValues = requested.ToString(),
+                                NewValues = requiredForNewShifts.ToString(),
+                                CreatedAt = nowUtc
+                            });
+                            var departmentHeadId = AcademicCourseOwnership.EffectiveDepartmentHead(trackedSession.Course);
+                            if (departmentHeadId.HasValue
+                                && departmentHeadId.Value != request.ActorUserId
+                                && await context.Users.AsNoTracking().AnyAsync(u => u.Id == departmentHeadId.Value && u.IsActive, cancellationToken))
+                            {
+                                var deadlineLabel = session.PreparationDeadline.HasValue
+                                    ? $" (hạn bàn giao: {session.PreparationDeadline.Value.AddHours(7):dd/MM/yyyy HH:mm})"
+                                    : string.Empty;
+                                context.Notifications.Add(WorkflowNotificationFactory.Create(
+                                    departmentHeadId.Value,
+                                    WorkflowNotificationTypes.ExamPreparationRequested,
+                                    $"Điều chỉnh số đề thi {trackedSession.Course.Code}",
+                                    $"Phòng Khảo thí mở thêm ca thi nên số đề đợt thi {trackedSession.Title} tự động tăng từ {requested} thành {requiredForNewShifts} bộ{deadlineLabel}.",
+                                    "official_exam_session",
+                                    session.Id,
+                                    new Dictionary<string, string?>
+                                    {
+                                        ["sessionId"] = session.Id.ToString(),
+                                        ["courseCode"] = trackedSession.Course.Code
+                                    }));
+                            }
+                        }
+                    }
+                    // Sau bàn giao (hasActiveHandover == true): cho phép mở ca mới để tăng số nhóm ca (MaxAllowedSets),
+                    // Khảo thí sau đó gọi UpdateRequest để nâng RequiredSetCount và Trưởng BM bàn giao bổ sung nối tiếp.
+                }
+                else
+                {
+                    var message = session.ExamDistributionMode == ExamDistributionModes.SharedPerShift
+                        ? $"CONFLICT: Cần ít nhất {demand.Minimum} bộ đề cho {demand.Minimum} ca thi. Số bộ đề đã yêu cầu là {requested}."
+                        : $"CONFLICT: Cần ít nhất {requiredForNewShifts} bộ đề cho chế độ phát đề riêng từng sinh viên (UNIQUE_PER_STUDENT) với lịch thi mới. Số bộ đề đã yêu cầu là {requested}.";
+                    return Result<BatchOpenExamShiftsResponse>.Failure(message);
+                }
             }
         }
 
@@ -425,7 +515,8 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
                 EnableFocusMonitoring: shift.EnableFocusMonitoring,
                 PolicyVersion: shift.PolicyVersion,
                 OriginalStartTime: shift.OriginalStartTime,
-                OriginalEndTime: shift.OriginalEndTime))
+                OriginalEndTime: shift.OriginalEndTime,
+                BufferWarning: bufferWarning))
             .ToList();
 
         return Result<BatchOpenExamShiftsResponse>.Success(new BatchOpenExamShiftsResponse(
@@ -433,6 +524,7 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
             normalizedGroupName,
             createdShifts.Count,
             createdShifts.Sum(shift => shift.MaxSeats),
-            shiftResponses));
+            shiftResponses,
+            BufferWarning: bufferWarning));
     }
 }

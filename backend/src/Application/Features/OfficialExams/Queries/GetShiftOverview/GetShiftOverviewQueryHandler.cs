@@ -294,14 +294,26 @@ public sealed class GetShiftOverviewQueryHandler(
             .Where(t => t.GradesPublishedAt.HasValue)
             .Select(t => t.GradesPublishedAt)
             .Max();
+        var maxEnd = ExamShiftWindow.MaxEndForShift(shift, tickets);
         var isEnded = string.Equals(shift.Status, ExamShiftWindow.Completed, StringComparison.OrdinalIgnoreCase)
             || (string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
                 && shift.EndTime != default
-                && now >= OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime).Add(ExamShiftWindow.SubmissionGracePeriod));
+                && now >= maxEnd.Add(ExamShiftWindow.SubmissionGracePeriod));
 
         var allTicketsHaveCompleteScore = tickets.Count > 0 && tickets.All(OfficialExamTicketScoreHelper.HasCompleteScore);
         var allTicketsReadyToFinalize = tickets.Count > 0 && tickets.All(t =>
-            OfficialExamTicketScoreHelper.HasCompleteScore(t) || OfficialExamTicketScoreHelper.IsEligibleForAbsentMarking(t));
+            (OfficialExamTicketScoreHelper.HasCompleteScore(t) || OfficialExamTicketScoreHelper.IsEligibleForAbsentMarking(t))
+            && !OfficialExamTicketScoreHelper.HasPendingAiRoleplayOutageReview(t));
+
+        var hasUnlockedExistingAbsent = tickets.Any(t => !t.IsLocked && OfficialExamTicketScoreHelper.IsAbsent(t));
+        var allNonAbsentTicketsLocked = tickets
+            .Where(t => !OfficialExamTicketScoreHelper.IsEligibleForAbsentMarking(t)
+                && !(!t.IsLocked && OfficialExamTicketScoreHelper.IsAbsent(t)))
+            .All(t => t.IsLocked);
+        var shouldSealAbsentTicketsNow = string.Equals(actor.Role, UserRole.ExaminationOfficer, StringComparison.OrdinalIgnoreCase)
+            || shift.GradingFinalizedAt.HasValue
+            || allNonAbsentTicketsLocked;
+        var canSealExistingUnlockedAbsent = hasUnlockedExistingAbsent && shouldSealAbsentTicketsNow;
 
         var summary = new ShiftOverviewSummaryDto(
             TotalTickets: tickets.Count,
@@ -316,7 +328,7 @@ public sealed class GetShiftOverviewQueryHandler(
             AbsentCount: studentDtos.Count(s => s.IsAbsent),
             SuspendedCount: studentDtos.Count(s => s.IsSuspended),
             CanReassignStaff: !isCancelled && !isGradesPublished,
-            CanMarkAbsent: isEnded && !isCancelled && !isGradesPublished && tickets.Any(OfficialExamTicketScoreHelper.IsEligibleForAbsentMarking),
+            CanMarkAbsent: isEnded && !isCancelled && !isGradesPublished && (tickets.Any(OfficialExamTicketScoreHelper.IsEligibleForAbsentMarking) || canSealExistingUnlockedAbsent),
             CanFinalizeGrading: isEnded && !isCancelled && !isGradesPublished && allTicketsReadyToFinalize && !shift.GradingFinalizedAt.HasValue,
             CanPublishGrades: isEnded && !isCancelled && !isGradesPublished && shift.GradingFinalizedAt.HasValue && allTicketsHaveCompleteScore && tickets.All(t => t.IsLocked),
             NoAnswerCount: isProctor ? 0 : studentDtos.Count(s => s.HasNoAnswers));

@@ -2,6 +2,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
@@ -38,10 +39,27 @@ public sealed class PromotePaperQuestionsCommandHandler(IApplicationDbContext db
             .SingleOrDefaultAsync(x => x.Id == c.ExamSetId, ct);
         if (paper is null) return Fail(OfficialExamErrors.ExamSetNotFound);
         if (!await OfficialExamAuthorization.OwnsAcademicCourseAsync(db, paper.CourseId, c.ActorId, ct)) return Fail(OfficialExamErrors.Forbidden);
-        if (!paper.IsActive || paper.IsSampleSet || paper.Status is not (ExamSetStatus.Official or ExamSetStatus.HandedOver)) return Fail("CONFLICT: Chỉ thêm câu từ bộ đề đã duyệt.");
+        if (!paper.IsActive || paper.Status is not (ExamSetStatus.Official or ExamSetStatus.HandedOver)) return Fail("CONFLICT: Chỉ thêm câu từ bộ đề đã duyệt.");
         if (c.QuestionIds is null || c.QuestionIds.Count == 0 || c.QuestionIds.Distinct().Count() != c.QuestionIds.Count ||
             c.QuestionIds.Any(id => !paper.ExamSetQuestions.Any(q => q.ExamQuestionId == id && !q.IsBankQuestion && q.ExamQuestion.IsPaperCopy)))
             return Fail("VALIDATION: Chỉ chọn câu mới thuộc bộ đề đã duyệt này.");
+
+        var selectedSources = paper.ExamSetQuestions
+            .Where(q => c.QuestionIds.Contains(q.ExamQuestionId))
+            .Select(q => q.SourceQuestionId ?? q.ExamQuestion.OriginQuestionId ?? q.ExamQuestionId)
+            .Concat(c.QuestionIds)
+            .Distinct()
+            .ToList();
+        var retakeLockError = await ExamReuseRules.CheckRetakeExamLockForFeQuestionsAsync(
+            db,
+            paper.CourseId,
+            selectedSources,
+            paper.Id,
+            ct);
+        if (retakeLockError is not null)
+        {
+            return Fail(retakeLockError);
+        }
         var results = new List<object>();
         var promotedInBatchBySource = new Dictionary<Guid, Guid>();
         foreach (var item in paper.ExamSetQuestions.Where(q => c.QuestionIds.Contains(q.ExamQuestionId)))

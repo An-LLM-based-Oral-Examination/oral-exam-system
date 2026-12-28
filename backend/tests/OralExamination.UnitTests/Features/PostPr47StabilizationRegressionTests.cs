@@ -326,7 +326,7 @@ public sealed class PostPr47StabilizationRegressionTests
         result.Error.Should().Contain("CONFLICT: CLO_IN_USE");
     }
 
-    [Fact(DisplayName = "PR47-05: ExamPreparationWorkflow kiểm tra trần 1-20 câu / 5-180 phút và chặn RequestChanges/Reject với bộ đề xóa mềm hoặc SampleSet")]
+    [Fact(DisplayName = "PR47-05: ExamPreparationWorkflow kiểm tra trần 1-20 câu / 5-180 phút, chặn Review bộ đề xóa mềm và cho phép Reject bộ đề IsSampleSet cũ sau P0-4")]
     public async Task ExamPreparationWorkflow_ConfigureEnforcesUpperBounds_AndReviewRejectsInactiveOrSampleSet()
     {
         await using var db = CreateDbContext();
@@ -398,10 +398,10 @@ public sealed class PostPr47StabilizationRegressionTests
 
         var rejectSample = await handler.Handle(
             new ExamPreparationCommand(sampleSet.Id, deptHead.Id, UserRole.DepartmentHead, PreparationAction.Reject,
-                Review: new ReviewExamSet("Từ chối đề mẫu.")),
+                Review: new ReviewExamSet("Từ chối bộ đề IsSampleSet cũ.")),
             CancellationToken.None);
-        rejectSample.IsSuccess.Should().BeFalse();
-        rejectSample.Error.Should().Be(OfficialExamErrors.ExamSetStatusInvalid);
+        rejectSample.IsSuccess.Should().BeTrue(rejectSample.Error);
+        sampleSet.Status.Should().Be(ExamSetStatus.Rejected);
     }
 
     [Fact(DisplayName = "PR47-06: GetExamPreparation(Detail=true) trả về NOT_FOUND sạch thay vì ném InvalidOperationException khi bộ đề đã bị xóa mềm")]

@@ -28,7 +28,7 @@ public sealed class ExamPaperAnalysisQueryHandler(IApplicationDbContext db) : IR
         }
         else
         {
-            var paper = await db.ExamSets.AsNoTracking().FirstOrDefaultAsync(x => x.Id == r.Id && x.IsActive && !x.IsSampleSet, ct);
+            var paper = await db.ExamSets.AsNoTracking().FirstOrDefaultAsync(x => x.Id == r.Id && x.IsActive, ct);
             if (paper is null) return Result<object>.Failure(OfficialExamErrors.ExamSetNotFound);
             if (paper.Status == ExamSetStatus.Draft) return Result<object>.Failure(OfficialExamErrors.Forbidden);
             courseId = paper.CourseId;
@@ -52,16 +52,13 @@ public sealed class ExamPaperAnalysisQueryHandler(IApplicationDbContext db) : IR
                 return Result<object>.Failure("NOT_FOUND: Chưa có yêu cầu chuẩn bị đề.");
 
             var requiredSetCount = session.RequiredSetCount.Value;
-            var counts = await ExamReuseRules.Counts(db, r.Id, ct);
-            var sampleIds = await db.ExamSetQuestions.AsNoTracking()
-                .Where(esq => esq.ExamSet.CourseId == courseId && esq.ExamSet.IsSampleSet && esq.ExamSet.IsActive && esq.ExamSet.Status != ExamSetStatus.Rejected)
-                .Select(esq => esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId)
-                .Distinct()
-                .ToListAsync(ct);
+            var sessionCounts = await ExamReuseRules.SessionOnlyCountsAsync(db, r.Id, ct);
+            var semesterCounts = await ExamReuseRules.Counts(db, r.Id, ct);
+            var semesterDenominator = await ExamReuseRules.GetEffectiveSemesterSetDenominatorAsync(db, session, [], ct);
+            var effectiveSemesterDenominator = Math.Max(requiredSetCount, semesterDenominator);
 
             var bank = await db.ExamQuestions.AsNoTracking().Where(q => q.CourseId == courseId && !q.IsPaperCopy && q.IsActive && !q.IsDeleted &&
                 q.ApprovalStatus == ApprovalStatus.Approved && q.CloId != null && b.CloIds.Contains(q.CloId.Value) &&
-                !sampleIds.Contains(q.Id) && (!q.OriginQuestionId.HasValue || !sampleIds.Contains(q.OriginQuestionId.Value)) &&
                 (q.BankCurationStatus == BankCurationStatus.BankReady || q.BankCurationStatus == BankCurationStatus.CuratedIntoBank))
                 .Select(q => new { Source = q.OriginQuestionId ?? q.Id, q.Difficulty }).Distinct().ToListAsync(ct);
 
@@ -80,21 +77,32 @@ public sealed class ExamPaperAnalysisQueryHandler(IApplicationDbContext db) : IR
 
             List<DifficultyCapacity> Evaluate(int percent)
             {
-                var limit = ExamReuseRules.Limit(requiredSetCount, percent);
+                var sessionLimit = ExamReuseRules.Limit(requiredSetCount, percent);
+                var semesterLimit = ExamReuseRules.Limit(effectiveSemesterDenominator, percent);
                 return new[] { ("easy", b.EasyCount), ("medium", b.MediumCount), ("hard", b.HardCount) }.Select(d =>
                 {
                     var questions = bank.Where(q => q.Difficulty == d.Item1).ToList();
-                    var capacity = questions.Sum(q => (long)Math.Min(remainingPapers, Math.Max(0, limit - counts.GetValueOrDefault(q.Source))));
+                    var capacity = questions.Sum(q => (long)Math.Min(
+                        remainingPapers,
+                        Math.Min(
+                            Math.Max(0, sessionLimit - sessionCounts.GetValueOrDefault(q.Source)),
+                            Math.Max(0, semesterLimit - semesterCounts.GetValueOrDefault(q.Source)))));
                     var required = (long)remainingPapers * d.Item2;
                     var missing = Math.Max(0, required - capacity);
+                    var effectivePerQuestionCap = Math.Max(1, Math.Min(sessionLimit, remainingPapers));
                     var additional = remainingPapers == 0 ? 0 : Math.Max(Math.Max(0, d.Item2 - questions.Count),
-                        (long)Math.Ceiling(missing / (decimal)Math.Min(limit, remainingPapers)));
+                        (long)Math.Ceiling(missing / (decimal)effectivePerQuestionCap));
                     return new DifficultyCapacity(d.Item1, required, questions.Count, capacity, missing, additional);
                 }).ToList();
             }
 
-            int? suggested = Enumerable.Range(10, 41).Where(p => counts.Values.All(v => v <= ExamReuseRules.Limit(requiredSetCount, p)) &&
-                Evaluate(p).All(d => d.AdditionalQuestionsRequired == 0)).Select(p => (int?)p).FirstOrDefault();
+            int? suggested = Enumerable.Range(10, 41)
+                .Where(p =>
+                    sessionCounts.Values.All(v => v <= ExamReuseRules.Limit(requiredSetCount, p))
+                    && sessionCounts.Keys.All(qId => semesterCounts.GetValueOrDefault(qId) <= ExamReuseRules.Limit(effectiveSemesterDenominator, p))
+                    && Evaluate(p).All(d => d.AdditionalQuestionsRequired == 0))
+                .Select(p => (int?)p)
+                .FirstOrDefault();
 
             return Result<object>.Success(new ExamCapacityReport(
                 requiredSetCount,

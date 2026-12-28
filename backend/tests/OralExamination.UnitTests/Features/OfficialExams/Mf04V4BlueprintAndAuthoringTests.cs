@@ -2587,15 +2587,24 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
                     {
                         OrderIndex = 1,
                         Title = "Speaking & Writing",
-                        DurationMinutes = 30,
+                        DurationMinutes = 15,
                         Slots =
                         [
                             new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = typeCloze.Id, MaxPoints = 2m, InputMode = null, GradingMode = null },
                             new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 2, QuestionTypeId = typeStimulus.Id, MaxPoints = 2m, InputMode = null, GradingMode = null, MinSubItems = 3, MaxSubItems = 3 },
-                            new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 3, QuestionTypeId = typeWriting.Id, MaxPoints = 2m, InputMode = null, GradingMode = null },
-                            new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 4, QuestionTypeId = typeReproduction.Id, MaxPoints = 1m, InputMode = null, GradingMode = null, ContextSourceGlobalOrderIndex = 3, KeepStimulusVisible = false },
-                            new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 5, QuestionTypeId = typeRoleplay.Id, MaxPoints = 1.5m, InputMode = null, GradingMode = null, HasFollowUp = true, MaxFollowUpQuestions = 2 },
-                            new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 6, QuestionTypeId = typeAudioQa.Id, MaxPoints = 1.5m, InputMode = null, GradingMode = null, MinSubItems = 2, MaxSubItems = 2, KeepStimulusVisible = false }
+                            new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 3, QuestionTypeId = typeWriting.Id, MaxPoints = 2m, InputMode = null, GradingMode = null }
+                        ]
+                    },
+                    new SaveOfficialBlueprintSectionInput
+                    {
+                        OrderIndex = 2,
+                        Title = "Follow-up & Audio QA",
+                        DurationMinutes = 15,
+                        Slots =
+                        [
+                            new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = typeReproduction.Id, MaxPoints = 1m, InputMode = null, GradingMode = null, ContextSourceGlobalOrderIndex = 3, KeepStimulusVisible = false },
+                            new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 2, QuestionTypeId = typeRoleplay.Id, MaxPoints = 1.5m, InputMode = null, GradingMode = null, HasFollowUp = true, MaxFollowUpQuestions = 2 },
+                            new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 3, QuestionTypeId = typeAudioQa.Id, MaxPoints = 1.5m, InputMode = null, GradingMode = null, MinSubItems = 2, MaxSubItems = 2, KeepStimulusVisible = false }
                         ]
                     }
                 ]
@@ -2604,7 +2613,7 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
             head.Role), default);
 
         entDefaultRes.IsSuccess.Should().BeTrue(entDefaultRes.Error);
-        var savedSlots = entDefaultRes.Value!.Blueprint.Sections.Single().Slots.OrderBy(s => s.GlobalOrderIndex).ToList();
+        var savedSlots = entDefaultRes.Value!.Blueprint.Sections.SelectMany(s => s.Slots).OrderBy(s => s.GlobalOrderIndex).ToList();
         savedSlots.Should().OnlyContain(s => s.InputMode == ExamInputMode.VoiceOnly && s.TranscriptBufferSeconds == null);
         savedSlots[0].GradingMode.Should().Be(SlotGradingMode.AudioNativeRubric);
         savedSlots[1].GradingMode.Should().Be(SlotGradingMode.AudioNativeRubric);

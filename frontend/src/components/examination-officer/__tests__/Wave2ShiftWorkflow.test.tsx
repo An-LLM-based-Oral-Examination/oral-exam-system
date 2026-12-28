@@ -503,6 +503,7 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
     )
 
     const openBtn = await screen.findByRole('button', { name: 'Tạo đợt thi' })
+    await waitFor(() => expect(openBtn).toBeEnabled())
     fireEvent.click(openBtn)
 
     // Advance from Step 1 -> Step 2 (both FE and RE exist, so openCreateShift defaults to FE)

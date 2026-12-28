@@ -279,7 +279,7 @@ public sealed class Wave1StabilizationRegressionTests
     // D2: GenerateOfficialExamFollowUp AiRoleplay system error/timeout flags failed + IsSuspicious + Vietnamese reason
     // =========================================================================
 
-    [Theory(DisplayName = "D2: GenerateOfficialExamFollowUp trên slot AiRoleplay khi lỗi hệ thống/timeout đặt GradingStatus=failed, IsSuspicious=true và SuspiciousReason tiếng Việt")]
+    [Theory(DisplayName = "D2 (P1-6): GenerateOfficialExamFollowUp trên slot AiRoleplay khi lỗi hệ thống/timeout giữ GradingStatus=pending & job=pending để Worker chấm lượt đã nói")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task D2_GenerateOfficialExamFollowUp_AiRoleplaySystemErrorOrTimeout_MarksFailedAndSuspiciousWithVietnameseReason(bool simulateTimeout)
@@ -390,13 +390,11 @@ public sealed class Wave1StabilizationRegressionTests
 
         var persistedSub = await db.ExamQuestionSubmissions.AsNoTracking().SingleAsync(s => s.Id == submission.Id);
         persistedSub.FollowUpGenerationStatus.Should().Be(OfficialExamRules.FollowUpStatusSkippedSystemError);
-        persistedSub.GradingStatus.Should().Be("failed");
-        persistedSub.IsSuspicious.Should().BeTrue();
-        persistedSub.SuspiciousReason.Should().Be("[SYSTEM_FALLBACK] Lượt hỏi phụ AI Roleplay không khả dụng — cần Giảng viên hậu kiểm.");
+        persistedSub.GradingStatus.Should().Be("pending");
 
         var persistedJob = await db.GradingJobs.AsNoTracking().SingleAsync(j => j.Id == job.Id);
-        persistedJob.Status.Should().Be("completed");
-        persistedJob.LastError.Should().Contain("FOLLOW_UP_UNAVAILABLE");
+        persistedJob.Status.Should().Be("pending");
+        persistedJob.LastError.Should().BeNull();
     }
 
     [Fact(DisplayName = "D2 (edge): AiRoleplay giữ nguyên SuspiciousReason có sẵn khi fallback và slot thường (OralStandard) không bị gắn lỗi AI Roleplay")]
@@ -478,8 +476,8 @@ public sealed class Wave1StabilizationRegressionTests
         var rpRes = await handler.Handle(new GenerateOfficialExamFollowUpCommand(student.Id, ticket.Id, subRoleplay.Id, LaptopA, rawToken), default);
         rpRes.IsSuccess.Should().BeTrue(rpRes.Error);
         var savedRp = await db.ExamQuestionSubmissions.AsNoTracking().SingleAsync(s => s.Id == subRoleplay.Id);
-        savedRp.GradingStatus.Should().Be("failed");
-        savedRp.IsSuspicious.Should().BeTrue();
+        savedRp.FollowUpGenerationStatus.Should().Be(OfficialExamRules.FollowUpStatusSkippedSystemError);
+        savedRp.GradingStatus.Should().Be("pending");
         savedRp.SuspiciousReason.Should().Be("[EXISTING_NOTE] Đã gắn cờ trước đó.");
 
         var stdRes = await handler.Handle(new GenerateOfficialExamFollowUpCommand(student.Id, ticket.Id, subStd.Id, LaptopA, rawToken), default);

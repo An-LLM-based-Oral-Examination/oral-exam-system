@@ -255,9 +255,10 @@ public class Task09OfficialAuthorizationTests
             SampleAnswer = "Đáp án mẫu đạt chuẩn tối thiểu 50 ký tự phục vụ kiểm thử phân quyền phê duyệt bộ đề thi thật.",
             ApprovalStatus = ApprovalStatus.SubmittedForReview, IsActive = false
         };
-        var approveSet = new ExamSet { CourseId = course.Id, StructureId = Guid.NewGuid(), SetCode = "APPROVE", Status = ExamSetStatus.SubmittedForReview };
+        var sharedStructureId = Guid.NewGuid();
+        var approveSet = new ExamSet { CourseId = course.Id, StructureId = sharedStructureId, SetCode = "APPROVE", Status = ExamSetStatus.SubmittedForReview };
         approveSet.ExamSetQuestions.Add(new ExamSetQuestion { ExamSetId = approveSet.Id, ExamQuestionId = approveQuestion.Id, OrderIndex = 1 });
-        var handedSet = new ExamSet { CourseId = course.Id, StructureId = Guid.NewGuid(), SetCode = "HANDOVER", Status = ExamSetStatus.Official };
+        var handedSet = new ExamSet { CourseId = course.Id, StructureId = sharedStructureId, SetCode = "HANDOVER", Status = ExamSetStatus.Official };
         context.Rubrics.Add(approveRubric);
         context.ExamQuestions.Add(approveQuestion);
         await context.SaveChangesAsync();
@@ -311,9 +312,10 @@ public class Task09OfficialAuthorizationTests
             SampleAnswer = "Đáp án mẫu đạt chuẩn tối thiểu 50 ký tự phục vụ kiểm thử phân quyền phê duyệt bộ đề thi thật.",
             ApprovalStatus = ApprovalStatus.SubmittedForReview, IsActive = false
         };
-        var approveSet = new ExamSet { CourseId = course.Id, StructureId = Guid.NewGuid(), SetCode = "APPROVE", Status = ExamSetStatus.SubmittedForReview };
+        var sharedStructureId = Guid.NewGuid();
+        var approveSet = new ExamSet { CourseId = course.Id, StructureId = sharedStructureId, SetCode = "APPROVE", Status = ExamSetStatus.SubmittedForReview };
         approveSet.ExamSetQuestions.Add(new ExamSetQuestion { ExamSetId = approveSet.Id, ExamQuestionId = approveQuestion.Id, OrderIndex = 1 });
-        var handedSet = new ExamSet { CourseId = course.Id, StructureId = Guid.NewGuid(), SetCode = "HANDOVER", Status = ExamSetStatus.Official };
+        var handedSet = new ExamSet { CourseId = course.Id, StructureId = sharedStructureId, SetCode = "HANDOVER", Status = ExamSetStatus.Official };
         context.Rubrics.Add(approveRubric);
         context.ExamQuestions.Add(approveQuestion);
         await context.SaveChangesAsync();

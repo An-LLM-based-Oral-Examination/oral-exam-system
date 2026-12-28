@@ -16,6 +16,20 @@ internal static class OfficialExamTicketScoreHelper
     public static bool HasPendingPronunciationReview(StudentExamTicket ticket) =>
         !IsAbsentOrSuspended(ticket) && ticket.Submissions.Any(s => s.RequiresPronunciationReview);
 
+    public static bool IsUnconfirmedAiRoleplayOutageSubmission(ExamQuestionSubmission submission) =>
+        !string.Equals(submission.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase)
+        && string.Equals(
+            submission.FollowUpGenerationStatus,
+            OfficialExamRules.FollowUpStatusSkippedSystemError,
+            StringComparison.OrdinalIgnoreCase)
+        && !string.Equals(submission.GradingStatus, "audited", StringComparison.OrdinalIgnoreCase);
+
+    public static bool HasPendingAiRoleplayOutageReview(StudentExamTicket ticket) =>
+        !ticket.IsLocked
+        && !IsAbsentOrSuspended(ticket)
+        && (ticket.Submissions ?? Array.Empty<ExamQuestionSubmission>())
+            .Any(IsUnconfirmedAiRoleplayOutageSubmission);
+
     public static bool IsAbsentOrSuspended(StudentExamTicket ticket) =>
         IsAbsent(ticket) || IsSuspended(ticket);
 

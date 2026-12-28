@@ -569,10 +569,14 @@ public sealed class Mf04PrepSetupAuditRegressionTests
         shortBatch.IsSuccess.Should().BeFalse();
         shortBatch.Error.Should().StartWith("UNPROCESSABLE: SHIFT_DURATION_TOO_SHORT:");
 
-        // Ca 45 phút vẫn được tạo dù Khung đề hiện hành đang là 60 phút (TBM có thể chỉnh khung đề trước khi bàn giao;
-        // cổng PublishExamShift vẫn kiểm tra khớp Khung đề khi mở đề thi).
-        var validOpen = await openHandler.Handle(new OpenExamShiftCommand(
+        // P1-5: Ca 45 phút bị chặn khi Khung đề hiện hành là 60 phút (< blueprintMinutes)
+        var shortBlueprintOpen = await openHandler.Handle(new OpenExamShiftCommand(
             officer.Id, session.Id, "Ca 45p", "Lab 101", startDate, startDate.AddMinutes(45), proctor.Id, examiner.Id), default);
+        shortBlueprintOpen.IsSuccess.Should().BeFalse();
+        shortBlueprintOpen.Error.Should().StartWith("UNPROCESSABLE: SHIFT_DURATION_SHORTER_THAN_BLUEPRINT");
+
+        var validOpen = await openHandler.Handle(new OpenExamShiftCommand(
+            officer.Id, session.Id, "Ca 60p", "Lab 101", startDate, startDate.AddMinutes(60), proctor.Id, examiner.Id), default);
         validOpen.IsSuccess.Should().BeTrue(validOpen.Error);
 
         var updateHandler = new UpdateExamShiftCommandHandler(db);
@@ -580,6 +584,11 @@ public sealed class Mf04PrepSetupAuditRegressionTests
             officer.Id, UserRole.ExaminationOfficer, validOpen.Value!.Id, "Ca rút ngắn", "Lab 101", startDate, startDate.AddMinutes(40), proctor.Id, examiner.Id), default);
         shortUpdate.IsSuccess.Should().BeFalse();
         shortUpdate.Error.Should().StartWith("UNPROCESSABLE: SHIFT_DURATION_TOO_SHORT:");
+
+        var shortBlueprintUpdate = await updateHandler.Handle(new UpdateExamShiftCommand(
+            officer.Id, UserRole.ExaminationOfficer, validOpen.Value!.Id, "Ca ngắn hơn blueprint", "Lab 101", startDate, startDate.AddMinutes(50), proctor.Id, examiner.Id), default);
+        shortBlueprintUpdate.IsSuccess.Should().BeFalse();
+        shortBlueprintUpdate.Error.Should().StartWith("UNPROCESSABLE: SHIFT_DURATION_SHORTER_THAN_BLUEPRINT");
     }
 
     [Fact]

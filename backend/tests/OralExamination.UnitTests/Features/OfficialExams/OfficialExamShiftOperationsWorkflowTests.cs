@@ -794,10 +794,14 @@ public sealed class OfficialExamShiftOperationsWorkflowTests
         preFinalizePublish.Error.Should().Be(PublishGradesErrors.GradingNotFinalized);
 
         var ov2 = await overviewHandler.Handle(new GetShiftOverviewQuery(fixture.Shift.Id, fixture.Officer.Id, UserRole.ExaminationOfficer), CancellationToken.None);
-        ov2.Value.Summary.CanMarkAbsent.Should().BeFalse();
+        // KT-10: ExaminationOfficer is permitted to seal unlocked [ABSENT] tickets early before FinalizeShiftGrading.
+        ov2.Value.Summary.CanMarkAbsent.Should().BeTrue();
         ov2.Value.Summary.CanFinalizeGrading.Should().BeTrue();
         ov2.Value.Summary.CanPublishGrades.Should().BeFalse();
         ov2.Value.Summary.AbsentCount.Should().Be(1);
+
+        var ov2Examiner = await overviewHandler.Handle(new GetShiftOverviewQuery(fixture.Shift.Id, fixture.Examiner.Id, UserRole.Lecturer), CancellationToken.None);
+        ov2Examiner.Value.Summary.CanMarkAbsent.Should().BeFalse();
 
         // Step 6: Assigned Examiner finalizes all 4 tickets atomically
         var finalizeRes = await finalizeHandler.Handle(new FinalizeShiftGradingCommand(fixture.Examiner.Id, fixture.Shift.Id), CancellationToken.None);

@@ -39,6 +39,11 @@ public sealed class SubmitExamAssignmentCommandHandler(IApplicationDbContext db)
             .Include(a => a.Session)
             .FirstOrDefaultAsync(a => a.Id == c.AssignmentId, ct);
         if (assignment is null || assignment.LecturerId != c.ActorId) return Fail(OfficialExamErrors.Forbidden);
+        if (assignment.SessionId.HasValue
+            && assignment.Session is not null
+            && assignment.Session.ExamStructureId.HasValue
+            && assignment.StructureId != assignment.Session.ExamStructureId.Value)
+            return Fail("CONFLICT: ASSIGNMENT_BLUEPRINT_OUTDATED: Bộ đề/phân công thuộc phiên bản Khung đề cũ không còn khớp với Khung đề hiện tại của kỳ thi.");
         if (assignment.Deadline <= DateTime.UtcNow ||
             (assignment.SessionId.HasValue && assignment.Session?.Status != "scheduled"))
             return Fail("VALIDATION: Yêu cầu đã đóng hoặc quá hạn.");
@@ -49,7 +54,7 @@ public sealed class SubmitExamAssignmentCommandHandler(IApplicationDbContext db)
             .Include(p => p.ExamSetQuestions).ThenInclude(q => q.ExamQuestion).ThenInclude(q => q.Rubric).ThenInclude(r => r.Criteria)
             .Where(p => ids.Contains(p.Id))
             .ToListAsync(ct);
-        if (papers.Count != ids.Count || papers.Any(p => p.CreatedBy != c.ActorId || !p.IsActive || p.IsSampleSet ||
+        if (papers.Count != ids.Count || papers.Any(p => p.CreatedBy != c.ActorId || !p.IsActive ||
             p.CourseId != assignment.CourseId || p.StructureId != assignment.StructureId ||
             (!c.ChangeAssignment && p.AssignmentId != assignment.Id)))
             return Fail("VALIDATION: Chỉ gửi bộ đề hợp lệ của bạn và khớp khung đề của yêu cầu.");
@@ -130,7 +135,6 @@ public sealed class SubmitExamAssignmentCommandHandler(IApplicationDbContext db)
                 var usedInApproved = await db.ExamSetQuestions.AsNoTracking().AnyAsync(esq =>
                     esq.ExamSet.StructureId == assignment.StructureId
                     && !batchPaperIds.Contains(esq.ExamSetId)
-                    && !esq.ExamSet.IsSampleSet
                     && esq.ExamSet.IsActive
                     && esq.ExamSet.Status == ExamSetStatus.Official
                     && allBatchList.Contains(esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId),
@@ -143,7 +147,6 @@ public sealed class SubmitExamAssignmentCommandHandler(IApplicationDbContext db)
                 var usedInOwnOtherSet = await db.ExamSetQuestions.AsNoTracking().AnyAsync(esq =>
                     esq.ExamSet.StructureId == assignment.StructureId
                     && !batchPaperIds.Contains(esq.ExamSetId)
-                    && !esq.ExamSet.IsSampleSet
                     && esq.ExamSet.IsActive
                     && esq.ExamSet.Status != ExamSetStatus.Rejected
                     && esq.ExamSet.CreatedBy == c.ActorId

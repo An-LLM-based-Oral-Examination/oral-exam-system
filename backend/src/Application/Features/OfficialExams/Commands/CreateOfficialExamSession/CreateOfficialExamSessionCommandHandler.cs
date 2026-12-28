@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
@@ -14,13 +15,16 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
 {
     private readonly IApplicationDbContext _context;
     private readonly IValidator<CreateOfficialExamSessionCommand> _validator;
+    private readonly TimeProvider _clock;
 
     public CreateOfficialExamSessionCommandHandler(
         IApplicationDbContext context,
-        IValidator<CreateOfficialExamSessionCommand> validator)
+        IValidator<CreateOfficialExamSessionCommand> validator,
+        TimeProvider? clock = null)
     {
         _context = context;
         _validator = validator;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public async Task<Result<OfficialExamSessionResponse>> Handle(CreateOfficialExamSessionCommand request, CancellationToken cancellationToken)
@@ -97,7 +101,14 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
 
         if (semester is not null && !semester.IsActive)
         {
-            return Result<OfficialExamSessionResponse>.Failure("UNPROCESSABLE: Học kỳ được chọn không còn hoạt động.");
+            return Result<OfficialExamSessionResponse>.Failure("UNPROCESSABLE: SEMESTER_CLOSED_OR_ENDED: Học kỳ được chọn không còn hoạt động.");
+        }
+
+        var todayVn = OfficialExamSchedulingHelper.GetTodayVietnam(_clock);
+        if (semester is not null && semester.EndDate != default && semester.EndDate < todayVn)
+        {
+            return Result<OfficialExamSessionResponse>.Failure(
+                $"UNPROCESSABLE: SEMESTER_CLOSED_OR_ENDED: Học kỳ {semester.Code} đã kết thúc vào ngày {semester.EndDate:dd/MM/yyyy}, không thể khởi tạo đợt thi mới.");
         }
 
         if (semester is not null

@@ -26,7 +26,6 @@ internal static class ExamSetOverlapEnricher
         }
 
         var structureIds = examSets
-            .Where(s => !s.IsSampleSet)
             .Select(s => s.StructureId)
             .Distinct()
             .ToList();
@@ -41,7 +40,6 @@ internal static class ExamSetOverlapEnricher
             .Where(esq =>
                 structureIds.Contains(esq.ExamSet.StructureId)
                 && esq.ExamSet.IsActive
-                && !esq.ExamSet.IsSampleSet
                 && (esq.ExamSet.Status == ExamSetStatus.SubmittedForReview
                     || esq.ExamSet.Status == ExamSetStatus.Official))
             .Select(esq => new
@@ -61,7 +59,7 @@ internal static class ExamSetOverlapEnricher
 
         foreach (var examSet in examSets)
         {
-            if (examSet.IsSampleSet || examSet.Questions.Count == 0)
+            if (examSet.Questions.Count == 0)
             {
                 continue;
             }

@@ -300,11 +300,13 @@ public sealed class OfficialExamFollowUpAndScoreAggregationTests
         submission.FollowUpCompensatedSeconds.Should().BePositive();
         if (!succeeds)
         {
-            submission.GradingStatus.Should().Be("failed");
+            // P1-6: Lỗi AI Roleplay giữ job pending để OfficialExamGradingWorker tiếp tục STT + chấm các lượt đã nói (hoặc fail nếu 0 lượt)
+            submission.FollowUpGenerationStatus.Should().Be(OfficialExamRules.FollowUpStatusSkippedSystemError);
+            submission.GradingStatus.Should().Be("pending");
             submission.AiScore.Should().BeNull();
             submission.FinalScore.Should().BeNull();
-            job.Status.Should().Be("completed");
-            job.LastError.Should().Contain("FOLLOW_UP_UNAVAILABLE");
+            job.Status.Should().Be("pending");
+            job.LastError.Should().BeNull();
         }
     }
 

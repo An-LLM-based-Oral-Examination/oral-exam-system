@@ -74,11 +74,6 @@ public sealed class DeleteExamSetCommandHandler(IApplicationDbContext context)
         }
 
         var isDeptHead = string.Equals(actor.Role, UserRole.DepartmentHead, StringComparison.OrdinalIgnoreCase);
-        if (examSet.IsSampleSet)
-        {
-            return Result.Failure(
-                "FORBIDDEN: Đề mẫu đã được lưu trữ.");
-        }
 
         var canDeleteExamSet = actor.Role switch
         {
@@ -94,7 +89,6 @@ public sealed class DeleteExamSetCommandHandler(IApplicationDbContext context)
         }
 
         if (isDeptHead
-            && !examSet.IsSampleSet
             && examSet.Status is ExamSetStatus.Draft or ExamSetStatus.NeedsRevision
             && examSet.CreatedBy != actor.Id)
         {
@@ -113,7 +107,7 @@ public sealed class DeleteExamSetCommandHandler(IApplicationDbContext context)
                 "CONFLICT: Bộ đề theo phân công phải được xử lý qua luồng chuẩn bị đề để giữ lịch sử phiên bản.");
         }
 
-        if (!examSet.IsSampleSet && examSet.Status is not (ExamSetStatus.Draft or ExamSetStatus.NeedsRevision or ExamSetStatus.Rejected))
+        if (examSet.Status is not (ExamSetStatus.Draft or ExamSetStatus.NeedsRevision or ExamSetStatus.Rejected))
         {
             return Result.Failure(
                 "CONFLICT: Chỉ có thể xóa bộ đề đang ở trạng thái DRAFT, NEEDS_REVISION hoặc REJECTED.");
@@ -137,6 +131,7 @@ public sealed class DeleteExamSetCommandHandler(IApplicationDbContext context)
             context.ExamSetQuestions.RemoveRange(releasedLinks);
             examSet.ExamSetQuestions.Clear();
             await ExamPaperRules.RetireUnreferencedPaperCopiesAsync(context, examSet.Id, releasedLinks, cancellationToken);
+            await ExamPaperRules.RetireOrphanedInlineDraftSourcesAsync(context, examSet.Id, releasedLinks, cancellationToken);
         }
 
         examSet.IsActive = false;

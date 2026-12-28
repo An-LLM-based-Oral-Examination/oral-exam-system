@@ -118,10 +118,28 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
             return Result<ReorganizeSessionShiftsResponse>.Failure($"NOT_FOUND: {OfficialExamErrors.SessionNotFound}");
         }
 
+        if (string.Equals(session.Status, "concluded", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(session.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+        {
+            return Result<ReorganizeSessionShiftsResponse>.Failure(
+                "CONFLICT: SESSION_CONCLUDED_OR_CANCELLED: Kỳ thi đã kết thúc hoặc đã hủy, không thể tổ chức lại ca thi.");
+        }
+
         if (!string.Equals(session.Status, "scheduled", StringComparison.OrdinalIgnoreCase))
         {
             return Result<ReorganizeSessionShiftsResponse>.Failure(
                 "CONFLICT: Chỉ có thể tổ chức lại ca thi khi đợt thi đang ở trạng thái Đã lên lịch.");
+        }
+
+        var semesterOpenError = await OfficialExamSchedulingHelper.ValidateSemesterOpenForSetupAsync(
+            context,
+            session.SemesterId,
+            session.CourseId,
+            cancellationToken,
+            _clock);
+        if (semesterOpenError is not null)
+        {
+            return Result<ReorganizeSessionShiftsResponse>.Failure(semesterOpenError);
         }
 
         var allSessionShifts = await context.RealExamSessionShifts
@@ -329,6 +347,17 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
                 $"UNPROCESSABLE: SHIFT_DURATION_TOO_SHORT: Độ dài ca thi ({(int)Math.Floor(durationMinutes)} phút) phải tối thiểu {OfficialExamRules.MinShiftDurationMinutes} phút.");
         }
 
+        var blueprintMinutes = await ExamPaperRules.ResolveBlueprintDurationMinutesAsync(
+            context,
+            session.Id,
+            session.ExamStructureId,
+            cancellationToken);
+        if (blueprintMinutes.HasValue && durationMinutes < blueprintMinutes.Value)
+        {
+            return Result<ReorganizeSessionShiftsResponse>.Failure(
+                ExamPaperRules.BuildShortShiftDurationError(durationMinutes, blueprintMinutes.Value));
+        }
+
         var semesterWindowError = await OfficialExamSchedulingHelper.ValidateShiftWithinSemesterAsync(
             context,
             session.SemesterId,
@@ -524,6 +553,14 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
             await context.SaveChangesAsync(cancellationToken);
         }
 
+        var bufferWarning = await ExamPaperRules.ResolveTightShiftBufferWarningAsync(
+            context,
+            session.Id,
+            blueprintMinutes,
+            session.CourseId,
+            simulatedShiftWindows.Select(s => (s.EndTime - s.StartTime).TotalMinutes),
+            cancellationToken);
+
         return Result<ReorganizeSessionShiftsResponse>.Success(new ReorganizeSessionShiftsResponse(
             session.Id,
             isMerge ? ShiftReorganizeOperations.MergeIntoShift : ShiftReorganizeOperations.SplitToNewShift,
@@ -538,7 +575,8 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
             CurrentRequiredSetCount: demandSummary.CurrentRequiredSetCount,
             MinimumRequiredSetCount: demandSummary.MinimumRequiredSetCount,
             Conflicts: conflictResult.Conflicts,
-            RoomPreviews: roomPreviews));
+            RoomPreviews: roomPreviews,
+            BufferWarning: bufferWarning));
     }
 
     private async Task<Result<ReorganizeSessionShiftsResponse>> HandleDissolveAsync(
@@ -946,6 +984,19 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
             await context.SaveChangesAsync(cancellationToken);
         }
 
+        var blueprintMinutes = await ExamPaperRules.ResolveBlueprintDurationMinutesAsync(
+            context,
+            session.Id,
+            session.ExamStructureId,
+            cancellationToken);
+        var bufferWarning = await ExamPaperRules.ResolveTightShiftBufferWarningAsync(
+            context,
+            session.Id,
+            blueprintMinutes,
+            session.CourseId,
+            simulatedRemainingShifts.Select(s => (s.EndTime - s.StartTime).TotalMinutes),
+            cancellationToken);
+
         return Result<ReorganizeSessionShiftsResponse>.Success(new ReorganizeSessionShiftsResponse(
             session.Id,
             ShiftReorganizeOperations.DissolveShifts,
@@ -960,7 +1011,8 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
             CurrentRequiredSetCount: demandSummary.CurrentRequiredSetCount,
             MinimumRequiredSetCount: demandSummary.MinimumRequiredSetCount,
             Conflicts: conflicts,
-            RoomPreviews: roomPreviews));
+            RoomPreviews: roomPreviews,
+            BufferWarning: bufferWarning));
     }
 
     private async Task<ConflictDetectionResult> DetectConflictsAndSuggestAsync(

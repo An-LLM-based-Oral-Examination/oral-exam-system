@@ -45,17 +45,31 @@ public sealed class PublishExamShiftCommandHandler(IApplicationDbContext context
             return Result.Failure(OfficialExamErrors.ShiftNotScheduledForPublish);
         }
 
-        var sessionStatus = shift.Session?.Status
-            ?? await context.OfficialExamSessions
-                .AsNoTracking()
-                .Where(s => s.Id == shift.SessionId)
-                .Select(s => s.Status)
-                .FirstOrDefaultAsync(cancellationToken);
+        var sessionMeta = await context.OfficialExamSessions
+            .AsNoTracking()
+            .Where(s => s.Id == shift.SessionId)
+            .Select(s => new { s.Status, s.SemesterId, s.CourseId })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        var sessionStatus = shift.Session?.Status ?? sessionMeta?.Status;
 
         if (string.Equals(sessionStatus, "concluded", StringComparison.OrdinalIgnoreCase)
             || string.Equals(sessionStatus, "cancelled", StringComparison.OrdinalIgnoreCase))
         {
-            return Result.Failure("CONFLICT: Kỳ thi đã kết thúc hoặc đã hủy, không thể mở đề thi.");
+            return Result.Failure("CONFLICT: SESSION_CONCLUDED_OR_CANCELLED: Kỳ thi đã kết thúc hoặc đã hủy, không thể mở đề thi.");
+        }
+
+        if (sessionMeta is not null)
+        {
+            var semesterOpenError = await OfficialExamSchedulingHelper.ValidateSemesterOpenForSetupAsync(
+                context,
+                sessionMeta.SemesterId,
+                sessionMeta.CourseId,
+                cancellationToken);
+            if (semesterOpenError is not null)
+            {
+                return Result.Failure(semesterOpenError);
+            }
         }
 
         if (shift.EndTime != default && DateTime.UtcNow >= OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime))

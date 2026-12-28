@@ -422,7 +422,8 @@ export function ExaminationOfficerAppealCoursesPage() {
               setStatusFilter('ALL')
             }}
             className="w-full shrink-0 sm:w-56"
-            menuMinWidth={240}
+            matchTriggerWidth
+            followTrigger
             wrapOptions
             buttonClassName={eoUi.filterButton}
           />

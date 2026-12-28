@@ -49,7 +49,6 @@ public static class OfficialExamHandedOverSetResolver
             .Where(ss => ss.SessionId == sessionId
                 && ss.RevokedAt == null
                 && ss.ExamSet.IsActive
-                && !ss.ExamSet.IsSampleSet
                 && ss.ExamSet.Status == ExamSetStatus.Official);
 
     public static Task<List<OfficialExamSessionSet>> GetActiveSessionSetsAsync(

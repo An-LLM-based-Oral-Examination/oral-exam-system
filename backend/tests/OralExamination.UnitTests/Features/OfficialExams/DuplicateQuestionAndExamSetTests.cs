@@ -54,7 +54,8 @@ public class DuplicateQuestionAndExamSetTests
         var result = await query.Handle(new(s.StructureId, s.Author.Id, s.Author.Role,
             SessionId: s.Session.Id, ExcludeExamSetId: open.Id), default);
         result.IsSuccess.Should().BeTrue(result.Error);
-        result.Value.Items.Should().NotContain(x => x.QuestionId == sampleOnly.Id);
+        // P0-4 Mức 2: IsSampleSet đã ngừng hỗ trợ nên không còn ẩn câu hỏi khỏi kho chọn
+        result.Value.Items.Should().Contain(x => x.QuestionId == sampleOnly.Id);
         var row = result.Value.Items.Single(x => x.QuestionId == s.Source.Id);
         row.UsedCount.Should().Be(1); row.CanSelect.Should().BeFalse();
         (await ExamReuseRules.Counts(s.Db, s.Session.Id, default)).Should().BeEmpty();
@@ -519,15 +520,32 @@ public class DuplicateQuestionAndExamSetTests
     public async Task BlueprintVersionsDoNotChangeExistingAssignments()
     {
         await using var s = new Scenario(); await s.Initialize(); var original = s.StructureId;
+        var standaloneRes = await new CreateExamSetCommandHandler(s.Db).Handle(
+            new(original, s.Course.Id, null, "BANK-V1", [await s.NewSource()], s.Author.Id, s.Author.Role), default);
+        standaloneRes.IsSuccess.Should().BeTrue(standaloneRes.Error);
+        var standaloneSet = await s.Db.ExamSets.SingleAsync(x => x.Id == standaloneRes.Value!.Id);
+
+        var preSwitchDraft = await s.Create("V1-PRE");
+
         (await s.Workflow.Handle(new(s.Session.Id, s.Head.Id, s.Head.Role, PreparationAction.Configure,
             Blueprint: new("Version two", 2, 40, 1, 1, 0, [s.Clo.Id])), default)).IsSuccess.Should().BeTrue();
         s.Session.ExamStructureId.Should().NotBe(original);
         (await s.Db.ExamAuthoringAssignments.SingleAsync()).StructureId.Should().Be(original);
-        var set = await s.Create(); (await s.Submit(set)).IsSuccess.Should().BeTrue();
-        (await new ApproveExamSetCommandHandler(s.Db).Handle(new(set.Id, null, s.Head.Id, s.Head.Role), default)).IsSuccess.Should().BeTrue();
-        // M3 strict blueprint matching: kỳ thi đã cấu hình sang v2 chặn bàn giao bộ đề v1 (MIXED_BLUEPRINT_SETS),
-        // nhưng phân công v1 cũ vẫn giữ nguyên StructureId == v1 và bộ đề v1 vẫn bàn giao được vào kỳ thi chưa gắn khung hoặc gắn đúng v1.
-        var mismatchedDelivery = await s.Workflow.Handle(new(s.Session.Id, s.Head.Id, s.Head.Role, PreparationAction.HandOver, Delivery: new([set.Id])), default);
+
+        // P1-1: Khi kỳ thi đã chuyển sang v2, tạo nháp mới hoặc nộp nháp có sẵn từ phân công v1 cũ đều bị chặn với ASSIGNMENT_BLUEPRINT_OUTDATED
+        var postSwitchCreate = await new CreateExamSetCommandHandler(s.Db).Handle(
+            new(original, s.Course.Id, s.Session.Id, "V1-POST", [await s.NewSource()], s.Author.Id, s.Author.Role, s.AssignmentId), default);
+        postSwitchCreate.IsSuccess.Should().BeFalse();
+        postSwitchCreate.Error.Should().Contain("ASSIGNMENT_BLUEPRINT_OUTDATED:");
+
+        var outdatedSubmit = await s.Submit(preSwitchDraft);
+        outdatedSubmit.IsSuccess.Should().BeFalse();
+        outdatedSubmit.Error.Should().Contain("ASSIGNMENT_BLUEPRINT_OUTDATED:");
+
+        // Bộ đề chủ động (AssignmentId = null) thuộc v1 vẫn nộp, duyệt và bàn giao được cho kỳ thi chưa cấu hình khung đề
+        (await s.Submit(standaloneSet)).IsSuccess.Should().BeTrue();
+        (await new ApproveExamSetCommandHandler(s.Db).Handle(new(standaloneSet.Id, null, s.Head.Id, s.Head.Role), default)).IsSuccess.Should().BeTrue();
+        var mismatchedDelivery = await s.Workflow.Handle(new(s.Session.Id, s.Head.Id, s.Head.Role, PreparationAction.HandOver, Delivery: new([standaloneSet.Id])), default);
         mismatchedDelivery.IsSuccess.Should().BeFalse();
         mismatchedDelivery.Error.Should().Contain("MIXED_BLUEPRINT_SETS");
 
@@ -544,9 +562,9 @@ public class DuplicateQuestionAndExamSetTests
         s.Db.OfficialExamSessions.Add(matchingSession);
         await s.Db.SaveChangesAsync();
 
-        var delivered = await s.Workflow.Handle(new(matchingSession.Id, s.Head.Id, s.Head.Role, PreparationAction.HandOver, Delivery: new([set.Id])), default);
+        var delivered = await s.Workflow.Handle(new(matchingSession.Id, s.Head.Id, s.Head.Role, PreparationAction.HandOver, Delivery: new([standaloneSet.Id])), default);
         delivered.IsSuccess.Should().BeTrue(delivered.Error);
-        (await s.Db.OfficialExamSessionSets.AsNoTracking().SingleAsync(x => x.SessionId == matchingSession.Id && x.ExamSetId == set.Id)).StructureId.Should().Be(original);
+        (await s.Db.OfficialExamSessionSets.AsNoTracking().SingleAsync(x => x.SessionId == matchingSession.Id && x.ExamSetId == standaloneSet.Id)).StructureId.Should().Be(original);
     }
 
     [Fact]
@@ -586,14 +604,20 @@ public class DuplicateQuestionAndExamSetTests
         }
         await s.Db.SaveChangesAsync();
         var duplicates = await ExamPaperRules.Duplicates(s.Db, set, default);
-        // v3: ExamPaperRules.Duplicates quét toàn bộ Ngân hàng bộ đề OFFICIAL của môn học (loại trừ PENDING & SAMPLE)
-        duplicates.Select(x => x.SetCode).Should().BeEquivalentTo("CURRENT_FE", "CURRENT_RE", "PREVIOUS", "OLD");
+        // P0-4 Mức 2: ExamPaperRules.Duplicates quét toàn bộ Ngân hàng bộ đề OFFICIAL của môn học (không lọc IsSampleSet)
+        duplicates.Select(x => x.SetCode).Should().BeEquivalentTo("CURRENT_FE", "CURRENT_RE", "PREVIOUS", "OLD", "SAMPLE");
         duplicates.Should().Contain(x => x.SemesterCode == "SU26" && x.SessionTitle == "PREVIOUS");
         var similarity = await ExamSimilarityRules.Report(s.Db, set.Id, default);
         similarity.ComparedPaper!.SetCode.Should().Be("CURRENT_FE");
         similarity.Questions.Single().Matches.Should().ContainSingle();
         var seededSample = await s.Db.ExamSets.SingleAsync(x => x.CourseId == s.Course.Id && x.IsSampleSet);
         seededSample.IsActive = false;
+        await s.Db.SaveChangesAsync();
+        // P1-7: CURRENT_FE + CURRENT_RE trong cùng (CourseId, SemesterId) đã dùng s.Source.Id 2 lần (> limit 1 với ReusePercent=30) -> bị chặn REUSE_PERCENT_EXCEEDED
+        var blockedBySemesterReuse = await s.Submit(set);
+        blockedBySemesterReuse.IsSuccess.Should().BeFalse();
+        blockedBySemesterReuse.Error.Should().Contain("REUSE_PERCENT_EXCEEDED");
+        s.Session.ReusePercent = 100;
         await s.Db.SaveChangesAsync();
         await s.Approve(set); set.Status.Should().Be(ExamSetStatus.Official);
     }

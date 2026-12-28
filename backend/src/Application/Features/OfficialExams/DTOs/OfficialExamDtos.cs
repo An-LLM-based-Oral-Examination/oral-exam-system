@@ -153,6 +153,9 @@ public sealed class AuditMainSubmissionEvidenceItemDto
 {
     public bool RequiresPronunciationReview { get; set; }
     public string? AnswerStatus { get; set; }
+    public string? GradingStatus { get; set; }
+    public string? FollowUpGenerationStatus { get; set; }
+    public string? GradingFailureCode { get; set; }
     public Guid? SubmissionId { get; set; }
     public Guid ExamQuestionId { get; set; }
     public int OrderIndex { get; set; }
@@ -237,6 +240,11 @@ public sealed class AuditFollowUpEvidenceItemDto
     public Guid? QuestionItemId { get; set; }
     public int FollowUpIndex { get; set; }
     public string? FollowUpPrompt { get; set; }
+    public string? GradingStatus { get; set; } = null;
+    public string? FollowUpGenerationStatus { get; set; } = null;
+    public string? GradingFailureCode { get; set; } = null;
+    public bool IsSuspicious { get; set; } = false;
+    public string? SuspiciousReason { get; set; } = null;
     public string? TranscriptWhisper { get; set; }
     public string? TimestampsWhisper { get; set; }
     public string? AudioR2Url { get; set; }
@@ -492,7 +500,8 @@ public sealed record BatchOpenExamShiftsResponse(
     string ShiftGroupName,
     int CreatedRoomCount,
     int TotalCapacityCreated,
-    IReadOnlyList<ExamShiftResponse> Shifts);
+    IReadOnlyList<ExamShiftResponse> Shifts,
+    string? BufferWarning = null);
 
 public sealed class AutoAllocateSessionStudentsRequest
 {
@@ -522,7 +531,8 @@ public sealed record AutoAllocateSessionStudentsResponse(
     int TotalEligibleStudents,
     int PreviouslyAllocatedCount,
     int NewlyAllocatedCount,
-    IReadOnlyList<AutoAllocatedShiftGroupDto> ShiftGroups);
+    IReadOnlyList<AutoAllocatedShiftGroupDto> ShiftGroups,
+    string? BufferWarning = null);
 
 public sealed class OpenExamShiftRequest
 {
@@ -570,7 +580,8 @@ public sealed record ExamShiftResponse(
     DateTime? GradingFinalizedAt = null,
     DateTime? OriginalStartTime = null,
     DateTime? OriginalEndTime = null,
-    DateTime? ExtendedEndTime = null);
+    DateTime? ExtendedEndTime = null,
+    string? BufferWarning = null);
 
 public sealed class ConfigureOfficialExamFollowUpRequest
 {
@@ -901,6 +912,7 @@ public sealed record BulkExamTicketImportPreview(
     public bool CanCommit => Issues.Count == 0;
     public int TotalRowCount { get; init; } = Rows?.Count ?? ValidRowCount;
     public int ErrorRowCount { get; init; } = CountInvalidRows(Rows);
+    public string? BufferWarning { get; init; }
 
     private static int CountInvalidRows(IReadOnlyList<BulkExamTicketImportPreviewRow>? rows)
     {
@@ -925,7 +937,8 @@ public sealed record BulkExamTicketImportPreview(
 public sealed record BulkExamTicketImportCommitResult(
     Guid ShiftId,
     int CreatedTicketCount,
-    IReadOnlyList<ExamTicketResponse> Tickets);
+    IReadOnlyList<ExamTicketResponse> Tickets,
+    string? BufferWarning = null);
 
 public sealed record StudentWorkstationTicketResponse(
     Guid Id,

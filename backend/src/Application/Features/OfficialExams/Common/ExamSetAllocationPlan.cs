@@ -47,7 +47,7 @@ internal sealed class ExamSetAllocationPlan
         {
             var room = rooms[i];
             if (changes.TryGetValue(room.ShiftId, out var delta))
-                rooms[i] = room with { Assigned = room.Assigned + delta };
+                rooms[i] = room with { Assigned = Math.Max(0, room.Assigned + delta) };
         }
         var minimum = ExamPaperRules.SetDemand(mode, rooms, 0).Minimum;
         return minimum > required.Value

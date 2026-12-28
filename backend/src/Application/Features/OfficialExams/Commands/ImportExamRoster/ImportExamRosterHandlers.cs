@@ -67,10 +67,8 @@ public sealed class CommitExamRosterImportCommandHandler(IApplicationDbContext c
             return Result<BulkExamTicketImportCommitResult>.Failure(validation.Error);
         if (!validation.Value.Preview.CanCommit)
         {
-            var durationIssue = validation.Value.Preview.Issues.FirstOrDefault(issue =>
-                issue.Message.Contains("SHIFT_DURATION_SHORTER_THAN_BLUEPRINT", StringComparison.OrdinalIgnoreCase));
-            if (durationIssue is not null)
-                return Result<BulkExamTicketImportCommitResult>.Failure($"UNPROCESSABLE: {durationIssue.Message}");
+            if (!string.IsNullOrWhiteSpace(validation.Value.ShiftDurationError))
+                return Result<BulkExamTicketImportCommitResult>.Failure(validation.Value.ShiftDurationError);
 
             return Result<BulkExamTicketImportCommitResult>.Failure("CONFLICT: Dữ liệu import không còn hợp lệ; hãy xem preview và sửa toàn bộ lỗi trước khi xác nhận.");
         }
@@ -181,7 +179,8 @@ public sealed class CommitExamRosterImportCommandHandler(IApplicationDbContext c
         return Result<BulkExamTicketImportCommitResult>.Success(new BulkExamTicketImportCommitResult(
             request.ShiftId,
             tickets.Count,
-            ticketResponses));
+            ticketResponses,
+            BufferWarning: validation.Value.BufferWarning));
     }
 
     private static bool IsUniqueViolation(DbUpdateException exception)
@@ -208,7 +207,9 @@ internal static class BulkExamRosterImport
         Guid SessionId,
         BulkExamTicketImportPreview Preview,
         IReadOnlyList<ValidatedRow> Rows,
-        IReadOnlyList<OfficialExamSessionSet> SessionSets);
+        IReadOnlyList<OfficialExamSessionSet> SessionSets,
+        string? BufferWarning,
+        string? ShiftDurationError = null);
 
     internal static async Task<Result<ValidationState>> ValidateAsync(
         IApplicationDbContext context,
@@ -230,7 +231,15 @@ internal static class BulkExamRosterImport
 
         if (string.Equals(shift.Session.Status, "concluded", StringComparison.OrdinalIgnoreCase)
             || string.Equals(shift.Session.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
-            return Result<ValidationState>.Failure("CONFLICT: Không thể nhập danh sách vào kỳ thi đã kết thúc hoặc bị hủy.");
+            return Result<ValidationState>.Failure("CONFLICT: SESSION_CONCLUDED_OR_CANCELLED: Không thể nhập danh sách vào kỳ thi đã kết thúc hoặc bị hủy.");
+
+        var semesterOpenError = await OfficialExamSchedulingHelper.ValidateSemesterOpenForSetupAsync(
+            context,
+            shift.Session.SemesterId,
+            shift.Session.CourseId,
+            cancellationToken);
+        if (semesterOpenError is not null)
+            return Result<ValidationState>.Failure(semesterOpenError);
 
         if (shift.IsExamPublished
             || shift.PublishedAt.HasValue
@@ -345,6 +354,33 @@ internal static class BulkExamRosterImport
         else if (issues.Count == 0 && plannedSets.Count < validRows.Count)
             issues.Add(new(null, $"Thiếu bộ đề HANDED_OVER chưa gán: cần {(plan.Shared ? 1 : validRows.Count)}, hiện có {plannedSets.Count}. Không tạo vé một phần."));
 
+        string? bufferWarning = null;
+        string? shiftDurationError = null;
+        if (shift.StartTime != default && shift.EndTime != default)
+        {
+            var shiftDurationMinutes = (shift.EndTime - shift.StartTime).TotalMinutes;
+            var blueprintMinutes = await ExamPaperRules.ResolveBlueprintDurationMinutesAsync(
+                context,
+                shift.SessionId,
+                shift.Session.ExamStructureId,
+                cancellationToken);
+            if (blueprintMinutes.HasValue && shiftDurationMinutes < blueprintMinutes.Value)
+            {
+                issues.Add(new(null, ExamPaperRules.BuildShortShiftDurationHumanMessage(shiftDurationMinutes, blueprintMinutes.Value)));
+                shiftDurationError = ExamPaperRules.BuildShortShiftDurationError(shiftDurationMinutes, blueprintMinutes.Value);
+            }
+            else
+            {
+                bufferWarning = await ExamPaperRules.ResolveShiftBufferWarningAsync(
+                    context,
+                    shift.SessionId,
+                    blueprintMinutes,
+                    shift.Session.CourseId,
+                    shiftDurationMinutes,
+                    cancellationToken);
+            }
+        }
+
         var orderedIssues = issues.OrderBy(issue => issue.SourceRow ?? 0).ToList();
         var previewRows = normalized.Select(row => new BulkExamTicketImportPreviewRow(
             row.SourceRow,
@@ -360,9 +396,10 @@ internal static class BulkExamRosterImport
             previewRows)
         {
             TotalRowCount = previewRows.Count,
-            ErrorRowCount = previewRows.Count(row => !row.IsValid)
+            ErrorRowCount = previewRows.Count(row => !row.IsValid),
+            BufferWarning = bufferWarning
         };
-        return Result<ValidationState>.Success(new ValidationState(shift.SessionId, preview, validRows, plannedSets));
+        return Result<ValidationState>.Success(new ValidationState(shift.SessionId, preview, validRows, plannedSets, bufferWarning, shiftDurationError));
     }
 
     private static void AddDuplicates<T>(IReadOnlyList<(int SourceRow, string StudentCode, int SeatNumber, string? IpAddress)> rows,

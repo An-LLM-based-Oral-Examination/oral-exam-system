@@ -182,6 +182,8 @@ export function IncidentCenter() {
         label={filters[key]}
         value={value}
         buttonClassName={eoUi.filterButton}
+        matchTriggerWidth
+        followTrigger
         wrapOptions
         options={[
           { value: '', label: filters[key] },

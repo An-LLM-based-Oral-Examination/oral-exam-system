@@ -78,10 +78,26 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
         }
 
         var normalizedSessionStatus = session.Status?.Trim().ToLowerInvariant() ?? "scheduled";
-        if (normalizedSessionStatus is "concluded" or "cancelled" or "grading" or "auditing")
+        if (normalizedSessionStatus is "concluded" or "cancelled")
         {
             return Result<AutoAllocateSessionStudentsResponse>.Failure(
-                "CONFLICT: Không thể phân bổ sinh viên cho kỳ thi đã kết thúc, đã hủy hoặc đang trong giai đoạn chấm/hậu kiểm.");
+                "CONFLICT: SESSION_CONCLUDED_OR_CANCELLED: Không thể phân bổ sinh viên cho kỳ thi đã kết thúc hoặc đã hủy.");
+        }
+
+        if (normalizedSessionStatus is "grading" or "auditing")
+        {
+            return Result<AutoAllocateSessionStudentsResponse>.Failure(
+                "CONFLICT: Không thể phân bổ sinh viên cho kỳ thi đang trong giai đoạn chấm/hậu kiểm.");
+        }
+
+        var semesterOpenError = await OfficialExamSchedulingHelper.ValidateSemesterOpenForSetupAsync(
+            context,
+            session.ResolvedSemesterId,
+            session.CourseId,
+            cancellationToken);
+        if (semesterOpenError is not null)
+        {
+            return Result<AutoAllocateSessionStudentsResponse>.Failure(semesterOpenError);
         }
 
         var candidates = await context.OfficialExamCandidates
@@ -155,6 +171,35 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
         }
 
         var targetShifts = targetShiftsResult.Value;
+        var blueprintMinutes = await ExamPaperRules.ResolveBlueprintDurationMinutesAsync(
+            context,
+            session.Id,
+            session.ExamStructureId,
+            cancellationToken);
+        var scheduledTargetShifts = targetShifts
+            .Where(shift => shift.StartTime != default && shift.EndTime != default)
+            .ToList();
+        if (blueprintMinutes.HasValue)
+        {
+            var tooShortShift = scheduledTargetShifts.FirstOrDefault(shift =>
+                (shift.EndTime - shift.StartTime).TotalMinutes < blueprintMinutes.Value);
+            if (tooShortShift is not null)
+            {
+                return Result<AutoAllocateSessionStudentsResponse>.Failure(
+                    ExamPaperRules.BuildShortShiftDurationError(
+                        (tooShortShift.EndTime - tooShortShift.StartTime).TotalMinutes,
+                        blueprintMinutes.Value));
+            }
+        }
+
+        var bufferWarning = await ExamPaperRules.ResolveTightShiftBufferWarningAsync(
+            context,
+            session.Id,
+            blueprintMinutes,
+            session.CourseId,
+            scheduledTargetShifts.Select(shift => (shift.EndTime - shift.StartTime).TotalMinutes),
+            cancellationToken);
+
         var ticketsByShift = existingSessionTickets
             .GroupBy(ticket => ticket.ShiftId)
             .ToDictionary(group => group.Key, group => group.ToList());
@@ -334,7 +379,8 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
             totalEligibleStudents,
             previouslyAllocatedCount,
             unallocatedStudents.Count,
-            responseGroups));
+            responseGroups,
+            BufferWarning: bufferWarning));
     }
 
     private static Result<List<RealExamSessionShift>> FilterTargetShifts(

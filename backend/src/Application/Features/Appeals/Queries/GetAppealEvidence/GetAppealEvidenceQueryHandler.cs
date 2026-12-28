@@ -44,7 +44,7 @@ public sealed class GetAppealEvidenceQueryHandler : IRequestHandler<GetAppealEvi
             .Select(u => new { u.Id, u.Role })
             .FirstOrDefaultAsync(cancellationToken);
 
-        if (actor is null || actor.Role is not (UserRole.Lecturer or UserRole.ExaminationOfficer))
+        if (actor is null || actor.Role is not (UserRole.Lecturer or UserRole.DepartmentHead or UserRole.ExaminationOfficer))
         {
             return Result<AuditEvidenceItemDto>.Failure(
                 "FORBIDDEN: Chỉ giảng viên được phân công chấm lại hoặc Cán bộ Khảo thí mới có quyền xem bằng chứng phúc khảo.");
@@ -59,7 +59,7 @@ public sealed class GetAppealEvidenceQueryHandler : IRequestHandler<GetAppealEvi
             return Result<AuditEvidenceItemDto>.Failure("NOT_FOUND: Đơn phúc khảo không tồn tại.");
         }
 
-        if (actor.Role == UserRole.Lecturer)
+        if (actor.Role is UserRole.Lecturer or UserRole.DepartmentHead)
         {
             var isAssignedToActor = appeal.AssignedTo == actor.Id;
             var isAllowedStatus = appeal.Status is AppealStatus.AssignedToLecturer
@@ -161,7 +161,7 @@ public sealed class GetAppealEvidenceQueryHandler : IRequestHandler<GetAppealEvi
                     && _pronunciationService.IsEnabledForCourse(courseInfo.ProgramCode));
         }
 
-        var isScopedLecturerAppeal = actor.Role == UserRole.Lecturer
+        var isScopedLecturerAppeal = actor.Role is UserRole.Lecturer or UserRole.DepartmentHead
             && (appeal.SubmissionId.HasValue || appeal.TargetQuestionId.HasValue || appeal.TargetItemId.HasValue);
 
         if (!isScopedLecturerAppeal)

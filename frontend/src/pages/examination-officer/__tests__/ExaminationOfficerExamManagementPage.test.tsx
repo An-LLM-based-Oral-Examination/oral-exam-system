@@ -285,7 +285,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Tạo đợt thi' }))
     const unscopedDialog = await screen.findByRole('dialog', { name: dialogName })
-    expect(within(unscopedDialog).getByLabelText(/Môn thi trong học kỳ/)).toHaveValue('course-1')
+    expect(within(unscopedDialog).getByLabelText(/Môn thi trong học kỳ/)).toHaveTextContent(/PRN231/)
     fireEvent.click(within(unscopedDialog).getByRole('button', { name: 'Hủy' }))
 
     fireEvent.click(screen.getByRole('button', { name: 'Lọc theo môn học' }))
@@ -295,7 +295,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     fireEvent.click(firstExamButtons[firstExamButtons.length - 1])
     const dialog = await screen.findByRole('dialog', { name: dialogName })
     expect(within(dialog).getByText(/SWT301 — Software Testing/)).toBeInTheDocument()
-    await waitFor(() => expect(screen.getByLabelText(/Học kỳ/)).toHaveValue('semester-1'))
+    await waitFor(() => expect(screen.getByLabelText(/Học kỳ/)).toHaveTextContent(/Fall 2026 · FA26/))
     expect(within(dialog).queryByLabelText(/Môn thi trong học kỳ/)).not.toBeInTheDocument()
     expect(within(dialog).queryByText(/Sinh viên dự kiến/i)).not.toBeInTheDocument()
     expect(listSemesters).toHaveBeenCalledWith()
@@ -344,8 +344,10 @@ describe('ExaminationOfficerExamManagementPage', () => {
     fireEvent.click(createButton)
 
     const dialog = await screen.findByRole('dialog', { name: dialogName })
-    expect(within(dialog).getByLabelText(/Môn thi trong học kỳ/)).toHaveValue('course-1')
-    expect(within(dialog).getByRole('option', { name: /PRN231 —/ })).toBeInTheDocument()
+    const courseSelector = within(dialog).getByLabelText(/Môn thi trong học kỳ/)
+    expect(courseSelector).toHaveTextContent(/PRN231/)
+    fireEvent.click(courseSelector)
+    expect(await within(dialog).findByRole('option', { name: /PRN231 —/ })).toBeInTheDocument()
   })
 
   it('opens the create-shift dialog and closes it without submitting', async () => {
@@ -383,8 +385,10 @@ describe('ExaminationOfficerExamManagementPage', () => {
     )
 
     await openCreateDialog()
-    await waitFor(() => expect(screen.getByLabelText(/Học kỳ/)).toHaveValue('semester-1'))
-    fireEvent.change(screen.getByLabelText(/Học kỳ/), { target: { value: 'semester-2' } })
+    const semesterSelector = screen.getByLabelText(/Học kỳ/)
+    await waitFor(() => expect(semesterSelector).toHaveTextContent(/Fall 2026 · FA26/))
+    fireEvent.click(semesterSelector)
+    fireEvent.click(await screen.findByRole('option', { name: /Summer 2026 · SU26/ }))
 
     await waitFor(() =>
       expect(
@@ -1551,7 +1555,8 @@ describe('ExaminationOfficerExamManagementPage', () => {
     await selectCourse()
 
     const dialog = within(screen.getByRole('dialog', { name: dialogName }))
-    fireEvent.change(dialog.getByLabelText(/Học kỳ/), { target: { value: 'semester-2' } })
+    fireEvent.click(dialog.getByLabelText(/Học kỳ/))
+    fireEvent.click(await dialog.findByRole('option', { name: /Summer 2026 · SU26/ }))
 
     // Locked course stays preserved without redundant #exam-course select and shows warning because SU26 does not offer PRN231
     await waitFor(() =>
@@ -1709,9 +1714,11 @@ describe('ExaminationOfficerExamManagementPage', () => {
     await selectCourse()
 
     const dialog = within(screen.getByRole('dialog', { name: dialogName }))
-    fireEvent.change(dialog.getByLabelText(/Học kỳ/), { target: { value: 'semester-2' } })
+    fireEvent.click(dialog.getByLabelText(/Học kỳ/))
+    fireEvent.click(await dialog.findByRole('option', { name: /Summer 2026 · SU26/ }))
     // Switch right back to FA26 while SU26 request is still in-flight
-    fireEvent.change(dialog.getByLabelText(/Học kỳ/), { target: { value: 'semester-1' } })
+    fireEvent.click(dialog.getByLabelText(/Học kỳ/))
+    fireEvent.click(await dialog.findByRole('option', { name: /Fall 2026 · FA26/ }))
 
     // Now resolve the stale SU26 response -> must NOT overwrite FA26 offerings or clear staff
     resolveSlowSu26([
@@ -1736,7 +1743,8 @@ describe('ExaminationOfficerExamManagementPage', () => {
 
     // Cancel while a second slow request is in-flight -> reopening must NOT stick on loading
     fireEvent.click(dialog.getByRole('button', { name: /Quay lại/i }))
-    fireEvent.change(dialog.getByLabelText(/Học kỳ/), { target: { value: 'semester-2' } })
+    fireEvent.click(dialog.getByLabelText(/Học kỳ/))
+    fireEvent.click(await dialog.findByRole('option', { name: /Summer 2026 · SU26/ }))
     fireEvent.click(dialog.getByRole('button', { name: 'Hủy' }))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: dialogName })).not.toBeInTheDocument())
 

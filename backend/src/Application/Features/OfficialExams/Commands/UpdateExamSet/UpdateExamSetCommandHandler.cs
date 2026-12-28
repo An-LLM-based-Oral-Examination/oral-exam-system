@@ -93,20 +93,9 @@ public sealed class UpdateExamSetCommandHandler(IApplicationDbContext context)
 
         var isDeptHead = string.Equals(actor.Role, UserRole.DepartmentHead, StringComparison.OrdinalIgnoreCase);
 
-        if (examSet.IsSampleSet)
-        {
-            return Result<ExamSetDto>.Failure(
-                "FORBIDDEN: Đề mẫu đã được lưu trữ.");
-        }
-
-        if (isDeptHead && !examSet.IsSampleSet)
+        if (isDeptHead)
         {
             return Result<ExamSetDto>.Failure("FORBIDDEN: Bộ đề thi thật do giảng viên soạn; Trưởng bộ môn chỉ quản lý khung đề, duyệt bộ đề.");
-        }
-
-        if (isDeptHead && request.InlineManualQuestions is { Count: > 0 })
-        {
-            return Result<ExamSetDto>.Failure("FORBIDDEN: Câu hỏi thi thật do giảng viên soạn; bộ đề mẫu chỉ dùng câu hỏi đã có.");
         }
 
         var canAccessExamSet = actor.Role switch
@@ -130,7 +119,7 @@ public sealed class UpdateExamSetCommandHandler(IApplicationDbContext context)
             return Result<ExamSetDto>.Failure("CONFLICT: Bộ đề đã bị xóa mềm và không thể chỉnh sửa.");
         }
 
-        if (!examSet.IsSampleSet && examSet.Status is not (ExamSetStatus.Draft or ExamSetStatus.NeedsRevision or ExamSetStatus.Rejected))
+        if (examSet.Status is not (ExamSetStatus.Draft or ExamSetStatus.NeedsRevision or ExamSetStatus.Rejected))
         {
             return Result<ExamSetDto>.Failure(
                 "CONFLICT: Chỉ có thể chỉnh sửa bộ đề đang ở trạng thái DRAFT, NEEDS_REVISION hoặc REJECTED.");
@@ -147,8 +136,7 @@ public sealed class UpdateExamSetCommandHandler(IApplicationDbContext context)
         var targetSetCode = examSet.SetCode;
         if (request.SetCode is not null)
         {
-            if (!examSet.IsSampleSet &&
-                !string.Equals(request.SetCode.Trim(), examSet.SetCode, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(request.SetCode.Trim(), examSet.SetCode, StringComparison.OrdinalIgnoreCase))
             {
                 return Result<ExamSetDto>.Failure("FORBIDDEN: Giảng viên không được đổi mã bộ đề do hệ thống cấp.");
             }
@@ -292,14 +280,14 @@ public sealed class UpdateExamSetCommandHandler(IApplicationDbContext context)
         }
 
         examSet.SetCode = targetSetCode;
-        if (!examSet.IsSampleSet && examSet.Status is ExamSetStatus.Rejected or ExamSetStatus.NeedsRevision)
+        if (examSet.Status is ExamSetStatus.Rejected or ExamSetStatus.NeedsRevision)
         {
             examSet.Status = ExamSetStatus.Draft;
             examSet.SubmittedAt = null;
             examSet.ReviewNotes = null;
         }
 
-        if (!examSet.IsSampleSet && examSet.Status == ExamSetStatus.Draft)
+        if (examSet.Status == ExamSetStatus.Draft)
         {
             foreach (var esq in examSet.ExamSetQuestions)
             {
@@ -398,9 +386,7 @@ public sealed class UpdateExamSetCommandHandler(IApplicationDbContext context)
             CourseId = examSet.CourseId,
             CourseCode = examSet.Course.Code,
             AcademicProgramCode = examSet.Course.AcademicProgram?.Code,
-            SessionId = examSet.IsSampleSet
-                ? null
-                : (examSet.Assignment?.SessionId ?? latestSessionSet?.SessionId),
+            SessionId = examSet.Assignment?.SessionId ?? latestSessionSet?.SessionId,
             CreatedBy = examSet.CreatedBy,
             SetCode = examSet.SetCode,
             Status = examSet.Status,
@@ -410,7 +396,7 @@ public sealed class UpdateExamSetCommandHandler(IApplicationDbContext context)
             ApprovedAt = examSet.ApprovedAt,
             HandedOverAt = latestSessionSet?.HandedOverAt,
             GeneratedAt = examSet.GeneratedAt,
-            IsSampleSet = examSet.IsSampleSet,
+            IsSampleSet = false,
             IsActive = examSet.IsActive,
             OverlapSeverity = "NONE",
             YellowOverlapRatio = 0m,

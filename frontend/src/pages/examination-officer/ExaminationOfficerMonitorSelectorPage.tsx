@@ -384,7 +384,8 @@ function RoomSelector() {
                 options={semesterOptions}
                 onChange={handleSemesterChange}
                 className="w-full shrink-0 sm:w-56"
-                menuMinWidth={240}
+                matchTriggerWidth
+                followTrigger
                 wrapOptions
                 buttonClassName={eoUi.filterButton}
               />

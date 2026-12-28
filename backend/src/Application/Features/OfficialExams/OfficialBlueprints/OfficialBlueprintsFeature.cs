@@ -289,15 +289,14 @@ internal static class OfficialBlueprintHelpers
     }
 
     public static async Task<bool> IsReferencedAsync(IApplicationDbContext db, Guid structureId, CancellationToken ct) =>
-        await db.ExamSets.AsNoTracking().AnyAsync(s => s.StructureId == structureId && !s.IsSampleSet && (s.IsActive || s.SessionSets.Any()), ct)
+        await db.ExamSets.AsNoTracking().AnyAsync(s => s.StructureId == structureId && (s.IsActive || s.SessionSets.Any()), ct)
         || await db.ExamAuthoringAssignments.AsNoTracking().AnyAsync(a => a.StructureId == structureId, ct)
         || await db.OfficialExamSessionSets.AsNoTracking().AnyAsync(ss => ss.StructureId == structureId, ct)
         || await db.OfficialExamSessions.AsNoTracking().AnyAsync(o => o.ExamStructureId == structureId, ct)
         || await db.ExamSetQuestions.AsNoTracking().AnyAsync(
             esq => esq.StructureSlotId.HasValue
                 && esq.StructureSlot != null
-                && esq.StructureSlot.StructureId == structureId
-                && (esq.ExamSet == null || !esq.ExamSet.IsSampleSet), ct)
+                && esq.StructureSlot.StructureId == structureId, ct)
         || await db.TicketSectionStates.AsNoTracking().AnyAsync(
             tss => tss.Section != null && tss.Section.StructureId == structureId, ct)
         || await db.TicketSlotStates.AsNoTracking().AnyAsync(
@@ -316,7 +315,7 @@ internal static class OfficialBlueprintHelpers
         var referenced = new HashSet<Guid>();
 
         var fromSets = await db.ExamSets.AsNoTracking()
-            .Where(s => structureIds.Contains(s.StructureId) && !s.IsSampleSet && (s.IsActive || s.SessionSets.Any()))
+            .Where(s => structureIds.Contains(s.StructureId) && (s.IsActive || s.SessionSets.Any()))
             .Select(s => s.StructureId)
             .Distinct()
             .ToListAsync(ct);
@@ -346,8 +345,7 @@ internal static class OfficialBlueprintHelpers
         var fromSlotLinks = await db.ExamSetQuestions.AsNoTracking()
             .Where(esq => esq.StructureSlotId.HasValue
                 && esq.StructureSlot != null
-                && structureIds.Contains(esq.StructureSlot.StructureId)
-                && (esq.ExamSet == null || !esq.ExamSet.IsSampleSet))
+                && structureIds.Contains(esq.StructureSlot.StructureId))
             .Select(esq => esq.StructureSlot!.StructureId)
             .Distinct()
             .ToListAsync(ct);
@@ -839,6 +837,7 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
         // Tiền ánh xạ vị trí GlobalOrderIndex mới của mọi Slot (theo thứ tự Section -> SlotOrderInSection)
         // để giải mã chính xác contextSourceSlotId khi đổi thứ tự, chèn hoặc xóa Slot.
         var plannedSlotByGlobalOrder = new Dictionary<int, SaveOfficialBlueprintSlotInput>();
+        var sectionIdxByGlobalOrder = new Dictionary<int, int>();
         var newGlobalOrderByInputSlotId = new Dictionary<Guid, int>();
         var preOrderCursor = 1;
         for (var sIdx = 0; sIdx < orderedSections.Count; sIdx++)
@@ -849,6 +848,7 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                 var preSlot = preOrderedSlots[slIdx];
                 var preOrder = preOrderCursor++;
                 plannedSlotByGlobalOrder[preOrder] = preSlot;
+                sectionIdxByGlobalOrder[preOrder] = sIdx;
 
                 if (preSlot.Id.HasValue && preSlot.Id.Value != Guid.Empty)
                 {
@@ -873,8 +873,7 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
             if (hasAnyInputSlotIds)
             {
                 return newGlobalOrderByInputSlotId.TryGetValue(sourceSlotId, out mappedOrder)
-                    && mappedOrder >= 1
-                    && mappedOrder < currentGlobalOrder;
+                    && mappedOrder >= 1;
             }
 
             if (!existingSlotById.TryGetValue(sourceSlotId, out var existingSource))
@@ -885,7 +884,6 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
             // Nếu client không gửi slot.id, chỉ chấp nhận ánh xạ theo vị trí cũ khi cấu trúc tổng số Slot không xê dịch
             // và Loại câu hỏi tại vị trí đích vẫn khớp Slot nguồn cũ để chống trỏ nhầm sau khi chèn/xóa Slot.
             if (existingSource.GlobalOrderIndex < 1
-                || existingSource.GlobalOrderIndex >= currentGlobalOrder
                 || existingSlotById.Count != plannedSlotByGlobalOrder.Count
                 || !plannedSlotByGlobalOrder.TryGetValue(existingSource.GlobalOrderIndex, out var plannedAtOldPos)
                 || plannedAtOldPos.QuestionTypeId != existingSource.QuestionTypeId)
@@ -1095,10 +1093,10 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                 if (slot.ContextSourceGlobalOrderIndex.HasValue)
                 {
                     var srcIdx = slot.ContextSourceGlobalOrderIndex.Value;
-                    if (srcIdx < 1 || srcIdx >= currentGlobalOrder)
+                    if (srcIdx < 1 || srcIdx >= currentGlobalOrder || srcIdx > plannedSlotByGlobalOrder.Count)
                     {
                         return Result<SaveOfficialBlueprintResponse>.Failure(
-                            $"UNPROCESSABLE: SLOT_DAG_CYCLE_OR_BACKWARD_REF: Vị trí nguồn đối chiếu (contextSourceGlobalOrderIndex={srcIdx}) phải nhỏ hơn vị trí hiện tại (#{currentGlobalOrder}) và >= 1.");
+                            $"UNPROCESSABLE: SLOT_DAG_CYCLE_OR_BACKWARD_REF: Vị trí nguồn đối chiếu (#{srcIdx}) phải nhỏ hơn vị trí hiện tại (#{currentGlobalOrder}) và lớn hơn hoặc bằng 1.");
                     }
 
                     if (slot.ContextSourceSlotId.HasValue
@@ -1106,7 +1104,13 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                             || mappedFromId != srcIdx))
                     {
                         return Result<SaveOfficialBlueprintResponse>.Failure(
-                            $"UNPROCESSABLE: SLOT_DAG_CYCLE_OR_BACKWARD_REF: Vị trí nguồn đối chiếu giữa contextSourceGlobalOrderIndex (#{srcIdx}) và contextSourceSlotId không khớp nhau hoặc không hợp lệ tại vị trí #{currentGlobalOrder}.");
+                            $"UNPROCESSABLE: SLOT_DAG_CYCLE_OR_BACKWARD_REF: Vị trí nguồn đối chiếu (#{srcIdx}) và mã vị trí nguồn không khớp nhau hoặc không hợp lệ tại vị trí #{currentGlobalOrder}.");
+                    }
+
+                    if (!sectionIdxByGlobalOrder.TryGetValue(srcIdx, out var srcSectionIdx) || srcSectionIdx >= sIdx)
+                    {
+                        return Result<SaveOfficialBlueprintResponse>.Failure(
+                            $"UNPROCESSABLE: SLOT_DAG_CYCLE_OR_BACKWARD_REF: Câu hỏi nguồn đối chiếu (#{srcIdx}) tại vị trí #{currentGlobalOrder} bắt buộc phải nằm ở một Phần thi đứng trước Phần hiện tại.");
                     }
 
                     resolvedContextGlobalOrder = srcIdx;
@@ -1125,6 +1129,18 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                     {
                         return Result<SaveOfficialBlueprintResponse>.Failure(
                             $"UNPROCESSABLE: SLOT_DAG_CYCLE_OR_BACKWARD_REF: Vị trí nguồn đối chiếu (contextSourceSlotId) tại vị trí #{currentGlobalOrder} không còn tồn tại, đã bị dịch chuyển hoặc không đứng trước vị trí hiện tại. Hãy truyền kèm id trên các Slot hoặc dùng contextSourceGlobalOrderIndex.");
+                    }
+
+                    if (mappedOrder >= currentGlobalOrder)
+                    {
+                        return Result<SaveOfficialBlueprintResponse>.Failure(
+                            $"UNPROCESSABLE: SLOT_DAG_CYCLE_OR_BACKWARD_REF: Vị trí nguồn đối chiếu tại vị trí #{currentGlobalOrder} phải đứng trước vị trí hiện tại.");
+                    }
+
+                    if (!sectionIdxByGlobalOrder.TryGetValue(mappedOrder, out var srcSectionIdx) || srcSectionIdx >= sIdx)
+                    {
+                        return Result<SaveOfficialBlueprintResponse>.Failure(
+                            $"UNPROCESSABLE: SLOT_DAG_CYCLE_OR_BACKWARD_REF: Câu hỏi nguồn đối chiếu (#{mappedOrder}) tại vị trí #{currentGlobalOrder} bắt buộc phải nằm ở một Phần thi đứng trước Phần hiện tại.");
                     }
 
                     resolvedContextGlobalOrder = mappedOrder;

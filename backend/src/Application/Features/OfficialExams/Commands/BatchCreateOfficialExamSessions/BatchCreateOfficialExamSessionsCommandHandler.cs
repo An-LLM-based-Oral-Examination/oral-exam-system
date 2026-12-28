@@ -15,9 +15,12 @@ using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Commands.BatchCreateOfficialExamSessions;
 
-public sealed class BatchCreateOfficialExamSessionsCommandHandler(IApplicationDbContext context)
+public sealed class BatchCreateOfficialExamSessionsCommandHandler(
+    IApplicationDbContext context,
+    TimeProvider? clock = null)
     : IRequestHandler<BatchCreateOfficialExamSessionsCommand, Result<BatchCreateOfficialExamSessionsResponse>>
 {
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     public async Task<Result<BatchCreateOfficialExamSessionsResponse>> Handle(
         BatchCreateOfficialExamSessionsCommand request,
         CancellationToken cancellationToken)
@@ -140,7 +143,14 @@ public sealed class BatchCreateOfficialExamSessionsCommandHandler(IApplicationDb
         if (!semester.IsActive)
         {
             return Result<BatchCreateOfficialExamSessionsResponse>.Failure(
-                "UNPROCESSABLE: Học kỳ được chọn không còn hoạt động.");
+                "UNPROCESSABLE: SEMESTER_CLOSED_OR_ENDED: Học kỳ được chọn không còn hoạt động.");
+        }
+
+        var todayVn = OfficialExamSchedulingHelper.GetTodayVietnam(_clock);
+        if (semester.EndDate != default && semester.EndDate < todayVn)
+        {
+            return Result<BatchCreateOfficialExamSessionsResponse>.Failure(
+                $"UNPROCESSABLE: SEMESTER_CLOSED_OR_ENDED: Học kỳ {semester.Code} đã kết thúc vào ngày {semester.EndDate:dd/MM/yyyy}, không thể khởi tạo đợt thi mới.");
         }
 
         if (semester.StartDate != default

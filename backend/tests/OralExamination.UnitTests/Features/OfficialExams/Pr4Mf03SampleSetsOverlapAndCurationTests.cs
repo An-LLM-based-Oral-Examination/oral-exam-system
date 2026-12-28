@@ -168,37 +168,30 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         var headSample = await createHandler.Handle(new CreateExamSetCommand(
             structure.Id, course.Id, null, "PRN231-SAMPLE", [qSample.Id], head.Id, UserRole.DepartmentHead, IsSampleSet: true), CancellationToken.None);
         headSample.IsSuccess.Should().BeFalse();
+        headSample.Error.Should().StartWith("FORBIDDEN:");
+
         var legacy = new ExamSet { Id = Guid.NewGuid(), StructureId = structure.Id, CourseId = course.Id, CreatedBy = head.Id, SetCode = "LEGACY", Status = ExamSetStatus.Draft, IsSampleSet = true, IsActive = true };
         legacy.ExamSetQuestions.Add(new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = legacy.Id, ExamQuestionId = qSample.Id, SourceQuestionId = qSample.Id, OrderIndex = 1 });
         db.ExamSets.Add(legacy);
         await db.SaveChangesAsync();
 
-        // Không thể gửi duyệt hoặc bàn giao đề mẫu
-        var submitSample = await new SubmitExamSetForReviewCommandHandler(db).Handle(
-            new SubmitExamSetForReviewCommand(legacy.Id, head.Id, UserRole.DepartmentHead), CancellationToken.None);
-        submitSample.IsSuccess.Should().BeFalse();
-        submitSample.Error.Should().StartWith("UNPROCESSABLE:").And.Contain("Bộ đề mẫu");
-
-        var storedSample = legacy;
-        storedSample.Status = ExamSetStatus.Official;
-        await db.SaveChangesAsync();
-
-        var handOverSample = await new HandOverExamSetCommandHandler(db).Handle(
-            new HandOverExamSetCommand(legacy.Id, head.Id, UserRole.DepartmentHead), CancellationToken.None);
-        handOverSample.IsSuccess.Should().BeFalse();
-        handOverSample.Error.Should().StartWith("UNPROCESSABLE:");
-
-        // Câu thuộc đề mẫu bị ẩn hoàn toàn khỏi available-questions
+        // P0-4 Mức 2: Legacy IsSampleSet (DRAFT) không còn ẩn câu hỏi khỏi available-questions hay chặn bộ đề thi thật
         var available = await new GetAvailableExamSetQuestionsQueryHandler(db).Handle(
             new GetAvailableExamSetQuestionsQuery(structure.Id, lec.Id, UserRole.Lecturer), CancellationToken.None);
         available.IsSuccess.Should().BeTrue();
-        available.Value.Items.Select(i => i.QuestionId).Should().ContainSingle().Which.Should().Be(qRegular.Id);
+        available.Value.Items.Select(i => i.QuestionId).Should().BeEquivalentTo([qSample.Id, qRegular.Id]);
 
-        // Chặn ghép câu thuộc đề mẫu vào bộ đề thi thật (VALIDATION)
         var officialWithSampleQ = await createHandler.Handle(new CreateExamSetCommand(
             structure.Id, course.Id, null, "PRN231-SET01", [qSample.Id], lec.Id, UserRole.Lecturer), CancellationToken.None);
-        officialWithSampleQ.IsSuccess.Should().BeFalse();
-        officialWithSampleQ.Error.Should().StartWith("VALIDATION:").And.Contain("Đề mẫu");
+        officialWithSampleQ.IsSuccess.Should().BeTrue(officialWithSampleQ.Error);
+
+        // Bộ đề ngân hàng (chưa gắn kỳ thi cụ thể) vẫn bị HandOverExamSet chặn với VALIDATION khi chưa chọn kỳ thi
+        legacy.Status = ExamSetStatus.Official;
+        await db.SaveChangesAsync();
+        var handOverSample = await new HandOverExamSetCommandHandler(db).Handle(
+            new HandOverExamSetCommand(legacy.Id, head.Id, UserRole.DepartmentHead), CancellationToken.None);
+        handOverSample.IsSuccess.Should().BeFalse();
+        handOverSample.Error.Should().StartWith("VALIDATION:");
     }
 
     [Fact(DisplayName = "PR4-03: Loại trừ nội bộ GV giữa các đề và câu tạo tay inline lưu PENDING_CURATION riêng tư")]
@@ -1013,7 +1006,7 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         auditEntry!.NewValues.Should().Contain(inlineQuestionId.ToString());
     }
 
-    [Fact(DisplayName = "PR4-RT-03: ApproveExamSet chặn IsSampleSet, DRAFT/REJECTED, bộ đề rỗng, câu EXCLUDED_FROM_BANK/SampleSet & Controller map RFC 7807")]
+    [Fact(DisplayName = "PR4-RT-03: ApproveExamSet chặn DRAFT/REJECTED, bộ đề rỗng, câu EXCLUDED_FROM_BANK & Controller map RFC 7807")]
     public async Task ApproveExamSet_EnforcesAllM3Guards_AndControllerMapsRfc7807StatusCodes()
     {
         await using var db = CreateDbContext();
@@ -1042,22 +1035,19 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         var excludedSet = new ExamSet { Id = Guid.NewGuid(), StructureId = structure.Id, CourseId = course.Id, SetCode = "SWT-EXCL", Status = ExamSetStatus.SubmittedForReview, IsActive = true };
         excludedSet.ExamSetQuestions.Add(new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = excludedSet.Id, ExamQuestionId = qExcluded.Id, OrderIndex = 1 });
 
-        var sampleCollisionSet = new ExamSet { Id = Guid.NewGuid(), StructureId = structure.Id, CourseId = course.Id, SetCode = "SWT-SAMPCOL", Status = ExamSetStatus.SubmittedForReview, IsActive = true };
-        sampleCollisionSet.ExamSetQuestions.Add(new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = sampleCollisionSet.Id, ExamQuestionId = qInSample.Id, OrderIndex = 1 });
-
         db.Users.Add(head);
         db.Courses.Add(course);
         db.CourseQuestionTypes.Add(qType);
         db.ExamStructures.Add(structure);
         db.Rubrics.Add(rubric);
         db.ExamQuestions.AddRange(qValid, qExcluded, qInSample);
-        db.ExamSets.AddRange(sampleSet, draftSet, rejectedSet, emptySet, excludedSet, sampleCollisionSet);
+        db.ExamSets.AddRange(sampleSet, draftSet, rejectedSet, emptySet, excludedSet);
         await db.SaveChangesAsync();
 
         var handler = new ApproveExamSetCommandHandler(db);
 
         (await handler.Handle(new ApproveExamSetCommand(sampleSet.Id, null, head.Id, UserRole.DepartmentHead), CancellationToken.None))
-            .Error.Should().StartWith("UNPROCESSABLE:");
+            .Error.Should().StartWith("CONFLICT:");
         (await handler.Handle(new ApproveExamSetCommand(draftSet.Id, null, head.Id, UserRole.DepartmentHead), CancellationToken.None))
             .Error.Should().StartWith("CONFLICT:");
         (await handler.Handle(new ApproveExamSetCommand(rejectedSet.Id, null, head.Id, UserRole.DepartmentHead), CancellationToken.None))
@@ -1065,8 +1055,6 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         (await handler.Handle(new ApproveExamSetCommand(emptySet.Id, null, head.Id, UserRole.DepartmentHead), CancellationToken.None))
             .Error.Should().StartWith("UNPROCESSABLE:");
         (await handler.Handle(new ApproveExamSetCommand(excludedSet.Id, null, head.Id, UserRole.DepartmentHead), CancellationToken.None))
-            .Error.Should().StartWith("CONFLICT:");
-        (await handler.Handle(new ApproveExamSetCommand(sampleCollisionSet.Id, null, head.Id, UserRole.DepartmentHead), CancellationToken.None))
             .Error.Should().StartWith("CONFLICT:");
 
         // Kiểm tra OfficialExamsController.ApproveExamSet ánh xạ đủ 403 / 404 / 409 / 422 chuẩn RFC 7807

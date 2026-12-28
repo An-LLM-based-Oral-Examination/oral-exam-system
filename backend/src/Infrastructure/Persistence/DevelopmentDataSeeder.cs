@@ -2239,7 +2239,7 @@ public static partial class DevelopmentDataSeeder
         {
             // Bảo vệ OneWayLock / ExamPaperProtection đồng nhất 100% với OralExamDbContext.IsOfficialBlueprintReferencedAsync
             var isEntStructReferenced = await context.ExamSets.AsNoTracking()
-                .AnyAsync(s => s.StructureId == entStruct.Id && !s.IsSampleSet && (s.IsActive || s.SessionSets.Any()), cancellationToken)
+                .AnyAsync(s => s.StructureId == entStruct.Id && (s.IsActive || s.SessionSets.Any()), cancellationToken)
                 || await context.OfficialExamSessionSets.AsNoTracking()
                     .AnyAsync(ss => ss.StructureId == entStruct.Id, cancellationToken)
                 || await context.ExamSetQuestions.AsNoTracking()
@@ -4837,7 +4837,7 @@ public static partial class DevelopmentDataSeeder
 
         var prnSets = await context.ExamSets
             .AsNoTracking()
-            .Where(s => s.CourseId == prnCourse.Id && s.IsActive && !s.IsSampleSet)
+            .Where(s => s.CourseId == prnCourse.Id && s.IsActive)
             .Select(s => new { s.Id, s.SetCode, s.StructureId, s.Status })
             .ToListAsync(cancellationToken);
 
@@ -5019,7 +5019,7 @@ public static partial class DevelopmentDataSeeder
 
         // Chuyển các bộ đề PRN231 đã gắn đủ câu hỏi từ DRAFT -> OFFICIAL (tuân thủ ExamPaperProtection)
         var draftPrnSets = await context.ExamSets
-            .Where(s => s.CourseId == prnCourse.Id && s.IsActive && !s.IsSampleSet && s.Status == ExamSetStatus.Draft)
+            .Where(s => s.CourseId == prnCourse.Id && s.IsActive && s.Status == ExamSetStatus.Draft)
             .ToListAsync(cancellationToken);
         if (draftPrnSets.Count > 0)
         {

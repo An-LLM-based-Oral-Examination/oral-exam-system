@@ -716,6 +716,9 @@ internal static class AuditEvidenceItemBuilder
                     ? "PROCESSING"
                     : OfficialExamTicketScoreHelper.HasSubstantiveSubmissionContent(main) || allowMasterFallback
                         ? "RECORDED" : "UNRECORDED",
+                GradingStatus = main.GradingStatus,
+                FollowUpGenerationStatus = main.FollowUpGenerationStatus,
+                GradingFailureCode = ExtractSafeMachineFailureCode(main.GradingStatus, main.GradingJob?.LastError),
                 ExamQuestionId = main.ExamQuestionId,
                 OrderIndex = esq?.OrderIndex ?? (idx + 1),
                 QuestionTitle = mainQuestion?.Title,
@@ -811,7 +814,8 @@ internal static class AuditEvidenceItemBuilder
         var followUpItems = new List<AuditFollowUpEvidenceItemDto>(followUpSubmissions.Count);
         foreach (var fu in followUpSubmissions)
         {
-            var fuEval = fu.AiEvaluations.OrderByDescending(e => e.EvaluatedAt).FirstOrDefault();
+            var fuLegacyBlank = IsLegacyBlank(fu);
+            var fuEval = fuLegacyBlank ? null : fu.AiEvaluations.OrderByDescending(e => e.EvaluatedAt).FirstOrDefault();
             questionMap.TryGetValue(fu.ExamQuestionId, out var fuQuestion);
             setQuestionByQuestionId.TryGetValue(fu.ExamQuestionId, out var fuEsq);
             fuQuestion ??= fuEsq?.ExamQuestion;
@@ -844,6 +848,13 @@ internal static class AuditEvidenceItemBuilder
                 QuestionItemId = fu.QuestionItemId,
                 FollowUpIndex = fu.FollowUpIndex,
                 FollowUpPrompt = fu.FollowUpPrompt,
+                GradingStatus = fu.GradingStatus,
+                FollowUpGenerationStatus = fu.FollowUpGenerationStatus,
+                GradingFailureCode = ExtractSafeMachineFailureCode(fu.GradingStatus, fu.GradingJob?.LastError),
+                IsSuspicious = !fuLegacyBlank && fu.IsSuspicious,
+                SuspiciousReason = fuLegacyBlank
+                    ? null
+                    : SanitizeDisplayedSuspiciousReason(fu.SuspiciousReason),
                 TranscriptWhisper = fu.TranscriptWhisper,
                 TimestampsWhisper = fu.TimestampsWhisper,
                 AudioR2Url = fuAudio,
@@ -878,19 +889,28 @@ internal static class AuditEvidenceItemBuilder
         bool isSuspicious = false;
         string? suspiciousReason = null;
 
-        if (confidenceScore.HasValue && confidenceScore.Value < 0.70m)
+        var submissionSuspiciousReason = orderedSubmissions
+            .Where(s => s.IsSuspicious && !IsLegacyBlank(s))
+            .Select(s => SanitizeDisplayedSuspiciousReason(s.SuspiciousReason))
+            .FirstOrDefault(r => !string.IsNullOrWhiteSpace(r));
+        var hasLowConfidence = confidenceScore.HasValue && confidenceScore.Value < 0.70m;
+        var lowConfidenceReason = hasLowConfidence
+            ? $"Độ tin cậy AI thấp ({(int)Math.Round(confidenceScore!.Value * 100, MidpointRounding.AwayFromZero)}% < 70%). Cần đối soát lại phát âm hoặc chất lượng ghi âm."
+            : null;
+
+        if (orderedSubmissions.Any(s => s.IsSuspicious && !IsLegacyBlank(s)))
         {
             isSuspicious = true;
-            suspiciousReason = $"Độ tin cậy AI thấp ({(int)Math.Round(confidenceScore.Value * 100, MidpointRounding.AwayFromZero)}% < 70%). Cần đối soát lại phát âm hoặc chất lượng ghi âm.";
+            var primaryReason = submissionSuspiciousReason ?? "Bài nộp bị đánh dấu nghi ngờ trong quá trình chấm.";
+            suspiciousReason = lowConfidenceReason is not null
+                && !primaryReason.Contains(lowConfidenceReason, StringComparison.OrdinalIgnoreCase)
+                ? $"{primaryReason}; {lowConfidenceReason}"
+                : primaryReason;
         }
-        else if (orderedSubmissions.Any(s => s.IsSuspicious && !IsLegacyBlank(s)))
+        else if (lowConfidenceReason is not null)
         {
             isSuspicious = true;
-            suspiciousReason = orderedSubmissions
-                .Where(s => s.IsSuspicious && !IsLegacyBlank(s))
-                .Select(s => SanitizeDisplayedSuspiciousReason(s.SuspiciousReason))
-                .FirstOrDefault(r => !string.IsNullOrWhiteSpace(r))
-                ?? "Bài nộp bị đánh dấu nghi ngờ trong quá trình chấm.";
+            suspiciousReason = lowConfidenceReason;
         }
         else if (ticket.LecturerAudit != null && Math.Abs(ticket.LecturerAudit.AuditedScore - ticket.LecturerAudit.OriginalAiScore) >= 2.0m)
         {
@@ -1007,6 +1027,34 @@ internal static class AuditEvidenceItemBuilder
     {
         PropertyNameCaseInsensitive = true
     };
+
+    internal static string? ExtractSafeMachineFailureCode(string? gradingStatus, string? lastError)
+    {
+        if (!string.Equals(gradingStatus, "failed", StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrWhiteSpace(lastError))
+        {
+            return null;
+        }
+
+        var trimmed = lastError.Trim();
+        if (trimmed.Length is < 3 or > 100
+            || !char.IsAsciiLetterUpper(trimmed[0])
+            || !trimmed.Contains('_'))
+        {
+            return null;
+        }
+
+        for (var i = 0; i < trimmed.Length; i++)
+        {
+            var ch = trimmed[i];
+            if (!char.IsAsciiLetterUpper(ch) && !char.IsAsciiDigit(ch) && ch != '_')
+            {
+                return null;
+            }
+        }
+
+        return trimmed;
+    }
 
     internal static PronunciationAssessmentEvidenceDto? BuildPronunciationAssessmentDto(PronunciationAssessment? entity)
     {

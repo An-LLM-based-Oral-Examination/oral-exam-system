@@ -114,7 +114,6 @@ public sealed class PaperPairSimilarityTests
         var previous = new Semester { Code = "SU26", Name = "Summer", StartDate = new(2026, 5, 1), EndDate = new(2026, 8, 31) };
         var expected = s.Add("PREVIOUS", ["beta"], semester: previous);
         s.Add("PENDING", ["alpha"], ExamSetStatus.SubmittedForReview);
-        s.Add("SAMPLE", ["alpha"], sample: true);
         s.Add("INACTIVE", ["alpha"], active: false);
         s.Add("FOREIGN", ["alpha"], courseId: Guid.NewGuid());
         await s.Db.SaveChangesAsync();
@@ -123,6 +122,12 @@ public sealed class PaperPairSimilarityTests
         report.ComparedPaper!.ExamSetId.Should().Be(expected.Id);
         report.ComparedPaper.SemesterCode.Should().Be("SU26");
         report.SimilarityPercent.Should().BeLessThan(100);
+
+        // P0-4 Mức 2: Legacy IsSampleSet không còn bị loại trừ khỏi ngân hàng khi đã duyệt OFFICIAL
+        var legacySample = s.Add("SAMPLE", ["alpha"], sample: true);
+        await s.Db.SaveChangesAsync();
+        var reportWithLegacySample = await ExamSimilarityRules.Report(s.Db, current.Id, default);
+        reportWithLegacySample.ComparedPaper!.ExamSetId.Should().Be(legacySample.Id);
 
         // v3 course-bank scope: bộ đề OFFICIAL từng bàn giao vào kỳ đã hủy vẫn nằm trong ngân hàng môn,
         // nhưng metadata kỳ đã hủy bị loại trừ nên fallback về "BANK" / "Ngân hàng Bộ Đề".

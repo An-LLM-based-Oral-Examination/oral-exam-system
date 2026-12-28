@@ -264,6 +264,59 @@ public sealed class GetAppealAllocationProposalQueryHandler(IApplicationDbContex
                 .OrderBy(u => u.FullName)
                 .ToListAsync(cancellationToken);
 
+        var lecturerById = lecturers.ToDictionary(l => l.Id);
+        var fallbackReviewerCache = new Dictionary<(Guid CourseId, Guid? InitialExaminerId, Guid? InitialAuditorId), List<Domain.Entities.User>>();
+        var appealCandidates = new List<(Domain.Entities.AppealRequest Appeal, Guid CourseId, Guid SemesterId, List<Domain.Entities.User> Candidates)>();
+
+        foreach (var appeal in pendingAppeals)
+        {
+            var initialExaminerId = appeal.Ticket?.Shift?.ExaminerUserId;
+            var initialAuditorId = appeal.Ticket?.LecturerAudit?.LecturerId;
+            var session = appeal.Ticket?.Shift?.Session ?? appeal.Session;
+            var appealCourseId = session?.CourseId ?? Guid.Empty;
+            var appealSemesterId = AppealWorkflowEffects.ResolveEffectiveSemesterId(session);
+            var courseEligibleLecturers = appealCourseId != Guid.Empty
+                ? eligibleLecturerIdsByScope.GetValueOrDefault((appealCourseId, appealSemesterId))
+                : null;
+
+            var candidates = lecturers
+                .Where(l =>
+                    courseEligibleLecturers != null && courseEligibleLecturers.Contains(l.Id) &&
+                    (!initialExaminerId.HasValue || l.Id != initialExaminerId.Value) &&
+                    (!initialAuditorId.HasValue || l.Id != initialAuditorId.Value))
+                .ToList();
+
+            if (candidates.Count == 0 && appealCourseId != Guid.Empty)
+            {
+                var fallbackKey = (appealCourseId, initialExaminerId, initialAuditorId);
+                if (!fallbackReviewerCache.TryGetValue(fallbackKey, out var fallbackReviewers))
+                {
+                    fallbackReviewers = await AppealWorkflowEffects.ResolveFallbackAppealReviewersAsync(
+                        _context,
+                        appealCourseId,
+                        initialExaminerId,
+                        initialAuditorId,
+                        cancellationToken);
+                    fallbackReviewerCache[fallbackKey] = fallbackReviewers;
+                }
+
+                foreach (var fallbackUser in fallbackReviewers)
+                {
+                    if (!lecturerById.TryGetValue(fallbackUser.Id, out var existingUser))
+                    {
+                        lecturers.Add(fallbackUser);
+                        lecturerById[fallbackUser.Id] = fallbackUser;
+                        existingUser = fallbackUser;
+                    }
+                    candidates.Add(existingUser);
+                }
+            }
+
+            appealCandidates.Add((appeal, appealCourseId, appealSemesterId ?? Guid.Empty, candidates));
+        }
+
+        lecturers = lecturers.OrderBy(u => u.FullName).ToList();
+
         if (pendingAppeals.Count > 0 && lecturers.Count == 0)
         {
             return Result<AppealAllocationProposalDto>.Failure(
@@ -362,30 +415,6 @@ public sealed class GetAppealAllocationProposalQueryHandler(IApplicationDbContex
             Math.Max(0, AppealWorkflowEffects.MaxActiveAppealsPerLecturer - activeLoads.GetValueOrDefault(lecturer.Id)));
 
         var lecturerAssignments = lecturers.ToDictionary(l => l.Id, _ => new List<Guid>());
-
-        // Thuật toán Greedy Min-Load kết hợp Ràng buộc Độc lập + Trần 12 SV/môn/kỳ + Trần 24 đơn toàn hệ thống
-        var appealCandidates = new List<(Domain.Entities.AppealRequest Appeal, Guid CourseId, Guid SemesterId, List<Domain.Entities.User> Candidates)>();
-
-        foreach (var appeal in pendingAppeals)
-        {
-            var initialExaminerId = appeal.Ticket?.Shift?.ExaminerUserId;
-            var initialAuditorId = appeal.Ticket?.LecturerAudit?.LecturerId;
-            var session = appeal.Ticket?.Shift?.Session ?? appeal.Session;
-            var appealCourseId = session?.CourseId ?? Guid.Empty;
-            var appealSemesterId = AppealWorkflowEffects.ResolveEffectiveSemesterId(session);
-            var courseEligibleLecturers = appealCourseId != Guid.Empty
-                ? eligibleLecturerIdsByScope.GetValueOrDefault((appealCourseId, appealSemesterId))
-                : null;
-
-            var candidates = lecturers
-                .Where(l =>
-                    courseEligibleLecturers != null && courseEligibleLecturers.Contains(l.Id) &&
-                    (!initialExaminerId.HasValue || l.Id != initialExaminerId.Value) &&
-                    (!initialAuditorId.HasValue || l.Id != initialAuditorId.Value))
-                .ToList();
-
-            appealCandidates.Add((appeal, appealCourseId, appealSemesterId ?? Guid.Empty, candidates));
-        }
 
         // Ưu tiên bài có ít ứng viên hợp lệ nhất trước
         var sortedAppeals = appealCandidates
