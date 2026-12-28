@@ -338,10 +338,23 @@ function normalizeAuditCriterionEvidence(value: unknown): AuditCriterionEvidence
   }
 }
 
+function normalizeAuditReply(record: Record<string, unknown>) {
+  const mode = readNullableString(record, 'roleplayResponseMode')
+  const roleplayResponseMode: AuditMainSubmissionItem['roleplayResponseMode'] =
+    mode === 'TEXT_ONLY' || mode === 'AUDIO_ONLY' || mode === 'AUDIO_AND_TEXT' ? mode : null
+  return {
+    roleplayResponseMode,
+    roleplayReplyText: readNullableString(record, 'roleplayReplyText'),
+    roleplayHasOriginalAudio: readBoolean(record, 'roleplayHasOriginalAudio') ?? false,
+    followUpGenerationStatus: readNullableString(record, 'followUpGenerationStatus'),
+  }
+}
+
 function normalizeAuditMainSubmission(value: unknown): AuditMainSubmissionItem {
   const record = requireRecord(value, 'Bằng chứng câu hỏi chính không hợp lệ.')
   const rawCriteria = field(record, 'criterionDetails', 'criteriaScores')
   return {
+    ...normalizeAuditReply(record),
     requiresPronunciationReview: readBoolean(record, 'requiresPronunciationReview') ?? false,
     answerStatus: readNullableString(record, 'answerStatus'),
     // Missing questions need a stable local navigation key, never a playback or score API id.
@@ -413,6 +426,7 @@ function normalizeAuditFollowUpEvidence(value: unknown): AuditFollowUpEvidenceIt
   const record = requireRecord(value, 'Bằng chứng câu hỏi phụ không hợp lệ.')
   const rawCriteria = field(record, 'criterionDetails', 'criteriaScores')
   return {
+    ...normalizeAuditReply(record),
     submissionId: requiredString(record, 'submissionId', 'Bằng chứng câu hỏi phụ thiếu mã bài nộp.', 'id'),
     parentSubmissionId: readNullableString(record, 'parentSubmissionId'),
     examQuestionId: readNullableString(record, 'examQuestionId', 'questionId'),
@@ -2665,6 +2679,18 @@ export const officialExamService = {
         'Phản hồi liên kết âm thanh thiếu thời điểm hết hạn.',
       ),
     }
+  },
+
+  async getRoleplayReviewAudio(ticketId: string, submissionId: string, signal: AbortSignal): Promise<Blob> {
+    const { data } = await apiClient.post<Blob>(
+      `/official-exams/tickets/${encodeURIComponent(ticketId)}/submissions/${encodeURIComponent(submissionId)}/audit-roleplay-audio`,
+      null,
+      { responseType: 'blob', signal, timeout: 15000 },
+    )
+    if (!(data instanceof Blob) || !data.size || !data.type.startsWith('audio/')) {
+      throw new Error('Không tải được giọng AI.')
+    }
+    return data
   },
 
   async getAudioStreamBlob(
