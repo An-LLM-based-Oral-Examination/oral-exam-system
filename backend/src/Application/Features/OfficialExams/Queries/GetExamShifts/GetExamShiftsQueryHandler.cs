@@ -19,7 +19,9 @@ namespace OralExamination.Application.Features.OfficialExams.Queries.GetExamShif
 /// Handler truy vấn danh sách ca thi phòng Lab (RealExamSessionShift).
 /// Áp dụng fail-closed role scoping và ẩn CertificateHash với người không có quyền hậu kiểm/khảo thí.
 /// </summary>
-public sealed class GetExamShiftsQueryHandler(IApplicationDbContext context)
+public sealed class GetExamShiftsQueryHandler(
+    IApplicationDbContext context,
+    TimeProvider? clock = null)
     : IRequestHandler<GetExamShiftsQuery, Result<List<ExamShiftResponse>>>
 {
     private static readonly string[] AllowedRoles =
@@ -31,6 +33,7 @@ public sealed class GetExamShiftsQueryHandler(IApplicationDbContext context)
     ];
 
     private readonly IApplicationDbContext _context = context;
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public async Task<Result<List<ExamShiftResponse>>> Handle(
         GetExamShiftsQuery request,
@@ -169,13 +172,26 @@ public sealed class GetExamShiftsQueryHandler(IApplicationDbContext context)
             : await _context.OfficialExamSessions
                 .AsNoTracking()
                 .Where(s => sessionIds.Contains(s.Id))
-                .Select(s => new { s.Id, s.ExamAttemptType, s.CourseId, s.ExamStructureId })
+                .Select(s => new
+                {
+                    s.Id,
+                    s.ExamAttemptType,
+                    s.CourseId,
+                    s.SemesterId,
+                    CourseSemesterId = s.Course != null ? s.Course.SemesterId : Guid.Empty,
+                    s.ExamStructureId
+                })
                 .ToListAsync(cancellationToken);
 
         var attemptTypeBySession = sessionMetaRows.ToDictionary(
             s => s.Id,
             s => string.IsNullOrWhiteSpace(s.ExamAttemptType) ? OfficialExamAttemptType.FinalExam : s.ExamAttemptType);
         var courseIdBySession = sessionMetaRows.ToDictionary(s => s.Id, s => s.CourseId);
+        var semesterIdBySession = sessionMetaRows.ToDictionary(
+            s => s.Id,
+            s => s.SemesterId != Guid.Empty
+                ? (Guid?)s.SemesterId
+                : (s.CourseSemesterId != Guid.Empty ? (Guid?)s.CourseSemesterId : null));
 
         var explicitStructureIds = sessionMetaRows
             .Where(s => s.ExamStructureId.HasValue && s.ExamStructureId.Value != Guid.Empty)
@@ -239,6 +255,87 @@ public sealed class GetExamShiftsQueryHandler(IApplicationDbContext context)
                 .Where(g => g.First().DurationMinutes > 0)
                 .ToDictionary(g => g.Key, g => g.First().DurationMinutes);
 
+        var overlapCountByShiftId = new Dictionary<Guid, int>();
+        var isProctorRole = string.Equals(actor.Role, UserRole.Proctor, StringComparison.OrdinalIgnoreCase);
+        var examinerShiftIds = isProctorRole
+            ? []
+            : rawShifts
+                .Where(sh => sh.ExaminerUserId.HasValue && sh.ExaminerUserId.Value != Guid.Empty && sh.AssignedTicketsCount > 0)
+                .Select(sh => sh.Id)
+                .ToList();
+
+        if (examinerShiftIds.Count > 0)
+        {
+            var shiftTicketStudents = await _context.StudentExamTickets
+                .AsNoTracking()
+                .Where(t => examinerShiftIds.Contains(t.ShiftId))
+                .Select(t => new { t.ShiftId, t.StudentId })
+                .ToListAsync(cancellationToken);
+
+            var distinctTicketStudentIds = shiftTicketStudents.Select(t => t.StudentId).Distinct().ToList();
+            var relevantCourseIds = courseIdBySession.Values.Where(id => id != Guid.Empty).Distinct().ToList();
+            var relevantExaminerIds = rawShifts
+                .Where(sh => sh.ExaminerUserId.HasValue && sh.ExaminerUserId.Value != Guid.Empty)
+                .Select(sh => sh.ExaminerUserId!.Value)
+                .Distinct()
+                .ToList();
+
+            if (distinctTicketStudentIds.Count > 0 && relevantCourseIds.Count > 0 && relevantExaminerIds.Count > 0)
+            {
+                var teachingRows = await (
+                    from enrollment in _context.ClassEnrollments.AsNoTracking()
+                    join cls in _context.Classes.AsNoTracking() on enrollment.ClassId equals cls.Id
+                    where distinctTicketStudentIds.Contains(enrollment.StudentId)
+                        && enrollment.Status == "enrolled"
+                        && cls.IsActive
+                        && relevantCourseIds.Contains(cls.CourseId)
+                        && cls.LecturerId.HasValue
+                        && relevantExaminerIds.Contains(cls.LecturerId.Value)
+                    select new
+                    {
+                        enrollment.StudentId,
+                        cls.CourseId,
+                        cls.SemesterId,
+                        LecturerId = cls.LecturerId!.Value
+                    })
+                    .ToListAsync(cancellationToken);
+
+                var studentsByShift = shiftTicketStudents
+                    .GroupBy(x => x.ShiftId)
+                    .ToDictionary(g => g.Key, g => g.Select(x => x.StudentId).ToHashSet());
+
+                foreach (var sh in rawShifts)
+                {
+                    if (!sh.ExaminerUserId.HasValue
+                        || sh.ExaminerUserId.Value == Guid.Empty
+                        || !studentsByShift.TryGetValue(sh.Id, out var shiftStudents)
+                        || shiftStudents.Count == 0
+                        || !courseIdBySession.TryGetValue(sh.SessionId, out var shCourseId)
+                        || shCourseId == Guid.Empty)
+                    {
+                        continue;
+                    }
+
+                    var shSemesterId = semesterIdBySession.GetValueOrDefault(sh.SessionId);
+                    var count = teachingRows
+                        .Where(row =>
+                            row.CourseId == shCourseId
+                            && row.LecturerId == sh.ExaminerUserId.Value
+                            && shiftStudents.Contains(row.StudentId)
+                            && (!shSemesterId.HasValue || row.SemesterId == Guid.Empty || row.SemesterId == shSemesterId.Value))
+                        .Select(row => row.StudentId)
+                        .Distinct()
+                        .Count();
+
+                    if (count > 0)
+                    {
+                        overlapCountByShiftId[sh.Id] = count;
+                    }
+                }
+            }
+        }
+
+        var nowUtc = _clock.GetUtcNow().UtcDateTime;
         var canAlwaysViewCertificateHash =
             string.Equals(actor.Role, UserRole.ExaminationOfficer, StringComparison.OrdinalIgnoreCase)
             || string.Equals(actor.Role, UserRole.DepartmentHead, StringComparison.OrdinalIgnoreCase);
@@ -272,6 +369,17 @@ public sealed class GetExamShiftsQueryHandler(IApplicationDbContext context)
                 }
             }
 
+            DateTime? extendedEndTime = sh.MaxCompensatedDeadline.HasValue && sh.MaxCompensatedDeadline.Value > sh.EndTime
+                ? sh.MaxCompensatedDeadline.Value
+                : sh.EndTime;
+
+            var (pendingHours, isOverdueSla) = OfficialExamOperationalStageHelper.ComputeShiftPendingSla(
+                sh.Status,
+                sh.IsGradesPublished,
+                sh.EndTime,
+                extendedEndTime,
+                nowUtc);
+
             return new ExamShiftResponse(
                 sh.Id,
                 sh.SessionId,
@@ -301,10 +409,11 @@ public sealed class GetExamShiftsQueryHandler(IApplicationDbContext context)
                 GradingFinalizedAt: sh.GradingFinalizedAt,
                 OriginalStartTime: sh.OriginalStartTime,
                 OriginalEndTime: sh.OriginalEndTime,
-                ExtendedEndTime: sh.MaxCompensatedDeadline.HasValue && sh.MaxCompensatedDeadline.Value > sh.EndTime
-                    ? sh.MaxCompensatedDeadline.Value
-                    : sh.EndTime,
-                BufferWarning: bufferWarning);
+                ExtendedEndTime: extendedEndTime,
+                BufferWarning: bufferWarning,
+                ExaminerTeachingOverlapCount: overlapCountByShiftId.GetValueOrDefault(sh.Id, 0),
+                PendingHours: pendingHours,
+                IsOverdueSla: isOverdueSla);
         }).ToList();
 
         return Result<List<ExamShiftResponse>>.Success(shifts);

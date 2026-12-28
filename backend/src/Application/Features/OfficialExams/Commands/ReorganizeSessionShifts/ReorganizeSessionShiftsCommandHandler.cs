@@ -1184,7 +1184,7 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
                 var message = roomDirectOverlap is not null
                     ? $"Phòng '{move.EffectiveRoomLab}' đang bận ở ca '{roomDirectOverlap.ShiftName}' ({roomDirectOverlap.CourseCode}, {OfficialExamSchedulingHelper.FormatVietnamTimeRange(roomDirectOverlap.StartTime, roomDirectOverlap.EffectiveOccupiedEndUtc)})."
                     : roomTurnaroundOverlap is not null
-                        ? $"Phòng '{move.EffectiveRoomLab}' cần cách ca '{roomTurnaroundOverlap.ShiftName}' ({roomTurnaroundOverlap.CourseCode}, {OfficialExamSchedulingHelper.FormatVietnamTimeRange(roomTurnaroundOverlap.StartTime, roomTurnaroundOverlap.EndTime)}) tối thiểu {OfficialExamRules.MinShiftTurnaroundMinutes} phút để chuyển ca."
+                        ? $"Phòng '{move.EffectiveRoomLab}' cần cách ca '{roomTurnaroundOverlap.ShiftName}' ({roomTurnaroundOverlap.CourseCode}, {OfficialExamSchedulingHelper.FormatVietnamTimeRange(roomTurnaroundOverlap.StartTime, roomTurnaroundOverlap.EffectiveOccupiedEndUtc)}) tối thiểu {OfficialExamRules.MinShiftTurnaroundMinutes} phút để chuyển ca."
                         : $"Phòng '{move.EffectiveRoomLab}' bị trùng lặp trong danh sách phòng chuyển.";
                 conflicts.Add(new ReorganizeShiftConflictDto(
                     move.Shift.Id,
@@ -1222,7 +1222,7 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
                     : proctorDirectOverlap is not null
                         ? $"{proctorLabel} đang bận ở ca '{proctorDirectOverlap.ShiftName}' tại {proctorDirectOverlap.RoomLab} ({proctorDirectOverlap.CourseCode}, {OfficialExamSchedulingHelper.FormatVietnamTimeRange(proctorDirectOverlap.StartTime, proctorDirectOverlap.EffectiveOccupiedEndUtc)})."
                         : proctorTurnaroundOverlap is not null
-                            ? $"{proctorLabel} cần cách ca '{proctorTurnaroundOverlap.ShiftName}' tại {proctorTurnaroundOverlap.RoomLab} ({proctorTurnaroundOverlap.CourseCode}, {OfficialExamSchedulingHelper.FormatVietnamTimeRange(proctorTurnaroundOverlap.StartTime, proctorTurnaroundOverlap.EndTime)}) tối thiểu {OfficialExamRules.MinShiftTurnaroundMinutes} phút để chuyển ca."
+                            ? $"{proctorLabel} cần cách ca '{proctorTurnaroundOverlap.ShiftName}' tại {proctorTurnaroundOverlap.RoomLab} ({proctorTurnaroundOverlap.CourseCode}, {OfficialExamSchedulingHelper.FormatVietnamTimeRange(proctorTurnaroundOverlap.StartTime, proctorTurnaroundOverlap.EffectiveOccupiedEndUtc)}) tối thiểu {OfficialExamRules.MinShiftTurnaroundMinutes} phút để chuyển ca."
                             : $"{proctorLabel} đang được phân công trùng ở nhiều phòng trong cùng ca.";
                 conflicts.Add(new ReorganizeShiftConflictDto(
                     move.Shift.Id,

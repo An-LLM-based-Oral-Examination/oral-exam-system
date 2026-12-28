@@ -43,6 +43,8 @@ public sealed class AppealResponseDto
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
     public DateTime? ResolvedAt { get; set; }
+    public double? PendingHours { get; set; }
+    public bool IsOverdueSla { get; set; }
 }
 
 /// <summary>

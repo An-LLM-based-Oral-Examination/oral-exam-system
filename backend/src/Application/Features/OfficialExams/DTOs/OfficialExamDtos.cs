@@ -337,7 +337,10 @@ public sealed record OfficialExamSessionResponse(
     string ExamDistributionMode = "UNIQUE_PER_STUDENT",
     Guid? AcademicProgramId = null,
     string? AcademicProgramCode = null,
-    string? AcademicProgramName = null);
+    string? AcademicProgramName = null,
+    string OperationalStage = "PREPARING",
+    double? PendingHours = null,
+    bool IsOverdueSla = false);
 
 public sealed record SemesterCourseAttemptSessionSummaryDto(
     Guid SessionId,
@@ -604,7 +607,10 @@ public sealed record ExamShiftResponse(
     DateTime? OriginalStartTime = null,
     DateTime? OriginalEndTime = null,
     DateTime? ExtendedEndTime = null,
-    string? BufferWarning = null);
+    string? BufferWarning = null,
+    int ExaminerTeachingOverlapCount = 0,
+    double? PendingHours = null,
+    bool IsOverdueSla = false);
 
 public sealed class ConfigureOfficialExamFollowUpRequest
 {
@@ -1156,7 +1162,9 @@ public sealed record OfficialExamShiftStaffMemberDto(
     string? Username,
     string Role,
     string? Detail,
-    bool IsCourseAssigned = false);
+    bool IsCourseAssigned = false,
+    int TeachingClassOverlapCount = 0,
+    bool HasTeachingClassOverlap = false);
 
 public sealed record OfficialExamShiftStaffResponse(
     IReadOnlyList<OfficialExamShiftStaffMemberDto> Proctors,

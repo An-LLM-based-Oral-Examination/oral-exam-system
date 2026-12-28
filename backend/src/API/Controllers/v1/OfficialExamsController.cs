@@ -241,7 +241,7 @@ public class OfficialExamsController : ControllerBase
             var notFoundProblem = new ProblemDetails
             {
                 Type = "https://oralexam.fpt.edu.vn/errors/shift-not-found",
-                Title = "Not Found",
+                Title = "Không tìm thấy ca thi.",
                 Status = StatusCodes.Status404NotFound,
                 Detail = cleanDetail
             };
@@ -297,50 +297,106 @@ public class OfficialExamsController : ControllerBase
             });
         }
 
-        var command = new OverrideExamScoreCommand(
-            actorId,
-            resolvedTicketId,
-            request.AuditedScore,
-            request.OverrideReason ?? string.Empty,
-            request.CriterionDetails ?? request.CriteriaScores,
-            request.SubmissionId);
+        var result = request.IsAuditConfirmation
+            ? await _sender.Send(
+                new ConfirmTicketAuditCommand(
+                    actorId,
+                    resolvedTicketId,
+                    request.AuditedScore,
+                    request.OverrideReason,
+                    request.SubmissionId,
+                    request.CriterionDetails ?? request.CriteriaScores,
+                    request.AcceptedPronunciationIds),
+                cancellationToken)
+            : await _sender.Send(
+                new OverrideExamScoreCommand(
+                    actorId,
+                    resolvedTicketId,
+                    request.AuditedScore ?? 0m,
+                    request.OverrideReason ?? string.Empty,
+                    request.CriterionDetails ?? request.CriteriaScores,
+                    request.SubmissionId),
+                cancellationToken);
 
-        var result = await _sender.Send(command, cancellationToken);
-        if (!result.IsSuccess)
+        return result.IsSuccess ? Ok(result.Value) : MapAuditScoreProblem(result.Error);
+    }
+
+    /// <summary>
+    /// Giám khảo hoặc Trưởng bộ môn lưu xác nhận kết quả hậu kiểm vé thi (chuyển sang AUDITED, giữ IsLocked = false để vẫn chỉnh sửa lại được trước khi khóa sổ toàn ca — KT-14).
+    /// </summary>
+    [HttpPost("tickets/{ticketId:guid}/confirm-audit")]
+    [HttpPost("/api/v1/audit/tickets/{ticketId:guid}/confirm")]
+    [Authorize(Roles = "lecturer,department_head")]
+    [ProducesResponseType(typeof(OverrideExamScoreResponseDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ConfirmTicketAudit(
+        [FromRoute] Guid? ticketId,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] ConfirmTicketAuditRequest? request = null,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetCurrentUserId();
+        if (actorId == Guid.Empty)
         {
-            var statusCode = result.Error switch
-            {
-                var err when err.StartsWith("LOCKED:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status403Forbidden,
-                var err when err.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status403Forbidden,
-                var err when err.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status404NotFound,
-                var err when err.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status409Conflict,
-                var err when err.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status422UnprocessableEntity,
-                _ => StatusCodes.Status400BadRequest
-            };
-
-            var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(result.Error);
-            var problem = new ProblemDetails
-            {
-                Status = statusCode,
-                Title = statusCode switch
-                {
-                    StatusCodes.Status403Forbidden => "Thao tác bị từ chối.",
-                    StatusCodes.Status404NotFound => "Không tìm thấy vé thi.",
-                    StatusCodes.Status409Conflict => "Xung đột trạng thái hậu kiểm.",
-                    StatusCodes.Status422UnprocessableEntity => "Dữ liệu hậu kiểm không thể xử lý.",
-                    _ => "Dữ liệu hậu kiểm không hợp lệ."
-                },
-                Detail = cleanDetail,
-                Type = $"https://oralexam.fpt.edu.vn/errors/override-score-{statusCode}"
-            };
-            if (extractedCode is not null)
-            {
-                problem.Extensions["errorCode"] = extractedCode;
-            }
-            return StatusCode(statusCode, problem);
+            return Unauthorized();
         }
 
-        return Ok(result.Value);
+        var resolvedTicketId = ticketId ?? request?.TicketId ?? Guid.Empty;
+        if (resolvedTicketId == Guid.Empty)
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Status = StatusCodes.Status400BadRequest,
+                Title = "Dữ liệu đầu vào không hợp lệ.",
+                Detail = "Mã vé thi (TicketId) không được để trống.",
+                Type = "https://oralexam.fpt.edu.vn/errors/invalid-ticket-id"
+            });
+        }
+
+        var command = new ConfirmTicketAuditCommand(
+            actorId,
+            resolvedTicketId,
+            request?.AuditedScore,
+            request?.OverrideReason,
+            request?.SubmissionId,
+            request?.CriterionDetails ?? request?.CriteriaScores,
+            request?.AcceptedPronunciationIds);
+
+        var result = await _sender.Send(command, cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : MapAuditScoreProblem(result.Error);
+    }
+
+    private IActionResult MapAuditScoreProblem(string error)
+    {
+        var statusCode = error switch
+        {
+            var err when err.StartsWith("LOCKED:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status403Forbidden,
+            var err when err.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status403Forbidden,
+            var err when err.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status404NotFound,
+            var err when err.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status409Conflict,
+            var err when err.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status422UnprocessableEntity,
+            _ => StatusCodes.Status400BadRequest
+        };
+
+        var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(error);
+        var problem = new ProblemDetails
+        {
+            Status = statusCode,
+            Title = statusCode switch
+            {
+                StatusCodes.Status403Forbidden => "Thao tác bị từ chối.",
+                StatusCodes.Status404NotFound => "Không tìm thấy vé thi.",
+                StatusCodes.Status409Conflict => "Xung đột trạng thái hậu kiểm.",
+                StatusCodes.Status422UnprocessableEntity => "Dữ liệu hậu kiểm không thể xử lý.",
+                _ => "Dữ liệu hậu kiểm không hợp lệ."
+            },
+            Detail = cleanDetail,
+            Type = $"https://oralexam.fpt.edu.vn/errors/override-score-{statusCode}"
+        };
+        if (extractedCode is not null)
+        {
+            problem.Extensions["errorCode"] = extractedCode;
+        }
+
+        return StatusCode(statusCode, problem);
     }
 
     /// <summary>
@@ -532,7 +588,7 @@ public class OfficialExamsController : ControllerBase
             {
                 Status = StatusCodes.Status400BadRequest,
                 Title = "Dữ liệu đầu vào không hợp lệ.",
-                Detail = "ShiftId không được để trống.",
+                Detail = "Mã ca thi không được để trống.",
                 Type = "https://oralexam.fpt.edu.vn/errors/invalid-shift-id"
             });
         }
@@ -589,7 +645,7 @@ public class OfficialExamsController : ControllerBase
             {
                 Status = StatusCodes.Status400BadRequest,
                 Title = "Dữ liệu đầu vào không hợp lệ.",
-                Detail = "ShiftId không được để trống.",
+                Detail = "Mã ca thi không được để trống.",
                 Type = "https://oralexam.fpt.edu.vn/errors/invalid-shift-id"
             });
         }
@@ -667,6 +723,8 @@ public class OfficialExamsController : ControllerBase
     public async Task<IActionResult> GetShiftStaff(
         [FromQuery] Guid? courseId = null,
         [FromQuery] Guid? semesterId = null,
+        [FromQuery] Guid? sessionId = null,
+        [FromQuery] Guid? shiftId = null,
         CancellationToken cancellationToken = default)
     {
         var actorId = GetActorId();
@@ -676,7 +734,7 @@ public class OfficialExamsController : ControllerBase
         }
 
         var result = await _sender.Send(
-            new GetOfficialExamShiftStaffQuery(actorId.Value, courseId, semesterId),
+            new GetOfficialExamShiftStaffQuery(actorId.Value, courseId, semesterId, sessionId, shiftId),
             cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
@@ -2152,7 +2210,7 @@ public class OfficialExamsController : ControllerBase
 
         if (resolvedStudentId == Guid.Empty)
         {
-            return OfficialExamWorkflowProblem("BAD_REQUEST: StudentId không được để trống.");
+            return OfficialExamWorkflowProblem("BAD_REQUEST: Mã sinh viên không được để trống.");
         }
 
         var command = new LogAntiCheatEventCommand(
@@ -2626,11 +2684,22 @@ public sealed record OverrideExamScoreRequest
 {
     public Guid? TicketId { get; init; }
     public Guid? SubmissionId { get; init; }
-    public decimal AuditedScore { get; init; }
+    public decimal? AuditedScore { get; init; }
     public string OverrideReason { get; init; } = string.Empty;
     public IReadOnlyList<OverrideCriterionScoreDto>? CriterionDetails { get; init; }
     public IReadOnlyList<OverrideCriterionScoreDto>? CriteriaScores { get; init; }
+    public bool IsAuditConfirmation { get; set; }
+    public IReadOnlyList<Guid>? AcceptedPronunciationIds { get; set; }
 }
+
+public sealed record ConfirmTicketAuditRequest(
+    decimal? AuditedScore = null,
+    string? OverrideReason = null,
+    Guid? SubmissionId = null,
+    IReadOnlyList<OverrideCriterionScoreDto>? CriterionDetails = null,
+    IReadOnlyList<OverrideCriterionScoreDto>? CriteriaScores = null,
+    IReadOnlyList<Guid>? AcceptedPronunciationIds = null,
+    Guid? TicketId = null);
 
 public sealed class CandidateRosterImportFormRequest
 {

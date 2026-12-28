@@ -133,7 +133,8 @@ internal static class AppealWorkflowEffects
         IReadOnlyDictionary<Guid, Course>? coursesById = null,
         IReadOnlyDictionary<Guid, Semester>? semestersById = null,
         bool includeInitialExaminerIds = false,
-        bool includePaperStatus = false)
+        bool includePaperStatus = false,
+        DateTime? nowUtcOverride = null)
     {
         var session = sessionOverride ?? appeal.Ticket?.Shift?.Session ?? appeal.Session;
         var resolvedCourseId = courseOverride?.Id
@@ -152,6 +153,13 @@ internal static class AppealWorkflowEffects
             ?? (resolvedSemesterId.HasValue && semestersById is not null
                 ? semestersById.GetValueOrDefault(resolvedSemesterId.Value)
                 : null);
+
+        var (pendingHours, isOverdueSla) = OfficialExamOperationalStageHelper.ComputeAppealPendingSla(
+            appeal.Status,
+            appeal.CreatedAt,
+            appeal.UpdatedAt,
+            appeal.ResolvedAt,
+            nowUtcOverride ?? DateTime.UtcNow);
 
         return new AppealResponseDto
         {
@@ -191,7 +199,9 @@ internal static class AppealWorkflowEffects
             DecisionNotes = appeal.DecisionNotes,
             CreatedAt = appeal.CreatedAt,
             UpdatedAt = appeal.UpdatedAt,
-            ResolvedAt = appeal.ResolvedAt
+            ResolvedAt = appeal.ResolvedAt,
+            PendingHours = pendingHours,
+            IsOverdueSla = isOverdueSla
         };
     }
 
