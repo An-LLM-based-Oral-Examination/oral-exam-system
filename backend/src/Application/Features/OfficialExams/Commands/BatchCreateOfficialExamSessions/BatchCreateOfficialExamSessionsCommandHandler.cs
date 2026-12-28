@@ -325,7 +325,10 @@ public sealed class BatchCreateOfficialExamSessionsCommandHandler(
                     course.Name,
                     0,
                     0,
-                    ExamDistributionMode: session.ExamDistributionMode);
+                    ExamDistributionMode: session.ExamDistributionMode,
+                    AcademicProgramId: courseEntity.AcademicProgramId,
+                    AcademicProgramCode: courseEntity.AcademicProgram?.Code,
+                    AcademicProgramName: courseEntity.AcademicProgram?.Name);
             })
             .ToList();
 

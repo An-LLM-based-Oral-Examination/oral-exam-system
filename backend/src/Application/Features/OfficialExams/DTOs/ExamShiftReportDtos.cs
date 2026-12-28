@@ -78,3 +78,37 @@ public sealed class VerifiedStudentScoreSummaryDto
     public decimal? FinalScore { get; init; }
     public bool IsLocked { get; init; }
 }
+
+/// <summary>
+/// Dữ liệu dòng điểm của từng sinh viên trong báo cáo Excel tổng hợp toàn đợt thi (KT-07).
+/// </summary>
+public sealed class SessionShiftGradeRowDto
+{
+    public int Index { get; init; }
+    public string ShiftName { get; init; } = string.Empty;
+    public string RoomLab { get; init; } = string.Empty;
+    public int SeatNumber { get; init; }
+    public string StudentCode { get; init; } = string.Empty;
+    public string FullName { get; init; } = string.Empty;
+    public string ExamCode { get; init; } = string.Empty;
+    public decimal? AiScore { get; init; }
+    public decimal? FinalScore { get; init; }
+    public string TicketStatus { get; init; } = string.Empty;
+    public string AbsenceOrSuspension { get; init; } = string.Empty;
+    public string ProctorName { get; init; } = string.Empty;
+    public string ExaminerName { get; init; } = string.Empty;
+    public string? OverrideReason { get; init; }
+}
+
+public sealed record OfficialExamSessionGradeReport(
+    Guid SessionId,
+    string SemesterCode,
+    string CourseCode,
+    string CourseName,
+    string SessionTitle,
+    string ExamAttemptType,
+    DateOnly ExamDate,
+    int TotalRooms,
+    int TotalStudents,
+    DateTime IssuedAtUtc,
+    IReadOnlyList<SessionShiftGradeRowDto> Rows);

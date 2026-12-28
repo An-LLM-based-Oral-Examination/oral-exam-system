@@ -299,10 +299,11 @@ public sealed class UpdateExamTicketCommandHandlerTests
         (await handler.Handle(new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, tInConcluded.Id, roomConcluded.Id, 2), default)).Error.Should().StartWith("CONFLICT:");
         (await handler.Handle(new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, tInProgressShift.Id, roomInProgress.Id, 2), default)).Error.Should().StartWith("CONFLICT:");
 
-        // Target guards
-        (await handler.Handle(new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, tEditable.Id, roomPublished.Id, 5), default)).Error.Should().StartWith("CONFLICT:");
+        // Target guards (moving into published/in_progress shifts is allowed by KT-03 when papers exist,
+        // and returns UNPROCESSABLE: NO_AVAILABLE_EXAM_SET when no handed-over sets exist)
+        (await handler.Handle(new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, tEditable.Id, roomPublished.Id, 5), default)).Error.Should().StartWith("UNPROCESSABLE:");
         (await handler.Handle(new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, tEditable.Id, roomStarted.Id, 5), default)).Error.Should().StartWith("CONFLICT:");
-        (await handler.Handle(new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, tEditable.Id, roomInProgress.Id, 5), default)).Error.Should().StartWith("CONFLICT:");
+        (await handler.Handle(new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, tEditable.Id, roomInProgress.Id, 5), default)).Error.Should().StartWith("UNPROCESSABLE:");
         (await handler.Handle(new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, tEditable.Id, roomCompleted.Id, 5), default)).Error.Should().StartWith("CONFLICT:");
         (await handler.Handle(new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, tEditable.Id, roomCancelled.Id, 5), default)).Error.Should().StartWith("CONFLICT:");
         (await handler.Handle(new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, tEditable.Id, roomOtherSession.Id, 1), default)).Error.Should().StartWith("CONFLICT:");

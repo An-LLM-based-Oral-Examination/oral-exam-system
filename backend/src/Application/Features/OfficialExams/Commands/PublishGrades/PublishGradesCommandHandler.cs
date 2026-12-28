@@ -6,6 +6,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.Notifications;
 using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Entities;
@@ -155,6 +156,47 @@ public sealed class PublishGradesCommandHandler : IRequestHandler<PublishGradesC
                     return Result<PublishGradesResponseDto>.Failure(PublishGradesErrors.GradingNotFinalized);
                 }
 
+                // 5c. KT-07: Cảnh báo sớm nếu cùng đợt thi còn phòng/ca khác chưa kết thúc giờ thi mà chưa có xác nhận công bố sớm.
+                if (shift.SessionId != Guid.Empty && !request.ConfirmEarlyPartialPublish)
+                {
+                    var otherShifts = await _context.RealExamSessionShifts
+                        .AsNoTracking()
+                        .Where(s => s.SessionId == shift.SessionId
+                            && s.Id != shift.Id
+                            && s.Status.ToLower() != ExamShiftWindow.Cancelled)
+                        .Select(s => new
+                        {
+                            s.Status,
+                            s.EndTime,
+                            MaxCompensatedDeadline = s.StudentExamTickets
+                                .Where(t => t.CompensatedSeconds > 0 && t.ExamDeadlineUtc != null)
+                                .Max(t => t.ExamDeadlineUtc)
+                        })
+                        .ToListAsync(ct);
+
+                    foreach (var otherShift in otherShifts)
+                    {
+                        if (string.Equals(otherShift.Status, ExamShiftWindow.Completed, StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        var otherMaxEnd = otherShift.MaxCompensatedDeadline.HasValue && otherShift.MaxCompensatedDeadline.Value > otherShift.EndTime
+                            ? otherShift.MaxCompensatedDeadline.Value
+                            : otherShift.EndTime;
+
+                        var isOtherEnded = string.Equals(otherShift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
+                            && otherShift.EndTime != default
+                            && nowUtc >= otherMaxEnd.Add(ExamShiftWindow.SubmissionGracePeriod);
+
+                        if (!isOtherEnded)
+                        {
+                            return Result<PublishGradesResponseDto>.Failure(
+                                "CONFLICT: EARLY_PARTIAL_PUBLISH_CONFIRMATION_REQUIRED: Đợt thi vẫn còn ca/phòng khác chưa kết thúc giờ thi. Vui lòng xác nhận nếu muốn công bố sớm riêng phòng này.");
+                        }
+                    }
+                }
+
                 // 6. Kích hoạt One-Way Lock & nâng cấp tất cả vé (kể cả vé đã khóa tay LOCKED chưa công bố) sang PUBLISHED
                 var publishedAt = nowUtc;
 
@@ -188,6 +230,41 @@ public sealed class PublishGradesCommandHandler : IRequestHandler<PublishGradesC
                 shift.CertificateHash = ExamShiftCertificateHashGenerator.ComputeCertificateHash(shift, gradeRows);
                 shift.CertificateThumbprint = _pdfSigner?.GetActiveCertificateThumbprint() ?? shift.CertificateThumbprint;
                 shift.CertificateSignedAt = publishedAt;
+
+                var ticketIds = tickets.Select(t => t.Id).ToList();
+                var existingNotifiedTicketIds = ticketIds.Count == 0
+                    ? new HashSet<Guid>()
+                    : (await _context.Notifications.AsNoTracking()
+                        .Where(n => n.Type == "OFFICIAL_GRADES_PUBLISHED"
+                            && n.RelatedEntityName == "student_exam_tickets"
+                            && n.RelatedEntityId.HasValue
+                            && ticketIds.Contains(n.RelatedEntityId.Value))
+                        .Select(n => n.RelatedEntityId!.Value)
+                        .ToListAsync(ct))
+                        .ToHashSet();
+
+                foreach (var ticket in tickets)
+                {
+                    if (existingNotifiedTicketIds.Contains(ticket.Id))
+                    {
+                        continue;
+                    }
+
+                    _context.Notifications.Add(WorkflowNotificationFactory.Create(
+                        ticket.StudentId,
+                        "OFFICIAL_GRADES_PUBLISHED",
+                        "Đã công bố điểm thi chính thức",
+                        $"Điểm thi chính thức phòng {shift.RoomLab} ({shift.ShiftName}) đã được công bố. Vui lòng kiểm tra kết quả trên cổng sinh viên.",
+                        relatedEntityName: "student_exam_tickets",
+                        relatedEntityId: ticket.Id,
+                        metadata: new Dictionary<string, string?>
+                        {
+                            ["sessionId"] = shift.SessionId.ToString("D"),
+                            ["shiftId"] = shift.Id.ToString("D"),
+                            ["ticketId"] = ticket.Id.ToString("D")
+                        },
+                        createdAtUtc: publishedAt));
+                }
 
                 if (shift.SessionId != Guid.Empty)
                 {

@@ -224,6 +224,7 @@ internal static class CandidateRosterImportEvaluator
         var issues = new List<CandidateRosterImportIssue>();
         var validStudentIds = new List<Guid>(rows.Count);
         var netNewStudentIds = new List<Guid>(rows.Count);
+        var unenrolledWarningCodesSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         var validCount = 0;
         var invalidCount = 0;
@@ -280,6 +281,10 @@ internal static class CandidateRosterImportEvaluator
             {
                 validCount++;
                 validStudentIds.Add(studentId.Value);
+                if (!isEnrolled)
+                {
+                    unenrolledWarningCodesSet.Add(code.ToUpperInvariant());
+                }
 
                 if (mode == CandidateRosterImportMode.Append && alreadyInSession)
                 {
@@ -340,6 +345,17 @@ internal static class CandidateRosterImportEvaluator
             preservedTicketCount = existingTickets.Count;
         }
 
+        var unenrolledWarningCodes = unenrolledWarningCodesSet
+            .OrderBy(c => c, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var passedInFeCodes = string.Equals(session.ExamAttemptType, OfficialExamAttemptType.RetakeExam, StringComparison.OrdinalIgnoreCase)
+            && resolvedSemesterId != Guid.Empty
+            && validStudentIds.Count > 0
+            ? await FeRetakeCrossCheckHelper.GetPassedInFeStudentCodesAsync(
+                context, session.CourseId, resolvedSemesterId, validStudentIds, cancellationToken)
+            : Array.Empty<string>();
+
         var preview = new CandidateRosterImportPreviewResponse(
             session.Id,
             session.ExamAttemptType,
@@ -356,7 +372,9 @@ internal static class CandidateRosterImportEvaluator
             issues,
             previewRows,
             revocableTicketIds.Count,
-            preservedTicketCount);
+            preservedTicketCount,
+            unenrolledWarningCodes,
+            passedInFeCodes);
 
         return Result<CandidateRosterEvaluation>.Success(new CandidateRosterEvaluation(
             session.Id,

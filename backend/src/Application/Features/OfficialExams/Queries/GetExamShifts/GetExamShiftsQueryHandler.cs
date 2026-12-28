@@ -111,6 +111,22 @@ public sealed class GetExamShiftsQueryHandler(IApplicationDbContext context)
             query = query.Where(sh => sh.Status.ToLower() == normalizedStatus);
         }
 
+        if (request.SemesterId.HasValue && request.SemesterId.Value != Guid.Empty)
+        {
+            var semesterId = request.SemesterId.Value;
+            query = query.Where(sh =>
+                sh.Session != null
+                && (sh.Session.SemesterId == semesterId
+                    || (sh.Session.SemesterId == Guid.Empty && sh.Session.Course.SemesterId == semesterId)));
+        }
+
+        if (request.AcademicProgramId.HasValue && request.AcademicProgramId.Value != Guid.Empty)
+        {
+            var academicProgramId = request.AcademicProgramId.Value;
+            query = query.Where(sh =>
+                sh.Session != null && sh.Session.Course.AcademicProgramId == academicProgramId);
+        }
+
         var rawShifts = await query
             .OrderByDescending(sh => sh.StartTime)
             .Select(sh => new

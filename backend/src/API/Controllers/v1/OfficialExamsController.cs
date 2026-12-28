@@ -34,7 +34,10 @@ using OralExamination.Application.Features.OfficialExams.Commands.UpdateOfficial
 using OralExamination.Application.Features.OfficialExams.Commands.OpenExamShift;
 using OralExamination.Application.Features.OfficialExams.Commands.OverrideExamScore;
 using OralExamination.Application.Features.OfficialExams.Commands.PublishGrades;
+using OralExamination.Application.Features.OfficialExams.Commands.PublishSessionGrades;
 using OralExamination.Application.Features.OfficialExams.Commands.PublishExamShift;
+using OralExamination.Application.Features.OfficialExams.Commands.RescheduleTicketForMakeup;
+using OralExamination.Application.Features.OfficialExams.Commands.UnpublishExamShift;
 using OralExamination.Application.Features.OfficialExams.Commands.LogAntiCheatEvent;
 using OralExamination.Application.Features.OfficialExams.Commands.CreateExamSet;
 using OralExamination.Application.Features.OfficialExams.Commands.SubmitExamSetForReview;
@@ -48,8 +51,10 @@ using OralExamination.Application.Features.OfficialExams.Commands.ReorganizeSess
 using OralExamination.Application.Features.OfficialExams.Commands.AutoAllocateSessionStudents;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Application.Features.OfficialExams.Commands.StartExamTicket;
+using OralExamination.Application.Features.OfficialExams.Queries.ExportSessionExcel;
 using OralExamination.Application.Features.OfficialExams.Queries.ExportShiftExcel;
 using OralExamination.Application.Features.OfficialExams.Queries.ExportShiftPdf;
+using OralExamination.Application.Features.OfficialExams.Queries.GetRetakeCandidatesFromFe;
 using OralExamination.Application.Features.OfficialExams.Queries.GetAntiCheatLogs;
 using OralExamination.Application.Features.OfficialExams.Queries.GetAuditEvidence;
 using OralExamination.Application.Features.OfficialExams.Queries.GetOfficialExamAudioPlaybackUrl;
@@ -152,6 +157,7 @@ public class OfficialExamsController : ControllerBase
         [FromQuery] string? status = null,
         [FromQuery] Guid? semesterId = null,
         [FromQuery] string? examAttemptType = null,
+        [FromQuery] Guid? academicProgramId = null,
         CancellationToken cancellationToken = default)
     {
         var result = await _sender.Send(
@@ -161,7 +167,8 @@ public class OfficialExamsController : ControllerBase
                 semesterId,
                 examAttemptType,
                 GetActorId() ?? Guid.Empty,
-                GetActorRole()),
+                GetActorRole(),
+                academicProgramId),
             cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
     }
@@ -178,6 +185,8 @@ public class OfficialExamsController : ControllerBase
         [FromQuery] Guid? proctorUserId = null,
         [FromQuery] Guid? examinerUserId = null,
         [FromQuery] string? status = null,
+        [FromQuery] Guid? semesterId = null,
+        [FromQuery] Guid? academicProgramId = null,
         CancellationToken cancellationToken = default)
     {
         var resolvedSessionId = sessionId ?? querySessionId;
@@ -188,7 +197,9 @@ public class OfficialExamsController : ControllerBase
                 status,
                 examinerUserId,
                 GetActorId() ?? Guid.Empty,
-                GetActorRole()),
+                GetActorRole(),
+                semesterId,
+                academicProgramId),
             cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
     }
@@ -399,7 +410,10 @@ public class OfficialExamsController : ControllerBase
     /// </summary>
     [HttpPost("shifts/{shiftId:guid}/publish-grades")]
     [Authorize(Roles = "examination_officer")]
-    public async Task<IActionResult> PublishGrades(Guid shiftId, CancellationToken cancellationToken = default)
+    public async Task<IActionResult> PublishGrades(
+        Guid shiftId,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] PublishGradesRequest? request = null,
+        CancellationToken cancellationToken = default)
     {
         var lecturerId = GetAuthenticatedUserId();
         if (lecturerId == Guid.Empty)
@@ -407,7 +421,7 @@ public class OfficialExamsController : ControllerBase
             return Unauthorized();
         }
 
-        var command = new PublishGradesCommand(shiftId, lecturerId);
+        var command = new PublishGradesCommand(shiftId, lecturerId, request?.ConfirmEarlyPartialPublish ?? false);
         var result = await _sender.Send(command, cancellationToken);
 
         if (!result.IsSuccess)
@@ -420,13 +434,18 @@ public class OfficialExamsController : ControllerBase
                     or PublishGradesErrors.IncompleteGrades
                     or PublishGradesErrors.ShiftNotEnded
                     or PublishGradesErrors.GradingNotFinalized => StatusCodes.Status409Conflict,
+                var err when err.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status404NotFound,
+                var err when err.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status403Forbidden,
+                var err when err.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status409Conflict,
                 _ => StatusCodes.Status422UnprocessableEntity
             };
 
             var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(result.Error);
             var problem = new ProblemDetails
             {
-                Type = $"https://oralexam.fpt.edu.vn/errors/publish-grades-{statusCode}",
+                Type = OfficialExamProblemHelper.BuildErrorTypeUri(
+                    extractedCode,
+                    $"https://oralexam.fpt.edu.vn/errors/publish-grades-{statusCode}"),
                 Title = statusCode switch
                 {
                     StatusCodes.Status403Forbidden => "Không được phép.",
@@ -445,6 +464,57 @@ public class OfficialExamsController : ControllerBase
         }
 
         return Ok(result.Value);
+    }
+
+    /// <summary>
+    /// Cán bộ Khảo thí công bố điểm nguyên tử cho toàn bộ các phòng/ca thi trong một đợt thi (KT-07).
+    /// </summary>
+    [HttpPost("sessions/{sessionId:guid}/publish-grades")]
+    [Authorize(Roles = "examination_officer")]
+    [ProducesResponseType(typeof(PublishSessionGradesResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> PublishSessionGrades(
+        Guid sessionId,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null)
+        {
+            return Unauthorized();
+        }
+
+        var result = await _sender.Send(new PublishSessionGradesCommand(sessionId, actorId.Value), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
+    }
+
+    /// <summary>
+    /// Xuất bảng điểm tổng hợp toàn đợt thi ra tệp Excel (.xlsx) bao gồm tất cả các phòng chưa hủy (KT-07).
+    /// </summary>
+    [HttpGet("sessions/{sessionId:guid}/export-excel")]
+    [Authorize(Roles = "examination_officer,department_head,admin")]
+    public async Task<IActionResult> ExportSessionExcel(
+        Guid sessionId,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null)
+        {
+            return Unauthorized();
+        }
+
+        var result = await _sender.Send(
+            new ExportSessionExcelQuery(sessionId, actorId.Value, GetActorRole()),
+            cancellationToken);
+
+        if (!result.IsSuccess)
+        {
+            return OfficialExamWorkflowProblem(result.Error);
+        }
+
+        return File(result.Value.FileContents, result.Value.ContentType, result.Value.FileName);
     }
 
     /// <summary>
@@ -818,6 +888,33 @@ public class OfficialExamsController : ControllerBase
 
         var result = await _sender.Send(
             new GetSessionCandidatesQuery(actorId.Value, sessionId, search, allocatedOnly, pageNumber, pageSize),
+            cancellationToken);
+
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
+    }
+
+    /// <summary>
+    /// Lấy tự động danh sách thí sinh đủ điều kiện thi lại (vắng, đình chỉ hoặc điểm &lt; 5.00) từ đợt thi lần 1 (FE) đã công bố (KT-06).
+    /// </summary>
+    [HttpGet("sessions/{reSessionId:guid}/retake-candidates-from-fe")]
+    [Authorize(Roles = "examination_officer")]
+    [ProducesResponseType(typeof(RetakeCandidatesFromFeResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> GetRetakeCandidatesFromFe(
+        Guid reSessionId,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null)
+        {
+            return Unauthorized();
+        }
+
+        var result = await _sender.Send(
+            new GetRetakeCandidatesFromFeQuery(actorId.Value, reSessionId),
             cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
@@ -1439,7 +1536,8 @@ public class OfficialExamsController : ControllerBase
             request.SeatNumber,
             request.IpAddress,
             request.StudentCode,
-            request.AllowWithoutExamSet), cancellationToken);
+            request.AllowWithoutExamSet,
+            request.Reason), cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
     }
@@ -1478,6 +1576,48 @@ public class OfficialExamsController : ControllerBase
                 GetActorRole(),
                 ticketId,
                 request.TargetShiftId,
+                request.SeatNumber,
+                request.Reason),
+            cancellationToken);
+
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
+    }
+
+    /// <summary>
+    /// Hủy bài thi của vé gặp sự cố (chưa khóa công bố) để xếp thi bù ca sau khác bộ đề trên cùng dòng vé 1:1 (KT-12).
+    /// </summary>
+    [HttpPost("tickets/{ticketId:guid}/reschedule-makeup")]
+    [Authorize(Roles = "examination_officer")]
+    [ProducesResponseType(typeof(RescheduleTicketForMakeupResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> RescheduleTicketForMakeup(
+        Guid ticketId,
+        [FromBody] RescheduleTicketForMakeupRequest? request,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null)
+        {
+            return Unauthorized();
+        }
+
+        if (request is null)
+        {
+            return OfficialExamWorkflowProblem("BAD_REQUEST: Nội dung yêu cầu xếp thi bù không được để trống.");
+        }
+
+        var result = await _sender.Send(
+            new RescheduleTicketForMakeupCommand(
+                actorId.Value,
+                GetActorRole(),
+                ticketId,
+                request.TargetShiftId,
+                request.Reason ?? string.Empty,
                 request.SeatNumber),
             cancellationToken);
 
@@ -1908,6 +2048,33 @@ public class OfficialExamsController : ControllerBase
         var result = await _sender.Send(command, cancellationToken);
 
         return result.IsSuccess ? Ok(new { success = true, shiftId = id, message = "Ca thi đã được công bố đề thi thành công." }) : OfficialExamProblem(result.Error);
+    }
+
+    /// <summary>
+    /// Cán bộ Khảo thí thu hồi trạng thái mở đề khi ca thi đang SCHEDULED và chưa có vé nào điểm danh/gắn thiết bị (KT-03).
+    /// </summary>
+    [HttpPost("shifts/{shiftId:guid}/unpublish")]
+    [Authorize(Roles = "examination_officer")]
+    [ProducesResponseType(typeof(UnpublishExamShiftResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> UnpublishShift(
+        Guid shiftId,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null)
+        {
+            return Unauthorized();
+        }
+
+        var result = await _sender.Send(
+            new UnpublishExamShiftCommand(shiftId, actorId.Value, GetActorRole()),
+            cancellationToken);
+
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
     }
 
     /// <summary>

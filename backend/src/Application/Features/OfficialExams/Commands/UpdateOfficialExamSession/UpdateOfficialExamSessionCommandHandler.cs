@@ -55,6 +55,7 @@ public sealed class UpdateOfficialExamSessionCommandHandler(
     {
         var session = await context.OfficialExamSessions
             .Include(s => s.Course)
+                .ThenInclude(c => c.AcademicProgram)
             .FirstOrDefaultAsync(s => s.Id == request.SessionId, cancellationToken);
 
         if (session is null)
@@ -241,6 +242,9 @@ public sealed class UpdateOfficialExamSessionCommandHandler(
             session.RequiredSetCount,
             session.ReusePercent,
             session.PreparationDeadline,
-            ExamDistributionMode: session.ExamDistributionMode));
+            ExamDistributionMode: session.ExamDistributionMode,
+            AcademicProgramId: session.Course?.AcademicProgramId,
+            AcademicProgramCode: session.Course?.AcademicProgram?.Code,
+            AcademicProgramName: session.Course?.AcademicProgram?.Name));
     }
 }

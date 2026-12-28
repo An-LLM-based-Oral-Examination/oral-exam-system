@@ -265,6 +265,11 @@ public sealed class AuditFollowUpEvidenceItemDto
 /// <summary>
 /// DTO phản hồi kết quả công bố điểm toàn bộ ca thi và kích hoạt One-Way Lock.
 /// </summary>
+public sealed class PublishGradesRequest
+{
+    public bool ConfirmEarlyPartialPublish { get; set; }
+}
+
 public sealed class PublishGradesResponseDto
 {
     public Guid ShiftId { get; set; }
@@ -272,6 +277,14 @@ public sealed class PublishGradesResponseDto
     public DateTime PublishedAt { get; set; }
     public string Message { get; set; } = string.Empty;
 }
+
+public sealed record PublishSessionGradesResponseDto(
+    Guid SessionId,
+    int PublishedShiftCount,
+    int TotalPublishedTickets,
+    DateTime PublishedAt,
+    string SessionStatus,
+    string Message);
 
 public sealed class CreateOfficialExamSessionRequest
 {
@@ -321,7 +334,10 @@ public sealed record OfficialExamSessionResponse(
     int ActiveShiftCount = 0,
     int? BlueprintDurationMinutes = null,
     bool HasShiftDurationMismatch = false,
-    string ExamDistributionMode = "UNIQUE_PER_STUDENT");
+    string ExamDistributionMode = "UNIQUE_PER_STUDENT",
+    Guid? AcademicProgramId = null,
+    string? AcademicProgramCode = null,
+    string? AcademicProgramName = null);
 
 public sealed record SemesterCourseAttemptSessionSummaryDto(
     Guid SessionId,
@@ -352,7 +368,10 @@ public sealed record SemesterEligibleExamCourseDto(
     SemesterCourseAttemptSessionSummaryDto? FeSession = null,
     SemesterCourseAttemptSessionSummaryDto? ReSession = null,
     string ExamDistributionMode = "UNIQUE_PER_STUDENT",
-    int? ActiveExamStructureDurationMinutes = null);
+    int? ActiveExamStructureDurationMinutes = null,
+    Guid? AcademicProgramId = null,
+    string? AcademicProgramCode = null,
+    string? AcademicProgramName = null);
 
 public sealed class BatchCreateOfficialExamSessionCourseItemDto
 {
@@ -436,7 +455,9 @@ public sealed record CandidateRosterImportPreviewResponse(
     IReadOnlyList<CandidateRosterImportIssue> Issues,
     IReadOnlyList<CandidateRosterImportPreviewRowDto> Rows,
     int WillRevokeTicketCount = 0,
-    int PreservedTicketCount = 0);
+    int PreservedTicketCount = 0,
+    IReadOnlyList<string>? UnenrolledWarningCodes = null,
+    IReadOnlyList<string>? PassedInFeCodes = null);
 
 public sealed record CandidateRosterImportCommitResponse(
     Guid SessionId,
@@ -599,13 +620,47 @@ public sealed class AssignExamTicketRequest
     public int SeatNumber { get; set; }
     public string? IpAddress { get; set; }
     public bool AllowWithoutExamSet { get; set; } = false;
+    public string? Reason { get; set; }
 }
 
 public sealed class UpdateExamTicketRequest
 {
     public Guid? TargetShiftId { get; set; }
     public int? SeatNumber { get; set; }
+    public string? Reason { get; set; }
 }
+
+public sealed record UnpublishExamShiftResponse(
+    bool Success,
+    Guid ShiftId,
+    bool IsExamPublished,
+    string Message);
+
+public sealed record RescheduleTicketForMakeupRequest(
+    Guid TargetShiftId,
+    string Reason,
+    int? SeatNumber = null);
+
+public sealed record RescheduleTicketForMakeupResponse(
+    ExamTicketResponse Ticket,
+    Guid PreviousShiftId,
+    Guid? PreviousExamSetId,
+    int QueuedRecordingDeletionCount,
+    Guid AuditLogId);
+
+public sealed record RetakeCandidateFromFeDto(
+    Guid StudentId,
+    string StudentCode,
+    string FullName,
+    string Email,
+    decimal? FeScore,
+    string RetakeReason);
+
+public sealed record RetakeCandidatesFromFeResponse(
+    Guid ReSessionId,
+    Guid? FeSessionId,
+    string? FeSessionTitle,
+    IReadOnlyList<RetakeCandidateFromFeDto> Candidates);
 
 public sealed record KioskQuestionItemDto(
     Guid Id,

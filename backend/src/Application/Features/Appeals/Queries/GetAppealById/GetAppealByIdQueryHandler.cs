@@ -30,9 +30,13 @@ public sealed class GetAppealByIdQueryHandler : IRequestHandler<GetAppealByIdQue
         var query = _context.AppealRequests
             .AsNoTracking()
             .Include(a => a.Session)
+                .ThenInclude(s => s!.Course)
+                    .ThenInclude(c => c.AcademicProgram)
             .Include(a => a.Ticket)
                 .ThenInclude(t => t.Shift)
                     .ThenInclude(s => s.Session)
+                        .ThenInclude(sess => sess!.Course)
+                            .ThenInclude(c => c.AcademicProgram)
             .Include(a => a.Ticket)
                 .ThenInclude(t => t.LecturerAudit)
             .Include(a => a.Student)

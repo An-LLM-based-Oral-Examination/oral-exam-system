@@ -2779,8 +2779,13 @@ public sealed class Wave1ThanhMf04FixesTests
             .Handle(new(examiner.Id, gradeShift.Id), default);
         finalizeOk.IsSuccess.Should().BeTrue(finalizeOk.Error);
 
-        var publishOk = await new OralExamination.Application.Features.OfficialExams.Commands.PublishGrades.PublishGradesCommandHandler(db)
+        var earlyBlocked = await new OralExamination.Application.Features.OfficialExams.Commands.PublishGrades.PublishGradesCommandHandler(db)
             .Handle(new(gradeShift.Id, officer.Id), default);
+        earlyBlocked.IsSuccess.Should().BeFalse();
+        earlyBlocked.Error.Should().Contain("EARLY_PARTIAL_PUBLISH_CONFIRMATION_REQUIRED");
+
+        var publishOk = await new OralExamination.Application.Features.OfficialExams.Commands.PublishGrades.PublishGradesCommandHandler(db)
+            .Handle(new(gradeShift.Id, officer.Id, ConfirmEarlyPartialPublish: true), default);
         publishOk.IsSuccess.Should().BeTrue(publishOk.Error);
         publishOk.Value!.TotalPublished.Should().Be(2);
     }

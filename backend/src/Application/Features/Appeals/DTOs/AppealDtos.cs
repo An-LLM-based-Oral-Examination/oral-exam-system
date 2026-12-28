@@ -19,6 +19,9 @@ public sealed class AppealResponseDto
     public Guid? CourseId { get; set; }
     public string? CourseCode { get; set; }
     public string? CourseName { get; set; }
+    public Guid? AcademicProgramId { get; set; }
+    public string? AcademicProgramCode { get; set; }
+    public string? AcademicProgramName { get; set; }
     public Guid? SemesterId { get; set; }
     public string? SemesterCode { get; set; }
     public Guid? SubmissionId { get; set; }
@@ -187,6 +190,9 @@ public sealed class AppealAssignmentProposalItemDto
     public Guid? CourseId { get; set; }
     public string? CourseCode { get; set; }
     public string? CourseName { get; set; }
+    public Guid? AcademicProgramId { get; set; }
+    public string? AcademicProgramCode { get; set; }
+    public string? AcademicProgramName { get; set; }
     public Guid? SemesterId { get; set; }
     public string? SemesterCode { get; set; }
     public Guid? InitialExaminerUserId { get; set; }

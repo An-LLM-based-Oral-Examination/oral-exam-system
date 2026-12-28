@@ -160,6 +160,116 @@ public sealed class ExamGradeReportExporter : IExamGradeReportExporter
         return package.GetAsByteArray();
     }
 
+    public byte[] ExportSessionExcel(OfficialExamSessionGradeReport report)
+    {
+        using var package = new ExcelPackage();
+        var sheet = package.Workbook.Worksheets.Add("Tổng hợp toàn đợt");
+
+        sheet.Cells["A1:N1"].Merge = true;
+        sheet.Cells["A1"].Value = "TRƯỜNG ĐẠI HỌC FPT - PHÂN HIỆU TP.HCM";
+        sheet.Cells["A2:N2"].Merge = true;
+        sheet.Cells["A2"].Value = "BIÊN BẢN TỔNG HỢP BẢNG ĐIỂM TOÀN ĐỢT THI VẤN ĐÁP CHÍNH THỨC";
+        sheet.Cells["A1:N2"].Style.Font.Bold = true;
+        sheet.Cells["A1:N2"].Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
+
+        var attemptLabel = string.Equals(report.ExamAttemptType, "RE", StringComparison.OrdinalIgnoreCase)
+            ? "Thi lại (RE)"
+            : "Thi lần 1 (FE)";
+
+        sheet.Cells["A4"].Value = "Học kỳ";
+        sheet.Cells["B4"].Value = SafeText(report.SemesterCode);
+        sheet.Cells["D4"].Value = "Môn học";
+        sheet.Cells["E4"].Value = SafeText($"{report.CourseCode} - {report.CourseName}");
+        sheet.Cells["H4"].Value = "Đợt thi";
+        sheet.Cells["I4"].Value = SafeText(attemptLabel);
+
+        sheet.Cells["A5"].Value = "Kỳ thi";
+        sheet.Cells["B5"].Value = SafeText(report.SessionTitle);
+        sheet.Cells["D5"].Value = "Ngày thi";
+        sheet.Cells["E5"].Value = report.ExamDate.ToString("dd/MM/yyyy");
+        sheet.Cells["H5"].Value = "Tổng số phòng";
+        sheet.Cells["I5"].Value = report.TotalRooms;
+        sheet.Cells["K5"].Value = "Tổng số thí sinh";
+        sheet.Cells["L5"].Value = report.TotalStudents;
+
+        var headers = new[]
+        {
+            "STT", "Ca thi", "Phòng", "STT ghế", "MSSV", "Họ tên", "Mã đề",
+            "Điểm AI", "Điểm chốt", "Trạng thái", "Vắng/Đình chỉ",
+            "Giám thị", "Giám khảo", "Lý do điều chỉnh"
+        };
+        const int headerRow = 7;
+        for (var index = 0; index < headers.Length; index++)
+        {
+            sheet.Cells[headerRow, index + 1].Value = headers[index];
+        }
+
+        using (var header = sheet.Cells[headerRow, 1, headerRow, headers.Length])
+        {
+            header.Style.Font.Bold = true;
+            header.Style.Font.Color.SetColor(DrawingColor.White);
+            header.Style.Fill.PatternType = ExcelFillStyle.Solid;
+            header.Style.Fill.BackgroundColor.SetColor(DrawingColor.FromArgb(31, 78, 121));
+            header.Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
+        }
+
+        var rowNumber = headerRow + 1;
+        foreach (var row in report.Rows)
+        {
+            sheet.Cells[rowNumber, 1].Value = row.Index;
+            sheet.Cells[rowNumber, 2].Value = SafeText(row.ShiftName);
+            sheet.Cells[rowNumber, 3].Value = SafeText(row.RoomLab);
+            sheet.Cells[rowNumber, 4].Value = row.SeatNumber;
+            sheet.Cells[rowNumber, 5].Value = SafeText(row.StudentCode);
+            sheet.Cells[rowNumber, 6].Value = SafeText(row.FullName);
+            sheet.Cells[rowNumber, 7].Value = SafeText(row.ExamCode);
+            sheet.Cells[rowNumber, 8].Value = row.AiScore;
+            sheet.Cells[rowNumber, 9].Value = row.FinalScore;
+            sheet.Cells[rowNumber, 10].Value = SafeText(row.TicketStatus);
+            sheet.Cells[rowNumber, 11].Value = SafeText(row.AbsenceOrSuspension);
+            sheet.Cells[rowNumber, 12].Value = SafeText(row.ProctorName);
+            sheet.Cells[rowNumber, 13].Value = SafeText(row.ExaminerName);
+            sheet.Cells[rowNumber, 14].Value = SafeText(row.OverrideReason);
+            rowNumber++;
+        }
+
+        if (report.Rows.Count > 0)
+        {
+            sheet.Cells[headerRow + 1, 8, rowNumber - 1, 9].Style.Numberformat.Format = "0.00";
+            sheet.Cells[headerRow, 1, rowNumber - 1, headers.Length].Style.Border.BorderAround(ExcelBorderStyle.Thin);
+            sheet.Cells[headerRow, 1, rowNumber - 1, headers.Length].AutoFilter = true;
+        }
+
+        sheet.Cells[rowNumber + 1, 1].Value = "Phát hành lúc (UTC)";
+        sheet.Cells[rowNumber + 1, 2].Value = report.IssuedAtUtc;
+        sheet.Cells[rowNumber + 1, 2].Style.Numberformat.Format = "yyyy-mm-dd hh:mm:ss";
+
+        sheet.View.FreezePanes(headerRow + 1, 1);
+        sheet.Cells[sheet.Dimension.Address].Style.VerticalAlignment = ExcelVerticalAlignment.Center;
+        sheet.Cells[sheet.Dimension.Address].Style.WrapText = true;
+        sheet.Column(1).Width = 7;
+        sheet.Column(2).Width = 20;
+        sheet.Column(3).Width = 14;
+        sheet.Column(4).Width = 9;
+        sheet.Column(5).Width = 15;
+        sheet.Column(6).Width = 26;
+        sheet.Column(7).Width = 28;
+        sheet.Column(8).Width = 11;
+        sheet.Column(9).Width = 12;
+        sheet.Column(10).Width = 14;
+        sheet.Column(11).Width = 16;
+        sheet.Column(12).Width = 24;
+        sheet.Column(13).Width = 24;
+        sheet.Column(14).Width = 34;
+        sheet.PrinterSettings.Orientation = eOrientation.Landscape;
+        sheet.PrinterSettings.FitToPage = true;
+        sheet.PrinterSettings.FitToWidth = 1;
+        sheet.PrinterSettings.FitToHeight = 0;
+        sheet.HeaderFooter.OddFooter.CenteredText = "Trang &P / &N";
+
+        return package.GetAsByteArray();
+    }
+
     public byte[] ExportPdf(ExamShiftGradeReport report)
     {
         var verificationUrl = $"{_verificationBaseUrl}/verify/grades/{report.CertificateHash}";

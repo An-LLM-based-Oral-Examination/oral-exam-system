@@ -120,6 +120,12 @@ public sealed class GetOfficialExamSessionsQueryHandler(IApplicationDbContext co
             query = query.Where(s => s.CourseId == request.CourseId.Value);
         }
 
+        if (request.AcademicProgramId.HasValue && request.AcademicProgramId.Value != Guid.Empty)
+        {
+            var academicProgramId = request.AcademicProgramId.Value;
+            query = query.Where(s => s.Course.AcademicProgramId == academicProgramId);
+        }
+
         if (!string.IsNullOrWhiteSpace(request.Status))
         {
             var normalizedStatus = request.Status.Trim().ToLowerInvariant();
@@ -162,13 +168,26 @@ public sealed class GetOfficialExamSessionsQueryHandler(IApplicationDbContext co
 
         var courseIds = rawSessions.Select(s => s.CourseId).Distinct().ToList();
         var coursesById = courseIds.Count == 0
-            ? new Dictionary<Guid, (string Code, string Name, Guid SemesterId, bool HasFollowUp, int MaxFollowUpQuestions, string ExamInputMode, int TranscriptBufferSeconds)>()
+            ? new Dictionary<Guid, (string Code, string Name, Guid SemesterId, bool HasFollowUp, int MaxFollowUpQuestions, string ExamInputMode, int TranscriptBufferSeconds, Guid? AcademicProgramId, string? AcademicProgramCode, string? AcademicProgramName)>()
             : (await _context.Courses
                 .AsNoTracking()
                 .Where(c => courseIds.Contains(c.Id))
-                .Select(c => new { c.Id, c.Code, c.Name, c.SemesterId, c.HasFollowUp, c.MaxFollowUpQuestions, c.ExamInputMode, c.TranscriptBufferSeconds })
+                .Select(c => new
+                {
+                    c.Id,
+                    c.Code,
+                    c.Name,
+                    c.SemesterId,
+                    c.HasFollowUp,
+                    c.MaxFollowUpQuestions,
+                    c.ExamInputMode,
+                    c.TranscriptBufferSeconds,
+                    c.AcademicProgramId,
+                    AcademicProgramCode = c.AcademicProgram != null ? c.AcademicProgram.Code : null,
+                    AcademicProgramName = c.AcademicProgram != null ? c.AcademicProgram.Name : null
+                })
                 .ToListAsync(cancellationToken))
-                .ToDictionary(c => c.Id, c => (c.Code, c.Name, c.SemesterId, c.HasFollowUp, c.MaxFollowUpQuestions, c.ExamInputMode, c.TranscriptBufferSeconds));
+                .ToDictionary(c => c.Id, c => (c.Code, c.Name, c.SemesterId, c.HasFollowUp, c.MaxFollowUpQuestions, c.ExamInputMode, c.TranscriptBufferSeconds, c.AcademicProgramId, c.AcademicProgramCode, c.AcademicProgramName));
 
         if (request.SemesterId.HasValue && request.SemesterId.Value != Guid.Empty)
         {
@@ -320,7 +339,10 @@ public sealed class GetOfficialExamSessionsQueryHandler(IApplicationDbContext co
                 sessionShifts.Count,
                 blueprintDuration,
                 hasMismatch,
-                ExamDistributionMode: s.ExamDistributionMode);
+                ExamDistributionMode: s.ExamDistributionMode,
+                AcademicProgramId: hasCourse ? course.AcademicProgramId : null,
+                AcademicProgramCode: hasCourse ? course.AcademicProgramCode : null,
+                AcademicProgramName: hasCourse ? course.AcademicProgramName : null);
         }).ToList();
 
         return Result<List<OfficialExamSessionResponse>>.Success(sessions);

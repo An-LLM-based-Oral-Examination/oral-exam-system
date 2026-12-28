@@ -478,8 +478,20 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
             var actionAuth = action.GetCustomAttribute<AuthorizeAttribute>(inherit: false);
             actionAuth.Should().NotBeNull($"Action {action.Name} bắt buộc phải có [Authorize(Roles=...)] tường minh");
             actionAuth!.Roles.Should().NotBeNullOrWhiteSpace($"Action {action.Name} bắt buộc phải liệt kê Roles tối thiểu");
-            actionAuth.Roles!.Split(',', StringSplitOptions.TrimEntries)
-                .Should().NotContain(UserRole.Admin, $"Action {action.Name} tuyệt đối không cho phép Admin");
+            var roles = actionAuth.Roles!.Split(',', StringSplitOptions.TrimEntries);
+            if (action.Name == nameof(OfficialExamsController.ExportSessionExcel))
+            {
+                roles.Should().BeEquivalentTo(new[]
+                {
+                    UserRole.ExaminationOfficer,
+                    UserRole.DepartmentHead,
+                    UserRole.Admin
+                });
+            }
+            else
+            {
+                roles.Should().NotContain(UserRole.Admin, $"Action {action.Name} tuyệt đối không cho phép Admin");
+            }
         }
 
         var submitMethod = typeof(OfficialExamsController).GetMethod(nameof(OfficialExamsController.SubmitExamSetReview))!;

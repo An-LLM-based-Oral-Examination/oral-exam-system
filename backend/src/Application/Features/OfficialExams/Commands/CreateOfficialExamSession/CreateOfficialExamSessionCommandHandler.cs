@@ -53,7 +53,9 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
             {
                 item.Id,
                 item.Code,
+                item.AcademicProgramId,
                 ProgramCode = item.AcademicProgram == null ? null : item.AcademicProgram.Code,
+                ProgramName = item.AcademicProgram == null ? null : item.AcademicProgram.Name,
                 item.Name,
                 item.SemesterId,
                 item.HasFollowUp,
@@ -237,7 +239,10 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
             course.Name,
             0,
             0,
-            ExamDistributionMode: session.ExamDistributionMode));
+            ExamDistributionMode: session.ExamDistributionMode,
+            AcademicProgramId: course.AcademicProgramId,
+            AcademicProgramCode: course.ProgramCode,
+            AcademicProgramName: course.ProgramName));
     }
 
     private static bool IsSessionAttemptUniqueConflict(DbUpdateException ex)
