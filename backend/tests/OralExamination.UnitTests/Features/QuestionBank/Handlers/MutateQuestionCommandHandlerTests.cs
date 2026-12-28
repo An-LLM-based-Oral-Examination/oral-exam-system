@@ -90,6 +90,7 @@ public sealed class MutateQuestionCommandHandlerTests
             exam = new ExamQuestion
             {
                 Id = Guid.NewGuid(), CourseId = course.Id, CloId = question.CloId, Rubric = question.Rubric,
+                QuestionType = new CourseQuestionType { CourseId = course.Id, Name = "Oral", CreatedBy = course.DepartmentHeadUserId!.Value },
                 Title = question.Title, Content = question.Content, SampleAnswer = question.SampleAnswer,
                 SubmittedBy = lecturer.Id, ApprovalStatus = ApprovalStatus.NeedsRevision,
                 ReviewNotes = reviewNotes, IsActive = false

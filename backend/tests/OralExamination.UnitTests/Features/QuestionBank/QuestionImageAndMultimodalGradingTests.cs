@@ -447,6 +447,7 @@ public sealed class QuestionImageAndMultimodalGradingTests
             Id = questionId,
             CourseId = courseId,
             RubricId = rubricId,
+            QuestionType = new CourseQuestionType { CourseId = courseId, Name = "Oral", CreatedBy = headId },
             Title = "Câu hỏi sơ đồ ERD",
             Content = "Quan sát sơ đồ ERD đính kèm và phân tích mối quan hệ 1-N.",
             SampleAnswer = "Đáp án mẫu chi tiết dài trên 50 ký tự giải thích khóa ngoại và chuẩn hóa 3NF.",
