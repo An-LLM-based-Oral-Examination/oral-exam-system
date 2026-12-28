@@ -114,7 +114,8 @@ public static class MockExamClockHelper
             return ComputeClampedResumeExpiresAt(session, pausedAt, nowUtc, baseDurationMinutes);
         }
 
-        return session.ExpiresAt;
+        var maxAllowed = ResolveMaxAllowedExpiresAt(session, baseDurationMinutes);
+        return session.ExpiresAt > maxAllowed ? maxAllowed : session.ExpiresAt;
     }
 
     public static bool IsSessionExpired(

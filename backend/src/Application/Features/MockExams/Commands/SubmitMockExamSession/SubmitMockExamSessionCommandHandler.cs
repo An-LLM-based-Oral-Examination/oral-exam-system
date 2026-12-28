@@ -59,12 +59,12 @@ public sealed class SubmitMockExamSessionCommandHandler(
 
             if (claimedSession == null)
             {
-                return (Claimed: (ClaimedGradingSession?)null, Error: "Ca thi không tồn tại.");
+                return (Claimed: (ClaimedGradingSession?)null, Error: "NOT_FOUND: Ca thi không tồn tại.");
             }
 
             if (claimedSession.StudentId != request.StudentId)
             {
-                return (Claimed: (ClaimedGradingSession?)null, Error: "Bạn không có quyền nộp bài cho ca thi này.");
+                return (Claimed: (ClaimedGradingSession?)null, Error: "FORBIDDEN: Bạn không có quyền nộp bài cho ca thi này.");
             }
 
             var nowUtc = DateTime.UtcNow;

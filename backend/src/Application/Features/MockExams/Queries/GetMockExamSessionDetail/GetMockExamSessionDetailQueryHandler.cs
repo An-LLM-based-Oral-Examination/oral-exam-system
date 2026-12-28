@@ -54,22 +54,21 @@ public sealed class GetMockExamSessionDetailQueryHandler
 
         if (session == null)
         {
-            return Result<MockExamScorecardDto>.Failure("Không tìm thấy thông tin ca thi thử.");
+            return Result<MockExamScorecardDto>.Failure("NOT_FOUND: Không tìm thấy thông tin ca thi thử.");
         }
 
         if (!request.IsElevatedRole && session.StudentId != request.StudentId)
         {
-            return Result<MockExamScorecardDto>.Failure("Bạn không có quyền truy cập ca thi này.");
+            return Result<MockExamScorecardDto>.Failure("FORBIDDEN: Bạn không có quyền truy cập ca thi này.");
         }
 
         var nowUtc = DateTime.UtcNow;
-        var baseDurationForExpiry = session.PausedAt.HasValue
+        var isInProgress = string.Equals(session.Status, "in_progress", StringComparison.OrdinalIgnoreCase);
+        var baseDurationForExpiry = isInProgress
             ? await MockExamClockHelper.ResolveBaseDurationMinutesAsync(_context, session, cancellationToken)
             : 0;
-        var isExpiredInProgress = string.Equals(session.Status, "in_progress", StringComparison.OrdinalIgnoreCase)
-            && (session.PausedAt == null
-                ? nowUtc > session.ExpiresAt.AddSeconds(10)
-                : MockExamClockHelper.IsSessionExpired(session, nowUtc, baseDurationForExpiry, graceSeconds: 10));
+        var isExpiredInProgress = isInProgress
+            && MockExamClockHelper.IsSessionExpired(session, nowUtc, baseDurationForExpiry, graceSeconds: 10);
         var isPendingDeferredGrading = string.Equals(session.Status, "submitted", StringComparison.OrdinalIgnoreCase)
             && (!session.TotalScore.HasValue
                 || session.Answers.Any(a => !string.IsNullOrWhiteSpace(a.AnswerText) && a.Status != "graded"));
@@ -308,10 +307,12 @@ public sealed class GetMockExamSessionDetailQueryHandler
             ? mainScores.Count
             : expectedTotalQuestions;
         int answeredQuestions = mainScores.Count(q => !string.IsNullOrWhiteSpace(q.Transcript));
-        int durationMinutes = await MockExamClockHelper.ResolveBaseDurationMinutesAsync(
-            _context,
-            session,
-            cancellationToken);
+        int durationMinutes = baseDurationForExpiry > 0
+            ? baseDurationForExpiry
+            : await MockExamClockHelper.ResolveBaseDurationMinutesAsync(
+                _context,
+                session,
+                cancellationToken);
 
         var sysBufferStr = await _context.SystemConfigs
             .AsNoTracking()

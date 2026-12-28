@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using OralExamination.Application.Common.Helpers;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.MockExams.Common;
 using OralExamination.Application.Features.MockExams.DTOs;
 using OralExamination.Domain.Entities;
 
@@ -62,12 +63,12 @@ public sealed class SubmitMockExamAnswerCommandHandler
 
         if (sessionSnapshot == null)
         {
-            return Result<SubmitMockExamAnswerResponse>.Failure("Ca thi không tồn tại.");
+            return Result<SubmitMockExamAnswerResponse>.Failure("NOT_FOUND: Ca thi không tồn tại.");
         }
 
         if (sessionSnapshot.StudentId != request.StudentId)
         {
-            return Result<SubmitMockExamAnswerResponse>.Failure("Bạn không có quyền nộp bài cho ca thi này.");
+            return Result<SubmitMockExamAnswerResponse>.Failure("FORBIDDEN: Bạn không có quyền nộp bài cho ca thi này.");
         }
 
         if (!string.Equals(sessionSnapshot.Status, "in_progress", StringComparison.OrdinalIgnoreCase))
@@ -83,15 +84,19 @@ public sealed class SubmitMockExamAnswerCommandHandler
         }
 
         var now = DateTime.UtcNow;
-        if (now > sessionSnapshot.ExpiresAt.AddSeconds(10))
+        var snapshotBaseDurationMinutes = await MockExamClockHelper.ResolveBaseDurationMinutesAsync(
+            _context,
+            sessionSnapshot,
+            cancellationToken);
+        if (MockExamClockHelper.IsSessionExpired(sessionSnapshot, now, snapshotBaseDurationMinutes, graceSeconds: 10))
         {
-            return Result<SubmitMockExamAnswerResponse>.Failure("Ca thi đã hết thời gian làm bài.");
+            return Result<SubmitMockExamAnswerResponse>.Failure("SESSION_EXPIRED: Ca thi đã hết thời gian làm bài.");
         }
 
         var answerSnapshot = ResolveTargetAnswer(sessionSnapshot, request.QuestionId, request.AnswerId);
         if (answerSnapshot == null)
         {
-            return Result<SubmitMockExamAnswerResponse>.Failure("Câu hỏi không thuộc đề thi này.");
+            return Result<SubmitMockExamAnswerResponse>.Failure("VALIDATION: Câu hỏi không thuộc đề thi này.");
         }
 
         // Kiểm tra xem câu này đã từng được trả lời bằng giọng nói trước đó chưa
@@ -151,12 +156,12 @@ public sealed class SubmitMockExamAnswerCommandHandler
 
             if (freshSession == null)
             {
-                return Result<SubmitMockExamAnswerResponse>.Failure("Ca thi không tồn tại.");
+                return Result<SubmitMockExamAnswerResponse>.Failure("NOT_FOUND: Ca thi không tồn tại.");
             }
 
             if (freshSession.StudentId != request.StudentId)
             {
-                return Result<SubmitMockExamAnswerResponse>.Failure("Bạn không có quyền nộp bài cho ca thi này.");
+                return Result<SubmitMockExamAnswerResponse>.Failure("FORBIDDEN: Bạn không có quyền nộp bài cho ca thi này.");
             }
 
             if (!string.Equals(freshSession.Status, "in_progress", StringComparison.OrdinalIgnoreCase))
@@ -171,9 +176,13 @@ public sealed class SubmitMockExamAnswerCommandHandler
                     "CONFLICT: Ca thi đang tạm dừng, vui lòng tiếp tục (resume) trước khi nộp câu trả lời.");
             }
 
-            if (DateTime.UtcNow > freshSession.ExpiresAt.AddSeconds(10))
+            var freshBaseDurationMinutes = await MockExamClockHelper.ResolveBaseDurationMinutesAsync(
+                _context,
+                freshSession,
+                lockCt);
+            if (MockExamClockHelper.IsSessionExpired(freshSession, DateTime.UtcNow, freshBaseDurationMinutes, graceSeconds: 10))
             {
-                return Result<SubmitMockExamAnswerResponse>.Failure("Ca thi đã hết thời gian làm bài.");
+                return Result<SubmitMockExamAnswerResponse>.Failure("SESSION_EXPIRED: Ca thi đã hết thời gian làm bài.");
             }
 
             if (isDirectTranscriptOnly && CourseLearningPolicyHelper.IsVoiceOnly(freshSession.Course?.ExamInputMode))
@@ -185,7 +194,7 @@ public sealed class SubmitMockExamAnswerCommandHandler
             var freshAnswer = ResolveTargetAnswer(freshSession, request.QuestionId, request.AnswerId);
             if (freshAnswer == null)
             {
-                return Result<SubmitMockExamAnswerResponse>.Failure("Câu hỏi không thuộc đề thi này.");
+                return Result<SubmitMockExamAnswerResponse>.Failure("VALIDATION: Câu hỏi không thuộc đề thi này.");
             }
 
             var freshWasAlreadyAnswered =

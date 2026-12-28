@@ -42,12 +42,12 @@ public sealed class ResumeMockExamSessionQueryHandler(
 
             if (session is null)
             {
-                return (Session: (MockExamSession?)null, BaseDurationMinutes: 0, Error: "Không tìm thấy thông tin ca thi thử.");
+                return (Session: (MockExamSession?)null, BaseDurationMinutes: 0, Error: "NOT_FOUND: Không tìm thấy thông tin ca thi thử.");
             }
 
             if (session.StudentId != request.StudentId)
             {
-                return (Session: (MockExamSession?)null, BaseDurationMinutes: 0, Error: "Bạn không có quyền truy cập ca thi này.");
+                return (Session: (MockExamSession?)null, BaseDurationMinutes: 0, Error: "FORBIDDEN: Bạn không có quyền truy cập ca thi này.");
             }
 
             if (!string.Equals(session.Status, "in_progress", StringComparison.OrdinalIgnoreCase))
@@ -119,7 +119,7 @@ public sealed class ResumeMockExamSessionQueryHandler(
 
         if (lockedOutcome.Error is not null || lockedOutcome.Session is null)
         {
-            return Result<ResumeMockExamResponse>.Failure(lockedOutcome.Error ?? "Không thể khôi phục ca thi.");
+            return Result<ResumeMockExamResponse>.Failure(lockedOutcome.Error ?? "CONFLICT: Không thể khôi phục ca thi.");
         }
 
         var session = lockedOutcome.Session;
