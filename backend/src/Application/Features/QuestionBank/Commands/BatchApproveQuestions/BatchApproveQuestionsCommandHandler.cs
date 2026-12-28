@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.QuestionBank.DTOs;
@@ -124,45 +125,43 @@ public sealed class BatchApproveQuestionsCommandHandler
         var canonicalAudioKeys = new string?[request.Questions.Count];
         var canonicalAuthoringConfigs = new string?[request.Questions.Count];
 
+        var canonicalBands = new string?[request.Questions.Count][];
+        var errors = new List<string>();
         for (int i = 0; i < request.Questions.Count; i++)
         {
             var item = request.Questions[i];
             if (item is null)
             {
-                return Result<BatchApproveQuestionsResponseDto>.Failure(
-                    $"INVARIANT: Câu hỏi tại vị trí index [{i}] không được để trống (null).");
+                errors.Add($"Câu hỏi tại vị trí index [{i}] không được để trống (null).");
+                continue;
             }
 
             if (string.IsNullOrWhiteSpace(item.Title) || item.Title.Trim().Length > 300)
             {
-                return Result<BatchApproveQuestionsResponseDto>.Failure(
-                    $"INVARIANT: Câu hỏi tại vị trí index [{i}] có tiêu đề (Title) trống hoặc vượt quá 300 ký tự.");
+                errors.Add($"Câu hỏi tại vị trí index [{i}] có tiêu đề (Title) trống hoặc vượt quá 300 ký tự.");
             }
 
-            var trimmedTitle = item.Title.Trim();
+            var trimmedTitle = item.Title?.Trim() ?? string.Empty;
 
             if (string.IsNullOrWhiteSpace(item.Content))
             {
-                return Result<BatchApproveQuestionsResponseDto>.Failure(
-                    $"INVARIANT: Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') có nội dung câu hỏi (Content) không được để trống.");
+                errors.Add($"Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') có nội dung câu hỏi (Content) không được để trống.");
             }
 
-            var trimmedContent = item.Content.Trim();
+            var trimmedContent = item.Content?.Trim() ?? string.Empty;
 
             var normalizedSource = string.IsNullOrWhiteSpace(item.Source)
                 ? QuestionSource.FlmApi
                 : item.Source.Trim();
             if (normalizedSource.Length > 50)
             {
-                return Result<BatchApproveQuestionsResponseDto>.Failure(
-                    $"INVARIANT: Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') có nguồn câu hỏi (Source) vượt quá 50 ký tự.");
+                errors.Add($"Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') có nguồn câu hỏi (Source) vượt quá 50 ký tự.");
             }
 
             if (!string.IsNullOrWhiteSpace(item.ImageUrl) &&
                 !string.Equals(normalizedSource, QuestionSource.Manual, StringComparison.OrdinalIgnoreCase))
             {
-                return Result<BatchApproveQuestionsResponseDto>.Failure(
-                    $"INVARIANT: Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') có đính kèm hình ảnh nhưng không phải câu hỏi tạo thủ công (manual).");
+                errors.Add($"Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') có đính kèm hình ảnh nhưng không phải câu hỏi tạo thủ công (manual).");
             }
 
             if (!string.IsNullOrWhiteSpace(item.ImageUrl))
@@ -170,8 +169,7 @@ public sealed class BatchApproveQuestionsCommandHandler
                 var trimmedImageUrl = item.ImageUrl.Trim();
                 if (trimmedImageUrl.Length > 1000 || !QuestionImageUrlValidator.IsSafeImageUrl(trimmedImageUrl))
                 {
-                    return Result<BatchApproveQuestionsResponseDto>.Failure(
-                        $"INVARIANT: Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') có đường dẫn hình ảnh không hợp lệ hoặc vượt quá 1000 ký tự. Chỉ chấp nhận đường dẫn /uploads/questions/... hoặc HTTPS công khai an toàn.");
+                    errors.Add($"Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') có đường dẫn hình ảnh không hợp lệ hoặc vượt quá 1000 ký tự. Chỉ chấp nhận đường dẫn /uploads/questions/... hoặc HTTPS công khai an toàn.");
                 }
             }
 
@@ -179,8 +177,7 @@ public sealed class BatchApproveQuestionsCommandHandler
             {
                 if (!isEnglishCourse)
                 {
-                    return Result<BatchApproveQuestionsResponseDto>.Failure(
-                        $"INVARIANT: Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') bắt buộc phải gắn với một CLO đang hoạt động của môn học.");
+                    errors.Add($"Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') bắt buộc phải gắn với một CLO đang hoạt động của môn học.");
                 }
 
                 resolvedCloIds[i] = null;
@@ -189,8 +186,7 @@ public sealed class BatchApproveQuestionsCommandHandler
             {
                 if (!validCloIds.Contains(item.CloId.Value))
                 {
-                    return Result<BatchApproveQuestionsResponseDto>.Failure(
-                        $"INVARIANT: Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') tham chiếu CLO không tồn tại, đã ngừng hoạt động hoặc không thuộc môn học này.");
+                    errors.Add($"Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') tham chiếu CLO không tồn tại, đã ngừng hoạt động hoặc không thuộc môn học này.");
                 }
 
                 resolvedCloIds[i] = item.CloId.Value;
@@ -198,21 +194,17 @@ public sealed class BatchApproveQuestionsCommandHandler
 
             if (item.StructureId == Guid.Empty)
             {
-                return Result<BatchApproveQuestionsResponseDto>.Failure(
-                    $"INVARIANT: Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') có StructureId không hợp lệ (Guid.Empty).");
+                errors.Add($"Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') có StructureId không hợp lệ (Guid.Empty).");
             }
-
-            if (item.StructureId.HasValue && !validStructureIds.Contains(item.StructureId.Value))
+            else if (item.StructureId.HasValue && !validStructureIds.Contains(item.StructureId.Value))
             {
-                return Result<BatchApproveQuestionsResponseDto>.Failure(
-                    $"INVARIANT: Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') tham chiếu cấu trúc đề (StructureId) không tồn tại, đã ngừng hoạt động hoặc không thuộc môn học này.");
+                errors.Add($"Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') tham chiếu cấu trúc đề (StructureId) không tồn tại, đã ngừng hoạt động hoặc không thuộc môn học này.");
             }
 
             var normalizedItemScope = (item.UsageScope ?? "exam").Trim().ToLowerInvariant();
             if (normalizedItemScope is not ("practice" or "exam" or "official_exam"))
             {
-                return Result<BatchApproveQuestionsResponseDto>.Failure(
-                    $"INVARIANT: Câu hỏi '{trimmedTitle}' có phạm vi sử dụng '{item.UsageScope}' không hợp lệ. Chỉ chấp nhận 'practice' hoặc 'exam' tách biệt.");
+                errors.Add($"Câu hỏi '{trimmedTitle}' có phạm vi sử dụng '{item.UsageScope}' không hợp lệ. Chỉ chấp nhận 'practice' hoặc 'exam' tách biệt.");
             }
 
             if (normalizedItemScope is "exam" or "official_exam")
@@ -221,8 +213,7 @@ public sealed class BatchApproveQuestionsCommandHandler
                 {
                     if (!validQuestionTypeIds.Contains(item.QuestionTypeId.Value))
                     {
-                        return Result<BatchApproveQuestionsResponseDto>.Failure(
-                            $"INVARIANT: Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') tham chiếu Loại câu hỏi không tồn tại, đã ngừng hoạt động hoặc không thuộc môn học này.");
+                        errors.Add($"Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') tham chiếu Loại câu hỏi không tồn tại, đã ngừng hoạt động hoặc không thuộc môn học này.");
                     }
 
                     resolvedQuestionTypeIds[i] = item.QuestionTypeId.Value;
@@ -233,8 +224,7 @@ public sealed class BatchApproveQuestionsCommandHandler
                 }
                 else
                 {
-                    return Result<BatchApproveQuestionsResponseDto>.Failure(
-                        $"INVARIANT: QUESTION_TYPE_REQUIRED: Câu hỏi thi thật tại vị trí index [{i}] ('{trimmedTitle}') yêu cầu môn học phải có ít nhất một Loại câu hỏi đang hoạt động.");
+                    errors.Add($"QUESTION_TYPE_REQUIRED: Câu hỏi thi thật tại vị trí index [{i}] ('{trimmedTitle}') yêu cầu môn học phải có ít nhất một Loại câu hỏi đang hoạt động.");
                 }
             }
 
@@ -243,8 +233,7 @@ public sealed class BatchApproveQuestionsCommandHandler
                 : item.Difficulty.Trim().ToLowerInvariant();
             if (canonicalDifficulty is not (QuestionDifficulty.Easy or QuestionDifficulty.Medium or QuestionDifficulty.Hard))
             {
-                return Result<BatchApproveQuestionsResponseDto>.Failure(
-                    $"INVARIANT: Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') có độ khó '{item.Difficulty}' không hợp lệ. Chỉ chấp nhận: {QuestionDifficulty.Easy}, {QuestionDifficulty.Medium}, {QuestionDifficulty.Hard}.");
+                errors.Add($"Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') có độ khó '{item.Difficulty}' không hợp lệ. Chỉ chấp nhận: {QuestionDifficulty.Easy}, {QuestionDifficulty.Medium}, {QuestionDifficulty.Hard}.");
             }
 
             if (string.IsNullOrWhiteSpace(item.BloomLevel))
@@ -258,36 +247,63 @@ public sealed class BatchApproveQuestionsCommandHandler
                     string.Equals(b, trimmedQuestionBloom, StringComparison.OrdinalIgnoreCase));
                 if (matchedQuestionBloom is null || trimmedQuestionBloom.Length > 20)
                 {
-                    return Result<BatchApproveQuestionsResponseDto>.Failure(
-                        $"INVARIANT: Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') có mức độ nhận thức Bloom '{trimmedQuestionBloom}' không hợp lệ. Chỉ chấp nhận: {string.Join(", ", BloomLevel.All)}.");
+                    errors.Add($"Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') có mức độ nhận thức Bloom '{trimmedQuestionBloom}' không hợp lệ. Chỉ chấp nhận: {string.Join(", ", BloomLevel.All)}.");
                 }
-
-                canonicalQuestionBlooms[i] = matchedQuestionBloom;
+                else
+                {
+                    canonicalQuestionBlooms[i] = matchedQuestionBloom;
+                }
             }
 
-            var hasValidModelAnswer = !string.IsNullOrWhiteSpace(item.ModelAnswer) && item.ModelAnswer.Trim().Length >= 50;
-            var hasValidCriteria = item.Rubric != null &&
-                                   item.Rubric.Criteria != null &&
-                                   item.Rubric.Criteria.Count >= 2 &&
-                                   item.Rubric.Criteria.All(c =>
-                                       c != null &&
-                                       !string.IsNullOrWhiteSpace(c.CriterionName) &&
-                                       c.CriterionName.Trim().Length <= RubricNormalization.MaxNameLength &&
-                                       c.MaxScore > 0 &&
-                                       RubricNormalization.HasValidScorePrecision(c.MaxScore)) &&
-                                   item.Rubric.Criteria.Sum(c => c.MaxScore) == 10.00m;
-
-            if (!hasValidModelAnswer || !hasValidCriteria)
+            if (string.IsNullOrWhiteSpace(item.ModelAnswer) || item.ModelAnswer.Trim().Length < 50)
             {
-                return Result<BatchApproveQuestionsResponseDto>.Failure(
-                    $"INVARIANT: Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') vi phạm ràng buộc Barem 10.00đ (tối đa 2 chữ số thập phân, tên tiêu chí hợp lệ <= 200 ký tự) hoặc Model Answer >= 50 ký tự.");
+                errors.Add($"Câu hỏi index [{i}], Model Answer phải có ít nhất 50 ký tự.");
             }
 
-            var rubricCriteria = item.Rubric!.Criteria!;
+            var rubricCriteria = item.Rubric?.Criteria;
+            if (rubricCriteria is not { Count: >= 2 })
+            {
+                errors.Add($"Câu hỏi index [{i}], Rubric phải có ít nhất 2 tiêu chí.");
+                if (rubricCriteria is null)
+                    continue;
+            }
+
+            if (rubricCriteria.All(c => c != null && c.MaxScore is > 0 and <= 10) &&
+                rubricCriteria.Sum(c => c.MaxScore) != 10m)
+            {
+                errors.Add($"Câu hỏi index [{i}], tổng điểm các tiêu chí Rubric phải bằng 10.00.");
+            }
+
+            canonicalBands[i] = new string?[rubricCriteria.Count];
             var critBlooms = new string?[rubricCriteria.Count];
             for (int cIdx = 0; cIdx < rubricCriteria.Count; cIdx++)
             {
-                var rawCritBloom = rubricCriteria[cIdx].BloomLevel;
+                var criterion = rubricCriteria[cIdx];
+                if (criterion is null)
+                {
+                    errors.Add($"Câu hỏi index [{i}], Rubric.Criteria[{cIdx}] không được để trống.");
+                    continue;
+                }
+
+                if (string.IsNullOrWhiteSpace(criterion.CriterionName) ||
+                    criterion.CriterionName.Trim().Length > RubricNormalization.MaxNameLength)
+                {
+                    errors.Add($"Câu hỏi index [{i}], Rubric.Criteria[{cIdx}].CriterionName phải có từ 1 đến {RubricNormalization.MaxNameLength} ký tự.");
+                }
+
+                if (criterion.MaxScore is <= 0 or > 10 || !RubricNormalization.HasValidScorePrecision(criterion.MaxScore))
+                {
+                    errors.Add($"Câu hỏi index [{i}], Rubric.Criteria[{cIdx}].MaxScore phải lớn hơn 0, tối đa 10 điểm và có tối đa 2 chữ số thập phân.");
+                }
+
+                var (bands, bandError) = RubricBandDescriptorHelper.NormalizeRawJson(criterion.BandDescriptorsJson);
+                if (bandError is not null)
+                {
+                    errors.Add($"Câu hỏi index [{i}], Rubric.Criteria[{cIdx}].BandDescriptorsJson: {bandError}");
+                }
+
+                canonicalBands[i][cIdx] = bands;
+                var rawCritBloom = criterion.BloomLevel;
                 if (string.IsNullOrWhiteSpace(rawCritBloom))
                 {
                     critBlooms[cIdx] = null;
@@ -299,8 +315,7 @@ public sealed class BatchApproveQuestionsCommandHandler
                     string.Equals(b, trimmedCritBloom, StringComparison.OrdinalIgnoreCase));
                 if (matchedCritBloom is null || trimmedCritBloom.Length > 20)
                 {
-                    return Result<BatchApproveQuestionsResponseDto>.Failure(
-                        $"INVARIANT: Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') có tiêu chí rubric '{rubricCriteria[cIdx].CriterionName}' với mức độ nhận thức Bloom '{trimmedCritBloom}' không hợp lệ. Chỉ chấp nhận: {string.Join(", ", BloomLevel.All)}.");
+                    errors.Add($"Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') có tiêu chí rubric '{rubricCriteria[cIdx].CriterionName}' với mức độ nhận thức Bloom '{trimmedCritBloom}' không hợp lệ. Chỉ chấp nhận: {string.Join(", ", BloomLevel.All)}.");
                 }
 
                 critBlooms[cIdx] = matchedCritBloom;
@@ -311,19 +326,19 @@ public sealed class BatchApproveQuestionsCommandHandler
                 var (audioKey, audioErrCode, audioErrMsg) = QuestionAuthoringV4Validator.ValidateAudioObjectKey(item.AudioObjectKey, request.CourseId);
                 if (audioErrCode is not null)
                 {
-                    return Result<BatchApproveQuestionsResponseDto>.Failure($"INVARIANT: {audioErrCode}: {audioErrMsg}");
+                    errors.Add($"index [{i}]: {audioErrCode}: {audioErrMsg}");
                 }
 
                 var (configJson, configErrCode, configErrMsg) = QuestionAuthoringV4Validator.ValidateAuthoringConfigJson(item.AuthoringConfigJson);
                 if (configErrCode is not null)
                 {
-                    return Result<BatchApproveQuestionsResponseDto>.Failure($"INVARIANT: {configErrCode}: {configErrMsg}");
+                    errors.Add($"index [{i}]: {configErrCode}: {configErrMsg}");
                 }
 
                 var (_, itemsErrCode, itemsErrMsg) = QuestionAuthoringV4Validator.ValidateAndBuildItems(Guid.Empty, request.CourseId, item.Items);
                 if (itemsErrCode is not null)
                 {
-                    return Result<BatchApproveQuestionsResponseDto>.Failure($"INVARIANT: {itemsErrCode}: {itemsErrMsg}");
+                    errors.Add($"index [{i}]: {itemsErrCode}: {itemsErrMsg}");
                 }
 
                 canonicalAudioKeys[i] = audioKey;
@@ -335,6 +350,11 @@ public sealed class BatchApproveQuestionsCommandHandler
             canonicalDifficulties[i] = canonicalDifficulty;
             canonicalSources[i] = normalizedSource;
             canonicalCriterionBlooms[i] = critBlooms;
+        }
+
+        if (errors.Count > 0)
+        {
+            return Result<BatchApproveQuestionsResponseDto>.Failure("INVARIANT: " + string.Join("\n", errors));
         }
 
         var approvedResults = new List<ApprovedQuestionResultDto>();
@@ -372,6 +392,7 @@ public sealed class BatchApproveQuestionsCommandHandler
                     MaxScore = c.MaxScore,
                     Weight = normalizedWeight,
                     BloomLevel = canonicalCriterionBlooms[i][cIdx],
+                    BandDescriptorsJson = canonicalBands[i][cIdx],
                     OrderIndex = c.OrderIndex > 0 ? c.OrderIndex : cIdx + 1,
                     CreatedAt = now
                 });
