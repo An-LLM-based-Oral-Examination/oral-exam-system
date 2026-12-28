@@ -570,7 +570,7 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
                     appealEntry.Entity.TargetItemId,
                     appealEntry.Entity.ProposedScore!.Value,
                     isDirectLecturerApproval,
-                    appealEntry.Entity.AssignedTo));
+                    appealEntry.Entity.AssignedTo, isDirectLecturerApproval ? appealEntry.Entity.ReadAnswerScores() : []));
             }
         }
 
@@ -1918,7 +1918,7 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
                         dbAppeal.TicketId,
                         dbAppeal.SubmissionId,
                         dbAppeal.TargetQuestionId,
-                        check.ProposedScore));
+                        check.ProposedScore, check.Answers));
                     verifiedTicketIds.Add(dbAppeal.TicketId);
                 }
             }
@@ -2081,8 +2081,11 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
                         }
 
                         var isWholeTicketUpdate = !appeal.SubmissionId.HasValue && !appeal.TargetQuestionId.HasValue
-                            && !item.HasGradingStatusChange
-                            && appeal.ApprovedScore == item.FinalScore;
+                            && (appeal.Answers is { Length: > 0 }
+                                ? appeal.Answers.Any(r => r.ExamQuestionId == dbSub.ExamQuestionId
+                                    && r.QuestionItemId == dbSub.QuestionItemId && r.SubmissionIds.Contains(dbSub.Id)
+                                    && r.Score == item.FinalScore && r.Score is >= 0 and <= 10)
+                                : !item.HasGradingStatusChange && appeal.ApprovedScore == item.FinalScore);
                         var isDirectTargetUpdate = appeal.SubmissionId == dbSub.Id
                             && appeal.ApprovedScore == item.FinalScore;
                         var isSiblingBackfill = appeal.SubmissionId.HasValue
@@ -2198,8 +2201,10 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
             IsAuthorizedApprovedAppealTransition(appealEntry)
             && appealEntry.Entity.TicketId == submissionEntry.Entity.TicketId
             && ((!appealEntry.Entity.SubmissionId.HasValue && !appealEntry.Entity.TargetQuestionId.HasValue
-                    && !localHasGradingStatusChange
-                    && appealEntry.Entity.ProposedScore == finalScoreValue)
+                    && (appealEntry.Entity.AnswerScoresJson == null
+                        ? !localHasGradingStatusChange && appealEntry.Entity.ProposedScore == finalScoreValue
+                        : appealEntry.Entity.ReadAnswerScores().Any(r => r.SubmissionIds.Contains(submissionEntry.Entity.Id)
+                            && r.Score == finalScoreValue)))
                 || (appealEntry.Entity.SubmissionId == submissionEntry.Entity.Id
                     && appealEntry.Entity.ProposedScore == finalScoreValue)
                 || (appealEntry.Entity.SubmissionId.HasValue
@@ -2225,7 +2230,7 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
         Guid? TargetItemId,
         decimal ProposedScore,
         bool IsDirectLecturerApproval,
-        Guid? AssignedTo);
+        Guid? AssignedTo, ReviewedAnswer[] Answers);
     private sealed record AddedAuditAppealCheck(Guid TicketId, decimal AuditedScore);
     private sealed record WhitelistedAuditCheck(Guid AuditId, Guid ClaimedTicketId, decimal AuditedScore, bool IsPublishLock, bool IsAppealUpdate);
     private sealed record WhitelistedSubmissionCheck(
@@ -2250,7 +2255,7 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
         Guid TicketId,
         Guid? SubmissionId,
         Guid? TargetQuestionId,
-        decimal ApprovedScore);
+        decimal ApprovedScore, ReviewedAnswer[]? Answers = null);
     private sealed record PersistedAuditSnapshot(Guid Id, Guid TicketId, bool IsLocked);
     private sealed record PersistedSubmissionSnapshot(
         Guid Id,

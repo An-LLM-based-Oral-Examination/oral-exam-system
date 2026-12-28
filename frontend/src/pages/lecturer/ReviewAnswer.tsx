@@ -240,6 +240,8 @@ interface ReviewAnswerProps {
   embedded: boolean
   enableKeyboardShortcuts: boolean
   onEditPart?: (id: string) => void
+  allowMissingEdit?: boolean
+  draftIds?: ReadonlySet<string>
   onEditWholeTicket?: () => void
   showFinal?: boolean
 }
@@ -248,7 +250,8 @@ function CompactScore({ points, maximum, final, label }: { points: number | null
   if (maximum == null || maximum <= 0) return null
   return <span className={cn('inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold tabular-nums',
     final ? 'border-[#A6DCCD] bg-[#EFFBF6] text-[#076552]' : 'border-[#ADCDEE] bg-[#EFF7FF] text-[#174785]')}>
-    {label ?? (final ? 'Sau hậu kiểm' : 'Điểm AI')} · <span className="text-sm font-black"><ReviewPoints points={points} maximum={maximum.toFixed(2)} /></span>
+    <span className="sr-only">{label ?? (final ? 'Sau hậu kiểm' : 'Điểm AI')} · </span>
+    <span className="text-sm font-black"><ReviewPoints points={points} maximum={maximum.toFixed(2)} /></span>
   </span>
 }
 
@@ -264,7 +267,7 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
   const visibleWords = targetId ? words.filter(word => word.submissionId === targetId) : words
   if (activeSub?.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' && visibleWords.length > 0) {
     return <WordReadingReview candidate={props.activeCandidate} words={visibleWords} scoreGroup={words} selected={targetId ? visibleWords[0] : activeSub} parentQuestion={props.parentQuestion}
-      onSelect={props.onPartChange} onEdit={onEditPart} enableKeyboardShortcuts={props.enableKeyboardShortcuts} />
+      onSelect={props.onPartChange} onEdit={onEditPart} allowMissingEdit={props.allowMissingEdit} enableKeyboardShortcuts={props.enableKeyboardShortcuts} />
   }
   const parts = embedded ? visibleWords : []
   if (!activeSub || !parts.length) return <SubmissionAnswer {...props} />
@@ -295,7 +298,7 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
           <BookOpen className="size-4 text-[#1C4D8D]" aria-hidden="true" />
           <h3 className="text-base font-bold text-[#0F2854]">Câu hỏi</h3>
           {parts.length > 1 && <CompactScore points={total} maximum={maxTotal} final={useFinal}
-            label={useFinal ? 'Tổng điểm câu' : 'Tổng điểm AI'} />}
+            label={props.draftIds ? 'Điểm câu' : useFinal ? 'Tổng điểm câu' : 'Tổng điểm AI'} />}
           {image && <QuestionImage imageUrl={image.questionImageUrl} imageAlt={image.questionImageDescription}
             triggerLabel="Xem ảnh" className="ml-auto" />}
         </div>
@@ -328,8 +331,8 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
           {(group || (item.questionItemPrompt && item.questionItemPrompt.trim() !== prompt?.trim())) && (
             <p className="min-w-0 flex-1 text-[15px] font-semibold whitespace-pre-wrap wrap-anywhere text-[#111827]">{item.questionItemPrompt?.trim() && item.questionItemPrompt.trim() !== prompt?.trim() ? item.questionItemPrompt : 'Ý ' + number}<ItemGroupLabel label={group} /></p>
           )}
-          <CompactScore {...answerScore(item, maximum, showFinal)} />
-          {onEditPart && item.answerStatus !== 'MISSING' && item.answerStatus !== 'UNRECORDED' && item.answerStatus !== 'PROCESSING' ? <button type="button" aria-label={'Chỉnh điểm ý ' + number}
+          <CompactScore {...answerScore(item, maximum, showFinal)} {...(props.draftIds && { label: props.draftIds.has(item.submissionId) ? 'Điểm tạm' : 'Điểm ý' })} />
+          {onEditPart && (props.allowMissingEdit || (item.answerStatus !== 'MISSING' && item.answerStatus !== 'UNRECORDED')) && item.answerStatus !== 'PROCESSING' ? <button type="button" aria-label={'Chỉnh điểm ý ' + number}
             className={cn(drawerButtons.secondary, 'ml-auto shrink-0')}
             onClick={() => onEditPart(item.submissionId)}>
             <Pencil className="size-3.5" aria-hidden="true" /> Chỉnh điểm
@@ -366,7 +369,7 @@ function TurnDetails({ collapse, label, children }: { collapse: boolean; label: 
 }
 
 function SubmissionAnswer({
-  activeCandidate, activeMaxPoints, activeSub, mainSubmissions, embedded, enableKeyboardShortcuts, grouped, onEditPart, onEditWholeTicket, showFinal, onReloadEvidence,
+  activeCandidate, activeMaxPoints, activeSub, mainSubmissions, embedded, enableKeyboardShortcuts, grouped, onEditPart, allowMissingEdit, draftIds, onEditWholeTicket, showFinal, onReloadEvidence,
 }: ReviewAnswerProps & { grouped?: boolean }) {
   const [timelineSelection, setTimelineSelection] = useState<{
     scopeKey: string
@@ -695,7 +698,7 @@ function SubmissionAnswer({
       )
   return (
     <>
-      {!grouped && ((!embedded && activeQuestionTitle) ||
+      {!grouped && ((embedded && onEditPart && activeSub) || (!embedded && activeQuestionTitle) ||
         activeQuestionContent || (roleplay && activeSub?.reviewConfigJson) ||
         activeQuestionImageUrl ||
         activeSub?.questionItemPrompt || activeSub?.questionAudioUrl || activeSub?.itemAudioUrl || activeSub?.scoringGuidance || activeSub?.sampleAnswer || activeSub?.keyPoints || activeSub?.sourcePrompt || activeSub?.sourceWriting) && (
@@ -709,13 +712,13 @@ function SubmissionAnswer({
                   ? `Nội dung ${activeSubLabel}`
                   : 'Nội dung câu hỏi'}
             </h3>
-            {embedded && <CompactScore {...answerScore(activeSub ?? activeCandidate, activeMaxPoints, showFinal)} />}
+            {embedded && <CompactScore {...answerScore(activeSub ?? activeCandidate, activeMaxPoints, showFinal)} {...(activeSub && draftIds && { label: draftIds.has(activeSub.submissionId) ? 'Điểm tạm' : 'Điểm câu' })} />}
             {embedded && <div className="ml-auto flex flex-wrap items-center gap-2 empty:hidden">
             {activeQuestionImageUrl && (
               <QuestionImage imageUrl={activeQuestionImageUrl} imageAlt={activeQuestionImageDescription}
                 triggerLabel="Xem ảnh" />
             )}
-            {onEditPart && activeSub && activeSub.answerStatus !== 'MISSING' && activeSub.answerStatus !== 'UNRECORDED' && activeSub.answerStatus !== 'PROCESSING' ? <button type="button" className={cn(drawerButtons.secondary, 'shrink-0')}
+            {onEditPart && activeSub && (allowMissingEdit || (activeSub.answerStatus !== 'MISSING' && activeSub.answerStatus !== 'UNRECORDED')) && activeSub.answerStatus !== 'PROCESSING' ? <button type="button" className={cn(drawerButtons.secondary, 'shrink-0')}
               onClick={() => onEditPart(activeSub.submissionId)}><Pencil className="size-3.5" aria-hidden="true" /> Chỉnh điểm</button>
               : onEditWholeTicket && (!activeSub || activeSub.answerStatus === 'MISSING' || activeSub.answerStatus === 'UNRECORDED') ? <button type="button" className={cn(drawerButtons.secondary, 'shrink-0')}
               onClick={onEditWholeTicket}><Pencil className="size-3.5" aria-hidden="true" /> Chấm điểm toàn vé</button> : null}

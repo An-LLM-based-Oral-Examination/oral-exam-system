@@ -290,6 +290,8 @@ function normalizeDualModelGrading(value: unknown): DualModelGradingSummary | nu
   if (!statusCode) return null
   return {
     statusCode,
+    judgeARound1Model: readNullableString(record, 'judgeARound1Model'),
+    judgeBRound1Model: readNullableString(record, 'judgeBRound1Model'),
     judgeAModel: readNullableString(record, 'judgeAModel'),
     judgeBModel: readNullableString(record, 'judgeBModel'),
     judgeARound1Score: readNullableNumber(record, 'judgeARound1Score'),

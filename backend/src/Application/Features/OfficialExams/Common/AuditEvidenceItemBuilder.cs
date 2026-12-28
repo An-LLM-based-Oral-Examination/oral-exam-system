@@ -39,7 +39,8 @@ internal static class AuditEvidenceItemBuilder
         IStorageService? storageService,
         CancellationToken cancellationToken,
         IEnumerable<AppealRequest>? approvedMissing = null,
-        bool pronunciationServiceEnabled = false)
+        bool pronunciationServiceEnabled = false,
+        bool useEffectiveAnswerScores = false)
     {
         var orderedSubmissions = ticket.Submissions
             .Where(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
@@ -736,7 +737,7 @@ internal static class AuditEvidenceItemBuilder
                 SuspiciousReason = legacyBlank
                     ? null
                     : SanitizeDisplayedSuspiciousReason(main.SuspiciousReason),
-                FinalScore = rawMainFinal,
+                FinalScore = useEffectiveAnswerScores ? effectiveMainFinal : rawMainFinal,
                 CotTrace = mainEval?.CotTrace,
                 DualModelGrading = DualModelGradingTraceParser.TryParse(mainEval?.CotTrace),
                 SectionId = slot?.SectionId,
@@ -775,6 +776,7 @@ internal static class AuditEvidenceItemBuilder
         if (ticket.SubmittedAt.HasValue || ticket.Status is ExamTicketStatus.Submitted or ExamTicketStatus.AiGraded
             or ExamTicketStatus.Audited or ExamTicketStatus.Published || ticket.IsLocked)
         {
+            approvedMissing = MissingAnswerScores.Expand(approvedMissing ?? []).ToArray();
             foreach (var esq in setQuestionByQuestionId.Values)
             {
                 var id = esq.ExamQuestionId;

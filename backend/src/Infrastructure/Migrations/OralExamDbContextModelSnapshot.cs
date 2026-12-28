@@ -289,6 +289,10 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("target_item_id");
 
+                    b.Property<string>("AnswerScoresJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("answer_scores");
+
                     b.Property<Guid?>("TargetQuestionId")
                         .HasColumnType("uuid")
                         .HasColumnName("target_question_id");

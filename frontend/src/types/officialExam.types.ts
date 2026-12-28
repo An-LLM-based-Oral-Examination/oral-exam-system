@@ -32,6 +32,9 @@ export interface EvidenceTimelineMarker {
 }
 
 export type DualModelGradingStatusCode =
+  | 'GEMINI_PASS'
+  | 'DUAL_PASS'
+  | 'DUAL_PASS_SKIPPED'
   | 'COUNCIL_R1_AGREEMENT'
   | 'COUNCIL_ESCALATED'
   | 'COUNCIL_R2_CONVERGED'
@@ -42,6 +45,8 @@ export type DualModelGradingStatusCode =
 
 export interface DualModelGradingSummary {
   statusCode: DualModelGradingStatusCode | string
+  judgeARound1Model?: string | null
+  judgeBRound1Model?: string | null
   judgeAModel: string | null
   judgeBModel: string | null
   judgeARound1Score: number | null

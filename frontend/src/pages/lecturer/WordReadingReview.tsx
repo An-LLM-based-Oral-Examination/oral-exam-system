@@ -20,6 +20,7 @@ interface WordReviewProps {
   scoreGroup?: AuditMainSubmissionItem[]
   selected: AuditMainSubmissionItem
   onSelect: (id: string) => void
+  allowMissingEdit?: boolean
   onEdit?: (id: string) => void
   enableKeyboardShortcuts: boolean
   parentQuestion?: AuditMainSubmissionItem | null
@@ -31,6 +32,7 @@ export function WordReadingReview({
   scoreGroup = words,
   selected,
   onSelect,
+  allowMissingEdit,
   onEdit,
   enableKeyboardShortcuts,
   parentQuestion,
@@ -106,7 +108,7 @@ export function WordReadingReview({
             word.pronunciationAssessment?.words?.some((w) => w.suspectedMissingEnding) ||
             (!word.pronunciationAssessment && word.clozeMissingEndingScorePercent != null)
           const endingPercent = word.clozeMissingEndingScorePercent ?? 50
-          const canEdit = Boolean(onEdit) && !blank && !processing
+          const canEdit = Boolean(onEdit) && (allowMissingEdit || !blank) && !processing
 
           return (
             <div key={word.submissionId} className={cn(active && !blank && 'bg-[#F2F7FF]')}>

@@ -355,8 +355,11 @@ public class AppealsController : ControllerBase
             return Unauthorized();
         }
 
+        if (request.HasScalarScore == (request.AnswerScores != null))
+            return BadRequest("Chỉ gửi điểm theo phạm vi câu hoặc ý phúc khảo.");
+
         var result = await _sender.Send(
-            new RegradeAppealCommand(id, lecturerId, request.NewScore, request.ReviewNotes),
+            new RegradeAppealCommand(id, lecturerId, request.NewScore, request.ReviewNotes, request.AnswerScores),
             cancellationToken);
         return AppealMutationResult(result, "regrade");
     }

@@ -103,6 +103,8 @@ public sealed class PronunciationAssessmentEvidenceDto
 public sealed class DualModelGradingSummaryDto
 {
     public string StatusCode { get; set; } = string.Empty;
+    public string? JudgeARound1Model { get; set; }
+    public string? JudgeBRound1Model { get; set; }
     public string? JudgeAModel { get; set; }
     public string? JudgeBModel { get; set; }
     public decimal? JudgeARound1Score { get; set; }

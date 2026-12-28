@@ -732,6 +732,13 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
             pass1.Result.CotTrace = AppendCotMarker(pass1.Result.CotTrace, AudioNativeFallbackMarker);
         }
 
+        if (request.EnableCrossFamilyCouncil || request.EnableBorderlineDualPass)
+        {
+            var firstModel = GeminiResponseModel(response, jsonResponse);
+            pass1.Result.CotTrace = AppendCotMarker(pass1.Result.CotTrace,
+                FormattableString.Invariant($"[GEMINI_PASS] Model={firstModel} Score={pass1.Result.Score:0.00}"));
+        }
+
         if (AiGradingReliabilityEvaluator.ShouldRunDualPass(
                 request,
                 pass1.Result.Score,
@@ -1767,7 +1774,7 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                                 parsed,
                                 request,
                                 sanitizedTranscript,
-                                model);
+                                GradingModelIdentity.Read(jsonResponse, "modelVersion", model));
                         }
 
                         var statusCode = attemptResponse.StatusCode;
@@ -2216,6 +2223,13 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
             IsZeroRefusal: false);
     }
 
+    private static string GeminiResponseModel(HttpResponseMessage response, string json)
+    {
+        var path = response.RequestMessage?.RequestUri?.AbsolutePath;
+        return GradingModelIdentity.Read(json, "modelVersion",
+            path?.Contains("/models/", StringComparison.OrdinalIgnoreCase) == true ? ResolveGeminiModelName(path) : null);
+    }
+
     private async Task ApplyConditionalDualPassAsync(
         EvaluatedPassResult pass1,
         object[] messageParts,
@@ -2288,7 +2302,9 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                 dualPassDelta: effectiveDeltaForConfidence,
                 enableBorderlineDualPass: request.EnableBorderlineDualPass);
 
-            var dualPassTrace = $"[DUAL_PASS] Lượt 1: {pass1.Result.Score:0.00}, Lượt 2: {pass2Normalized.Score:0.00}, Δ={delta:0.00}.";
+            var verificationModel = GeminiResponseModel(pass2Response, pass2Json);
+            var dualPassTrace = FormattableString.Invariant(
+                $"[DUAL_PASS] Lượt 1: {pass1.Result.Score:0.00}, Lượt 2: {pass2Normalized.Score:0.00}, Δ={delta:0.00}. Model={verificationModel}");
             pass1.Result.CotTrace = string.IsNullOrWhiteSpace(pass1.Result.CotTrace)
                 ? dualPassTrace
                 : $"{pass1.Result.CotTrace}\n{dualPassTrace}";

@@ -167,7 +167,8 @@ public sealed class GetAppealEvidenceQueryHandler : IRequestHandler<GetAppealEvi
         if (!isScopedLecturerAppeal)
         {
             var fullItem = await AuditEvidenceItemBuilder.BuildAsync(
-                ticket, questionMap, _storageService, cancellationToken, approvedMissing, pronunciationEnabled);
+                ticket, questionMap, _storageService, cancellationToken, approvedMissing, pronunciationEnabled,
+                useEffectiveAnswerScores: !appeal.SubmissionId.HasValue && !appeal.TargetQuestionId.HasValue);
             return Result<AuditEvidenceItemDto>.Success(fullItem);
         }
 

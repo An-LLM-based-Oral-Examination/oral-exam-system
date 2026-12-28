@@ -17,6 +17,7 @@ import {
   FileAudio2,
   FileText,
   Gavel,
+  Pencil,
   LoaderCircle,
   MessageSquareQuote,
   RefreshCw,
@@ -370,6 +371,8 @@ function AppealManagementPageContent({
   const [lecturerId, setLecturerId] = useState('')
   const [decision, setDecision] = useState<'APPROVED' | 'REJECTED'>('APPROVED')
   const [score, setScore] = useState('')
+  const [editing, setEditing] = useState<{ id: string; value: string; error: string } | null>(null)
+  const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({})
   const [scoreDraft, setScoreDraft] = useState<string | null>(null)
   const [notes, setNotes] = useState('')
 
@@ -468,6 +471,8 @@ function AppealManagementPageContent({
       setFollowUpSeekState(null)
       setTimelineSelection({ scopeKey: '', markerIndex: null })
       setLecturerId('')
+      setEditing(null)
+      setAnswerDrafts({})
       setScoreDraft(null)
       setScore(
         canManageAppeals
@@ -510,11 +515,87 @@ function AppealManagementPageContent({
   const initialPoints = weightedPoints(selected?.proposedScore ?? selected?.originalScore ?? null)
   const displayedScore = embedded ? (scoreDraft ?? initialPoints?.toString() ?? '') : score
 
+  const wholeReview = canRegradeAppeal && !scopedAppeal
+  const answerRows = wholeReview ? evidenceMainSubs.map((sub, index) => {
+    const key = sub.examQuestionId + ':' + (sub.questionItemId ?? '')
+    const maximum = resolveSubItemMaxPointsFromGroup(sub, evidenceMainSubs) ?? 0
+    const original = sub.finalScore ?? sub.aiScore ?? 0
+    const initial = Math.round(original * maximum * 10 + 1e-9) / 100
+    const value = answerDrafts[key] ?? String(initial)
+    const valid = !!sub.examQuestionId && maximum > 0 && value.trim() !== '' &&
+      Number.isFinite(Number(value)) && Number(value) >= 0 && Number(value) <= maximum
+    const normalized = Number(value) === initial ? original : Math.round(Number(value) * 1000 / maximum) / 100
+    const label = formatSubmissionTabLabel(sub, index)
+    return { key, label, maximum, initial, value, valid, normalized, sub }
+  }) : []
+  const answersValid = answerRows.length > 0 && answerRows.every(row => row.valid)
+  const preview = answersValid
+    ? Math.min(10, answerRows.reduce((sum, row) => sum + row.normalized * row.maximum / 10, 0))
+    : null
+  const scopedRow = canRegradeAppeal && scopedAppeal && appealedMainSub && scoreMaximum ? {
+    sub: appealedMainSub, maximum: scoreMaximum, key: appealedMainSub.submissionId,
+    label: appealedItemLabel ?? 'Câu phúc khảo', value: displayedScore, initial: initialPoints,
+  } : null
+  const editableRows = scopedRow ? [scopedRow] : answerRows
+  const editRow = editing && editableRows.find(row => row.sub.submissionId === editing.id)
+  const startEdit = (id: string) => {
+    const row = editableRows.find(item => item.sub.submissionId === id)
+    if (!row || busy || !canRegradeAppeal || !row.maximum) return
+    setSelectedSubmissionId(id)
+    setEditing({ id, value: row.value, error: '' })
+  }
+  const saveEdit = () => {
+    if (!editing || !editRow) return
+    const value = Number(editing.value)
+    if (!editing.value.trim() || !Number.isFinite(value) || value < 0 || value > editRow.maximum) {
+      setEditing({ ...editing, error: 'Điểm phải nằm trong khoảng 0 – ' + editRow.maximum + '.' })
+      return
+    }
+    if (Math.abs(value * 100 - Math.round(value * 100)) > 1e-8) {
+      setEditing({ ...editing, error: 'Chỉ nhập tối đa hai chữ số thập phân.' })
+      return
+    }
+    if (wholeReview) {
+      setAnswerDrafts(previous => {
+        const next = { ...previous }
+        if (value === editRow.initial) delete next[editRow.key]
+        else next[editRow.key] = String(value)
+        return next
+      })
+    } else {
+      setScoreDraft(value === editRow.initial ? null : String(value))
+    }
+    setScoreError('')
+    setEditing(null)
+  }
+  const changedRows = editableRows.filter(row => row.value !== '' && Number(row.value) !== row.initial)
+  const draftIds = new Set(changedRows.map(row => row.sub.submissionId))
+  const reviewSubs = evidenceMainSubs.map(sub => {
+    const draft = changedRows.find(row => row.sub === sub)
+    return draft ? { ...sub, weightedFinalScore: Number(draft.value), finalScore: Number(draft.value) * 10 / draft.maximum } : sub
+  })
+  const reviewTarget = scopedRow ? findReviewSubmission(reviewSubs, scopedRow.sub.submissionId) : appealedMainSub
+  const scoreSummary = (
+    <div className="col-span-full space-y-2 rounded-xl border border-[#A6DCCD] bg-[#EFFBF6] p-3 text-sm text-[#155F51]">
+      {changedRows.map(row => (
+        <div key={row.key} className="flex justify-between gap-3 tabular-nums">
+          <span>{row.label}</span><span>{row.initial?.toFixed(2) ?? '—'} → {Number(row.value).toFixed(2)} / {row.maximum}</span>
+        </div>
+      ))}
+      {!changedRows.length && <p>Chưa điều chỉnh điểm.</p>}
+      <p className="font-bold">{wholeReview ? 'Tổng điểm dự kiến ' : 'Điểm sau phúc khảo '}
+        {wholeReview ? (preview?.toFixed(2) ?? '—') : displayedScore || '—'} / {scoreMaximum}
+      </p>
+    </div>
+  )
+
   const validateReviewFields = (scoreRequired: boolean) => {
     let nextScoreError = ''
     const scoreText = displayedScore.trim()
     const maxAllowedScore = scoreMaximum ?? 10
-    if (!scoreText) {
+    if (wholeReview) {
+      if (!answersValid) nextScoreError = "Kiểm tra lại điểm từng câu hoặc ý."
+    } else if (!scoreText) {
       if (scoreRequired) nextScoreError = 'Vui lòng nhập điểm.'
     } else {
       const value = Number(scoreText)
@@ -641,6 +722,8 @@ function AppealManagementPageContent({
             (nextSelected.proposedScore ?? null) !== (previousSelected?.proposedScore ?? null)
           const isReadOnlyDecider = canManageAppeals && nextSelected.status === 'REGRADED_BY_LECTURER'
           if (statusChanged || proposedScoreChanged || isReadOnlyDecider) {
+            setEditing(null)
+            setAnswerDrafts({})
             setScoreDraft(null)
             setScore(
               canManageAppeals
@@ -967,7 +1050,7 @@ function AppealManagementPageContent({
   const requestChange = (change: () => void) => {
     if (embedded && busy) return
     if (embedded && routeAppealId && canRegradeAppeal &&
-      (displayedScore !== (initialPoints?.toString() ?? '') || notes !== (selected?.reviewNotes ?? ''))) {
+      (Object.keys(answerDrafts).length > 0 || displayedScore !== (initialPoints?.toString() ?? '') || notes !== (selected?.reviewNotes ?? ''))) {
       setPendingChange(() => change)
       return
     }
@@ -1109,7 +1192,9 @@ function AppealManagementPageContent({
     void runAction(
       async () => {
         await appealsService.regrade(selected.id, {
-          newScore,
+          ...(wholeReview ? { answerScores: answerRows.map(({ sub, normalized }) => ({
+            examQuestionId: sub.examQuestionId!, questionItemId: sub.questionItemId ?? null, score: normalized,
+          })) } : { newScore }),
           reviewNotes: notes.trim(),
         })
         setRegradeId(null)
@@ -1619,23 +1704,28 @@ function AppealManagementPageContent({
             </div>
             <div className="mt-2 grid grid-cols-2 gap-2">
               <div className="flex flex-wrap items-center justify-between gap-x-2 rounded-xl border border-[#ADCDEE] bg-[#EFF7FF] px-3 py-1.5">
-                <p className="text-xs font-bold text-[#1E3A5F]">{scopedAppeal ? 'Điểm gốc' : 'Điểm gốc toàn bài'}</p>
+                <p className="text-xs font-bold text-[#1E3A5F]">Điểm gốc</p>
                 <p className="text-lg font-black whitespace-nowrap text-[#174785] tabular-nums sm:text-xl">
                   {drawerPoints(selected.originalScore)}
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-x-2 rounded-xl border border-[#A6DCCD] bg-[#EFFBF6] px-3 py-1.5">
-                <p className="text-xs font-bold text-[#155F51]">Điểm sau phúc khảo</p>
+                <p className="text-xs font-bold text-[#155F51]">Điểm mới</p>
                 <p className="text-lg font-black whitespace-nowrap text-[#076552] tabular-nums sm:text-xl">
-                  {drawerPoints(selected.proposedScore)}
+                  {canRegradeAppeal && changedRows.length
+                    ? wholeReview ? drawerPoints(preview) : <ReviewPoints points={Number(displayedScore)} maximum={scoreMaximum?.toFixed(2) ?? ''} />
+                    : drawerPoints(selected.proposedScore)}
                 </p>
               </div>
             </div>
           </>}
           footer={embedded && canRegradeAppeal && (
             <div className={drawerButtons.footer}>
-              <button type="button" className={drawerButtons.primary} disabled={busy || !scoreMaximum} onClick={() => setRegradeId(selected.id)}>
-                <Gavel className="size-4" aria-hidden="true" /> Nhập kết quả chấm lại
+              {wholeReview && !evidenceLoading && !answersValid && (
+                <span role="alert" className="text-sm text-[#8C2836]">Chưa đủ dữ liệu câu hỏi để chốt điểm.</span>
+              )}
+              <button type="button" className={drawerButtons.primary} disabled={busy || !scoreMaximum || (wholeReview && !answersValid)} onClick={() => setRegradeId(selected.id)}>
+                <Gavel className="size-4" aria-hidden="true" /> Hoàn tất phúc khảo
               </button>
             </div>
           )}>
@@ -1783,8 +1873,8 @@ function AppealManagementPageContent({
                   </ReviewScopeHeader>
                 )}
                 {embedded && evidence && !scopedAppeal && evidenceMainSubs.length > 1 && (
-                  <ReviewTabs mainSubmissions={evidenceMainSubs}
-                    activeSub={findReviewSubmission(evidenceMainSubs, selectedSubmissionId) ?? evidenceMainSubs[0]}
+                  <ReviewTabs mainSubmissions={reviewSubs}
+                    activeSub={findReviewSubmission(reviewSubs, selectedSubmissionId) ?? reviewSubs[0]}
                     onChange={setSelectedSubmissionId} inset />
                 )}
                 <div className={embedded ? undefined : cn(eoUi.subCard, 'p-4')}>
@@ -1813,7 +1903,7 @@ function AppealManagementPageContent({
                     </div>
                   ) : evidence ? (
                     (() => {
-                      const mainSubs: AuditMainSubmissionItem[] = evidenceMainSubs
+                      const mainSubs: AuditMainSubmissionItem[] = reviewSubs
                       const targetSubId = selectedSubmissionId || appealedMainSub?.submissionId || ''
                       if (embedded && scopedAppeal && !appealedMainSub) {
                         return <p role="alert">Không tải được thông tin câu hỏi của đơn phúc khảo. Vui lòng liên hệ Khảo thí.</p>
@@ -1821,11 +1911,12 @@ function AppealManagementPageContent({
                       if (embedded && isAbsentOverrideReason(evidence.overrideReason) && !mainSubs.length) {
                         return <p className="text-sm text-[#1E3A5F]">Hệ thống ghi nhận vắng thi. Vui lòng đối chiếu thông tin tham dự với Khảo thí.</p>
                       }
-                      const scopedParts = embedded && appealedMainSub ? appealQuestionParts(appealedMainSub, mainSubs) : []
+                      const scopedParts = embedded && reviewTarget ? appealQuestionParts(reviewTarget, mainSubs) : []
                       const activeSub = embedded && appealedMainSub
                         ? findReviewSubmission(scopedParts, targetSubId) ?? scopedParts[0] ?? appealedMainSub
                         : findReviewSubmission(mainSubs, targetSubId) ?? mainSubs[0] ?? null
-                      const itemTarget = appealedMainSub && scopedParts.includes(appealedMainSub) ? appealedMainSub.submissionId : null
+                      const parentScope = !!reviewTarget && !!scopedParts.length && !scopedParts.includes(reviewTarget)
+                      const itemTarget = reviewTarget && scopedParts.includes(reviewTarget) ? reviewTarget.submissionId : null
                       const activeIsMissing =
                         activeSub?.answerStatus === 'MISSING' ||
                         Boolean(activeSub?.submissionId && activeSub.submissionId.startsWith('missing:'))
@@ -1979,9 +2070,17 @@ function AppealManagementPageContent({
                                 <p className="text-xs font-semibold text-[#526D8F]">Độ tin cậy AI · {formatConfidence(confidence)}</p>
                               )}
                             </div>}
+                            {parentScope && canRegradeAppeal && scopedRow && (
+                              <button type="button" className={drawerButtons.secondary} disabled={busy}
+                                onClick={() => startEdit(scopedRow.sub.submissionId)}>
+                                <Pencil className="size-3.5" aria-hidden="true" /> Chỉnh điểm {scopedRow.label}
+                              </button>
+                            )}
                             <ReviewAnswer onReloadEvidence={() => setEvidenceReload(key => key + 1)}
+                              allowMissingEdit draftIds={draftIds}
+                              onEditPart={canRegradeAppeal && !busy && !parentScope && editableRows.length ? startEdit : undefined}
                               onPartChange={setSelectedSubmissionId} showFinal targetId={itemTarget} key={activeTimelineScopeKey} activeCandidate={scopedEvidence} activeSub={activeSub} parentQuestion={appealedMainSub}
-                              mainSubmissions={mainSubs} activeMaxPoints={activeMaxPoints} embedded enableKeyboardShortcuts={!regradeOpen && !confirmDecisionOpen && !confirmBatchAssignOpen && !pendingChange} />
+                              mainSubmissions={mainSubs} activeMaxPoints={activeMaxPoints} embedded enableKeyboardShortcuts={!editing && !regradeOpen && !confirmDecisionOpen && !confirmBatchAssignOpen && !pendingChange} />
                           </div>
                         )
                       }
@@ -2048,6 +2147,12 @@ function AppealManagementPageContent({
                             </div>
                           ) : null}
 
+                          {wholeReview && activeSub && (
+                            <button type="button" className={drawerButtons.secondary} disabled={busy}
+                              onClick={() => startEdit(activeSub.submissionId)}>
+                              <Pencil className="size-3.5" aria-hidden="true" /> Chỉnh điểm {activeSubLabel}
+                            </button>
+                          )}
                           {(activeSectionTitle ||
                             activeQuestionTypeName ||
                             (activeArchetype && activeArchetype !== 'ORAL_STANDARD') ||
@@ -2391,7 +2496,7 @@ function AppealManagementPageContent({
                             </select>
                           </label>
                         )}
-                        <label className={fieldLabelClass(Boolean(scoreError))}>
+                        {wholeReview ? scoreSummary : <label className={fieldLabelClass(Boolean(scoreError))}>
                           {scopedAppeal
                             ? appealedItemLabel != null
                               ? `Điểm chấm lại (${appealedItemLabel} — thang 10)`
@@ -2428,7 +2533,7 @@ function AppealManagementPageContent({
                             </p>
                           ) : null}
                           <FieldError message={scoreError} />
-                        </label>
+                        </label>}
                       </div>
                     )}
 
@@ -2573,6 +2678,24 @@ function AppealManagementPageContent({
         </ExamReviewDetailSurface>
       </section>
 
+      {canRegradeAppeal && editing && editRow && (
+        <FormDialog title="Điều chỉnh điểm" eyebrow="Phúc khảo" icon={Pencil} size="sm" nested
+          busy={busy} onClose={() => setEditing(null)} headerClassName="py-3"
+          bodyClassName="space-y-3 bg-white p-4" spacing="custom"
+          footer={<DialogFooter className="px-4 py-3">
+            <button type="button" className={ds.outlineButton} disabled={busy} onClick={() => setEditing(null)}>Quay lại bài làm</button>
+            <button type="submit" form="appeal-adjustment" className={ds.primaryButton} disabled={busy}>Lưu điểm tạm</button>
+          </DialogFooter>}>
+          <form id="appeal-adjustment" noValidate className="space-y-3" onSubmit={event => { event.preventDefault(); saveEdit() }}>
+            <h3 className="font-bold text-[#0F2854]">{editRow.label}</h3>
+            <ReviewScoreFields inputId="appeal-score" maximum={editRow.maximum} originalLabel="Điểm gốc" originalScore={editRow.initial}
+              scoreLabel="Điểm sau phúc khảo" score={editing.value} scoreError={editing.error} busy={busy}
+              onChange={value => setEditing({ ...editing, value, error: '' })} />
+            <p className="text-sm text-[#526D8F]">Điểm chỉ được cập nhật chính thức khi bạn chốt biên bản phúc khảo.</p>
+          </form>
+        </FormDialog>
+      )}
+
       {embedded && regradeOpen && !!scoreMaximum && selected && selected.id === routeAppealId && canRegradeAppeal && (
         <FormDialog
           title="Kết quả chấm lại" eyebrow="Phúc khảo" icon={Gavel} size="sm" nested
@@ -2583,7 +2706,7 @@ function AppealManagementPageContent({
             <button type="button" className={ds.outlineButton} disabled={busy} onClick={() => setRegradeId(null)}>
               Quay lại bài làm
             </button>
-            <button type="button" className={ds.primaryButton} disabled={busy} onClick={submitRegrade}>
+            <button type="button" className={ds.primaryButton} disabled={busy || (wholeReview && !answersValid)} onClick={submitRegrade}>
               <CheckCircle2 className="size-4" aria-hidden="true" />
               {busy ? 'Đang gửi…' : 'Gửi biên bản & chốt điểm'}
             </button>
@@ -2593,9 +2716,7 @@ function AppealManagementPageContent({
             <h3 className="text-base font-bold wrap-anywhere text-[#0F2854]">{studentLabel}</h3>
             <span className={ds.infoChip}>{scopedAppeal ? appealedItemLabel ?? 'Câu phúc khảo' : 'Toàn bài'}</span>
           </div>
-          <ReviewScoreFields inputId="appeal-score" maximum={scoreMaximum} originalLabel="Điểm gốc" originalScore={weightedPoints(selected.originalScore)}
-            scoreLabel="Điểm sau phúc khảo" score={displayedScore} scoreError={scoreError} busy={busy}
-            onChange={value => { setScoreDraft(value); setScoreError('') }} />
+          {scoreSummary}
 
           <div>
             <label htmlFor="appeal-review-notes" className="mb-1 block text-sm font-bold text-[#0F2854]">Biên bản chấm lại</label>
