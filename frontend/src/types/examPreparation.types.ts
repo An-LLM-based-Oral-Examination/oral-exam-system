@@ -130,6 +130,7 @@ export interface ExamPreparation {
   assignments: ExamAuthoringAssignment[]
 }
 export interface PaperQuestion {
+  contextSourceSlotId?: string | null
   source?: string
   isBankQuestion?: boolean
   keyPoints?: string

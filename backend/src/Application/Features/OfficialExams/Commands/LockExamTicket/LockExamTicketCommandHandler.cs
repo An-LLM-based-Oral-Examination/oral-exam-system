@@ -157,9 +157,14 @@ public sealed class LockExamTicketCommandHandler
                         "CONFLICT: Không thể khóa điểm khi bài thi vẫn còn câu hỏi đang trong hàng đợi chấm điểm AI (pending/processing).");
                 }
 
-                if (OfficialExamTicketScoreHelper.HasPendingPronunciationReview(ticket))
+                var pendingWords = ticket.Submissions.Where(s => s.RequiresPronunciationReview).ToList();
+                var accepted = (request.AcceptedPronunciationIds ?? Array.Empty<Guid>()).ToHashSet();
+                if (OfficialExamTicketScoreHelper.HasPendingPronunciationReview(ticket) &&
+                    (!accepted.SetEquals(pendingWords.Select(s => s.Id)) ||
+                     pendingWords.Any(s => !nonDraftSubmissions.Contains(s) ||
+                         (s.FinalScore ?? s.AiScore) is not (>= 0m and <= 10m))))
                     return Result<LockExamTicketResponseDto>.Failure(
-                        "UNPROCESSABLE: Giảng viên cần xác nhận phát âm từng từ trước khi khóa điểm.");
+                        "UNPROCESSABLE: Hãy tải lại bài và xác nhận các từ cần kiểm tra phát âm đã có điểm.");
 
                 var hasValidScore = ticket.LecturerAudit != null
                     ? (!OfficialExamTicketScoreHelper.IsAbsentOrSuspended(ticket)
@@ -183,6 +188,7 @@ public sealed class LockExamTicketCommandHandler
                 foreach (var submission in nonDraftSubmissions)
                 {
                     submission.FinalScore ??= submission.AiScore;
+                    if (accepted.Contains(submission.Id)) submission.RequiresPronunciationReview = false;
                 }
 
                 // Niêm phong lượt ghi âm đã chọn trước khi khóa một chiều: bản thừa vào hàng đợi xóa R2 trong CÙNG SaveChanges
@@ -217,7 +223,9 @@ public sealed class LockExamTicketCommandHandler
                     Action = "LOCK_TICKET_GRADE",
                     EntityName = "student_exam_tickets",
                     EntityId = ticket.Id,
-                    NewValues = "is_locked=true",
+                    NewValues = pendingWords.Count > 0 && accepted.Count > 0
+                        ? "is_locked=true;accepted_pronunciation=" + string.Join(",", pendingWords.Select(s => s.Id))
+                        : "is_locked=true",
                     CreatedAt = now
                 });
 

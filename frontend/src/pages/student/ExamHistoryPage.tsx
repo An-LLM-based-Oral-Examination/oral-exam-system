@@ -1,3 +1,8 @@
+import { StudentRoleplayConversation } from './StudentRoleplayConversation'
+import { RoleplayPrompt } from '@/components/question/RoleplayPrompt'
+import { ExamPrompt } from '@/components/question/ExamPrompt'
+import { groupLabel } from '@/lib/paperPresentation'
+import { ItemGroupLabel } from '@/components/question/ItemGroupLabel'
 import { formatViDateTime } from '@/lib/formatViDateTime'
 import { ErrorState } from '@/components/common/ErrorState'
 import { countWords } from '@/lib/mf04V4Archetypes'
@@ -500,6 +505,7 @@ export function OfficialExamScorecardView({
     })
   }, [grade.detailedScorecard, hasSectionMetadata, resolvedScorecardWeights])
 
+  const sectionStart = useRef<HTMLDivElement>(null)
   const [activeSectionKey, setActiveSectionKey] = useState(() => groupedSections[0]?.key ?? 'default-section')
   const selectedSectionKey = groupedSections.some((section) => section.key === activeSectionKey)
     ? activeSectionKey
@@ -538,7 +544,7 @@ export function OfficialExamScorecardView({
       grade.detailedScorecard.map((q, idx) => {
         const parentNumber = questionNumberById.get(q.questionId) ?? idx + 1
         const prefix = isSubItemScorecardRow(q)
-          ? `Câu ${parentNumber} · Ý ${q.questionItemOrderIndex}`
+          ? `Câu ${parentNumber} · ${q.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' ? 'Từ' : 'Ý'} ${q.questionItemOrderIndex}`
           : `Câu ${parentNumber}`
         const title = q.questionItemPrompt?.trim() || q.questionTitle
         const resolved = resolvedScorecardWeights[idx]
@@ -614,6 +620,12 @@ export function OfficialExamScorecardView({
             {(grade.courseCode || ticket.courseCode) && (
               <span className={ds.infoChip}>{grade.courseCode || ticket.courseCode}</span>
             )}
+            {ticket.roomLab?.trim() && (
+              <span className="inline-flex items-center gap-1 text-sm font-semibold text-[#214873]">
+                <MapPin className="size-4" aria-hidden="true" />
+                {formatRoomLabel(ticket.roomLab)}
+              </span>
+            )}
             <ExamParticipationTag ticket={ticket} grade={grade} />
           </div>
           <h3 className="break-words text-lg font-bold text-[#0F2854] sm:text-xl">
@@ -624,18 +636,6 @@ export function OfficialExamScorecardView({
               {ticket.shiftName.replace(/(\d{1,2}[:h]\d{2})\s*[-–]\s*(?=\d{1,2}[:h]\d{2})/gi, '$1 - ')}
             </p>
           )}
-          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#1E3A5F]">
-            <span className="inline-flex items-center gap-1.5">
-              <MapPin className="size-3.5 shrink-0 text-[#4988C4]" aria-hidden="true" />
-              {formatRoomLabel(ticket.roomLab)}
-            </span>
-            {grade.publishedAt && (
-              <span className="inline-flex items-center gap-1.5 tabular-nums">
-                <CalendarDays className="size-3.5 shrink-0 text-[#4988C4]" aria-hidden="true" />
-                Công bố lúc {formatDateTime(grade.publishedAt)}
-              </span>
-            )}
-          </div>
         </div>
 
         <div className="self-center space-y-2 rounded-xl border border-[#A9C9E5] bg-gradient-to-br from-[#D7F1F8] to-[#F4FBFD] px-4 py-3">
@@ -705,36 +705,43 @@ export function OfficialExamScorecardView({
           </p>
         ) : (
           <>
+            <div ref={sectionStart} />
             {groupedSections.length > 1 && (
-              <StatusTabs
-                label="Các phần của bài thi"
-                className="mb-[12px] flex flex-wrap gap-1 overflow-visible [&>button]:min-w-0 [&>button]:max-w-full [&>button]:whitespace-normal [&>button]:text-left"
-                value={selectedSectionKey ?? ''}
-                options={groupedSections.map((group, index) => {
-                  if (group.orderIndex === null && !group.title) {
-                    return { value: group.key, label: 'Chưa phân phần' }
-                  }
-                  const label = `Phần ${group.orderIndex ?? index + 1}`
-                  const score = group.sectionWeighted
-                  const max = group.sectionMaxPoints
-                  const formatPoints = (points: number) => points.toLocaleString('vi-VN', { maximumFractionDigits: 2 })
-                  return {
-                    value: group.key,
-                    label: score !== null && max !== null
-                      ? (
-                          <>
-                            {label}
-                            <span aria-hidden="true">·</span>
-                            <span className="shrink-0 whitespace-nowrap rounded-full bg-[#E2F3E8] px-1.5 py-0.5 font-bold tabular-nums text-[#17613A]">
-                              {formatPoints(score)}/{formatPoints(max)} đ
-                            </span>
-                          </>
-                        )
-                      : label,
-                  }
-                })}
-                onChange={setActiveSectionKey}
-              />
+              <div className="sticky top-0 z-20 -mx-3.5 mb-3 bg-white px-3.5 pt-2 sm:-mx-4 sm:px-4">
+                <StatusTabs
+                  label="Các phần của bài thi"
+                  className="flex flex-nowrap gap-1 overflow-x-auto overflow-y-hidden border-b-0 shadow-[inset_0_-2px_0_#1C4D8D] [&>button]:shrink-0 [&>button]:whitespace-nowrap [&>button[aria-selected=true]]:mb-0 [&>button[aria-selected=true]]:border-b-white"
+                  value={selectedSectionKey ?? ''}
+                  options={groupedSections.map((group, index) => {
+                    if (group.orderIndex === null && !group.title) {
+                      return { value: group.key, label: 'Chưa phân phần' }
+                    }
+                    const label = `Phần ${group.orderIndex ?? index + 1}`
+                    const score = group.sectionWeighted
+                    const max = group.sectionMaxPoints
+                    const formatPoints = (points: number) => points.toLocaleString('vi-VN', { maximumFractionDigits: 2 })
+                    return {
+                      value: group.key,
+                      label: score !== null && max !== null
+                        ? (
+                            <>
+                              {label}
+                              <span aria-hidden="true">·</span>
+                              <span className="shrink-0 whitespace-nowrap rounded-full bg-[#E2F3E8] px-1.5 py-0.5 font-bold tabular-nums text-[#17613A]">
+                                {formatPoints(score)}/{formatPoints(max)} đ
+                              </span>
+                            </>
+                          )
+                        : label,
+                    }
+                  })}
+                  onChange={(key) => {
+                    if (key === selectedSectionKey) return
+                    sectionStart.current?.scrollIntoView?.({ block: 'nearest' })
+                    setActiveSectionKey(key)
+                  }}
+                />
+              </div>
             )}
             {groupedSections.filter((group) => group.key === selectedSectionKey).map((group) => (
               <div key={group.key} className="space-y-2">
@@ -745,9 +752,9 @@ export function OfficialExamScorecardView({
                 )}
                 {groupedSections.length === 1 && group.sectionMaxPoints !== null && group.sectionWeighted !== null && (
                   <div className="flex justify-end">
-                      <span className="rounded-full bg-white px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#1C4D8D] tabular-nums">
-                        Phần: {group.sectionWeighted.toFixed(2)}/{group.sectionMaxPoints.toFixed(2)} đ
-                      </span>
+                    <span className="rounded-full bg-white px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#1C4D8D] tabular-nums">
+                      Phần: {group.sectionWeighted.toFixed(2)}/{group.sectionMaxPoints.toFixed(2)} đ
+                    </span>
                   </div>
                 )}
 
@@ -756,6 +763,7 @@ export function OfficialExamScorecardView({
                   const hasSubItems = items.some(({ question }) => isSubItemScorecardRow(question))
                   const content = items.map(({ question }) => question.questionContent?.trim()).find(Boolean)
                   const image = items.find(({ question }) => question.questionImageUrl?.trim())?.question
+                  const roleplay = first.archetypeCode === 'AI_ROLEPLAY'
                   const title = first.questionTitle?.trim()
                   const scores = items.map(({ idx }) => resolvedScorecardWeights[idx])
                   const total = scores.every((score) => score.maxPoints != null && score.weightedScore != null)
@@ -766,14 +774,15 @@ export function OfficialExamScorecardView({
                     : null
                   const number = questionNumberById.get(first.questionId) ?? firstIndex + 1
                   return (
-                    <details key={key} open={index === 0} className="group overflow-hidden rounded-xl border border-[#9EB7D2] bg-white">
-                      <summary className="flex cursor-pointer list-none items-center gap-3 bg-[#F4FBFD] px-4 py-3 hover:bg-[#E7F3FB] [&::-webkit-details-marker]:hidden">
-                        <span className="min-w-0 flex-1 break-words text-sm font-bold text-[#0F2854]">
+                    <details key={key} open={index === 0} className="group overflow-hidden rounded-2xl border border-[#91B5D9] bg-white shadow-sm">
+                      <summary className="flex cursor-pointer list-none items-center gap-2 bg-[#DCEFFB] px-4 py-3 transition-colors hover:bg-[#CDE6F8] [&::-webkit-details-marker]:hidden">
+                        <span className="min-w-0 flex-1 break-words text-base font-bold text-[#0F2854]">
                           Câu {number}{title && title !== content ? ' · ' + title : ''}
                         </span>
-                        {hasSubItems && <span className={ds.infoChip}>{items.length} ý</span>}
+                        {roleplay && <span className={ds.infoChip}>Nhập vai</span>}
+                        {hasSubItems && <span className={ds.infoChip}>{items.length} {first.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' ? 'từ' : 'ý'}</span>}
                         {total ? (
-                          <span className="shrink-0 text-sm font-bold tabular-nums text-[#117560]">
+                          <span className="shrink-0 rounded-full border border-[#80C9AF] bg-[#E1F8EE] px-2.5 py-1 text-sm font-extrabold tabular-nums text-[#086047]">
                             {total.earned.toFixed(2)}/{total.max.toFixed(2)} đ
                           </span>
                         ) : !hasSubItems && (
@@ -783,14 +792,18 @@ export function OfficialExamScorecardView({
                         )}
                         <ChevronDown className="size-4 shrink-0 text-[#1C4D8D] group-open:rotate-180" aria-hidden="true" />
                       </summary>
-                      {(content || image) && (
+                      {(content || image || (roleplay && first.reviewConfigJson)) && (
                         <div className="flex flex-wrap items-start gap-2.5 border-t border-[#9EB7D2] px-4 pt-3.5 pb-3">
-                          {content && (
+                          {roleplay ? (
+                            <div className="min-w-0 flex-[1_1_16rem]">
+                              <RoleplayPrompt studentView text={content} config={first.reviewConfigJson} />
+                            </div>
+                          ) : content && (
                             <div className="min-w-0 flex-[1_1_16rem]">
                               {hasSubItems && (
                                 <p className="mb-1 text-xs font-bold text-[#1C4D8D]">Ngữ liệu / Đề bài gốc</p>
                               )}
-                              <p className="whitespace-pre-wrap break-words text-[17px] leading-relaxed font-semibold text-[#0F2854]">{content}</p>
+                              <p className="whitespace-pre-wrap break-words text-[17px] leading-relaxed font-semibold text-[#0F2854]"><ExamPrompt type={first.archetypeCode} config={first.reviewConfigJson} text={content} /></p>
                             </div>
                           )}
                           {image && (
@@ -806,97 +819,93 @@ export function OfficialExamScorecardView({
                         const isWritten = isWrittenScorecardRow(question)
                         const writtenText = question.writtenAnswerText?.trim() ?? ''
                         const hasAnswer = isWritten ? writtenText : question.studentTranscript?.trim()
-                        const isUnanswered = !hasAnswer && question.score === 0 && question.criteriaScores.length === 0
+                        const isUnanswered = !hasAnswer && !question.roleplayTurns?.some(turn => turn.transcript?.trim()) && question.score === 0 && question.criteriaScores.length === 0
+                        const group = groupLabel(question.reviewConfigJson, question.questionItemOrderIndex)
                         const prompt = question.questionItemPrompt?.trim()
+                        const isWord = question.archetypeCode === 'ORAL_CLOZE_READ_ALOUD'
+                        const itemLabel = isSubItemScorecardRow(question)
+                          ? (isWord ? 'Từ ' : 'Ý ') + question.questionItemOrderIndex
+                          : undefined
                         return (
                           <div
                             key={buildScorecardRowKey(question, idx)}
-                            className={cn('space-y-3 px-4 pb-4', (hasSubItems || !(content || image)) && 'border-t border-[#B8CEE5] pt-3')}
+                            role={itemLabel ? 'group' : undefined}
+                            aria-label={itemLabel}
+                            className={cn(
+                              'space-y-3 px-4 pb-4',
+                              itemLabel ? 'border-t border-[#92B5DA]' : (roleplay || !(content || image)) && 'border-t border-[#B8CEE5] pt-3',
+                            )}
                           >
-                            {isSubItemScorecardRow(question) && (
-                              <div className="flex flex-wrap items-start gap-x-2.5 gap-y-1.5 sm:flex-nowrap">
-                                <span className={cn(ds.infoChip, 'shrink-0')}>Ý {question.questionItemOrderIndex}</span>
-                                {prompt && prompt !== content && (
+                            {itemLabel && (
+                              <div className="-mx-4 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-[#C6DBF1] bg-[#EFF5FD] px-4 py-2.5 sm:flex-nowrap">
+                                <span className="shrink-0 rounded-lg bg-[#1C4D8D] px-2.5 py-1 text-sm font-bold text-white">{itemLabel}</span>
+                                {prompt && prompt !== content ? (
                                   <p className="order-last min-w-0 w-full whitespace-pre-wrap break-words text-base leading-relaxed font-semibold text-[#0F2854] sm:order-none sm:flex-1">
-                                    {prompt}
+                                    {prompt}<ItemGroupLabel label={group} />
                                   </p>
-                                )}
+                                ) : <ItemGroupLabel label={group} />}
                                 {(items.length > 1 || !total) && (
-                                  <span className="ml-auto shrink-0 text-sm leading-6 font-bold tabular-nums text-[#1C4D8D]">
+                                  <span className="ml-auto shrink-0 rounded-full border border-[#8DCCB3] bg-[#E1F8EE] px-2.5 py-1 text-sm font-bold tabular-nums text-[#086047]">
                                     {formatRowScore(idx)}
                                   </span>
                                 )}
                               </div>
                             )}
                             <div>
-                              <p className="text-sm font-bold text-[#1C4D8D] underline decoration-[#9EB7D2] underline-offset-2">
-                                {isWritten ? 'Bài viết của bạn' : 'Câu trả lời của bạn:'}
-                              </p>
-                              {isWritten && writtenText && <span className="text-xs font-semibold text-[#526D8F]">{countWords(writtenText)} từ</span>}
-                              <p className="mt-2 whitespace-pre-wrap break-words text-base leading-relaxed text-[#0F2854]">
-                                {hasAnswer || 'Không ghi nhận nội dung trả lời cho câu hỏi này.'}
-                              </p>
-                            </div>
-
-                            <div className="rounded-xl border border-[#d9f3ea] bg-[#f4fbf8] p-3">
-                              <p className="flex items-center gap-1.5 text-xs font-bold text-[#14765e]">
-                                <MessageSquareText className="size-3.5" />
-                                Nhận xét đánh giá
-                              </p>
-                              <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-line text-[#1E3A5F]">
-                                {question.strengths?.trim() ||
-                                  (isUnanswered
-                                    ? 'Thí sinh không có câu trả lời cho câu hỏi này (0.00 điểm).'
-                                    : 'Đã chấm điểm theo tiêu chí đánh giá.')}
-                              </p>
-                              {question.lecturerOverrideReason?.trim() && (
-                                <p className="mt-2 rounded-lg bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1C4D8D]">
-                                  Ghi chú hậu kiểm của Giảng viên: {question.lecturerOverrideReason}
-                                </p>
+                              {roleplay ? <StudentRoleplayConversation question={question} /> : isWord ? (
+                                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                                  <span className="text-sm font-bold text-[#164981]">Từ nhận dạng được</span>
+                                  <span className="break-words text-base font-semibold text-[#142D4F]">{hasAnswer || 'Chưa nhận dạng được từ này.'}</span>
+                                </div>
+                              ) : (
+                                <>
+                                  <p className="text-sm font-bold text-[#164981]">
+                                    {isWritten ? 'Bài viết của bạn' : 'Câu trả lời của bạn:'}
+                                  </p>
+                                  {isWritten && writtenText && <span className="text-xs font-semibold text-[#526D8F]">{countWords(writtenText)} từ</span>}
+                                  <p className="mt-1.5 whitespace-pre-wrap break-words rounded-xl bg-[#EAF3FF] px-3 py-2.5 text-base font-medium leading-relaxed text-[#162D48]">
+                                    {hasAnswer || (isUnanswered ? 'Thí sinh không có câu trả lời cho câu hỏi này (0.00 điểm).' : 'Không ghi nhận nội dung trả lời cho câu hỏi này.')}
+                                  </p>
+                                </>
+                              )}
+                              {!!question.pronunciationHints?.length && (
+                                <details className="mt-2 rounded-xl border border-[#B7CBE0] bg-[#F4FAFF] px-3 py-2 text-sm">
+                                  <summary className="cursor-pointer font-semibold text-[#1C4D8D]">Gợi ý luyện phát âm</summary>
+                                  {question.pronunciationHints.map(hint => <p key={hint} className="mt-1">{hint}</p>)}
+                                </details>
                               )}
                             </div>
 
+                            {(question.strengths?.trim() || question.weaknesses?.trim() || question.improvementSuggestions?.trim() || question.lecturerOverrideReason?.trim()) && (
+                              <div className="space-y-1.5 border-t border-[#B8CEE5] pt-3 text-[15px] leading-relaxed whitespace-pre-line text-[#182F4B]">
+                                <p className="flex items-center gap-1.5 font-bold text-[#086047]">
+                                  <MessageSquareText className="size-4" />
+                                  Nhận xét
+                                </p>
+                                {question.strengths?.trim() && <p>{question.strengths}</p>}
+                                {question.weaknesses?.trim() && <p><strong>Cần cải thiện · </strong>{question.weaknesses}</p>}
+                                {question.improvementSuggestions?.trim() && <p><strong>Gợi ý · </strong>{question.improvementSuggestions}</p>}
+                              </div>
+                            )}
+
                             {question.criteriaScores.length > 0 && (
-                              <details className="group/criteria space-y-2 border-t border-[#E2EAF2] pt-3">
-                                <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs font-bold text-[#0F2854] [&::-webkit-details-marker]:hidden">
-                                  <ChevronDown className="size-3.5 group-open/criteria:rotate-180" aria-hidden="true" />
-                                  Tiêu chí chấm
+                              <details className="group/criteria overflow-hidden rounded-xl border border-[#A9C5E2]">
+                                <summary className="flex cursor-pointer list-none items-center gap-2 bg-[#DEEEFC] px-3 py-2 text-sm font-bold text-[#123866] hover:bg-[#CDE6F8] focus-visible:outline-offset-[-2px] [&::-webkit-details-marker]:hidden">
+                                  <ChevronDown aria-hidden="true" className="size-4 -rotate-90 transition-transform group-open/criteria:rotate-0" />
+                                  <span>Tiêu chí chấm</span>
+                                  <span className="ml-auto hidden group-open/criteria:inline">Điểm</span>
                                 </summary>
-                                {question.criteriaScores.map((criterion, cIdx) => {
-                                  const ratio =
-                                    criterion.maxScore > 0
-                                      ? Math.min(
-                                          100,
-                                          Math.max(0, (criterion.score / criterion.maxScore) * 100),
-                                        )
-                                      : 0
-                                  return (
-                                    <div
-                                      key={`${criterion.criterionName}-${cIdx}`}
-                                      className="rounded-lg border border-[#C9D9E8] bg-[#F8FBFD] px-3 py-2"
-                                    >
-                                      <div className="flex items-start justify-between gap-3">
-                                        <p className="text-sm font-semibold text-[#1E3A5F]">
-                                          {criterion.criterionName}
-                                        </p>
-                                        <p className="shrink-0 text-xs font-bold tabular-nums text-[#1C4D8D]">
-                                          {criterion.score.toFixed(1)}/{criterion.maxScore.toFixed(1)}
-                                        </p>
-                                      </div>
-                                      <div className="mt-2 overflow-hidden rounded-full progress-track">
-                                        <div
-                                          className="h-full rounded-full progress-fill"
-                                          style={{ width: `${ratio}%` }}
-                                        />
-                                      </div>
-                                      {criterion.comment && (
-                                        <p className="mt-2 text-sm leading-relaxed text-[#1E3A5F]">
-                                          {criterion.comment}
-                                        </p>
-                                      )}
+                                {question.criteriaScores.map((criterion, cIdx) => (
+                                  <div key={criterion.criterionName + cIdx} className="border-t border-[#C0D5EA] px-3 py-2 text-[15px]">
+                                    <div className="flex items-start justify-between gap-3 font-bold text-[#102D51]">
+                                      <p className="min-w-0 break-words">{criterion.criterionName}</p>
+                                      <p className="shrink-0 tabular-nums text-[#185391]">
+                                        {criterion.score.toFixed(1)}/{criterion.maxScore.toFixed(1)}
+                                      </p>
                                     </div>
-                                  )
-                                })}
+                                    {criterion.comment && <p className="mt-1 leading-relaxed text-[#243D5A]">{criterion.comment}</p>}
+                                  </div>
+                                ))}
                               </details>
                             )}
                           </div>
@@ -1061,7 +1070,7 @@ function OfficialExamLists({
   appeals: Appeal[]
   onOpen: (id: string) => void
 }) {
-  const [statusFilter, setStatusFilter] = useState<'all' | 'upcoming' | 'live' | 'awaiting' | 'published'>('all')
+  const [statusFilter, setStatusFilter] = useState<'all' | 'upcoming' | 'live' | 'awaiting' | 'published'>('upcoming')
   const [page, setPage] = useState(1)
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
@@ -1070,11 +1079,11 @@ function OfficialExamLists({
   }, [])
   const statusOf = (ticket: LiveOfficialExamSummary) => officialTicketStatus(ticket, now)
   const filters = [
-    { value: 'all', label: 'Tất cả', dotClass: 'bg-[#4988C4]', count: tickets.length },
     { value: 'upcoming', label: 'Sắp tới', dotClass: 'bg-[#d99a10]', count: tickets.filter((ticket) => statusOf(ticket) === 'upcoming').length },
     { value: 'live', label: 'Đang diễn ra', dotClass: 'bg-[#4988C4]', count: tickets.filter((ticket) => statusOf(ticket) === 'live').length },
     { value: 'awaiting', label: 'Chờ công bố điểm', dotClass: 'bg-[#d99a10]', count: tickets.filter((ticket) => statusOf(ticket) === 'awaiting').length },
     { value: 'published', label: 'Đã có điểm', dotClass: 'bg-[#16836a]', count: tickets.filter((ticket) => statusOf(ticket) === 'published').length },
+    { value: 'all', label: 'Tất cả', dotClass: 'bg-[#4988C4]', count: tickets.length },
   ] as const
   const latestByTicket = new Map<string, Appeal>()
   for (const appeal of appeals) {
@@ -1608,10 +1617,10 @@ export function StudentOfficialExamsPage() {
               </DialogFooter>
             ) : undefined}
           onClose={closeDetailModal}
-          size="2xl"
+          size="2xl-wide"
           align="center"
           maxHeight="max-h-[92dvh]"
-          bodyClassName="bg-[#F8FBFD] p-3.5 sm:p-4"
+          bodyClassName="bg-[#F8FBFD] px-3.5 pt-0 pb-3.5 sm:px-4 sm:pb-4 [&>div]:pt-3.5 sm:[&>div]:pt-4"
         >
           {modalLoading ? (
             <div className="flex min-h-[260px] flex-col items-center justify-center gap-2 text-sm font-semibold text-[#1C4D8D]">

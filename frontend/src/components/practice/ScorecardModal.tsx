@@ -1,7 +1,8 @@
+import { ResultQuestion } from '@/components/common/ResultQuestions'
 import React, { useEffect, useRef } from 'react'
 import { Card, CardHeader, CardTitle, CardContent, CardFooter } from '@/components/common/Card'
 import { Button } from '@/components/common/Button'
-import { Badge } from '@/components/common/Badge'
+import { StudentCriteriaTable } from '@/components/common/StudentCriteriaTable'
 import { toast } from '@/components/common/toastStore'
 import { lockBodyScroll } from '@/design/bodyScrollLock'
 import type { ScorecardPayload } from '@/types/practice.types'
@@ -91,14 +92,13 @@ export const ScorecardModal: React.FC<ScorecardModalProps> = ({
     }
   }, [])
 
-  const questionNumbers = Array.from(
-    new Set(
-      scorecard.criteriaScores
-        .map((item) => item.questionNumber)
-        .filter((questionNumber): questionNumber is number => questionNumber !== undefined),
-    ),
-  )
-  const hasQuestionBreakdown = questionNumbers.length > 0
+  const groups = new Map<number | undefined, typeof scorecard.criteriaScores>()
+  for (const criterion of scorecard.criteriaScores) {
+    const group = groups.get(criterion.questionNumber)
+    if (group) group.push(criterion)
+    else groups.set(criterion.questionNumber, [criterion])
+  }
+  const questionCount = groups.size - Number(groups.has(undefined))
   const hasFollowUpUpdate =
     scorecard.previousTotalScore !== null &&
     scorecard.previousTotalScore !== undefined &&
@@ -114,7 +114,7 @@ export const ScorecardModal: React.FC<ScorecardModalProps> = ({
       tabIndex={-1}
       className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#0F2854]/70 px-3 py-4 backdrop-blur-[3px] outline-none sm:p-6"
     >
-      <Card className="flex max-h-[92dvh] w-full max-w-[720px] flex-col overflow-hidden rounded-[22px] border border-[#9EB7D2] bg-white text-[#0F2854] shadow-[0_28px_80px_rgba(4,20,48,0.3)]">
+      <Card className="flex max-h-[92dvh] w-full max-w-[784px] flex-col overflow-hidden rounded-[22px] border border-[#9EB7D2] bg-white text-[#0F2854] shadow-[0_28px_80px_rgba(4,20,48,0.3)]">
         <CardHeader className="relative shrink-0 space-y-0 overflow-hidden border-b border-white/10 bg-[linear-gradient(125deg,#071a35_0%,#123263_58%,#1C4D8D_100%)] p-0 text-white">
           <div className="pointer-events-none absolute inset-0 [background-image:linear-gradient(rgba(129,220,255,0.18)_1px,transparent_1px),linear-gradient(90deg,rgba(129,220,255,0.18)_1px,transparent_1px)] [background-size:28px_28px] opacity-[0.13]" />
           <div className="pointer-events-none absolute -top-20 -right-12 size-56 rounded-full bg-[#5de0f2]/16 blur-3xl" />
@@ -162,11 +162,11 @@ export const ScorecardModal: React.FC<ScorecardModalProps> = ({
           </div>
         </CardHeader>
 
-        <CardContent className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-[#4988C4]/16 p-4 sm:p-5">
+        <CardContent className="min-h-0 flex-1 space-y-4 overflow-y-auto wrap-anywhere bg-[#4988C4]/16 p-4 sm:p-5">
           {errorMessage?.trim() && (
             <div
               role="alert"
-              className="rounded-xl border border-[#efcbd1] bg-[#fff5f6] px-3.5 py-2.5 text-xs leading-relaxed font-semibold text-[#b4233c]"
+              className="rounded-xl border border-[#efcbd1] bg-[#fff5f6] px-3.5 py-2.5 text-sm leading-relaxed font-semibold text-[#b4233c]"
             >
               {errorMessage.trim()}
             </div>
@@ -185,7 +185,7 @@ export const ScorecardModal: React.FC<ScorecardModalProps> = ({
               {scorecard.followUpCriterionName &&
                 scorecard.followUpCriterionScore !== null &&
                 scorecard.followUpCriterionScore !== undefined && (
-                  <p className="mt-2 text-xs leading-relaxed text-[#1E3A5F]">
+                  <p className="mt-2 text-sm leading-relaxed text-[#1E3A5F]">
                     Tiêu chí đào sâu{' '}
                     <span className="font-bold text-[#0F2854]">
                       {scorecard.followUpCriterionName}
@@ -219,49 +219,23 @@ export const ScorecardModal: React.FC<ScorecardModalProps> = ({
                 </p>
               </div>
               <span className="shrink-0 rounded-full border border-[#4988C4] bg-white px-2.5 py-1 text-xs font-bold text-[#1C4D8D]">
-                {hasQuestionBreakdown ? `${questionNumbers.length} câu` : `${scorecard.criteriaScores.length} tiêu chí`}
+                {questionCount ? `${questionCount} câu` : `${scorecard.criteriaScores.length} tiêu chí`}
               </span>
             </div>
 
-            <div className="space-y-2.5">
-              {scorecard.criteriaScores.map((item, idx) => {
-                const previousItem = scorecard.criteriaScores[idx - 1]
-                const showQuestionHeading =
-                  item.questionNumber !== undefined &&
-                  item.questionNumber !== previousItem?.questionNumber
-                const maxScore = item.maxScore && item.maxScore > 0 ? item.maxScore : 10
-                const ratio = Math.min(100, Math.max(0, (item.score / maxScore) * 100))
-
+            <div className="min-w-0 space-y-2">
+              {Array.from(groups).map(([number, criteria], index) => {
+                const table = <StudentCriteriaTable rows={criteria.map((item) => ({
+                  ...item,
+                  criterionName: item.criterionName || 'Tiêu chí: ' + item.criterionId,
+                }))} />
+                if (number === undefined) return table
                 return (
-                  <React.Fragment key={`${item.criterionId}-${idx}`}>
-                    {showQuestionHeading && (
-                      <div className="pt-2 text-xs font-bold tracking-[0.08em] text-[#1C4D8D] uppercase">
-                        Câu {item.questionNumber}
-                      </div>
-                    )}
-                    <article className="flex flex-col gap-2.5 rounded-xl border border-[#9EB7D2] bg-white p-3.5 shadow-[0_5px_18px_rgba(31,61,105,0.035)]">
-                      <div className="flex items-start justify-between gap-3">
-                        <p className="text-sm font-bold text-[#0F2854] sm:text-xs">
-                          {item.criterionName || `Tiêu chí: ${item.criterionId}`}
-                        </p>
-                        <Badge
-                          variant="success"
-                          className="w-fit shrink-0 border border-[#cfe8df] bg-[#effaf6] px-2.5 py-1 font-mono text-xs font-bold text-[#14765e]"
-                        >
-                          {item.score.toFixed(1)}/{maxScore.toFixed(1)} đ
-                        </Badge>
-                      </div>
-                      <div className="overflow-hidden rounded-full progress-track">
-                        <div
-                          className="h-full rounded-full progress-fill"
-                          style={{ width: `${ratio}%` }}
-                        />
-                      </div>
-                      <p className="text-xs leading-relaxed text-[#1E3A5F]">
-                        {item.comment}
-                      </p>
-                    </article>
-                  </React.Fragment>
+                  <ResultQuestion key={number} first={index === 0} summary={(
+                    <span className="flex-1 font-bold text-[#0F2854]">Câu {number}</span>
+                  )}>
+                    <div className="p-3">{table}</div>
+                  </ResultQuestion>
                 )
               })}
             </div>
@@ -277,7 +251,7 @@ export const ScorecardModal: React.FC<ScorecardModalProps> = ({
             >
               Nhận xét
             </h4>
-            <p className="mt-2 text-xs leading-relaxed whitespace-pre-line text-[#1E3A5F]">
+            <p className="mt-2 text-sm leading-relaxed whitespace-pre-line text-[#1E3A5F]">
               {formatStudentFeedback(scorecard.feedback)}
             </p>
           </section>

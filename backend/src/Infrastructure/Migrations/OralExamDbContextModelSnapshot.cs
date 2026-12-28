@@ -289,6 +289,10 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("target_item_id");
 
+                    b.Property<string>("AnswerScoresJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("answer_scores");
+
                     b.Property<Guid?>("TargetQuestionId")
                         .HasColumnType("uuid")
                         .HasColumnName("target_question_id");
@@ -2646,6 +2650,10 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("updated_at");
 
+                    b.Property<string>("ResultSectionsJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("result_sections");
+
                     b.HasKey("Id");
 
                     b.HasIndex("LecturerId")
@@ -3285,6 +3293,10 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasPrecision(4, 2)
                         .HasColumnType("numeric(4,2)")
                         .HasColumnName("total_score");
+
+                    b.Property<string>("ResultSectionsJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("result_sections");
 
                     b.HasKey("Id");
 

@@ -77,10 +77,10 @@ export interface AssignAppealLecturerRequest {
   lecturerId: string
 }
 
-export interface RegradeAppealRequest {
-  newScore: number
-  reviewNotes: string
-}
+export type RegradeAppealRequest = { reviewNotes: string } & (
+  | { newScore: number; answerScores?: never }
+  | { newScore?: never; answerScores: { examQuestionId: string; questionItemId: string | null; score: number }[] }
+)
 
 export interface LecturerAllocationSummary {
   lecturerId: string

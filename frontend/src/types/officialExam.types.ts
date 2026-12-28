@@ -32,6 +32,9 @@ export interface EvidenceTimelineMarker {
 }
 
 export type DualModelGradingStatusCode =
+  | 'GEMINI_PASS'
+  | 'DUAL_PASS'
+  | 'DUAL_PASS_SKIPPED'
   | 'COUNCIL_R1_AGREEMENT'
   | 'COUNCIL_ESCALATED'
   | 'COUNCIL_R2_CONVERGED'
@@ -42,6 +45,8 @@ export type DualModelGradingStatusCode =
 
 export interface DualModelGradingSummary {
   statusCode: DualModelGradingStatusCode | string
+  judgeARound1Model?: string | null
+  judgeBRound1Model?: string | null
   judgeAModel: string | null
   judgeBModel: string | null
   judgeARound1Score: number | null
@@ -115,6 +120,14 @@ export interface PronunciationAssessmentEvidence {
 }
 
 export interface AuditMainSubmissionItem {
+  reviewConfigJson?: string | null
+  questionAudioUrl?: string | null
+  itemAudioUrl?: string | null
+  sampleAnswer?: string | null
+  keyPoints?: string | null
+  scoringGuidance?: string | null
+  sourcePrompt?: string | null
+  sourceWriting?: string | null
   requiresPronunciationReview?: boolean
   answerStatus?: string | null
   submissionId: string
@@ -805,6 +818,9 @@ export interface StudentOfficialExamCriterionScore {
 }
 
 export interface StudentOfficialExamQuestionScorecard {
+  reviewConfigJson?: string | null
+  pronunciationHints?: string[]
+  roleplayTurns?: { followUpIndex: number; prompt: string | null; transcript: string | null }[]
   submissionId?: string | null
   questionId: string
   score: number

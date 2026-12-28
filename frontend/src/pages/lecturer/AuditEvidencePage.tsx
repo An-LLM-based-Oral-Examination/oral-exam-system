@@ -143,7 +143,7 @@ function getSubDisplayedScore(sub: AuditMainSubmissionItem) {
 
 
 function auditReasonChip(reason: string) {
-  if (reason.endsWith('từ chờ duyệt')) return ds.warningChip
+  if (reason.endsWith('từ cần kiểm tra')) return ds.warningChip
   switch (reason) {
     case 'Chấm dự phòng':
     case 'Lỗi chấm phát âm Azure':
@@ -186,7 +186,7 @@ function auditReasons(candidate: AuditEvidenceItem, lowConfidence: boolean) {
   const reasons = new Set<string>()
   if (isKioskAutoLocked(candidate)) reasons.add('Khóa tự động')
   const pendingWordCount = pendingPronunciationCount(candidate)
-  if (pendingWordCount > 0) reasons.add(`${pendingWordCount} từ chờ duyệt`)
+  if (pendingWordCount > 0) reasons.add(`${pendingWordCount} từ cần kiểm tra`)
   if (lowConfidence) reasons.add('Độ tin cậy thấp')
   for (const item of [candidate, ...(candidate.mainSubmissions ?? [])]) {
     if (!item.isSuspicious) continue
@@ -558,7 +558,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
       return `Còn ${finalizeStats.kioskAutoLockedWithSubmissionsCount} vé bị Kiosk tự khóa có bài nộp chưa hậu kiểm hoặc chờ Khảo thí đình chỉ/gỡ khóa.`
     }
     if (!embedded && unmarkedScheduledCount > 0) return 'Hãy chốt vắng thi trước khi hoàn tất hậu kiểm.'
-    if (pendingWords) return `Còn ${pendingWords} từ đọc chờ giảng viên duyệt phát âm trước khi chốt ca.`
+    if (pendingWords) return `Còn ${pendingWords} từ cần kiểm tra. Hãy xác nhận các bài liên quan trước khi hoàn tất ca.`
     if (embedded && pendingAuditCount > 0) {
       return `Còn ${pendingAuditCount} bài cần hậu kiểm trước khi hoàn tất hậu kiểm.`
     }
@@ -750,6 +750,16 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
       !hasCompleteScore(activeCandidate)
     : false
   const activePendingWords = activeCandidate ? pendingPronunciationCount(activeCandidate) : 0
+  const pendingWordIds = (activeCandidate?.mainSubmissions ?? [])
+    .filter(sub => sub.requiresPronunciationReview)
+    .map(sub => sub.submissionId)
+  const flaggedQuestions = new Set((activeCandidate?.mainSubmissions ?? [])
+    .filter(sub => !sub.requiresPronunciationReview && submissionNeedsAttention(sub) && (sub.finalScore == null || sub.finalScore === sub.aiScore))
+    .map(sub => sub.examQuestionId || sub.submissionId))
+  const pendingSummary = [
+    activePendingWords ? activePendingWords + ' từ' : '',
+    flaggedQuestions.size ? flaggedQuestions.size + ' câu' : '',
+  ].filter(Boolean).join(' và ')
   const activeHasRealSubmissions = Boolean(
     activeCandidate &&
       (Boolean(activeCandidate.submissionId) ||
@@ -773,7 +783,6 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
       !alreadyPublished &&
       !activeCandidate.isLocked &&
       !activeIsKioskAutoLocked &&
-      !activePendingWords &&
       !activeIncompleteForLock,
   )
   const lockBlockedReason = !activeCandidate
@@ -786,9 +795,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
         ? shiftEnded
           ? 'Cần chỉnh điểm hậu kiểm hoặc để Phòng Khảo thí đình chỉ trước khi xác nhận.'
           : 'Cần Phòng Khảo thí xử lý khóa tự động trước khi xác nhận hậu kiểm.'
-        : activePendingWords
-          ? 'Hãy lưu điểm từng từ trước khi chốt.'
-          : activeIncompleteForLock
+        : activeIncompleteForLock
             ? 'Cần có đủ điểm các câu trước khi xác nhận hậu kiểm.'
             : ''
 
@@ -840,51 +847,6 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
     }
   }
 
-  const saveQuickWordScore = async (submissionId: string, newScore: number, reason: string) => {
-    if (!activeCandidate || !canAudit || shiftBlocksAudit || overridePendingRef.current) return
-    const targetSub = mainSubmissions.find((sub) => sub.submissionId === submissionId)
-    const targetMaxPoints = targetSub
-      ? resolveSubItemMaxPointsFromGroup(targetSub, mainSubmissions)
-      : activeMaxPoints
-    overridePendingRef.current = true
-    setIsSavingOverride(true)
-    setError('')
-    setNotice('')
-    try {
-      await officialExamService.overrideScore(activeCandidate.ticketId, {
-        submissionId,
-        auditedScore: newScore,
-        overrideReason: reason,
-      })
-      if (embedded) {
-        const finalScore = Math.round(newScore * 100) / 100
-        const weightedFinalScore =
-          targetMaxPoints == null ? null : Math.round(finalScore * targetMaxPoints * 10) / 100
-        setEvidence((current) =>
-          current.map((candidate) =>
-            candidate.ticketId !== activeCandidate.ticketId
-              ? candidate
-              : {
-                  ...candidate,
-                  mainSubmissions: candidate.mainSubmissions?.map((sub) =>
-                    sub.submissionId === submissionId
-                      ? { ...sub, finalScore, weightedFinalScore, requiresPronunciationReview: false }
-                      : sub,
-                  ),
-                },
-          ),
-        )
-      }
-      setNotice('Đã lưu nhanh điểm phát âm.')
-      setReloadKey((key) => key + 1)
-    } catch (overrideError) {
-      setError(getErrorMessage(overrideError))
-    } finally {
-      overridePendingRef.current = false
-      setIsSavingOverride(false)
-    }
-  }
-
   const lockTicket = async () => {
     if (!activeCandidate || !canLockActiveTicket || !canAudit || lockPendingRef.current) return
     lockPendingRef.current = true
@@ -892,7 +854,11 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
     setError('')
     setNotice('')
     try {
-      await officialExamService.lockTicket(activeCandidate.ticketId)
+      if (activePendingWords) {
+        await officialExamService.lockTicket(activeCandidate.ticketId, pendingWordIds)
+      } else {
+        await officialExamService.lockTicket(activeCandidate.ticketId)
+      }
       setConfirmLockOpen(false)
       setNotice('Đã xác nhận hậu kiểm bài thi.')
       if (embedded && filter === 'attention') {
@@ -987,7 +953,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
   const shiftWindow = activeShift ? formatAuditShiftWindow(activeShift) : ''
   const reviewNote = canAudit && activeCandidate && (activeCandidate.overrideReason || activeCandidate.auditedByName) && (
     <p className={embedded
-      ? 'mt-2 max-h-15 overflow-y-auto text-xs leading-5 wrap-anywhere text-[#1E3A5F]'
+      ? 'min-w-0 flex-1 basis-52 max-h-15 overflow-y-auto text-sm leading-5 wrap-anywhere text-[#1E3A5F]'
       : 'rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-4 py-3 text-xs text-[#1E3A5F]'}>
       <strong className="text-[#0F2854]">
         Ghi chú gần nhất của cả bài{activeCandidate.auditedByName && ` (${activeCandidate.auditedByName})`}
@@ -1683,10 +1649,11 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                       </p>
                     </div>
                   </div>
-                  {reviewNote}
                 </>}
-                footer={embedded && canAudit && activeCandidate && !activeCandidate.isLocked && !alreadyPublished && (
-                  <div className={drawerButtons.footer}>
+                footer={embedded && canAudit && activeCandidate && (reviewNote || (!activeCandidate.isLocked && !alreadyPublished)) && (
+                  <footer className={drawerButtons.footer}>
+                    {reviewNote}
+                    {!activeCandidate.isLocked && !alreadyPublished && <>
                     {lockBlockedReason && <p className="min-w-0 flex-1 text-xs text-[#1E3A5F]">{lockBlockedReason}</p>}
                     {canWholeTicketOverride && (
                       <button type="button" className={drawerButtons.secondary} disabled={isLocking || isSavingOverride}
@@ -1698,7 +1665,8 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                       title={lockBlockedReason || undefined} onClick={() => setConfirmLockOpen(true)}>
                       <BadgeCheck className="size-4" aria-hidden="true" /> {isLocking ? 'Đang chốt…' : 'Chốt điểm'}
                     </button>
-                  </div>
+                    </>}
+                  </footer>
                 )}>
               <div ref={reviewBodyRef} className={cn('min-w-0', embedded ? 'bg-white' : 'bg-[#F4FBFD]')}>
                 {embedded && mainSubmissions.length > 1 && (
@@ -2045,8 +2013,6 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                         ? id => { setSelectedSubmissionId(id); setOverrideTarget(id) } : undefined}
                       onEditWholeTicket={canWholeTicketOverride
                         ? () => setOverrideTarget(WHOLE_TICKET_OVERRIDE_TARGET) : undefined}
-                      onQuickScore={canEditActiveCandidate ? saveQuickWordScore : undefined}
-                      isSavingQuickScore={isSavingOverride}
                       enableKeyboardShortcuts={!overrideTarget && !confirmLockOpen && !confirmFinalizeOpen && !confirmMarkAbsentOpen && !photoTarget} />
 
                     {!embedded && reviewNote}
@@ -2145,9 +2111,11 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
           tone="warning"
           icon={BadgeCheck}
           eyebrow="HẬU KIỂM BÀI THI"
-          title="Xác nhận hậu kiểm bài thi?"
-          message={`Điểm của ${[activeCandidate.studentCode, activeCandidate.fullName].filter(Boolean).join(' - ')} sẽ được khóa sau khi xác nhận. Bạn sẽ không thể sửa điểm bài này. Để chuyển kết quả cho Khảo thí, hãy chọn “Hoàn tất hậu kiểm” ở cấp ca.`}
-          confirmLabel="Xác nhận"
+          title={pendingSummary ? 'Vẫn còn ' + pendingSummary + ' cần kiểm tra' : 'Xác nhận hậu kiểm bài thi?'}
+          message={pendingSummary
+            ? `Bài của ${activeCandidate.studentCode} còn ${pendingSummary} cần kiểm tra. Nếu tiếp tục, hệ thống sẽ giữ nguyên điểm hiện tại và khóa bài. Bạn sẽ không thể sửa điểm sau đó.`
+            : `Điểm của ${[activeCandidate.studentCode, activeCandidate.fullName].filter(Boolean).join(' - ')} sẽ được khóa sau khi xác nhận. Bạn sẽ không thể sửa điểm bài này. Để chuyển kết quả cho Khảo thí, hãy chọn “Hoàn tất hậu kiểm” ở cấp ca.`}
+          confirmLabel={pendingSummary ? "Giữ điểm và xác nhận" : "Xác nhận"}
           cancelLabel="Kiểm tra lại"
           pending={isLocking}
           onConfirm={() => void lockTicket()}

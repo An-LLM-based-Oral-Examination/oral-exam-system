@@ -944,6 +944,7 @@ public sealed class BackendHardeningWs2Mf03AppealsTests
     public async Task RegradeAppeal_EnforcesNotesLength_DefenseInDepthCoi_SameScoreWording_AndPreservesAuditHistory()
     {
         var dbName = $"ws2-regrade-{Guid.NewGuid():N}";
+        var questionIdForReview = Guid.NewGuid();
         Guid appealSameScoreId, appealCoiExaminerId, appealCoiAuditorId;
         Guid regraderId, initialExaminerId, initialAuditorId, studentId, auditSameId;
 
@@ -975,6 +976,7 @@ public sealed class BackendHardeningWs2Mf03AppealsTests
             seed.Courses.Add(course);
             seed.OfficialExamSessions.Add(session);
             seed.RealExamSessionShifts.Add(shift);
+            AppealPaper.Assign(seed, ticketSame, questionIdForReview);
             seed.StudentExamTickets.AddRange(ticketSame, ticketCoiEx, ticketCoiAud);
             seed.LecturerAudits.AddRange(auditSame, auditCoiAud);
             seed.AppealRequests.AddRange(appealSame, appealCoiEx, appealCoiAud);
@@ -1012,7 +1014,7 @@ public sealed class BackendHardeningWs2Mf03AppealsTests
 
         // 3. Chấm lại giữ nguyên điểm (7.50 == 7.50) dưới OneWayLockInterceptor -> thông báo "Giữ nguyên điểm" & bảo toàn OverrideReason + LecturerId gốc
         var sameScoreRes = await handler.Handle(new RegradeAppealCommand(
-            appealSameScoreId, regraderId, 7.50m, "Đã nghe lại toàn bộ bài nói, chấm đúng barem nên giữ nguyên 7.50."), CancellationToken.None);
+            appealSameScoreId, regraderId, 0m, "Đã nghe lại toàn bộ bài nói, chấm đúng barem nên giữ nguyên 7.50.", [new(questionIdForReview, null, 7.5m)]), CancellationToken.None);
         sameScoreRes.IsSuccess.Should().BeTrue(sameScoreRes.Error);
 
         var studentNotif = await db.Notifications.AsNoTracking().SingleAsync(n => n.UserId == studentId && n.RelatedEntityId == appealSameScoreId);

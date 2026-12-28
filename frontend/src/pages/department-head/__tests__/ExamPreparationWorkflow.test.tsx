@@ -509,6 +509,9 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
       q.sectionTitle = index ? 'Thực hành' : 'Lý thuyết'
       q.maxPoints = [4, 3, 3][index]
     })
+    stored[0].questions[1].authoringConfigJson = JSON.stringify({
+      presentation: { groups: [{ label: 'Reading', count: 1 }, { label: 'Listening', count: 1 }] },
+    })
     stored[0].questions[1].items = [1, 2].map(i => ({
       id: 'item-' + i, orderIndex: i, internalWeight: i, promptText: 'Nội dung ý ' + i,
       expectedAnswer: 'Đáp án ý ' + i, scoringNotes: null, promptTtsAudioKey: null,
@@ -521,9 +524,12 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     fireEvent.click(await screen.findByRole('option', { name: /Thực hành/ }))
     expect(drawer.getByText('6.00 đ')).toBeInTheDocument()
     expect(drawer.getByRole('tab', { name: /^Câu 2/ })).toHaveAttribute('aria-selected', 'true')
-    expect(drawer.getByText('1.00 đ')).toBeInTheDocument()
-    fireEvent.click(drawer.getByRole('tab', { name: 'Ý 2' }))
-    expect(drawer.getByText('2.00 đ')).toBeInTheDocument()
+    expect(drawer.getByRole('tab', { name: /^Ý 1/ })).toHaveTextContent('(1.00 đ)')
+    expect(drawer.getByText('Nội dung ý 1')).toHaveTextContent('Reading')
+    const secondItem = drawer.getByRole('tab', { name: /^Ý 2/ })
+    expect(secondItem).toHaveTextContent('(2.00 đ)')
+    fireEvent.click(secondItem)
+    expect(drawer.getByText('Nội dung ý 2')).toHaveTextContent('Listening')
     expect(drawer.getByText('Đáp án ý 2')).toBeInTheDocument()
     expect(drawer.getAllByText('Nội dung câu 2')).toHaveLength(1)
     expect(drawer.getByRole('progressbar')).toHaveAttribute('value', '2')

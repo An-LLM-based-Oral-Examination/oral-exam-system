@@ -183,9 +183,9 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     )
 
     const appealDrawer = await screen.findByRole('dialog', { name: 'SE170002 - Tran Thi B' })
-    expect(within(appealDrawer).getByRole('button', { name: 'Nhập kết quả chấm lại' })).toBeInTheDocument()
-    expect(within(appealDrawer).getByText('Điểm gốc toàn bài')).toBeInTheDocument()
-    expect(within(appealDrawer).getByText('Điểm sau phúc khảo', { exact: true })).toBeInTheDocument()
+    expect(within(appealDrawer).getByRole('button', { name: 'Hoàn tất phúc khảo' })).toBeInTheDocument()
+    expect(within(appealDrawer).getByText('Điểm gốc')).toBeInTheDocument()
+    expect(within(appealDrawer).getByText('Điểm mới', { exact: true })).toBeInTheDocument()
     expect(await within(appealDrawer).findByText('Nhận xét của AI')).toBeInTheDocument()
     expect(within(appealDrawer).getByText('Câu trả lời')).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: /Chờ chấm lại/ })).toHaveAttribute('aria-selected', 'true')
@@ -201,10 +201,66 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     expect(await screen.findByRole('dialog', { name: 'SE170002 - Nguyen Van Kiem' })).toBeInTheDocument()
   })
 
+  it('keeps separate drafts while switching parts and only submits on confirmation', async () => {
+    mocks.role = 'Instructor'
+    mocks.userId = 'lecturer-2'
+    mocks.list.mockResolvedValue([assignedAppeal])
+    mocks.getEvidence.mockResolvedValue({
+      ...sampleEvidence,
+      mainSubmissions: [1, 2].map(n => ({
+        ...sampleEvidence, submissionId: 'sub-' + n, examQuestionId: 'q', questionItemId: 'part-' + n,
+        orderIndex: 1, questionItemOrderIndex: n, questionItemPrompt: 'Đề ý ' + n,
+        effectiveMaxPoints: 5, maxPoints: 10, finalScore: 6, aiScore: 6,
+        weightedFinalScore: 3, weightedAiScore: 3,
+      })),
+    })
+    render(<MemoryRouter initialEntries={['/lecturer/appeals/' + assignedAppeal.id]}>
+      <Routes><Route path="/lecturer/appeals/:appealId?" element={<LecturerExamReviewPage />} /></Routes>
+    </MemoryRouter>)
+    const drawer = within(await screen.findByRole('dialog', { name: 'SE170002 - Tran Thi B' }))
+    for (const [n, expected, next] of [[1, 3, '4'], [2, 3, '2.5'], [1, 4, null]] as const) {
+      fireEvent.click(await drawer.findByRole('tab', { name: new RegExp('Ý ' + n) }))
+      expect(drawer.getByText(/^Điểm câu ·/)).toHaveClass('sr-only')
+      expect(drawer.getByText(next === null ? /^Điểm tạm ·/ : /^Điểm ý ·/)).toHaveClass('sr-only')
+      fireEvent.click(drawer.getByRole('button', { name: 'Chỉnh điểm ý ' + n }))
+      const input = await screen.findByLabelText('Điểm sau phúc khảo')
+      expect(input).toHaveValue(expected)
+      if (next === null) {
+        fireEvent.change(input, { target: { value: '0' } })
+        fireEvent.click(screen.getByRole('button', { name: 'Quay lại bài làm' }))
+        break
+      }
+      fireEvent.change(input, { target: { value: next } })
+      fireEvent.click(screen.getByRole('button', { name: 'Lưu điểm tạm' }))
+    }
+    expect(mocks.regrade).not.toHaveBeenCalled()
+    fireEvent.click(drawer.getByRole('button', { name: 'Hoàn tất phúc khảo' }))
+    const report = within(await screen.findByRole('dialog', { name: 'Kết quả chấm lại' }))
+    expect(report.queryByRole('spinbutton')).toBeNull()
+    expect(report.getByText(/Tổng điểm dự kiến 6.50/)).toBeInTheDocument()
+    fireEvent.change(report.getByLabelText('Biên bản chấm lại'), { target: { value: 'Đã đối chiếu hai ý.' } })
+    fireEvent.click(report.getByRole('button', { name: 'Gửi biên bản & chốt điểm' }))
+    await waitFor(() => expect(mocks.regrade).toHaveBeenCalledWith(assignedAppeal.id, {
+      reviewNotes: 'Đã đối chiếu hai ý.',
+      answerScores: [
+        { examQuestionId: 'q', questionItemId: 'part-1', score: 8 },
+        { examQuestionId: 'q', questionItemId: 'part-2', score: 5 },
+      ],
+    }))
+  })
+
   it('unblocks Instructor at /lecturer/appeals, loads single-ticket evidence, and submits regrade', async () => {
     mocks.role = 'Instructor'
     mocks.userId = 'lecturer-2'
     mocks.list.mockResolvedValue([assignedAppeal])
+    mocks.getEvidence.mockResolvedValue({
+      ...sampleEvidence,
+      mainSubmissions: [1, 2].map(n => ({
+        ...sampleEvidence, submissionId: 'sub-' + n, examQuestionId: 'q', questionItemId: 'part-' + n,
+        orderIndex: 1, questionItemOrderIndex: n, effectiveMaxPoints: 5, maxPoints: 10,
+        finalScore: 6, aiScore: 6,
+      })),
+    })
 
     render(
       <MemoryRouter initialEntries={['/lecturer/appeals']}>
@@ -221,7 +277,10 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     expect(screen.queryByRole('button', { name: 'Đề xuất phân bổ tự động' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Phê duyệt quyết định cuối' })).not.toBeInTheDocument()
 
-    fireEvent.change(screen.getByLabelText(/Điểm chấm lại/i), { target: { value: '8.5' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Chỉnh điểm Câu 1 · Ý 1' }))
+    fireEvent.change(await screen.findByLabelText('Điểm sau phúc khảo'), { target: { value: '4.25' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu điểm tạm' }))
+    expect(screen.getByText(/Tổng điểm dự kiến 7.25/)).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Ghi chú xử lý'), {
       target: { value: 'Nghe lại bản ghi xác nhận câu trả lời đạt chuẩn CLO2.' },
     })
@@ -229,7 +288,10 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
 
     await waitFor(() =>
       expect(mocks.regrade).toHaveBeenCalledWith('appeal-assigned-2', {
-        newScore: 8.5,
+        answerScores: [
+          { examQuestionId: 'q', questionItemId: 'part-1', score: 8.5 },
+          { examQuestionId: 'q', questionItemId: 'part-2', score: 6 },
+        ],
         reviewNotes: 'Nghe lại bản ghi xác nhận câu trả lời đạt chuẩn CLO2.',
       }),
     )
@@ -702,7 +764,7 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
       const drawer = within(await screen.findByRole('dialog', { name: 'SE170002 - Tran Thi B' }))
       expect(await drawer.findByText('Nội dung ý cần đối chiếu')).toBeInTheDocument()
       expect(drawer.getByText('Chưa ghi nhận câu trả lời của sinh viên.')).toBeInTheDocument()
-      expect(drawer.getByRole('button', { name: 'Nhập kết quả chấm lại' })).toBeEnabled()
+      expect(drawer.getByRole('button', { name: 'Hoàn tất phúc khảo' })).toBeEnabled()
       expect(mocks.getEvidence).toHaveBeenCalledTimes(attempt)
       fireEvent.click(drawer.getByRole('button', { name: 'Đóng' }))
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -757,7 +819,7 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     expect(drawer.queryByText('Đề ý 1')).toBeNull()
     expect(drawer.getByText('Chưa ghi nhận câu trả lời của sinh viên.')).toBeInTheDocument()
     expect(drawer.getByText('Chưa có nhận xét của AI.')).toBeInTheDocument()
-    fireEvent.click(drawer.getByRole('button', { name: 'Nhập kết quả chấm lại' }))
+    fireEvent.click(drawer.getByRole('button', { name: 'Chỉnh điểm ý 2' }))
     expect(await screen.findByLabelText('Điểm sau phúc khảo')).toHaveAttribute('max', '1.5')
   })
 
@@ -860,28 +922,32 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     expect(drawer.queryByRole('button', { name: 'Phần thi' })).toBeNull()
     expect(drawer.queryByText('Lời nói câu 1')).toBeNull()
     expect(drawer.getByText('Lời nói câu 2 bị phúc khảo')).toBeInTheDocument()
-    expect(drawer.getByText('3.30', { selector: 'span' }).parentElement).toHaveTextContent('Sau hậu kiểm · 3.30 / 6.00 đ')
+    expect(drawer.getByText('3.30', { selector: 'span' }).parentElement).toHaveTextContent('Điểm câu · 3.30 / 6.00 đ')
     expect(drawer.getByText('Giải thích thêm cơ chế Outbox?')).toBeInTheDocument()
     expect(drawer.queryByRole('spinbutton')).not.toBeInTheDocument()
     const openResult = async () => {
-      fireEvent.click(drawer.getByRole('button', { name: 'Nhập kết quả chấm lại' }))
+      fireEvent.click(drawer.getByRole('button', { name: 'Hoàn tất phúc khảo' }))
       return within(await screen.findByRole('dialog', { name: 'Kết quả chấm lại' }))
     }
-    const result = await openResult()
-    expect(result.getByText('Câu 2')).toBeInTheDocument()
-    const scoreInput = result.getByLabelText('Điểm sau phúc khảo')
+    fireEvent.click(drawer.getByRole('button', { name: 'Chỉnh điểm' }))
+    const editor = within(await screen.findByRole('dialog', { name: 'Điều chỉnh điểm' }))
+    expect(editor.getByText('Câu 2')).toBeInTheDocument()
+    const scoreInput = editor.getByLabelText('Điểm sau phúc khảo')
     expect(scoreInput).toHaveAttribute('max', '6')
     expect(scoreInput).toHaveValue(3.3)
     fireEvent.change(scoreInput, { target: { value: '6.01' } })
-    fireEvent.click(result.getByRole('button', { name: 'Gửi biên bản & chốt điểm' }))
-    expect(result.getByText(/Điểm phải nằm trong khoảng/)).toBeInTheDocument()
-    expect(result.getByText(/Biên bản cần ít nhất/)).toBeInTheDocument()
+    fireEvent.click(editor.getByRole('button', { name: 'Lưu điểm tạm' }))
+    expect(editor.getByText(/Điểm phải nằm trong khoảng/)).toBeInTheDocument()
     fireEvent.change(scoreInput, { target: { value: '3.9' } })
+    fireEvent.click(editor.getByRole('button', { name: 'Lưu điểm tạm' }))
+    const result = await openResult()
+    expect(result.queryByRole('spinbutton')).toBeNull()
+    fireEvent.click(result.getByRole('button', { name: 'Gửi biên bản & chốt điểm' }))
+    expect(result.getByText(/Biên bản cần ít nhất/)).toBeInTheDocument()
     fireEvent.change(result.getByLabelText('Biên bản chấm lại'), { target: { value: 'Đang đối chiếu câu 2' } })
     fireEvent.click(result.getByRole('button', { name: 'Quay lại bài làm' }))
     const reopened = await openResult()
-    expect(reopened.getByText('Câu 2')).toBeInTheDocument()
-    expect(reopened.getByLabelText('Điểm sau phúc khảo')).toHaveValue(3.9)
+    expect(reopened.getByText(/Điểm sau phúc khảo 3.9/)).toBeInTheDocument()
     expect(reopened.getByLabelText('Biên bản chấm lại')).toHaveValue('Đang đối chiếu câu 2')
     expect(mocks.regrade).not.toHaveBeenCalled()
     fireEvent.click(reopened.getByRole('button', { name: 'Gửi biên bản & chốt điểm' }))

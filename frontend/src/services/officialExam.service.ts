@@ -290,6 +290,8 @@ function normalizeDualModelGrading(value: unknown): DualModelGradingSummary | nu
   if (!statusCode) return null
   return {
     statusCode,
+    judgeARound1Model: readNullableString(record, 'judgeARound1Model'),
+    judgeBRound1Model: readNullableString(record, 'judgeBRound1Model'),
     judgeAModel: readNullableString(record, 'judgeAModel'),
     judgeBModel: readNullableString(record, 'judgeBModel'),
     judgeARound1Score: readNullableNumber(record, 'judgeARound1Score'),
@@ -389,7 +391,15 @@ function normalizeAuditMainSubmission(value: unknown): AuditMainSubmissionItem {
     questionItemOrderIndex: readNullableNumber(record, 'questionItemOrderIndex'),
     questionItemPrompt: readNullableString(record, 'questionItemPrompt'),
     questionItemWeight: readNullableNumber(record, 'questionItemWeight'),
-    questionItemExpectedAnswer: readNullableString(record, 'questionItemExpectedAnswer'),
+    reviewConfigJson: readNullableString(record, 'reviewConfigJson'),
+    questionAudioUrl: readNullableString(record, 'questionAudioUrl'),
+    itemAudioUrl: readNullableString(record, 'itemAudioUrl'),
+    sampleAnswer: readNullableString(record, 'sampleAnswer'),
+    keyPoints: readNullableString(record, 'keyPoints'),
+    scoringGuidance: readNullableString(record, 'scoringGuidance'),
+    sourcePrompt: readNullableString(record, 'sourcePrompt'),
+    sourceWriting: readNullableString(record, 'sourceWriting'),
+    questionItemExpectedAnswer: readNullableString(record,  'questionItemExpectedAnswer'),
     questionItemScoringNotes: readNullableString(record, 'questionItemScoringNotes'),
     writtenAnswerText: readNullableString(record, 'writtenAnswerText'),
     criterionDetails: Array.isArray(rawCriteria)
@@ -528,7 +538,15 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
         questionItemOrderIndex: readNullableNumber(record, 'questionItemOrderIndex'),
         questionItemPrompt: readNullableString(record, 'questionItemPrompt'),
         questionItemWeight: readNullableNumber(record, 'questionItemWeight'),
-        questionItemExpectedAnswer: readNullableString(record, 'questionItemExpectedAnswer'),
+        reviewConfigJson: readNullableString(record, 'reviewConfigJson'),
+        questionAudioUrl: readNullableString(record, 'questionAudioUrl'),
+        itemAudioUrl: readNullableString(record, 'itemAudioUrl'),
+        sampleAnswer: readNullableString(record, 'sampleAnswer'),
+        keyPoints: readNullableString(record, 'keyPoints'),
+        scoringGuidance: readNullableString(record, 'scoringGuidance'),
+        sourcePrompt: readNullableString(record, 'sourcePrompt'),
+        sourceWriting: readNullableString(record, 'sourceWriting'),
+        questionItemExpectedAnswer: readNullableString(record,  'questionItemExpectedAnswer'),
         questionItemScoringNotes: readNullableString(record, 'questionItemScoringNotes'),
         writtenAnswerText: readNullableString(record, 'writtenAnswerText'),
         criterionDetails,
@@ -1375,7 +1393,13 @@ function normalizeCriterionScore(value: unknown): StudentOfficialExamCriterionSc
 function normalizeScorecard(value: unknown): StudentOfficialExamQuestionScorecard {
   const record = requireRecord(value, 'Scorecard câu hỏi thi thật không hợp lệ.')
   const criteria = field(record, 'criteriaScores')
+  const turns = field(record, 'roleplayTurns')
   return {
+    roleplayTurns: Array.isArray(turns) ? turns.filter(isRecord).map((turn, index) => ({
+      followUpIndex: readNullableNumber(turn, 'followUpIndex') ?? index + 1,
+      prompt: readNullableString(turn, 'prompt'),
+      transcript: readNullableString(turn, 'transcript'),
+    })).sort((a, b) => a.followUpIndex - b.followUpIndex) : [],
     submissionId: readNullableString(record, 'submissionId'),
     questionId: requiredString(record, 'questionId', 'Scorecard thiếu mã câu hỏi.'),
     score: requiredNumber(record, 'score', 'Scorecard thiếu điểm.'),
@@ -1404,6 +1428,9 @@ function normalizeScorecard(value: unknown): StudentOfficialExamQuestionScorecar
     questionItemPrompt: readNullableString(record, 'questionItemPrompt'),
     questionItemWeight: readNullableNumber(record, 'questionItemWeight'),
     writtenAnswerText: readNullableString(record, 'writtenAnswerText'),
+    reviewConfigJson: readNullableString(record, 'reviewConfigJson'),
+    pronunciationHints: [field(record, 'pronunciationHints')].flatMap(value =>
+      Array.isArray(value) ? value.filter((hint): hint is string => typeof hint === 'string') : []),
   }
 }
 
@@ -2450,11 +2477,12 @@ export const officialExamService = {
     return normalizeOverride(response.data)
   },
 
-  async lockTicket(ticketId: string): Promise<LockExamTicketResponse> {
+  async lockTicket(ticketId: string, acceptedPronunciationIds?: string[]): Promise<LockExamTicketResponse> {
     const response = await apiClient.post<unknown>(
       `/official-exams/tickets/${encodeURIComponent(ticketId)}/lock`,
       {
         ticketId,
+        ...(acceptedPronunciationIds?.length ? { acceptedPronunciationIds } : {}),
       },
     )
     return normalizeLock(response.data)

@@ -426,7 +426,7 @@ public sealed class OpenAiGradingJudgeClient : ICrossFamilyJudgeClient
                                 parsed,
                                 request,
                                 sanitizedTranscript,
-                                model);
+                                GradingModelIdentity.Read(body, "model", model));
                         }
 
                         var statusCode = response.StatusCode;

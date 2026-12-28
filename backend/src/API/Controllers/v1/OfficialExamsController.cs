@@ -355,7 +355,7 @@ public class OfficialExamsController : ControllerBase
             });
         }
 
-        var result = await _sender.Send(new LockExamTicketCommand(GetCurrentUserId(), resolvedTicketId), cancellationToken);
+        var result = await _sender.Send(new LockExamTicketCommand(GetCurrentUserId(), resolvedTicketId, request?.AcceptedPronunciationIds), cancellationToken);
         if (!result.IsSuccess)
         {
             var statusCode = result.Error switch
@@ -2478,5 +2478,6 @@ public sealed class TicketRosterImportFormRequest
 
 public sealed record LockExamTicketRequest
 {
+    public Guid[]? AcceptedPronunciationIds { get; init; }
     public Guid? TicketId { get; init; }
 }

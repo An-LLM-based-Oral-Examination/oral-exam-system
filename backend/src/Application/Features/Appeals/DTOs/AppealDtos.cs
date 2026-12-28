@@ -115,12 +115,14 @@ public sealed class AssignAppealLecturerRequestDto
     }
 }
 
-/// <summary>
-/// Kết quả chấm lại do chính giảng viên được phân công gửi lên.
-/// Hỗ trợ đồng thời NewScore / ProposedScore và ReviewNotes / LecturerNotes.
-/// </summary>
+/// <summary>Điểm từng câu hoặc ý trên thang 10, trước khi quy đổi theo trọng số.</summary>
+public sealed record AppealAnswerScore(Guid ExamQuestionId, Guid? QuestionItemId, decimal? Score);
+
 public sealed class RegradeAppealRequestDto
 {
+    public List<AppealAnswerScore>? AnswerScores { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasScalarScore => _newScore.HasValue || _proposedScore.HasValue;
     private decimal? _newScore;
     public decimal NewScore
     {

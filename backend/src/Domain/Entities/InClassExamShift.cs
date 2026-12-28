@@ -6,6 +6,9 @@ namespace OralExamination.Domain.Entities;
 
 public partial class InClassExamShift : ILockableEntity
 {
+    [System.ComponentModel.DataAnnotations.Schema.Column("result_sections", TypeName = "jsonb")]
+    public string? ResultSectionsJson { get; set; }
+
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid ClassId { get; set; }
     public Guid LecturerId { get; set; }

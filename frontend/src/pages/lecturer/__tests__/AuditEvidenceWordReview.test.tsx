@@ -122,9 +122,9 @@ describe('AuditEvidencePage word pronunciation review blocking', () => {
     )
 
     expect(
-      await screen.findByText(/Còn 2 từ đọc chờ giảng viên duyệt phát âm trước khi chốt ca\./i),
+      await screen.findByText(/Còn 2 từ cần kiểm tra\./i),
     ).toBeInTheDocument()
-    expect(screen.getByText('2 từ chờ duyệt')).toBeInTheDocument()
+    expect(screen.getByText('2 từ cần kiểm tra')).toBeInTheDocument()
   })
 
   it('allows playback but blocks scoring and locking during the submission grace period', async () => {

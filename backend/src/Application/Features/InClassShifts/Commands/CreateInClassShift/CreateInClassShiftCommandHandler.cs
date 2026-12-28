@@ -251,8 +251,12 @@ public sealed class CreateInClassShiftCommandHandler(
             }
         }
 
+        if (!ResultSection.TryCreate(request.Sections, request.TotalQuestionsPerStudent, out var layout))
+            return Result<InClassExamShiftResponse>.Failure("UNPROCESSABLE: " + ResultSection.Invalid);
+
         var shift = new InClassExamShift
         {
+            ResultSectionsJson = layout,
             Id = Guid.NewGuid(),
             ClassId = classEntity.Id,
             LecturerId = actor.Id,

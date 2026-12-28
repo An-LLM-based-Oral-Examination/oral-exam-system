@@ -108,3 +108,12 @@ export function rulesError(groups: ItemGroupRule[], roles?: RoleplayRules | null
     return 'Mỗi nhóm cần số câu nguyên dương và trọng số từ 0,01 đến 100 với tối đa hai chữ số thập phân.'
   if (groups.reduce((sum, g) => sum + g.count, 0) > 20) return 'Mỗi bài có tối đa 20 câu con.'
 }
+
+export function groupLabel(config?: string | null, order?: number | null) {
+  if (!order || order < 1) return null
+  let end = 0
+  return readPresentation(config).groups?.find(group => {
+    end += group.count
+    return order <= end
+  })?.label
+}

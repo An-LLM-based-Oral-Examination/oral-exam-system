@@ -59,6 +59,20 @@ public static class KioskQuestionPresentation
         return JsonSerializer.Serialize(new Config(new Presentation(1, groups, format, null, null, null)), Options);
     }
 
+    internal static string? ReviewConfig(OralExamination.Domain.Entities.ExamQuestion? question,
+        OralExamination.Domain.Entities.ExamStructureSlot? slot, string? archetype)
+    {
+        if (question is null) return null;
+        var count = question.Items.Count;
+        var config = ForTicket(question.AuthoringConfigJson, question.QuestionType?.Code, archetype, count);
+        if (archetype != QuestionArchetype.StimulusMultiOral) return config;
+        var groups = SlotPresentationRules.ReadGroups(slot?.ItemGroupsJson);
+        if (groups is not { Count: > 0 } || groups.Any(g => g.Count <= 0 || string.IsNullOrWhiteSpace(g.Label))
+            || groups.Sum(g => (long)g.Count) != count) return config;
+        return JsonSerializer.Serialize(new Config(new Presentation(1,
+            groups.Select(g => new Group(g.Label, g.Count)).ToArray(), null, null, null, null)), Options);
+    }
+
     private static string? SanitizeWritingConfig(string? json)
     {
         if (string.IsNullOrWhiteSpace(json)) return null;

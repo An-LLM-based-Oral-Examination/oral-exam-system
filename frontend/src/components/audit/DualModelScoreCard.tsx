@@ -35,10 +35,51 @@ function formatWeightedPoints(score: number | null, maxPoints?: number | null): 
   return `${converted.toFixed(2)} / ${maxPoints.toFixed(2)} đ`
 }
 
+function PreviousModels({ summary }: { summary: DualModelGradingSummary }) {
+  const { judgeARound1Model: a, judgeBRound1Model: b } = summary
+  if (!summary.hasRound2 || (!a && !b) || (a === summary.judgeAModel && b === summary.judgeBModel)) return null
+  return (
+    <p className="mt-1 text-xs wrap-anywhere text-[#345675]">
+      Vòng 1 · Gemini ({a ?? '—'}) · OpenAI ({b ?? '—'})
+    </p>
+  )
+}
+
+function isGeminiPass(summary: DualModelGradingSummary) {
+  return ['GEMINI_PASS', 'DUAL_PASS', 'DUAL_PASS_SKIPPED'].includes(summary.statusCode)
+}
+
+function GeminiPassSummary({ summary }: { summary: DualModelGradingSummary }) {
+  const verified = summary.statusCode === 'DUAL_PASS'
+  const row = (label: string, model: string | null, score: number | null) => (
+    <div className="flex flex-wrap items-baseline justify-between gap-1">
+      <span className="min-w-0 wrap-anywhere">
+        <strong>{label}</strong> · {model || 'Chưa lưu phiên bản mô hình'}
+      </span>
+      {score != null && <strong className="ml-auto whitespace-nowrap">{score.toFixed(2)} / 10</strong>}
+    </div>
+  )
+  return (
+    <div className="mt-2 space-y-1.5 rounded-xl border border-[#BFD4E8] bg-[#F5FAFF] px-3 py-2 text-sm text-[#183556] tabular-nums">
+      {row(verified ? 'Gemini · Lượt 1' : 'Gemini', summary.judgeAModel, summary.judgeAFinalScore)}
+      {verified && row('Gemini · Lượt kiểm chứng', summary.judgeBModel, summary.judgeBFinalScore)}
+      {verified && summary.round1Delta != null && (
+        <p className="border-t border-[#C6D9ED] pt-1 text-xs">
+          Chênh lệch {summary.round1Delta.toFixed(2)} đ · Dùng điểm lượt 1
+        </p>
+      )}
+      {summary.statusCode === 'DUAL_PASS_SKIPPED' && (
+        <p className="text-xs text-amber-800">Không thể kiểm chứng. Giữ điểm lượt 1 và giới hạn độ tin cậy ở 68%.</p>
+      )}
+    </div>
+  )
+}
+
 export function JudgeScoreSummary({ summary, maxPoints }: {
   summary: DualModelGradingSummary
   maxPoints: number | null
 }) {
+  if (isGeminiPass(summary)) return <GeminiPassSummary summary={summary} />
   const points = (score: number | null) =>
     formatWeightedPoints(score, maxPoints) ?? (score == null ? '—' : formatScore(score) + ' / 10')
 
@@ -57,9 +98,11 @@ export function JudgeScoreSummary({ summary, maxPoints }: {
       <summary className="group flex cursor-pointer list-none flex-wrap items-center gap-2 text-xs font-semibold tabular-nums">
         <span className="rounded-full bg-[#E7F3FB] px-2.5 py-1 text-[#174785]">
           Gemini · {points(summary.judgeAFinalScore)}
+          {summary.judgeAModel && <span className="ml-1 font-normal wrap-anywhere">({summary.judgeAModel})</span>}
         </span>
         <span className="rounded-full bg-[#DDF5EE] px-2.5 py-1 text-[#106348]">
           OpenAI · {points(summary.judgeBFinalScore)}
+          {summary.judgeBModel && <span className="ml-1 font-normal wrap-anywhere">({summary.judgeBModel})</span>}
         </span>
         <span className="inline-flex items-center gap-1 text-[#1C4D8D] group-hover:underline">
           Chi tiết <ChevronDown aria-hidden="true" className="size-3.5 group-open:rotate-180" />
@@ -70,6 +113,10 @@ export function JudgeScoreSummary({ summary, maxPoints }: {
           <strong>Điểm AI tổng hợp · {points(summary.finalScore)}</strong>{' '}
           {explanation}
         </p>
+        {(summary.round2Delta ?? summary.round1Delta) != null && (
+          <p>Chênh lệch {(summary.round2Delta ?? summary.round1Delta)?.toFixed(2)} đ trên thang 10</p>
+        )}
+        <PreviousModels summary={summary} />
         {summary.judgeAReasoning && (
           <p><strong className="text-[#174785]">Gemini</strong> · {summary.judgeAReasoning}</p>
         )}
@@ -98,6 +145,7 @@ export function DualModelScoreCard({
     return null
   }
 
+  if (isGeminiPass(resolved)) return <GeminiPassSummary summary={resolved} />
   const statusMeta = getDualModelStatusMeta(resolved.statusCode)
   const activeDelta = resolved.hasRound2 ? resolved.round2Delta : resolved.round1Delta
   const hasReasonings = Boolean(resolved.judgeAReasoning || resolved.judgeBReasoning)
@@ -142,6 +190,7 @@ export function DualModelScoreCard({
             )}
           </div>
         </div>
+        <PreviousModels summary={resolved} />
         {hasReasonings && (
           <div className="mt-2">
             <button
@@ -244,6 +293,7 @@ export function DualModelScoreCard({
         )}
       </div>
 
+      <PreviousModels summary={resolved} />
       <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
         {/* Judge A — Gemini */}
         <div className="rounded-xl border border-[#C6DAEE] bg-white p-3">

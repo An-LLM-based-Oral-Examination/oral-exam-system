@@ -333,9 +333,9 @@ describe('Wave 2: No-answer distinction, expired shift urgency, and student stat
       </MemoryRouter>,
     )
 
-    await waitFor(() => {
-      expect(screen.getByText('FE SWD392 Submitted Early')).toBeInTheDocument()
-    })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('tab', { name: /Tất cả/ }))
+    expect(await screen.findByText('FE SWD392 Submitted Early')).toBeInTheDocument()
 
     // Zero tickets should be classified as "Đang diễn ra", and cancelled shift must NOT be counted under "Chờ công bố điểm"
     expect(screen.getByRole('tab', { name: /Đang diễn ra/i })).toHaveTextContent('0')
@@ -343,7 +343,6 @@ describe('Wave 2: No-answer distinction, expired shift urgency, and student stat
     expect(screen.getByText('Đã nộp bài')).toBeInTheDocument()
     expect(screen.getByText('Ca thi đã hủy')).toBeInTheDocument()
 
-    const user = userEvent.setup()
     await user.click(screen.getByRole('tab', { name: /Chờ công bố điểm/i }))
     expect(screen.getByText('FE SWD392 Submitted Early')).toBeInTheDocument()
     expect(screen.getByText('FE PRN222 Shift Closed')).toBeInTheDocument()

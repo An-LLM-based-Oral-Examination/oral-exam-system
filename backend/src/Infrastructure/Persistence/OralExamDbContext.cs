@@ -1597,6 +1597,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.StudentId).HasColumnName("student_id").IsRequired();
             entity.Property(e => e.SessionId).HasColumnName("session_id").IsRequired();
             entity.Property(e => e.SubmissionId).HasColumnName("submission_id");
+            entity.Property(e => e.AnswerScoresJson).HasColumnName("answer_scores").HasColumnType("jsonb");
             entity.Property(e => e.TargetQuestionId).HasColumnName("target_question_id");
             entity.Property(e => e.TargetItemId).HasColumnName("target_item_id");
             entity.Property(e => e.Reason).HasColumnName("reason").IsRequired();

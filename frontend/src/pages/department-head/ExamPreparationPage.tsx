@@ -383,7 +383,6 @@ function DepartmentExamBank() {
             .map((o) => o.courseOfferingId),
         }))}
         pendingQueue={params.get('queue') === 'pending'}
-        curationLink={<Link className={ds.outlineButton} to={EXAM_PREPARATION_PATH + '?view=curation'}>Lọc kho kỳ sau</Link>}
         offeringsLoading={!offerings && !offeringError}
         detailId={params.get('request') ?? ''}
         onDetail={(id) => {

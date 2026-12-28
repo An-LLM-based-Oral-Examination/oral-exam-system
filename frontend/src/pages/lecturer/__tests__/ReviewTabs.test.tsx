@@ -66,7 +66,8 @@ it('switches parts with a single prompt and image and edits the intended answer'
   expect(screen.getAllByText('Đề chung')).toHaveLength(1)
   expect(screen.getAllByRole('button', { name: 'Xem ảnh' })).toHaveLength(1)
   expect(screen.getByRole('tab', { name: /Ý 1/ })).toHaveTextContent('90%')
-  expect(screen.getByText(/Tổng điểm AI/)).toHaveTextContent('3.00 / 4.00 đ')
+  expect(screen.getByText(/Tổng điểm AI/)).toHaveClass('sr-only')
+  expect(screen.getByText(/Tổng điểm AI/).parentElement).toHaveTextContent('3.00 / 4.00 đ')
   for (const n of [1, 2]) {
     if (n === 2) {
       fireEvent.click(screen.getByRole('tab', { name: /Ý 2/ }))
@@ -106,7 +107,8 @@ it('displays the missing assigned question without playback or score actions for
     activeCandidate={{ ticketId: 'ticket' } as AuditEvidenceItem}
     mainSubmissions={[missing]} activeMaxPoints={2} embedded enableKeyboardShortcuts={false} />)
   expect(screen.getByText('Câu chưa ghi nhận')).toBeInTheDocument()
-  expect(screen.getByText(/^Điểm ·/)).toHaveTextContent('0.00 / 2.00 đ')
+  expect(screen.getByText(/^Điểm ·/)).toHaveClass('sr-only')
+  expect(screen.getByText(/^Điểm ·/).parentElement).toHaveTextContent('0.00 / 2.00 đ')
   expect(screen.getByText('Chưa ghi nhận câu trả lời của sinh viên.')).toBeInTheDocument()
   expect(screen.getByText('Chưa có bản ghi âm.')).toBeInTheDocument()
   expect(screen.getByText('Chưa có nhận xét của AI.')).toBeInTheDocument()
@@ -126,8 +128,10 @@ it('counts missing parts as zero alongside an adjusted part without finalizing t
   const mixed = [parts[0], missing, parts[2]]
   render(<ReviewAnswer onPartChange={vi.fn()} activeSub={missing} activeCandidate={{ ticketId: 't' } as AuditEvidenceItem}
     mainSubmissions={mixed} activeMaxPoints={2} embedded enableKeyboardShortcuts={false} />)
-  expect(screen.getByText(/Tổng điểm câu/)).toHaveTextContent('3.30 / 6.00 đ')
-  expect(screen.getByText(/^Điểm ·/)).toHaveTextContent('0.00 / 2.00 đ')
+  expect(screen.getByText(/Tổng điểm câu/)).toHaveClass('sr-only')
+  expect(screen.getByText(/Tổng điểm câu/).parentElement).toHaveTextContent('3.30 / 6.00 đ')
+  expect(screen.getByText(/^Điểm ·/)).toHaveClass('sr-only')
+  expect(screen.getByText(/^Điểm ·/).parentElement).toHaveTextContent('0.00 / 2.00 đ')
   expect(reviewSections(mixed)[0].scoreLabel).toBe('3.30 / 6.00 đ')
   expect(answerScore(parts[0], 2)).toMatchObject({ label: 'Đã chỉnh', points: 1.8 })
   expect(answerScore(parts[2], 2).final).toBe(false)

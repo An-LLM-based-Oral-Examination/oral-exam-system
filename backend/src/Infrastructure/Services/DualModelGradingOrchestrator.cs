@@ -414,9 +414,11 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService, IAudioNati
             ? FormattableString.Invariant($" | R2(A={activeEvalA.Result.Score:0.00}, B={activeEvalB.Result.Score:0.00}, Δ2={r2Convergence.Delta2:0.00}, ShiftA={r2Convergence.ShiftA:0.00}, ShiftB={r2Convergence.ShiftB:0.00})")
             : string.Empty;
 
+        var round1Models = r2Convergence is null ? string.Empty
+            : $" | R1Models(A={r1EvalA.ModelUsed}, B={r1EvalB.ModelUsed})";
         var councilTraceHeader =
             FormattableString.Invariant($"{statusTag} JudgeA={activeEvalA.ModelUsed}, JudgeB={activeEvalB.ModelUsed} | ") +
-            FormattableString.Invariant($"R1(A={r1EvalA.Result.Score:0.00}, B={r1EvalB.Result.Score:0.00}, Δ1={r1Gate.Delta1:0.00}){r2TraceSegment} | ") +
+            FormattableString.Invariant($"R1(A={r1EvalA.Result.Score:0.00}, B={r1EvalB.Result.Score:0.00}, Δ1={r1Gate.Delta1:0.00}){r2TraceSegment}{round1Models} | ") +
             FormattableString.Invariant($"Weights({weighted.WeightA:0.00}/{weighted.WeightB:0.00}), FinalScore={finalScore:0.00}, Confidence={finalConfidence:0.00}, IsSuspicious={isSuspicious}");
 
         var fullCotTrace = BuildCombinedCotTrace(councilTraceHeader, activeEvalA.Result.CotTrace, activeEvalB.Result.CotTrace);

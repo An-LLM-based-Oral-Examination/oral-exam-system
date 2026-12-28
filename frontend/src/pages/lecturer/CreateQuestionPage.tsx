@@ -2292,16 +2292,16 @@ export function CreatePracticeQuestionForm({
               const rubricHealthy = rubricIsValid && allCriteriaScoresValid
               return (
             <section className={cn('min-w-0 space-y-[10px] rounded-2xl border-2 bg-white p-3.5', rubricHealthy ? 'border-[#8bd6bd]' : 'border-[#c2415b]', ds.panelShadow)}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-3">
                   <div>
                     <h2 className="text-sm font-bold text-[#0F2854] sm:text-base">Tiêu chí chấm điểm</h2>
                     <p className="mt-0.5 text-xs text-[#1E3A5F]">
-                      Tối thiểu hai tiêu chí, tổng điểm bằng chính xác 10.00.
+                      Tối thiểu hai tiêu chí, tổng điểm bằng 10.00.
                     </p>
                   </div>
                 </div>
-                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
                   <span
                     className={cn(
                       'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold tabular-nums',

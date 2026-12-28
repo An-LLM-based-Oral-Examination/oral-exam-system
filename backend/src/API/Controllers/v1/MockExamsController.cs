@@ -172,7 +172,7 @@ public class MockExamsController : ControllerBase
         var command = new StartMockExamCommand(
             CourseId: request.CourseId,
             StudentId: currentUserId,
-            HasFollowUp: request.HasFollowUp
+            HasFollowUp: request.HasFollowUp, Sections: request.Sections
         );
 
         var result = await _sender.Send(command, cancellationToken);

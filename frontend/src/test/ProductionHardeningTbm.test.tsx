@@ -208,6 +208,10 @@ describe('Production Hardening — TBM Slice', () => {
       { id: 'c-offterm', code: 'SWP391', name: 'Software Development Project' },
     ])
     vi.mocked(questionReviewRequestService.list).mockImplementation(async (query) => {
+      if (query.status !== 'PENDING') {
+        const totalCount = query.status === 'IN_PROGRESS' ? 0 : query.status === 'COMPLETED' ? 14 : 15
+        return { items: [], page: 1, pageSize: 10, totalCount }
+      }
       if ((query.page ?? 1) > 1) {
         return { items: [], page: query.page ?? 3, pageSize: 10, totalCount: 1 }
       }
@@ -249,6 +253,10 @@ describe('Production Hardening — TBM Slice', () => {
     )
 
     expect(await screen.findByText('Trần Thị B')).toBeTruthy()
+    for (const [label, count] of [['Chưa xử lý', '1'], ['Đang xử lý', '0'], ['Đã xử lý', '14'], ['Tất cả', '15']]) {
+      const tab = await screen.findByRole('tab', { name: new RegExp('^' + label) })
+      expect(within(tab).getByText(count)).toBeVisible()
+    }
     expect(courseCloService.getManagedCourses).toHaveBeenCalledTimes(1)
     expect(courseCloService.getCurrentSemesterManagedCourses).not.toHaveBeenCalled()
 

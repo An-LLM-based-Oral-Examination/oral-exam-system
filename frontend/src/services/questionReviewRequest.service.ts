@@ -23,7 +23,7 @@ export interface ReviewSnapshot {
     description: string | null
     maxScore: number
     bloomLevel: string | null
-  }>
+  }> | null
 }
 export interface ReviewRequest {
   id: string

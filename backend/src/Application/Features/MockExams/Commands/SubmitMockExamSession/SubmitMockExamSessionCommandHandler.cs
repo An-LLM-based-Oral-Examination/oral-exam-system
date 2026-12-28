@@ -1176,7 +1176,7 @@ public sealed class SubmitMockExamSessionCommandHandler(
                 IsOverdue: isOverdue,
                 StartedAt: trackedSession.StartedAt,
                 SubmittedAt: submittedAt,
-                Questions: results.Select(r => r.score).ToList(),
+                Questions: MockExamQuestionScoreDto.WithSections(results.Select(r => r.score), trackedSession.ResultSectionsJson),
                 CloCode: string.IsNullOrWhiteSpace(summaryCloCode) ? null : summaryCloCode,
                 TranscriptBufferSeconds: transcriptBufferSeconds,
                 MaxFollowUps: maxFollowUps,

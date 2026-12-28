@@ -16,4 +16,5 @@ public sealed record LockExamTicketResponseDto(
 /// </summary>
 public sealed record LockExamTicketCommand(
     Guid ActorUserId,
-    Guid TicketId) : IRequest<Result<LockExamTicketResponseDto>>;
+    Guid TicketId,
+    Guid[]? AcceptedPronunciationIds = null) : IRequest<Result<LockExamTicketResponseDto>>;

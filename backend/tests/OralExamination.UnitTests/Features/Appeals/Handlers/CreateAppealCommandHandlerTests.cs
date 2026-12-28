@@ -693,6 +693,7 @@ public class CreateAppealCommandHandlerTests
         await using var context = CreateDbContext();
         var (student, lecturer, ticket, sub) = await SeedDataAsync(context);
         lecturer.Role = UserRole.Lecturer;
+        AppealPaper.Assign(context, ticket, sub.ExamQuestionId);
         context.ExamQuestionSubmissions.Remove(sub);
         context.LecturerAudits.Add(new LecturerAudit
         {
@@ -710,7 +711,7 @@ public class CreateAppealCommandHandlerTests
         context.ChangeTracker.Clear();
 
         var result = await new RegradeAppealCommandHandler(context).Handle(
-            new(appeal.Id, lecturer.Id, 0m, "Đã kiểm tra lại thông tin dự thi."), default);
+            new(appeal.Id, lecturer.Id, 0m, "Đã kiểm tra lại thông tin dự thi.", [new(sub.ExamQuestionId, null, 0m)]), default);
         result.IsSuccess.Should().BeTrue(result.Error);
         (await context.LecturerAudits.AsNoTracking().SingleAsync()).OverrideReason.Should().StartWith("[ABSENT]");
     }
@@ -721,6 +722,7 @@ public class CreateAppealCommandHandlerTests
         await using var context = CreateDbContext();
         var (student, lecturer, ticket, sub) = await SeedDataAsync(context);
         lecturer.Role = UserRole.Lecturer;
+        AppealPaper.Assign(context, ticket, sub.ExamQuestionId);
         context.ExamQuestionSubmissions.Remove(sub);
         context.LecturerAudits.Add(new LecturerAudit
         {
@@ -742,7 +744,7 @@ public class CreateAppealCommandHandlerTests
         context.ChangeTracker.Clear();
 
         var result = await new RegradeAppealCommandHandler(context).Handle(
-            new(appeal.Id, lecturer.Id, 7.5m, "Đã đối chiếu bằng chứng dự thi và chấm lại đạt 7.5 điểm."), default);
+            new(appeal.Id, lecturer.Id, 0m, "Đã đối chiếu bằng chứng dự thi và chấm lại đạt 7.5 điểm.", [new(sub.ExamQuestionId, null, 7.5m)]), default);
         result.IsSuccess.Should().BeTrue(result.Error);
 
         context.ChangeTracker.Clear();

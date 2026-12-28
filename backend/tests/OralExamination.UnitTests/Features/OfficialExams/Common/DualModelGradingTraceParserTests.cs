@@ -16,6 +16,27 @@ namespace OralExamination.UnitTests.Features.OfficialExams.Common;
 public sealed class DualModelGradingTraceParserTests
 {
     [Fact]
+    public void GeminiVerificationPreservesFirstScoreAndRecordsBothModels()
+    {
+        var result = DualModelGradingTraceParser.TryParse(
+            "Feedback\n[GEMINI_PASS] Model=gemini-first Score=5.50\n[DUAL_PASS] Lượt 1: 5.50, Lượt 2: 6.00, Δ=0.50. Model=gemini-check")!;
+        result.StatusCode.Should().Be("DUAL_PASS");
+        result.JudgeAModel.Should().Be("gemini-first");
+        result.JudgeBModel.Should().Be("gemini-check");
+        result.Round1Delta.Should().Be(0.5m);
+        result.FinalScore.Should().Be(5.5m);
+    }
+
+    [Fact]
+    public void LegacyVerificationDoesNotInventModels()
+    {
+        var result = DualModelGradingTraceParser.TryParse("Feedback\r\n[DUAL_PASS] Lượt 1: 5,50, Lượt 2: 5,50, Δ=0,00.")!;
+        result.JudgeAModel.Should().BeNull();
+        result.JudgeBModel.Should().BeNull();
+        result.JudgeBFinalScore.Should().Be(5.5m);
+    }
+
+    [Fact]
     public void TryParse_Round1Agreement_ExtractsModelsScoresWeightsAndReasonings()
     {
         const string trace =

@@ -128,7 +128,29 @@ describe('Student MF-05 Portal & Session Refresh Resilience (RC-3)', () => {
     expect(screen.getByText('Đang chấm AI')).toBeInTheDocument()
     expect(screen.getByText('Đã hậu kiểm')).toBeInTheDocument()
     expect(screen.getByText('Đã khóa · Chốt điểm')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Xem kết quả chốt/i })).toBeInTheDocument()
+    const first = {
+      submissionId: 'main', questionId: 'q1', title: 'Một', content: 'Nội dung một',
+      transcript: 'Bài làm', aiScore: 7, aiFeedback: null, finalScore: 8, lecturerNotes: null, status: 'AUDITED',
+    }
+    vi.mocked(inClassShiftService.listStudentResults).mockResolvedValue([
+      { ...first, criteriaScores: [{ criterionId: 'accuracy', criterionName: 'Độ chính xác', score: 8, comment: null }] },
+      { ...first, submissionId: 'follow', isFollowUp: true, parentSubmissionId: 'main' },
+      { ...first, submissionId: 'second', questionId: 'q2', title: 'Hai', content: 'Nội dung hai' },
+    ])
+    fireEvent.click(screen.getByRole('button', { name: /Xem kết quả/i }))
+    const second = await screen.findByText(/Câu 2 · Hai/)
+    const criteria = screen.getByText('Tiêu chí chấm')
+    expect(criteria.closest('details')).not.toHaveAttribute('open')
+    fireEvent.click(criteria)
+    expect(screen.getByText('Độ chính xác')).toBeVisible()
+    const follow = screen.getByText(/Phụ #1/)
+    expect(follow).toBeVisible()
+    expect(second.closest('details')).not.toHaveAttribute('open')
+    fireEvent.click(second)
+    expect(second.closest('details')).toHaveAttribute('open')
+    expect(follow).toBeVisible()
+    fireEvent.click(screen.getByText(/Câu 1 · Một/))
+    expect(follow).not.toBeVisible()
   })
 
   it('restores fixed BE-assigned questions, submitted state, and unsent local draft on F5 refresh without re-drawing', async () => {

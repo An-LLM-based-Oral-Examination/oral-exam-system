@@ -9,6 +9,30 @@ import { normalizeAuditEvidence } from '@/services/officialExam.service'
 import type { DualModelGradingSummary } from '@/types/officialExam.types'
 
 describe('DualModelScoreCard & dual-model helpers', () => {
+  it('renders Gemini verification without assigning it to OpenAI in either drawer', () => {
+    const trace = 'Nhận xét\n[GEMINI_PASS] Model=gemini-first Score=5.50\n[DUAL_PASS] Lượt 1: 5.50, Lượt 2: 6.00, Δ=0.50. Model=gemini-check'
+    expect(stripDualModelHeaderFromCotTrace(trace)).toBe('Nhận xét')
+    const summary = parseDualModelGradingFromCotTrace(trace)!
+    const { rerender } = render(<JudgeScoreSummary summary={summary} maxPoints={3} />)
+    expect(screen.getByText(/gemini-first/)).toBeVisible()
+    expect(screen.getByText(/gemini-check/)).toBeVisible()
+    expect(screen.getByText(/Chênh lệch 0.50/)).toBeVisible()
+    rerender(<DualModelScoreCard summary={summary} compact />)
+    expect(screen.getByText(/Lượt kiểm chứng/)).toBeVisible()
+    expect(screen.queryByText(/OpenAI/)).toBeNull()
+  })
+
+  it('supports old scores and a skipped verification without exposing technical markers', () => {
+    const legacy = 'Feedback\r\n[DUAL_PASS] Lượt 1: 5,50, Lượt 2: 5,50, Δ=0,00.'
+    const { rerender } = render(<DualModelScoreCard cotTrace={legacy} />)
+    expect(screen.getAllByText('5.50 / 10')).toHaveLength(2)
+    expect(stripDualModelHeaderFromCotTrace(legacy)).toBe('Feedback')
+    const skipped = 'Feedback\n[DUAL_PASS_SKIPPED] Lỗi'
+    rerender(<DualModelScoreCard cotTrace={skipped} />)
+    expect(screen.getByText(/Không thể kiểm chứng/)).toBeVisible()
+    expect(stripDualModelHeaderFromCotTrace(skipped)).toBe('Feedback')
+  })
+
   afterEach(() => {
     cleanup()
   })

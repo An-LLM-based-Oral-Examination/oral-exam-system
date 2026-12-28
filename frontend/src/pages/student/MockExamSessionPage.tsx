@@ -2213,7 +2213,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
         title={scorecard.isGradingPending ? 'Bài nộp chờ chấm điểm' : 'Bảng điểm'}
         icon={Award}
         onClose={returnToLobby}
-        size="xl"
+        size="xl-wide"
         maxHeight="max-h-[min(90dvh,820px)]"
         footer={
           <DialogFooter>

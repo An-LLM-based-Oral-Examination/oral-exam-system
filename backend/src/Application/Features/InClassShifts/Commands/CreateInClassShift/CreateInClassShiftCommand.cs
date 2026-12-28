@@ -21,5 +21,6 @@ public sealed record CreateInClassShiftCommand(
     bool IsAutoPublishGrades = true,
     int ExamDurationMinutes = 20,
     IReadOnlyList<string>? SelectedDifficulties = null,
-    IReadOnlyList<Guid>? SelectedCloIds = null
+    IReadOnlyList<Guid>? SelectedCloIds = null,
+    IReadOnlyList<ResultSectionInput>? Sections = null
 ) : IRequest<Result<InClassExamShiftResponse>>;

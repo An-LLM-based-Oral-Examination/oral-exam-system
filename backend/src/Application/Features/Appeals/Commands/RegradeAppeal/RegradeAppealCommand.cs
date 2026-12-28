@@ -8,4 +8,4 @@ public sealed record RegradeAppealCommand(
     Guid AppealId,
     Guid LecturerId,
     decimal NewScore,
-    string ReviewNotes) : IRequest<Result<AppealResponseDto>>;
+    string ReviewNotes, IReadOnlyList<AppealAnswerScore>? AnswerScores = null) : IRequest<Result<AppealResponseDto>>;

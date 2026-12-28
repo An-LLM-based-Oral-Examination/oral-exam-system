@@ -1048,7 +1048,7 @@ describe('MF-04 v4.1 — GV Authoring & Evidence Panel', () => {
     }
   }
 
-  it('yêu cầu duyệt đúng từng từ trước khi khóa điểm dù đã duyệt từ khác', async () => {
+  it('cảnh báo khi còn từ cần kiểm tra và cho phép quay lại duyệt đúng từ đó', async () => {
     const evidence = multiItemEvidence()
     evidence.status = 'AUDITED'
     evidence.isManuallyReviewed = true
@@ -1068,7 +1068,12 @@ describe('MF-04 v4.1 — GV Authoring & Evidence Panel', () => {
     )
     fireEvent.click(await screen.findByRole('tab', { name: /Câu 1 · Ý 2/i }))
     expect(screen.queryByText(/Cần duyệt phát âm/)).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Xác nhận' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận' }))
+    const warning = within(await screen.findByRole('alertdialog'))
+    expect(warning.getByText(/Vẫn còn 1 từ/)).toBeVisible()
+    expect(warning.getByRole('button', { name: 'Giữ điểm và xác nhận' })).toBeEnabled()
+    fireEvent.click(warning.getByRole('button', { name: 'Kiểm tra lại' }))
+    expect(officialExamService.lockTicket).not.toHaveBeenCalled()
     const reason = 'Đã nghe và xác nhận phát âm từ weather.'
     fireEvent.change(screen.getByLabelText(/Lý do điều chỉnh/i), { target: { value: reason } })
     fireEvent.click(screen.getByRole('button', { name: /Lưu điểm hậu kiểm/i }))
@@ -1136,7 +1141,7 @@ describe('MF-04 v4.1 — GV Authoring & Evidence Panel', () => {
     expect(
       screen.getByText('Trí tuệ nhân tạo giúp tăng tốc kiểm thử hồi quy và giảm lỗi.'),
     ).toBeInTheDocument()
-    expect(screen.getByText('14 từ')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Câu trả lời (14 từ)' })).toBeVisible()
     expect(screen.queryByText(/Chưa có nội dung chuyển từ giọng nói/i)).not.toBeInTheDocument()
 
     // Override score on TEXT_WRITING forwards exact submissionId = 'sub-writing-3'
@@ -1171,7 +1176,7 @@ describe('MF-04 v4.1 — GV Authoring & Evidence Panel', () => {
       'data-submission-id',
       'sub-item-1',
     )
-    expect(drawer.getByText('Giá nguyên vật liệu nhập khẩu tăng 18%.')).toBeInTheDocument()
+    expect(drawer.getByText('Đáp án chuẩn').parentElement).toHaveTextContent('Giá nguyên vật liệu nhập khẩu tăng 18%.')
   })
 
   it('EditQuestionDraftDialog nạp và cập nhật audioObjectKey + items cho câu STIMULUS_MULTI_ORAL', async () => {

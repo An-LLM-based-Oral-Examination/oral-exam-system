@@ -1,3 +1,7 @@
+import { StudentCriteriaTable } from '@/components/common/StudentCriteriaTable'
+import { ScorecardTotal } from '@/components/common/ScorecardTotal'
+import { ResultQuestion, ResultQuestions } from '@/components/common/ResultQuestions'
+import { ExamPrompt } from '@/components/question/ExamPrompt'
 import { participationDone, canJoinStudentShift } from '@/lib/studentExamSchedule'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { HubConnectionState } from '@microsoft/signalr'
@@ -11,7 +15,7 @@ import { classService } from '@/services/class.service'
 import type { StudentClassItem } from '@/types/class.types'
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
-import { Clock3, ClipboardCheck, KeyRound, LoaderCircle, Lock, Mic2, TimerReset, UserRound, Users, UsersRound } from 'lucide-react'
+import { Clock3, ClipboardCheck, KeyRound, LoaderCircle, Lock, MessageSquareText, Mic2, TimerReset, Trophy, UserRound, Users, UsersRound } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
 import { MicrophoneRecoveryBanner } from '@/components/audio/MicrophoneRecoveryBanner'
 import { FieldError } from '@/components/common/formField'
@@ -142,14 +146,6 @@ function canViewPublishedResults(shift: InClassShift) {
   return shift.status === 'FINALIZED' || Boolean(shift.isLocked)
 }
 
-function resultRowStatusLabel(statusRaw: string, shiftLocked: boolean): string {
-  if (shiftLocked) return 'Đã khóa · Chốt điểm'
-  const upper = statusRaw.trim().toUpperCase()
-  if (upper === 'AUDITED') return 'Đã hậu kiểm'
-  if (upper === 'AI_GRADED' || upper === 'GRADED') return 'Đã chấm AI'
-  return 'Đang chấm AI'
-}
-
 type StatusFilter = 'ALL' | InClassShiftStatus
 
 const STATUS_FILTERS: Array<{
@@ -245,10 +241,6 @@ export function StudentInClassExamPage() {
   const [resultsShift, setResultsShift] = useState<InClassShift | null>(null)
   const [results, setResults] = useState<StudentExamResult[]>([])
   const [resultsLoading, setResultsLoading] = useState(false)
-  const [selectedResultId, setSelectedResultId] = useState('')
-  const activeResultId = results.some((item) => item.submissionId === selectedResultId)
-    ? selectedResultId
-    : results[0]?.submissionId ?? ''
   const hubConnectedRef = useRef(false)
   const micStatus = MIC_STATUS[micState]
 
@@ -640,7 +632,6 @@ export function StudentInClassExamPage() {
   const openResults = useCallback(async (shift: InClassShift) => {
     if (!canViewPublishedResults(shift)) return
     setResultsLoading(true)
-    setSelectedResultId('')
     setError('')
     setResultsShift(shift)
     try {
@@ -879,15 +870,33 @@ export function StudentInClassExamPage() {
       effectiveQuestionScores.push(Math.max(...rowScores))
     }
   })
-  const examScoreLabel =
+  const examScore =
     typeof resultsShift?.myFinalScore === 'number' && Number.isFinite(resultsShift.myFinalScore)
-      ? resultsShift.myFinalScore.toFixed(2)
+      ? resultsShift.myFinalScore
       : effectiveQuestionScores.length === 0
-        ? '—'
+        ? null
         : (
             effectiveQuestionScores.reduce((sum, score) => sum + score, 0) /
             Math.max(resultsShift?.questionCount || 1, effectiveQuestionScores.length)
-          ).toFixed(2)
+          )
+  const questionGroups = new Map<string, StudentExamResult[]>()
+  for (const result of results) {
+    const parent = result.isFollowUp
+      ? results.find((row) => !row.isFollowUp && (
+          result.parentSubmissionId
+            ? row.submissionId === result.parentSubmissionId
+            : result.mainOrderIndex != null
+              ? row.mainOrderIndex === result.mainOrderIndex
+              : row.questionId === result.questionId
+        ))
+      : result
+    const key = parent?.submissionId ?? result.parentSubmissionId ?? result.submissionId
+    const group = questionGroups.get(key) ?? []
+    if (result.isFollowUp) group.push(result)
+    else group.unshift(result)
+    questionGroups.set(key, group)
+  }
+  const isResultFinalized = resultsShift?.status === 'FINALIZED' || resultsShift?.isLocked
   const examLecturerNote = [
     ...new Set(results.map((item) => item.lecturerNotes?.trim()).filter((note): note is string => Boolean(note))),
   ].join(' ')
@@ -1063,7 +1072,7 @@ export function StudentInClassExamPage() {
                         {canSeeScores ? (
                           <button type="button" onClick={() => void openResults(shift)} className={cn(ds.outlineButton, ds.listRowAction)}>
                             <Lock className="size-3.5" />
-                            {shift.status === 'FINALIZED' ? 'Xem kết quả chốt' : 'Xem điểm & nhận xét'}
+                            Xem kết quả
                           </button>
                         ) : (
                           <div className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border border-[#e6d3ad] bg-[#fdf7ea] px-4 text-sm font-bold text-[#8d6118]">
@@ -1313,11 +1322,12 @@ export function StudentInClassExamPage() {
       {resultsShift && (
         <FormDialog
           titleId="in-class-results-title"
-          eyebrow="Chi tiết lớp học"
-          title={resultsShift.title}
+          eyebrow="Kiểm tra trên lớp"
+          title="Bảng điểm"
           icon={ClipboardCheck}
           onClose={() => setResultsShift(null)}
-          size="2xl"
+          size="2xl-wide"
+          bodyClassName="pt-0"
           align="center"
           maxHeight="max-h-[92dvh]"
         >
@@ -1326,92 +1336,109 @@ export function StudentInClassExamPage() {
           ) : results.length === 0 ? (
             <EmptyState compact icon={ClipboardCheck} title="Chưa có bài nộp trong ca này" />
           ) : (
-            <div className="space-y-3">
-              <div className="rounded-xl bg-[#D7F1F8] px-3 py-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-[11px] font-bold tracking-[0.06em] text-[#1E3A5F] uppercase">
-                    Điểm cả bài
-                  </p>
-                  <span className="rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2.5 py-0.5 text-xs font-bold text-[#1C4D8D]">
-                    {resultsShift.status === 'FINALIZED' || resultsShift.isLocked
-                      ? 'Đã khóa · Chốt điểm'
-                      : 'Chờ giảng viên chốt sổ'}
-                  </span>
+            <div className="min-w-0 space-y-3 pt-3.5 wrap-anywhere">
+              <section className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-sm">
+                <div className="flex flex-col gap-4 bg-[linear-gradient(118deg,#0F2854_0%,#163E74_58%,#1C4D8D_100%)] p-5 text-white sm:flex-row sm:items-start sm:justify-between">
+                  <div className="min-w-0">
+                    <p className="flex items-center gap-1.5 text-xs font-bold tracking-[0.08em] text-[#BDE8F5] uppercase">
+                      <Trophy className="size-3.5" />
+                      Bảng điểm kiểm tra trên lớp
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2 text-xs font-bold">
+                      <span className="rounded-full border border-white/40 bg-white/15 px-2.5 py-1">{resultsShift.courseCode}</span>
+                      <span className="rounded-full border border-white/40 bg-white/15 px-2.5 py-1">{resultsShift.className}</span>
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <h2 className="min-w-0 text-xl leading-snug font-bold">{resultsShift.title}</h2>
+                      <span className={cn(
+                        'inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold',
+                        isResultFinalized
+                          ? 'border-[#80C9AF] bg-[#E1F8EE] text-[#086047]'
+                          : 'border-[#F3DDB0] bg-[#FFF8EB] text-[#8A5511]',
+                      )}>
+                        {isResultFinalized ? <Lock className="size-3" aria-hidden /> : <Clock3 className="size-3" aria-hidden />}
+                        {isResultFinalized ? 'Đã khóa · Chốt điểm' : 'Chờ giảng viên chốt sổ'}
+                      </span>
+                    </div>
+                    <p className="mt-2 text-sm text-[#d5e2f7]">
+                      {resultsShift.questionCount} câu chính · {resultsShift.examDurationMinutes ?? resultsShift.durationMinutes} phút
+                    </p>
+                  </div>
+                  <ScorecardTotal score={examScore} />
                 </div>
-                <p className="mt-0.5 font-mono text-xl font-black text-[#0F2854] tabular-nums">
-                  {examScoreLabel}
-                </p>
-                {examLecturerNote ? (
-                  <p className="mt-2 text-sm leading-relaxed text-[#1C4D8D]">
-                    Giảng viên: {examLecturerNote}
-                  </p>
-                ) : null}
-              </div>
-              <StatusTabs
-                label="Các câu trong bài kiểm tra"
-                className="overflow-x-auto flex-nowrap [&>button]:shrink-0"
-                value={activeResultId}
-                options={results.map((item, index) => ({
-                  value: item.submissionId,
-                  label: `Câu ${item.mainOrderIndex ?? index + 1}${item.isFollowUp ? ` · Phụ #${item.followUpIndex || 1}` : ''}`,
-                }))}
-                onChange={setSelectedResultId}
-              />
-              <ul>
-                {results.map((item, index) => {
-                  if (item.submissionId !== activeResultId) return null
-                  const displayScore = item.finalScore ?? item.aiScore
-                  const mainNo = item.mainOrderIndex ?? index + 1
+                <div className="flex flex-col gap-1 px-5 py-3 text-sm text-[#1E3A5F] sm:flex-row sm:items-baseline sm:gap-5">
+                  <p className="sm:shrink-0"><strong>Thời gian:</strong> {formatExamWindow(resultsShift)}</p>
+                  {examLecturerNote && (
+                    <p className="min-w-0 sm:border-l sm:border-[#CBD8E6] sm:pl-5">
+                      <strong>Nhận xét của giảng viên:</strong> {examLecturerNote}
+                    </p>
+                  )}
+                </div>
+              </section>
+              <ResultQuestions
+                items={Array.from(questionGroups)}
+                questionCount={resultsShift?.questionCount}
+                getScore={([, rows]) => {
+                  const scores = rows.map(row => row.finalScore ?? row.aiScore).filter((score): score is number => score != null)
+                  return scores.length ? Math.max(...scores) : null
+                }}
+                getKey={([key]) => key}
+                getSection={([, rows]) => rows[0]}
+              >
+                {([, rows], index, first, points) => {
+                  const main = rows[0]
+                  const mainNo = main.mainOrderIndex ?? index + 1
                   return (
-                    <li
-                      key={item.submissionId}
-                      className="rounded-2xl border border-[#9EB7D2] bg-white p-3.5"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="text-[11px] font-bold tracking-[0.04em] text-[#1C4D8D] uppercase">
-                          {item.isFollowUp
-                            ? `Câu ${mainNo} · Phụ #${item.followUpIndex || 1}`
-                            : `Câu ${mainNo}`}
-                        </p>
-                        <div className="flex items-center gap-2">
-                          <span className="rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2 py-0.5 text-[11px] font-semibold text-[#1E3A5F]">
-                            {resultRowStatusLabel(
-                              item.status,
-                              resultsShift.status === 'FINALIZED' || Boolean(resultsShift.isLocked),
-                            )}
-                          </span>
-                          {displayScore != null && (
-                            <span className="font-mono text-sm font-bold text-[#0F2854] tabular-nums">
-                              {displayScore.toFixed(1)}/10
-                            </span>
+                    <ResultQuestion first={first} summary={(
+                      <>
+                        <span className="min-w-0 flex-1 break-words text-base font-bold text-[#0F2854]">
+                          Câu {mainNo}{main.title && main.title !== main.content ? ' · ' + main.title : ''}
+                        </span>
+                        {points}
+                      </>
+                    )}>
+                      {rows.map((item) => (
+                        <article key={item.submissionId} className="space-y-3 border-t border-[#CBD8E6] p-4">
+                          {item.isFollowUp && (
+                            <div className="flex items-center justify-between text-sm font-bold text-[#1C4D8D]">
+                              <span>Câu {mainNo} · Phụ #{item.followUpIndex || 1}</span>
+                              {(item.finalScore ?? item.aiScore) != null && (
+                                <span>{(item.finalScore ?? item.aiScore)?.toFixed(1)}/10</span>
+                              )}
+                            </div>
                           )}
-                        </div>
-                      </div>
-                      <h3 className="mt-1 text-sm font-bold text-[#0F2854]">{item.title}</h3>
-                      {item.isFollowUp && item.followUpPrompt && (
-                        <p className="mt-1.5 rounded-xl bg-[#F4FBFD] px-3 py-2 text-xs leading-relaxed font-medium text-[#1C4D8D]">
-                          Câu hỏi phụ AI: {item.followUpPrompt}
-                        </p>
-                      )}
-                      {item.transcript && (
-                        <p className="mt-2 whitespace-pre-wrap rounded-xl bg-[#E7F3FB] p-3 text-sm leading-relaxed text-[#0F2854]">
-                          {item.transcript}
-                        </p>
-                      )}
-                      {item.aiFeedback && (
-                        <p className="mt-2 text-sm leading-relaxed text-[#1E3A5F]">
-                          AI: {item.aiFeedback}
-                        </p>
-                      )}
-                      {item.lecturerNotes && (
-                        <p className="mt-1.5 text-sm leading-relaxed text-[#1C4D8D]">
-                          Hậu kiểm GV: {item.lecturerNotes}
-                        </p>
-                      )}
-                    </li>
+                          {!item.isFollowUp && item.content?.trim() && (
+                            <p className="w-full text-base leading-relaxed font-semibold whitespace-pre-wrap wrap-anywhere text-[#0F2854]">
+                              <ExamPrompt text={item.content} />
+                            </p>
+                          )}
+                          {item.isFollowUp && item.followUpPrompt && (
+                            <p className="w-full rounded-xl bg-[#F4FBFD] px-3 py-2 text-base leading-relaxed font-semibold text-[#1C4D8D]">
+                              Câu hỏi phụ AI: {item.followUpPrompt}
+                            </p>
+                          )}
+                          <div className="rounded-xl bg-[#EAF3FF] px-3 py-2.5">
+                            <p className="text-sm font-bold text-[#164981]">Câu trả lời của bạn</p>
+                            <p className="mt-1.5 text-base font-medium leading-relaxed whitespace-pre-wrap text-[#162D48]">
+                              {item.transcript?.trim() || 'Chưa có nội dung trả lời dạng văn bản.'}
+                            </p>
+                          </div>
+                          <div className="mt-3 border-t border-[#B8CEE5] pt-3">
+                            <p className="flex items-center gap-1.5 text-[15px] font-bold text-[#086047]">
+                              <MessageSquareText className="size-3.5" />
+                              Nhận xét
+                            </p>
+                            <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-line text-[#1E3A5F]">
+                              {item.aiFeedback?.trim() || 'Chưa có nhận xét cho câu này.'}
+                            </p>
+                          </div>
+                          <StudentCriteriaTable rows={item.criteriaScores ?? []} />
+                        </article>
+                      ))}
+                    </ResultQuestion>
                   )
-                })}
-              </ul>
+                }}
+              </ResultQuestions>
             </div>
           )}
         </FormDialog>

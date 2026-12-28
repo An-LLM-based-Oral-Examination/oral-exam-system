@@ -186,6 +186,39 @@ export function PronunciationAssessmentCard({
 
   const overallTone = getScoreBarTone(assessment.pronunciationScore)
   const words = Array.isArray(assessment.words) ? assessment.words : []
+  if (singleWordMode) {
+    return (
+      <section aria-label="Phân tích phát âm" className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFF] px-3 py-2 text-sm text-[#142B48]">
+        <div className="flex flex-wrap items-center gap-2">
+          <AudioWaveform className="size-4 text-[#1C4D8D]" />
+          <h4 className="font-bold">Phân tích phát âm</h4>
+          <span className="ml-auto">Độ chính xác <strong>{assessment.accuracyScore}/100</strong></span>
+        </div>
+        {words.map((word, index) => {
+          const error = word.errorType?.toLowerCase()
+          const hint = word.suspectedMissingEnding
+            ? 'Có thể thiếu âm cuối (-s, -es, -ed).'
+            : error === 'omission' ? 'Hệ thống chưa nghe thấy từ này.'
+            : error === 'mispronunciation' ? 'Cách đọc có thể khác với từ mẫu.'
+            : word.accuracyScore < fullThreshold
+              ? 'Độ chính xác ' + word.accuracyScore + '/100, thấp hơn mức ' + fullThreshold + '/100 trong khung đề.'
+              : null
+          const issues = word.phonemeIssues ?? []
+          const playable = canSeek && word.offsetMs >= 0 && error !== 'omission'
+          return (
+            <div key={index} className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 wrap-anywhere">
+              {playable ? (
+                <button type="button" className="font-semibold text-[#1C4D8D] hover:underline"
+                  onClick={() => onSeekToMs?.(word.offsetMs)}>Nghe lại “{word.word}”</button>
+              ) : <strong>{word.word}</strong>}
+              {hint && <span className="font-medium text-[#924800]">{hint}</span>}
+              {issues.length > 0 && <span>Âm cần nghe lại · {issues.map(i => '/' + i.phoneme + '/ (' + Math.round(i.accuracyScore) + '/100)').join(', ')}</span>}
+            </div>
+          )
+        })}
+      </section>
+    )
+  }
   const missingEndingWords = words.filter((word) => word.suspectedMissingEnding)
 
   return (

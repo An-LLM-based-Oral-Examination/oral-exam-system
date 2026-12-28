@@ -98,6 +98,26 @@ function extractJudgeReasonings(
   }
 }
 
+// Older evidence APIs return the pass markers without a structured summary.
+function parseGeminiPasses(trace: string): DualModelGradingSummary | null {
+  const first = /^\[GEMINI_PASS\] Model=(\S+) Score=([\d.,]+)$/m.exec(trace)
+  const check = /^\[DUAL_PASS\] Lượt 1: ([\d.,]+), Lượt 2: ([\d.,]+), Δ=([\d.,]+)\.(?: Model=(\S+))?$/m.exec(trace)
+  const skipped = /^\[DUAL_PASS_SKIPPED\]/m.test(trace)
+  if (!first && !check && !skipped) return null
+  const score = parseNumber(check?.[1] ?? first?.[2])
+  const verification = parseNumber(check?.[2])
+  return {
+    statusCode: check ? 'DUAL_PASS' : skipped ? 'DUAL_PASS_SKIPPED' : 'GEMINI_PASS',
+    judgeAModel: normalizeModelName(first?.[1]),
+    judgeBModel: normalizeModelName(check?.[4]),
+    judgeARound1Score: score, judgeBRound1Score: verification, round1Delta: parseNumber(check?.[3]),
+    hasRound2: false, judgeARound2Score: null, judgeBRound2Score: null, round2Delta: null,
+    judgeAShift: null, judgeBShift: null, judgeAFinalScore: score, judgeBFinalScore: verification,
+    judgeAWeight: null, judgeBWeight: null, finalScore: score, confidenceScore: null,
+    isDegradedSingleModel: false, judgeAReasoning: null, judgeBReasoning: null,
+  }
+}
+
 export function parseDualModelGradingFromCotTrace(
   cotTrace?: string | null,
 ): DualModelGradingSummary | null {
@@ -106,7 +126,7 @@ export function parseDualModelGradingFromCotTrace(
   const firstBreak = normalized.indexOf('\n')
   const headerLine = (firstBreak >= 0 ? normalized.slice(0, firstBreak) : normalized).trim()
   const headerMatch = HEADER_REGEX.exec(headerLine)
-  if (!headerMatch) return null
+  if (!headerMatch) return parseGeminiPasses(normalized)
 
   const statusCode = headerMatch[1].trim().toUpperCase()
   if (!SUPPORTED_STATUS_CODES.has(statusCode)) return null
@@ -114,6 +134,7 @@ export function parseDualModelGradingFromCotTrace(
   const judgeAModel = normalizeModelName(headerMatch[2])
   const judgeBModel = normalizeModelName(headerMatch[3])
 
+  const models = /R1Models\(A=([^,|]+), B=([^)]+)\)/.exec(headerLine)
   const r1Match = R1_REGEX.exec(headerLine)
   const judgeARound1Score = r1Match ? clamp(parseNumber(r1Match[1]), 0, 10) : null
   const judgeBRound1Score = r1Match ? clamp(parseNumber(r1Match[2]), 0, 10) : null
@@ -164,6 +185,8 @@ export function parseDualModelGradingFromCotTrace(
     statusCode: statusCode as DualModelGradingStatusCode,
     judgeAModel,
     judgeBModel,
+    judgeARound1Model: normalizeModelName(models?.[1]),
+    judgeBRound1Model: normalizeModelName(models?.[2]),
     judgeARound1Score,
     judgeBRound1Score,
     round1Delta,
@@ -206,7 +229,9 @@ export function stripDualModelHeaderFromCotTrace(cotTrace?: string | null): stri
   const headerLine = (firstBreak >= 0 ? normalized.slice(0, firstBreak) : normalized).trim()
   const headerMatch = HEADER_REGEX.exec(headerLine)
   if (!headerMatch || !SUPPORTED_STATUS_CODES.has(headerMatch[1].trim().toUpperCase())) {
-    return cotTrace.trim()
+    return normalized.split('\n')
+      .filter(line => !/^\[(?:GEMINI_PASS|DUAL_PASS|DUAL_PASS_SKIPPED)\]/.test(line.trimStart()))
+      .join('\n').trim()
   }
 
   const body = firstBreak >= 0 ? normalized.slice(firstBreak + 1) : ''

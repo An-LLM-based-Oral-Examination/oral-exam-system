@@ -376,6 +376,8 @@ public class ReviewAppealDecisionCommandHandlerTests
         Guid appealId;
         Guid lecturerId;
         Guid submissionId;
+        Guid firstQuestion;
+        var secondQuestion = Guid.NewGuid();
         Guid officerId;
 
         using (var seedContext = new OralExamDbContext(seedOptions))
@@ -391,6 +393,8 @@ public class ReviewAppealDecisionCommandHandlerTests
             };
             seedContext.Users.Add(officer);
 
+            firstQuestion = submission.ExamQuestionId;
+            AppealPaper.Assign(seedContext, ticket, firstQuestion, secondQuestion);
             appeal.SubmissionId = null; // Đơn phúc khảo toàn vé thi (Nhóm 2 tin cậy cao, không có LecturerAudit)
             appeal.Status = AppealStatus.InReview;
             appeal.AssignedTo = lecturer.Id;
@@ -410,8 +414,14 @@ public class ReviewAppealDecisionCommandHandlerTests
 
         using var activeContext = new OralExamDbContext(lockedOptions);
         var handler = new RegradeAppealCommandHandler(activeContext);
+        var command = new RegradeAppealCommand(appealId, lecturerId, 8.75m, "Chấm lại phúc khảo toàn vé thi Nhóm 2 sau khi nghe lại file ghi âm R2.");
+        (await handler.Handle(command, default)).IsSuccess.Should().BeFalse();
+        command = command with { NewScore = 0 };
+        (await handler.Handle(command with { AnswerScores = [new(firstQuestion, null, 9m)] }, default)).IsSuccess.Should().BeFalse();
+        (await handler.Handle(command with { AnswerScores = [new(firstQuestion, null, 9m), new(firstQuestion, null, 8m)] }, default)).IsSuccess.Should().BeFalse();
+        (await handler.Handle(command with { AnswerScores = [new(firstQuestion, null, 9m), new(secondQuestion, null, 11m)] }, default)).IsSuccess.Should().BeFalse();
         var result = await handler.Handle(
-            new RegradeAppealCommand(appealId, lecturerId, 8.75m, "Chấm lại phúc khảo toàn vé thi Nhóm 2 sau khi nghe lại file ghi âm R2."),
+            command with { NewScore = 0, AnswerScores = [new(firstQuestion, null, 9m), new(secondQuestion, null, 8.5m)] },
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue(result.Error);
@@ -424,9 +434,10 @@ public class ReviewAppealDecisionCommandHandlerTests
         createdAudit!.AuditedScore.Should().Be(8.75m);
         createdAudit.IsLocked.Should().BeTrue();
 
-        // Whole-ticket appeal updates ticket-level LecturerAudit.AuditedScore without overwriting child submissions
+        // The total includes the missing answer without fabricating a submission.
         var updatedSubmission = await activeContext.ExamQuestionSubmissions.FindAsync(submissionId);
-        updatedSubmission!.FinalScore.Should().Be(5.0m);
+        updatedSubmission!.FinalScore.Should().Be(9m);
+        activeContext.ExamQuestionSubmissions.Count().Should().Be(1);
 
         // Legacy /review sau khi đã chốt 3 bước phải trả CONFLICT
         var duplicateReview = await new ReviewAppealDecisionCommandHandler(activeContext).Handle(

@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { StudentOfficialExamsPage } from '../ExamHistoryPage'
@@ -177,6 +177,7 @@ describe('Thi chính thức', () => {
       </MemoryRouter>,
     )
 
+    fireEvent.click(await screen.findByRole('tab', { name: /Tất cả/ }))
     expect(await screen.findByText('Web API')).toBeInTheDocument()
     expect(mocks.listStudentShifts).not.toHaveBeenCalled()
     expect(screen.queryByText('Ca lab chưa chốt')).not.toBeInTheDocument()
@@ -264,6 +265,7 @@ describe('Thi chính thức', () => {
       </MemoryRouter>,
     )
 
+    fireEvent.click(await screen.findByRole('tab', { name: /Tất cả/ }))
     expect(await screen.findByText('Published Locked Exam')).toBeInTheDocument()
     expect(screen.getByText('Blur Locked With Flag')).toBeInTheDocument()
     expect(screen.getByText('Blur Locked Without Flag')).toBeInTheDocument()
@@ -305,6 +307,7 @@ describe('Thi chính thức', () => {
       </MemoryRouter>,
     )
 
+    fireEvent.click(await screen.findByRole('tab', { name: /Tất cả/ }))
     expect(await screen.findByText('Unpublished Blur Ticket')).toBeInTheDocument()
     expect(screen.queryByText('Đã công bố điểm')).toBeNull()
   })

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { BlueprintSectionRubricEditor } from '../BlueprintSectionRubricEditor'
 import { ClozePassagesEditor } from '../ClozePassagesEditor'
@@ -124,7 +124,15 @@ describe('Blueprint Rubric & English Authoring Clean UI', () => {
       />,
     )
 
-    expect(screen.getByText(/Barem chấm điểm theo Khung đề TBM/i)).toBeInTheDocument()
+    const heading = screen.getByText('Tiêu chí chấm chung của phần')
+    const panel = heading.closest('details')!
+    expect(panel.open).toBe(false)
+    fireEvent.click(heading)
+    expect(panel.open).toBe(true)
+    expect(screen.getByText(/Tiêu chí do trưởng bộ môn thiết lập/)).toBeVisible()
+    expect(screen.queryByRole('button', { name: /Thêm tiêu chí/ })).not.toBeInTheDocument()
+    fireEvent.click(heading)
+    expect(panel.open).toBe(false)
     expect(screen.queryByRole('button', { name: /^Barem$/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Thêm ảnh/i })).not.toBeInTheDocument()
     expect(screen.getByText('Range')).toBeInTheDocument()
@@ -215,12 +223,11 @@ describe('Blueprint Rubric & English Authoring Clean UI', () => {
         selected={wordSub}
         onSelect={vi.fn()}
         onEdit={vi.fn()}
-        onQuickScore={vi.fn()}
         enableKeyboardShortcuts={false}
       />,
     )
 
-    expect(screen.getByRole('button', { name: /25% \(0\.10đ\)/i })).toBeInTheDocument()
+    expect(screen.getByText(/Nếu thiếu âm cuối/)).toHaveTextContent('25% (0.10 đ)')
 
     const speakingSub: AuditMainSubmissionItem = {
       ...wordSub,
@@ -292,9 +299,10 @@ describe('Blueprint Rubric & English Authoring Clean UI', () => {
         onChange={handleChange}
       />,
     )
-    const clearButtons = screen.getAllByRole('button', { name: /Xóa bảng Band/i })
-    expect(clearButtons.length).toBe(4)
-    fireEvent.click(clearButtons[0])
+    const criteria = screen.getAllByLabelText(/^Tên tiêu chí \d+$/)
+    expect(criteria.map(input => input.closest('details')?.open)).toEqual([true, false, false, false])
+    const first = within(criteria[0].closest('details')!)
+    fireEvent.click(first.getByRole('button', { name: /Xóa các mức điểm/i }))
     expect(currentRubric!.criteria[0].bandDescriptors).toBeNull()
   })
 
