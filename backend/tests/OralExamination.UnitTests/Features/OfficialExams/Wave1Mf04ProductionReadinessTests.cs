@@ -1062,16 +1062,17 @@ public sealed class Wave1Mf04ProductionReadinessTests
     // -------------------------------------------------------------------------
     // [P1-13] UnsuspendExamTicket uses ExamShiftWindow.EndFor(ticket)
     // -------------------------------------------------------------------------
-    [Fact(DisplayName = "P1-13: UnsuspendExamTicket(ReopenForExam=true) dùng hạn bù ExamShiftWindow.EndFor(ticket) thay vì Shift.EndTime thô")]
+    [Fact(DisplayName = "P1-13: UnsuspendExamTicket(ReopenForExam=true) cho mở lại trong đệm ca thi và chặn cứng khi đã qua Shift.EndTime cố định")]
     public async Task P1_13_UnsuspendExamTicket_ReopenForExam_RespectsCompensatedEndForTicket()
     {
         await using var db = CreateDb();
         var start = new DateTime(2026, 12, 22, 8, 0, 0, DateTimeKind.Utc);
-        var shiftEnd = start.AddMinutes(30);
-        var compensatedDeadline = shiftEnd.AddMinutes(8);
+        var examBaseEnd = start.AddMinutes(30);
+        var shiftEnd = start.AddMinutes(45); // 30m blueprint + 15m in-shift buffer
+        var frozenDeadline = examBaseEnd.AddMinutes(8); // 08:38 <= Shift.EndTime (08:45)
         var s = await SeedRichScenarioAsync(db, start, shiftEnd, ticketStatus: ExamTicketStatus.Audited, resumeState: "ACTIVE");
         s.Ticket.CompensatedSeconds = 480;
-        s.Ticket.ExamDeadlineUtc = compensatedDeadline;
+        s.Ticket.ExamDeadlineUtc = frozenDeadline;
         s.Ticket.SubmittedAt = start.AddMinutes(25);
         db.LecturerAudits.Add(new LecturerAudit
         {
@@ -1091,18 +1092,18 @@ public sealed class Wave1Mf04ProductionReadinessTests
             SectionOrderIndex = 1,
             AllocatedSeconds = 1800,
             StartedAt = start,
-            DeadlineUtc = compensatedDeadline,
+            DeadlineUtc = frozenDeadline,
             Status = TicketSectionStatus.Completed,
             CompletedAt = start.AddMinutes(26),
             CompletionReason = SectionCompletionReason.TicketLocked
         });
         await db.SaveChangesAsync();
 
-        // Now is 08:33 — past raw Shift.EndTime (08:30), but BEFORE compensated EndFor(ticket) (08:38)!
-        var nowAfterShiftEnd = shiftEnd.AddMinutes(3);
-        var res = await new UnsuspendExamTicketCommandHandler(db, new FixedTimeProvider(new DateTimeOffset(nowAfterShiftEnd, TimeSpan.Zero)))
+        // Now is 08:33 — past base 30m exam end (08:30), inside frozen deadline (08:38) and fixed Shift.EndTime (08:45)!
+        var nowInsideBuffer = examBaseEnd.AddMinutes(3);
+        var res = await new UnsuspendExamTicketCommandHandler(db, new FixedTimeProvider(new DateTimeOffset(nowInsideBuffer, TimeSpan.Zero)))
             .Handle(new UnsuspendExamTicketCommand(
-                s.Officer.Id, s.Ticket.Id, "Xác minh nhầm đối tượng, mở lại phiên thi trong hạn bù giờ", ReopenForExam: true),
+                s.Officer.Id, s.Ticket.Id, "Xác minh nhầm đối tượng, mở lại phiên thi trong hạn đóng băng của ca", ReopenForExam: true),
                 default);
 
         res.IsSuccess.Should().BeTrue(res.Error);

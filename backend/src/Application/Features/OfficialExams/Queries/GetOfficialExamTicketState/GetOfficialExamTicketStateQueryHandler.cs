@@ -166,6 +166,47 @@ public sealed class GetOfficialExamTicketStateQueryHandler(
         var activeSlot = TicketSlotClockHelper.GetActiveTimedSlot(ticket.SlotStates);
         var activeSlotRemainingSeconds = TicketSectionClockHelper.ComputeRemainingSeconds(activeSlot?.DeadlineUtc, nowUtc);
         var slotStateDtos = TicketSlotClockHelper.ToDtos(ticket.SlotStates, ticket.SectionStates, nowUtc);
+        var shiftEndTimeUtc = ticket.Shift is not null && ticket.Shift.EndTime != default
+            ? TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime)
+            : (DateTime?)null;
+        var shiftCeilingUtc = ticket.Shift is not null && ticket.Shift.EndTime != default
+            ? TicketSectionClockHelper.AsUtc(ExamShiftWindow.EndFor(ticket, ticket.Shift))
+            : (DateTime?)null;
+        var latestSessionIncident = await context.ExamRecoveryIncidents
+            .AsNoTracking()
+            .Where(i => i.TicketId == ticket.Id && i.Kind == "SESSION_INTERRUPTED")
+            .OrderByDescending(i => i.ConsumedAt ?? i.ReportedAt)
+            .Select(i => new { i.Id, i.DetectedAt })
+            .FirstOrDefaultAsync(cancellationToken);
+        string? ticketStateRecoveryMode = null;
+        int? ticketStateFrozenRemainingSeconds = null;
+        int? ticketStateFrozenRemainingSlotSeconds = null;
+        if (latestSessionIncident is not null)
+        {
+            var incidentCause = await context.AuditLogs
+                .AsNoTracking()
+                .Where(a => a.EntityName == "ExamRecoveryCause" && a.EntityId == latestSessionIncident.Id)
+                .OrderByDescending(a => a.CreatedAt)
+                .Select(a => a.Action)
+                .FirstOrDefaultAsync(cancellationToken);
+            ticketStateRecoveryMode = RecoveryHandler.ResolveRecoveryMode(incidentCause);
+            var referenceUtc = ticket.ResumeState is "HOLD" or "RESUME_READY" && ticketStateRecoveryMode == "FREEZE"
+                ? TicketSectionClockHelper.AsUtc(latestSessionIncident.DetectedAt)
+                : nowUtc;
+            ticketStateFrozenRemainingSeconds = RecoveryHandler.ComputeClampedFrozenRemainingSeconds(
+                activeSection?.DeadlineUtc ?? examDeadlineUtc,
+                referenceUtc,
+                shiftCeilingUtc,
+                nowUtc);
+            if (activeSlot?.DeadlineUtc is not null)
+            {
+                ticketStateFrozenRemainingSlotSeconds = RecoveryHandler.ComputeClampedFrozenRemainingSeconds(
+                    activeSlot.DeadlineUtc,
+                    referenceUtc,
+                    shiftCeilingUtc,
+                    nowUtc);
+            }
+        }
 
         return Result<OfficialExamTicketStateResponse>.Success(new OfficialExamTicketStateResponse(
             ticket.Id,
@@ -202,6 +243,10 @@ public sealed class GetOfficialExamTicketStateQueryHandler(
             DirectCheckInVerificationRequestedAtUtc: ticket.DirectCheckInVerificationRequestedAt,
             DirectCheckInVerificationConfirmedAtUtc: ticket.DirectCheckInVerificationConfirmedAt,
             ResumeState: ticket.ResumeState,
-            CompensatedSeconds: ticket.CompensatedSeconds));
+            CompensatedSeconds: ticket.CompensatedSeconds,
+            RecoveryMode: ticketStateRecoveryMode,
+            FrozenRemainingSeconds: ticketStateFrozenRemainingSeconds,
+            FrozenRemainingSlotSeconds: ticketStateFrozenRemainingSlotSeconds,
+            ShiftEndTimeUtc: shiftEndTimeUtc));
     }
 }

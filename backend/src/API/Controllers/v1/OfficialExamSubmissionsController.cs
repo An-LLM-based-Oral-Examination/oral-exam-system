@@ -239,6 +239,13 @@ public sealed class OfficialExamSubmissionsController(
             ResolveDeviceId(),
             ResolveKioskSessionToken()), cancellationToken);
 
+        if (result.IsSuccess
+            && string.Equals(result.Value.Outcome, OfficialExamFollowUpOutcome.SystemError, StringComparison.Ordinal)
+            && HttpContext is not null)
+        {
+            HttpContext.Items[OralExamination.API.Middlewares.ExamServiceFaultMiddleware.SuppressRecoveryItemKey] = true;
+        }
+
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
     }
 

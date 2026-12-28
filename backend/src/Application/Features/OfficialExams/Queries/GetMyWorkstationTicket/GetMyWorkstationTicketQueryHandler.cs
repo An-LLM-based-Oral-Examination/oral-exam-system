@@ -577,6 +577,50 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
         var remainingStrikes = Math.Max(0, OfficialExamRules.WindowBlurLockThreshold - blurCount);
         var remainingExamSeconds = TicketSectionClockHelper.ComputeRemainingSeconds(effectiveExamDeadline, nowUtc);
 
+        var latestSessionIncident = await _context.ExamRecoveryIncidents
+            .AsNoTracking()
+            .Where(i => i.TicketId == ticket.Id && i.Kind == "SESSION_INTERRUPTED")
+            .OrderByDescending(i => i.ConsumedAt ?? i.ReportedAt)
+            .Select(i => new { i.Id, i.Status, i.DetectedAt })
+            .FirstOrDefaultAsync(cancellationToken);
+        string? workstationRecoveryMode = null;
+        int? workstationFrozenRemainingSeconds = null;
+        int? workstationFrozenRemainingSlotSeconds = null;
+        DateTime? workstationShiftEndTimeUtc = ticket.Shift.EndTime != default
+            ? TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime)
+            : null;
+        DateTime? workstationShiftCeilingUtc = ticket.Shift.EndTime != default
+            ? TicketSectionClockHelper.AsUtc(ExamShiftWindow.EndFor(ticket, ticket.Shift))
+            : null;
+        if (latestSessionIncident is not null)
+        {
+            var incidentCause = await _context.AuditLogs
+                .AsNoTracking()
+                .Where(a => a.EntityName == "ExamRecoveryCause" && a.EntityId == latestSessionIncident.Id)
+                .OrderByDescending(a => a.CreatedAt)
+                .Select(a => a.Action)
+                .FirstOrDefaultAsync(cancellationToken);
+            workstationRecoveryMode = RecoveryHandler.ResolveRecoveryMode(incidentCause);
+            var activeSectionDto = sectionStates?.FirstOrDefault(s => string.Equals(s.Status, TicketSectionStatus.InProgress, StringComparison.Ordinal));
+            var activeDeadline = activeSectionDto?.DeadlineUtc ?? effectiveExamDeadline;
+            var referenceUtc = ticket.ResumeState is "HOLD" or "RESUME_READY" && workstationRecoveryMode == "FREEZE"
+                ? TicketSectionClockHelper.AsUtc(latestSessionIncident.DetectedAt)
+                : nowUtc;
+            workstationFrozenRemainingSeconds = RecoveryHandler.ComputeClampedFrozenRemainingSeconds(
+                activeDeadline,
+                referenceUtc,
+                workstationShiftCeilingUtc,
+                nowUtc);
+            if (activeSlot?.DeadlineUtc is not null)
+            {
+                workstationFrozenRemainingSlotSeconds = RecoveryHandler.ComputeClampedFrozenRemainingSeconds(
+                    activeSlot.DeadlineUtc,
+                    referenceUtc,
+                    workstationShiftCeilingUtc,
+                    nowUtc);
+            }
+        }
+
         return Result<StudentWorkstationTicketResponse>.Success(new StudentWorkstationTicketResponse(
             ticket.Id,
             ticket.ShiftId,
@@ -637,6 +681,10 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
             RequiredKioskVersion: string.IsNullOrWhiteSpace(_kioskSecurityOptions.RequiredVersion)
                 ? KioskSecurityOptions.DefaultRequiredVersion
                 : _kioskSecurityOptions.RequiredVersion,
-            ExamConfigVersion: TicketConfiguration.Version(ticket, fallbackCourseStructure)));
+            ExamConfigVersion: TicketConfiguration.Version(ticket, fallbackCourseStructure),
+            RecoveryMode: workstationRecoveryMode,
+            FrozenRemainingSeconds: workstationFrozenRemainingSeconds,
+            FrozenRemainingSlotSeconds: workstationFrozenRemainingSlotSeconds,
+            ShiftEndTimeUtc: workstationShiftEndTimeUtc));
     }
 }

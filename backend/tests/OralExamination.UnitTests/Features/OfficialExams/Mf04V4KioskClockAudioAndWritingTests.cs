@@ -148,7 +148,9 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         ticket.ResumeState = "HOLD";
         ticket.LastSyncAt = fx.StartUtc.AddSeconds(10);
         var deadline = fx.StartUtc.AddSeconds(45);
-        ticket.ExamDeadlineUtc = ticket.Shift.EndTime = deadline;
+        var fixedShiftEnd = fx.StartUtc.AddSeconds(180);
+        ticket.ExamDeadlineUtc = deadline;
+        ticket.Shift.EndTime = fixedShiftEnd;
         db.AuditLogs.Add(RecoveryEvidenceFixture.Fault(ticket, clock.GetUtcNow().UtcDateTime));
         await db.SaveChangesAsync();
         var incident = new IncidentReport(Guid.NewGuid(), "SESSION_INTERRUPTED", clock.GetUtcNow());
@@ -173,7 +175,7 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         ticket.ResumeState.Should().Be(allow ? "ACTIVE" : "BLOCKED");
         ticket.CompensatedSeconds.Should().Be(allow ? 60 : 0);
         TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, ticket.Shift).Should().Be(deadline.AddSeconds(allow ? 60 : 0));
-        ticket.Shift.EndTime.Should().Be(deadline);
+        ticket.Shift.EndTime.Should().Be(fixedShiftEnd);
     }
 
     [Fact]

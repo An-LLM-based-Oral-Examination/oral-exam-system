@@ -1061,7 +1061,11 @@ public sealed record StudentWorkstationTicketResponse(
     string? ResumeState = null,
     int CompensatedSeconds = 0,
     string? RequiredKioskVersion = null,
-    string? ExamConfigVersion = null);
+    string? ExamConfigVersion = null,
+    string? RecoveryMode = null,
+    int? FrozenRemainingSeconds = null,
+    int? FrozenRemainingSlotSeconds = null,
+    DateTime? ShiftEndTimeUtc = null);
 
 public sealed record OfficialExamTicketStateResponse(
     Guid TicketId,
@@ -1098,7 +1102,11 @@ public sealed record OfficialExamTicketStateResponse(
     DateTime? DirectCheckInVerificationRequestedAtUtc = null,
     DateTime? DirectCheckInVerificationConfirmedAtUtc = null,
     string? ResumeState = null,
-    int CompensatedSeconds = 0);
+    int CompensatedSeconds = 0,
+    string? RecoveryMode = null,
+    int? FrozenRemainingSeconds = null,
+    int? FrozenRemainingSlotSeconds = null,
+    DateTime? ShiftEndTimeUtc = null);
 
 public sealed record RequestDirectCheckInVerificationRequest(string? Reason);
 

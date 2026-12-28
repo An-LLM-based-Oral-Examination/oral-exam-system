@@ -1118,7 +1118,7 @@ public sealed class ThanhScopeMf04AuditRemediationTests
             DeviceId = deviceId,
             DeviceSessionTokenHash = OfficialExamDeviceGuard.HashSessionToken(rawToken),
             ExamStartedAt = ca1Start,
-            ExamDeadlineUtc = ca1End,
+            ExamDeadlineUtc = ca1Start.AddMinutes(45), // Blueprint 45m trong ca 60m (15m buffer CT-6)
             LastSyncAt = ca1Start.AddMinutes(40),
             ResumeState = "RESUME_READY"
         };
@@ -1128,16 +1128,16 @@ public sealed class ThanhScopeMf04AuditRemediationTests
             TicketId = ticket.Id,
             Kind = "SESSION_INTERRUPTED",
             Status = "APPROVED",
-            DetectedAt = ca1Start.AddMinutes(40), // 08:40 VN
+            DetectedAt = ca1Start.AddMinutes(40), // 08:40 VN (còn 5m = 300s)
             ReportedAt = ca1Start.AddMinutes(41),
-            ResolvedAt = ca1Start.AddMinutes(55),
+            ResolvedAt = ca1Start.AddMinutes(49),
             ResolvedBy = officer.Id
         };
         db.AuditLogs.Add(RecoveryEvidenceFixture.Fault(ticket, approvedIncident.DetectedAt));
         db.AddRange(nextExaminerOnlyShift, completedNextShift, ticket, approvedIncident);
         await db.SaveChangesAsync();
 
-        var resumeRes = await new RecoveryHandler(db, new FakeTimeProvider(ca1End))
+        var resumeRes = await new RecoveryHandler(db, new FakeTimeProvider(ca1Start.AddMinutes(50)))
             .Handle(new RecoveryRequest(
                 student.Id,
                 ticket.Id,
@@ -1147,8 +1147,14 @@ public sealed class ThanhScopeMf04AuditRemediationTests
                 ResumeId: approvedIncident.Id), CancellationToken.None);
         resumeRes.IsSuccess.Should().BeTrue(resumeRes.Error);
         var resumedTicket = await db.StudentExamTickets.AsNoTracking().SingleAsync(t => t.Id == ticket.Id);
-        resumedTicket.CompensatedSeconds.Should().Be(300);
-        resumedTicket.ExamDeadlineUtc.Should().Be(ca1End.AddMinutes(5));
+        resumedTicket.CompensatedSeconds.Should().Be(600);
+        resumedTicket.ExamDeadlineUtc.Should().Be(ca1Start.AddMinutes(55)); // 08:55 <= ca1End (09:00), không bị cắt bởi ca kế hay vượt Shift.EndTime
+
+        // Bảo toàn kiểm chứng tương thích dữ liệu bù giờ cũ trong DB (09:05 deadline + 2m grace + 15m turnaround = 09:22):
+        var trackedLegacyCompTicket = await db.StudentExamTickets.SingleAsync(t => t.Id == ticket.Id);
+        trackedLegacyCompTicket.CompensatedSeconds = 300;
+        trackedLegacyCompTicket.ExamDeadlineUtc = ca1End.AddMinutes(5);
+        await db.SaveChangesAsync();
 
         // 09:05 deadline + 2 minutes for submission + 15 minutes turnaround = 09:22.
         var openHandler = new OpenExamShiftCommandHandler(db, new OpenExamShiftCommandValidator());

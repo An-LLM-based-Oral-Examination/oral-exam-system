@@ -11,7 +11,7 @@ namespace OralExamination.Application.Features.OfficialExams.Common;
 public sealed record IncidentReport(Guid Id, string Kind, DateTimeOffset DetectedAt,
     Guid? QuestionId = null, Guid? QuestionItemId = null, string? CaptureId = null, string? EvidenceCode = null, int FollowUpIndex = 0);
 public sealed record SyncReport(int PendingCount, IncidentReport? Incident = null, string? SealKey = null);
-public sealed record RecoveryDecision(string Action, string? Reason = null)
+public sealed record RecoveryDecision(string Action, string? Reason = null, bool IsRoomInfrastructureFault = false)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public Guid? BatchId { get; init; }
@@ -91,7 +91,9 @@ public static partial class RecoveryGate
             if (ticket.ShiftEndTime == default && !ticket.ExamDeadlineUtc.HasValue) return true;
             var shiftEnd = ticket.ShiftEndTime != default ? TicketSectionClockHelper.AsUtc(ticket.ShiftEndTime) : DateTime.MinValue;
             var ticketDeadline = ticket.ExamDeadlineUtc.HasValue ? TicketSectionClockHelper.AsUtc(ticket.ExamDeadlineUtc.Value) : (DateTime?)null;
-            var effectiveEnd = ticket.CompensatedSeconds > 0 && ticketDeadline.HasValue && ticketDeadline.Value > shiftEnd
+            var effectiveEnd = ticket.CompensatedSeconds > 0
+                && ticketDeadline.HasValue
+                && (ticket.ShiftEndTime == default || ticketDeadline.Value > shiftEnd)
                 ? ticketDeadline.Value
                 : (ticket.ShiftEndTime != default ? shiftEnd : ticketDeadline!.Value);
             if (effectiveNow <= effectiveEnd.AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds))
@@ -160,6 +162,7 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
         var evidence = await db.AuditLogs.AsNoTracking().Where(l =>
             (l.EntityName == CauseEvidence || l.EntityName == DeviceEvidence) &&
             l.EntityId.HasValue && keys.Contains(l.EntityId.Value))
+            .OrderByDescending(l => l.CreatedAt)
             .Select(l => new { l.EntityId, l.EntityName, l.Action }).ToListAsync(ct);
         var causes = evidence.Where(l => l.EntityName == CauseEvidence).ToLookup(l => l.EntityId, l => l.Action);
         var devices = evidence.Where(l => l.EntityName == DeviceEvidence).ToLookup(l => l.EntityId, l => l.Action);
@@ -173,12 +176,15 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
                 .Select(g => (Incident: g.OrderBy(r => r.ReportedAt).ThenBy(r => r.Id).First(), Count: g.Count()))
                 .Select(row => {
                 var i = row.Incident;
+                var resolvedCause = i.Kind == "SESSION_INTERRUPTED" ? causes[i.Id].FirstOrDefault() ?? "UNKNOWN" : null;
                 return new {
                 i.Id, i.Kind, affectedCount = row.Count,
                 questionId = eo ? i.QuestionId : null, questionItemId = eo ? i.QuestionItemId : null,
                 captureId = eo ? i.CaptureId : null, i.DetectedAt, i.ReportedAt,
                 i.Status, i.CompensationSeconds, i.ResolvedBy, i.ResolvedAt, i.Reason, i.ConsumedAt,
-                cause = i.Kind == "SESSION_INTERRUPTED" ? causes[i.Id].FirstOrDefault() ?? "UNKNOWN" : null,
+                cause = resolvedCause,
+                isRoomInfrastructureFault = resolvedCause == "ROOM_INFRASTRUCTURE",
+                recoveryMode = resolvedCause != null ? ResolveRecoveryMode(resolvedCause) : null,
                 evidenceCode = devices[i.Id].FirstOrDefault(),
                 history = logs.Where(l => l.EntityId == i.Id).Select(l => new {
                     action = l.Action, actorId = l.UserId, at = l.CreatedAt,
@@ -255,14 +261,63 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
                     current = OpenSession(ticket, interruption.Id, now);
                     incidents.Add(current);
                 }
-                AttachSessionEvidence(ticket, current, interruption, now);
-                if (current.Status == "OPEN" &&
+
+                var hadPriorDeviceReport = await db.AuditLogs.AnyAsync(
+                    a => a.EntityName == DeviceReportReceipt && a.EntityId == current.Id,
+                    ct);
+                var priorForwardedCause = current.Status == "FORWARDED"
+                    ? await db.AuditLogs.AsNoTracking()
+                        .Where(a => a.EntityName == CauseEvidence && a.EntityId == current.Id)
+                        .OrderByDescending(a => a.CreatedAt)
+                        .Select(a => a.Action)
+                        .FirstOrDefaultAsync(ct)
+                    : null;
+                var activityFloorUtc = await ComputeVerifiedActivityFloorAsync(
+                    ticket,
+                    current.Id,
+                    now,
+                    includeLastSyncAt: !hadPriorDeviceReport,
+                    ct);
+                var allowFirstForwardedEvidence = !hadPriorDeviceReport && current.Status == "FORWARDED";
+                var attachedEvidence = AttachSessionEvidence(
+                    ticket,
+                    current,
+                    interruption,
+                    now,
+                    activityFloorUtc,
+                    allowFirstForwardedEvidence,
+                    lockServerSystemTimestamp: priorForwardedCause == "SYSTEM");
+
+                if (!hadPriorDeviceReport && current.Status is "OPEN" or "FORWARDED")
+                {
+                    db.AuditLogs.Add(new AuditLog
+                    {
+                        EntityName = DeviceReportReceipt,
+                        EntityId = current.Id,
+                        Action = "DEVICE_REPORT_RECEIVED",
+                        UserId = ticket.StudentId,
+                        CreatedAt = now
+                    });
+                }
+
+                if ((current.Status == "OPEN" || allowFirstForwardedEvidence) &&
                     interruption.EvidenceCode is "APP_CRASH" or "EMERGENCY_EXIT" or "DEVICE_POWER" or "NETWORK_LOSS" &&
                     !await db.AuditLogs.AnyAsync(a => a.EntityName == DeviceEvidence && a.EntityId == current.Id, ct))
-                    db.AuditLogs.Add(new AuditLog {
-                        EntityName = DeviceEvidence, EntityId = current.Id, Action = interruption.EvidenceCode,
-                        UserId = ticket.StudentId, CreatedAt = now
+                {
+                    db.AuditLogs.Add(new AuditLog
+                    {
+                        EntityName = DeviceEvidence,
+                        EntityId = current.Id,
+                        Action = interruption.EvidenceCode,
+                        UserId = ticket.StudentId,
+                        CreatedAt = now
                     });
+                }
+
+                if (attachedEvidence && current.Status == "FORWARDED")
+                {
+                    await DetermineCause(ticket, current, now, ct, allowUpgradeUnknown: true);
+                }
             }
         }
         else if (report.Incident is { } input)
@@ -383,11 +438,69 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
                 .Select(s => new { s.ExamQuestionId, s.QuestionItemId, s.SubmittedAt, s.RecordingFinalized })
                 .ToListAsync(ct)
             : [];
+        var activeSection = ticket.SectionStates.FirstOrDefault(s => s.Status == TicketSectionStatus.InProgress);
+        var activeSlot = activeSection is not null
+            ? ticket.SlotStates.FirstOrDefault(s => s.SectionStateId == activeSection.Id && s.Status == TicketSlotStatus.InProgress && s.DeadlineUtc.HasValue)
+            : ticket.SlotStates.FirstOrDefault(s => s.Status == TicketSlotStatus.InProgress && s.DeadlineUtc.HasValue);
+        var trackedSessionIncident = PendingSession(incidents)
+            ?? (req.ResumeId.HasValue
+                ? incidents.FirstOrDefault(i => i.Id == req.ResumeId.Value && i.Kind == "SESSION_INTERRUPTED")
+                : incidents
+                    .Where(i => i.Kind == "SESSION_INTERRUPTED" && i.Status == "RESUMED")
+                    .OrderByDescending(i => i.ConsumedAt ?? i.ReportedAt)
+                    .FirstOrDefault());
+        string? trackedCause = null;
+        if (trackedSessionIncident is not null)
+        {
+            trackedCause = await db.AuditLogs.AsNoTracking()
+                .Where(a => a.EntityName == CauseEvidence && a.EntityId == trackedSessionIncident.Id)
+                .OrderByDescending(a => a.CreatedAt)
+                .Select(a => a.Action)
+                .FirstOrDefaultAsync(ct);
+        }
+
+        var recoveryMode = trackedSessionIncident is null
+            ? "NONE"
+            : ResolveRecoveryMode(trackedCause);
+        var effectiveExamDeadline = TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, ticket.Shift) ?? ticket.ExamDeadlineUtc;
+        var shiftEndTimeUtc = ticket.Shift.EndTime != default
+            ? TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime)
+            : (DateTime?)null;
+        var shiftCeilingUtc = ticket.Shift.EndTime != default
+            ? TicketSectionClockHelper.AsUtc(ExamShiftWindow.EndFor(ticket, ticket.Shift))
+            : (DateTime?)null;
+        var referenceTimeForRemaining = trackedSessionIncident is not null
+            && ticket.ResumeState is "HOLD" or "RESUME_READY"
+            && recoveryMode == "FREEZE"
+            ? TicketSectionClockHelper.AsUtc(trackedSessionIncident.DetectedAt)
+            : now;
+        int? frozenRemainingSeconds = trackedSessionIncident is null
+            ? null
+            : ComputeClampedFrozenRemainingSeconds(
+                activeSection?.DeadlineUtc ?? effectiveExamDeadline,
+                referenceTimeForRemaining,
+                shiftCeilingUtc,
+                now);
+        int? frozenRemainingSlotSeconds = trackedSessionIncident is null || activeSlot?.DeadlineUtc is null
+            ? null
+            : ComputeClampedFrozenRemainingSeconds(
+                activeSlot.DeadlineUtc,
+                referenceTimeForRemaining,
+                shiftCeilingUtc,
+                now);
+
         return Result<object>.Success(new {
             ticketId = ticket.Id, ticket.Status, pendingCount = ticket.PendingAnswerCount, ticket.LastSyncAt,
             ticket.ResumeState, resumeIncidentId = PendingSession(incidents)?.Id ?? req.ResumeId,
             compensationSeconds = incidents.FirstOrDefault(i => i.Id == req.ResumeId)?.CompensationSeconds ?? 0,
-            ticket.ExamDeadlineUtc, serverNow = now,
+            compensatedSeconds = ticket.CompensatedSeconds,
+            ticket.ExamDeadlineUtc,
+            deadlineUtc = activeSection?.DeadlineUtc ?? effectiveExamDeadline,
+            shiftEndTimeUtc,
+            recoveryMode,
+            frozenRemainingSeconds,
+            frozenRemainingSlotSeconds,
+            serverNow = now,
             offlineSections = Schedule(ticket),
             incidents = incidents.Select(i => new { i.Id, i.Kind, i.QuestionId, i.QuestionItemId,
                 captureId = i.Kind is "SYNC_TIMEOUT" or "UPLOAD_PENDING" ? RecoveryGate.Hash(i.CaptureId) : i.CaptureId,
@@ -430,8 +543,13 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
         var ticket = await db.StudentExamTickets.Include(t => t.Shift).Include(t => t.SessionSet).SingleAsync(t => t.Id == ticketId, ct);
         var input = req.Decision!;
         if (!eo && (ticket.Shift.ProctorUserId != req.ActorId || input.Action != "FORWARD")) return Fail("FORBIDDEN");
-        var optionalNote = eo && input.Action == "APPROVE_RESUME";
+        var optionalNote = eo && input.Action == "APPROVE_RESUME" && !input.IsRoomInfrastructureFault;
         var reason = input.Reason?.Trim() ?? string.Empty;
+        if (eo && input.Action == "APPROVE_RESUME" && input.IsRoomInfrastructureFault &&
+            reason.Length < OfficialExamRules.MinRoomInfrastructureReasonLength)
+        {
+            return Fail($"VALIDATION: Khi xác nhận sự cố hạ tầng phòng thi / hệ thống, bắt buộc nhập lý do kiểm toán tối thiểu {OfficialExamRules.MinRoomInfrastructureReasonLength} ký tự.");
+        }
         if ((!optionalNote && reason.Length == 0) || reason.Length > 500) return Fail("REASON_REQUIRED");
         input = input with { Reason = reason };
         var now = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;

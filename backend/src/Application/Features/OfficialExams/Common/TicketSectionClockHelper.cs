@@ -35,6 +35,8 @@ public static class TicketSectionClockHelper
 
     public static DateTime MinUtc(DateTime a, DateTime b) => AsUtc(a) <= AsUtc(b) ? AsUtc(a) : AsUtc(b);
 
+    public static DateTime MaxUtc(DateTime a, DateTime b) => AsUtc(a) >= AsUtc(b) ? AsUtc(a) : AsUtc(b);
+
     public static int ComputeRemainingSeconds(DateTime? deadlineUtc, DateTime nowUtc)
     {
         if (!deadlineUtc.HasValue)
@@ -53,13 +55,18 @@ public static class TicketSectionClockHelper
 
     public static DateTime? ResolveEffectiveExamDeadline(StudentExamTicket ticket, RealExamSessionShift? shift)
     {
-        if (ticket.ExamDeadlineUtc.HasValue && shift is not null && shift.EndTime != default)
-        {
-            return ticket.CompensatedSeconds > 0 ? AsUtc(ticket.ExamDeadlineUtc.Value) : MinUtc(ticket.ExamDeadlineUtc.Value, shift.EndTime);
-        }
-
         if (ticket.ExamDeadlineUtc.HasValue)
         {
+            if (ticket.CompensatedSeconds > 0)
+            {
+                return AsUtc(ticket.ExamDeadlineUtc.Value);
+            }
+
+            if (shift is not null && shift.EndTime != default)
+            {
+                return MinUtc(ticket.ExamDeadlineUtc.Value, shift.EndTime);
+            }
+
             return AsUtc(ticket.ExamDeadlineUtc.Value);
         }
 
@@ -292,7 +299,8 @@ public static class TicketSectionClockHelper
                         afterSlotOrderInSection: 0,
                         cursorUtc: cursor,
                         sectionDeadlineUtc: nextDeadline,
-                        nowUtc: utc);
+                        nowUtc: utc,
+                        resumed: resumed);
                 }
                 break;
             }
@@ -529,7 +537,16 @@ public static class TicketSectionClockHelper
                 // Pha 1 SaveChanges: đảm bảo DB còn 0 bản ghi IN_PROGRESS cho cả Section và Strict Slot trước khi mở kế tiếp.
                 await db.SaveChangesAsync(ct);
 
-                FastForwardFollowingSections(states, active.SectionOrderIndex, cursorUtc, effectiveExamDeadline, utc, slotStates);
+                var resumedGaps = await db.ExamRecoveryIncidents
+                    .AsNoTracking()
+                    .Where(i => i.TicketId == ticket.Id
+                        && i.Kind == "SESSION_INTERRUPTED"
+                        && i.Status == "RESUMED"
+                        && i.CompensationSeconds > 0)
+                    .OrderBy(i => i.DetectedAt)
+                    .ToListAsync(ct);
+
+                FastForwardFollowingSections(states, active.SectionOrderIndex, cursorUtc, effectiveExamDeadline, utc, slotStates, resumedGaps);
             }
             else if (active is not null && active.DeadlineUtc.HasValue)
             {

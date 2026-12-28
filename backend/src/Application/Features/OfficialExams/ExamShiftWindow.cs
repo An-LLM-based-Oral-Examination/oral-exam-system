@@ -71,9 +71,18 @@ public static class ExamShiftWindow
         return at >= start && at < end;
     }
 
-    public static DateTime EndFor(StudentExamTicket ticket, RealExamSessionShift? shift = null) =>
-        ticket.CompensatedSeconds > 0 && ticket.ExamDeadlineUtc is DateTime deadline && deadline > (shift ?? ticket.Shift).EndTime
-            ? deadline : (shift ?? ticket.Shift).EndTime;
+    public static DateTime EndFor(StudentExamTicket ticket, RealExamSessionShift? shift = null)
+    {
+        var resolvedShift = shift ?? ticket.Shift;
+        if (ticket.CompensatedSeconds > 0
+            && ticket.ExamDeadlineUtc.HasValue
+            && (resolvedShift.EndTime == default || AsUtc(ticket.ExamDeadlineUtc.Value) > AsUtc(resolvedShift.EndTime)))
+        {
+            return AsUtc(ticket.ExamDeadlineUtc.Value);
+        }
+
+        return resolvedShift.EndTime;
+    }
 
     public static bool CanReconnect(StudentExamTicket ticket, DateTime atUtc) =>
         ticket.ResumeState is "HOLD" or "RESUME_READY" or "BLOCKED" or "SYNC_ONLY" or "SEALED_SYNC" ||
@@ -85,11 +94,6 @@ public static class ExamShiftWindow
         var maxEnd = AsUtc(shift.EndTime);
         foreach (var ticket in tickets)
         {
-            if (ticket.CompensatedSeconds <= 0 || !ticket.ExamDeadlineUtc.HasValue)
-            {
-                continue;
-            }
-
             var ticketEnd = AsUtc(EndFor(ticket, shift));
             if (ticketEnd > maxEnd)
             {
@@ -105,24 +109,18 @@ public static class ExamShiftWindow
         RealExamSessionShift shift,
         CancellationToken ct)
     {
-        var compensatedDeadlines = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.ToListAsync(
-            context.StudentExamTickets
-                .AsNoTracking()
-                .Where(t => t.ShiftId == shift.Id && t.CompensatedSeconds > 0 && t.ExamDeadlineUtc != null)
-                .Select(t => t.ExamDeadlineUtc!.Value),
-            ct);
-
-        var maxEnd = AsUtc(shift.EndTime);
-        foreach (var deadline in compensatedDeadlines)
+        var shiftEnd = AsUtc(shift.EndTime);
+        var maxCompensated = await context.StudentExamTickets
+            .AsNoTracking()
+            .Where(t => t.ShiftId == shift.Id && t.CompensatedSeconds > 0 && t.ExamDeadlineUtc != null)
+            .Select(t => (DateTime?)t.ExamDeadlineUtc)
+            .MaxAsync(ct);
+        if (maxCompensated.HasValue && AsUtc(maxCompensated.Value) > shiftEnd)
         {
-            var utcDeadline = AsUtc(deadline);
-            if (utcDeadline > maxEnd)
-            {
-                maxEnd = utcDeadline;
-            }
+            return AsUtc(maxCompensated.Value);
         }
 
-        return maxEnd;
+        return shiftEnd;
     }
 
     public static bool ContainsWithSubmissionGrace(RealExamSessionShift shift, DateTime atUtc, DateTime? effectiveEnd = null)

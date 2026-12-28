@@ -37,4 +37,6 @@ public static class OfficialExamRules
     public const int MaxWrittenAnswerLength = 50_000;
     public const int MaxRecoveryCompensatedSeconds = 300;
     public const int MaxRecoveryDetectedRollbackSeconds = 45;
+    public const int MinRoomInfrastructureReasonLength = 15;
+    public const int ServiceFaultRecoveryEvidenceWindowSeconds = 300;
 }

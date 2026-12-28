@@ -264,7 +264,8 @@ public static class TicketSlotClockHelper
         int afterSlotOrderInSection,
         DateTime cursorUtc,
         DateTime sectionDeadlineUtc,
-        DateTime nowUtc)
+        DateTime nowUtc,
+        IReadOnlyList<ExamRecoveryIncident>? resumed = null)
     {
         var cursor = TicketSectionClockHelper.AsUtc(cursorUtc);
         var secDeadline = TicketSectionClockHelper.AsUtc(sectionDeadlineUtc);
@@ -326,6 +327,20 @@ public static class TicketSlotClockHelper
             }
 
             var nextDeadline = TicketSectionClockHelper.MinUtc(cursor.AddSeconds(next.AllocatedSeconds.Value), secDeadline);
+            if (resumed is { Count: > 0 })
+            {
+                foreach (var gap in resumed)
+                {
+                    var detected = TicketSectionClockHelper.AsUtc(gap.DetectedAt);
+                    if (detected >= cursor && detected < nextDeadline)
+                    {
+                        nextDeadline = TicketSectionClockHelper.MinUtc(
+                            nextDeadline.AddSeconds(gap.CompensationSeconds),
+                            secDeadline);
+                    }
+                }
+            }
+
             if (nextDeadline <= utc)
             {
                 next.Status = TicketSlotStatus.TimedOut;

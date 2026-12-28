@@ -17,11 +17,16 @@ namespace OralExamination.UnitTests.Features.OfficialExams;
 public class ExamServiceFaultTests
 {
     [Theory]
-    [InlineData("CompleteSection", 503, true, true)]
-    [InlineData("CompleteSection", 500, true, false)]
-    [InlineData("CompleteSection", 503, false, false)]
-    [InlineData("Heartbeat", 503, true, false)]
-    public async Task OnlyBoundBlockingOperationsCanSupplyEvidence(string action, int status, bool bound, bool expected)
+    [InlineData("OfficialExamKiosk", "CompleteSection", 503, true, true)]
+    [InlineData("OfficialExamKiosk", "SaveWritingDraft", 503, true, true)]
+    [InlineData("OfficialExamSubmissions", "RequestNextFollowUp", 503, true, true)]
+    [InlineData("OfficialExamSubmissions", "SealAudio", 503, true, true)]
+    [InlineData("OfficialExamSubmissions", "Submit", 503, true, true)]
+    [InlineData("OfficialExamSubmissions", "CreateAudioUploadAuthorization", 503, true, true)]
+    [InlineData("OfficialExamKiosk", "CompleteSection", 500, true, false)]
+    [InlineData("OfficialExamKiosk", "CompleteSection", 503, false, false)]
+    [InlineData("OfficialExamKiosk", "Heartbeat", 503, true, false)]
+    public async Task OnlyBoundBlockingOperationsCanSupplyEvidence(string controller, string action, int status, bool bound, bool expected)
     {
         var options = new DbContextOptionsBuilder<OralExamDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
@@ -46,7 +51,7 @@ public class ExamServiceFaultTests
             }, "test"))
         };
         http.SetEndpoint(new Endpoint(null, new EndpointMetadataCollection(
-            new ControllerActionDescriptor { ControllerName = "OfficialExamKiosk", ActionName = action }), "test"));
+            new ControllerActionDescriptor { ControllerName = controller, ActionName = action }), "test"));
         http.Request.RouteValues["ticketId"] = ticket.Id;
         http.Request.Headers[OfficialExamDeviceGuard.DeviceIdHeaderName] = ticket.DeviceId;
         http.Request.Headers[OfficialExamDeviceGuard.SessionTokenHeaderName] = bound ? token : "invalid";

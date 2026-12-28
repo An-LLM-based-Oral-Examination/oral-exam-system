@@ -311,10 +311,11 @@ public sealed class OfficialExamFollowUpAndScoreAggregationTests
     }
 
     [Fact]
-    public async Task FailedFollowUp_CannotExceedSessionBudget_AndOnlyAuditsOnce()
+    public async Task FailedFollowUp_CannotExceedShiftEndTimeCeiling_AndOnlyAuditsOnce()
     {
         await using var db = CreateDbContext();
-        var (_, _, student, _, ticket, question, _, _) = await SeedTwoQuestionExamAsync(db, 1);
+        var (_, _, student, shift, ticket, question, _, _) = await SeedTwoQuestionExamAsync(db, 1);
+        ticket.ExamDeadlineUtc = shift.EndTime; // Đã chạm trần cứng Shift.EndTime của CT-6
         var submission = new ExamQuestionSubmission
         {
             Id = Guid.NewGuid(), TicketId = ticket.Id, ExamQuestionId = question.Id,
@@ -322,11 +323,6 @@ public sealed class OfficialExamFollowUpAndScoreAggregationTests
             RecordingFinalized = true, RecordingCount = 1, SelectedTakeNumber = 1
         };
         db.ExamQuestionSubmissions.Add(submission);
-        db.ExamRecoveryIncidents.Add(new ExamRecoveryIncident
-        {
-            Id = Guid.NewGuid(), TicketId = ticket.Id, Kind = "SESSION_INTERRUPTED", Status = "RESUMED",
-            CompensationSeconds = OfficialExamRules.MaxRecoveryCompensatedSeconds
-        });
         await db.SaveChangesAsync();
         var deadline = ticket.ExamDeadlineUtc;
         var handler = new GenerateOfficialExamFollowUpCommandHandler(db);
