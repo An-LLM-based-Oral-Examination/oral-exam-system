@@ -13,6 +13,12 @@ public partial class ExamQuestionSubmission
     public Guid? ParentSubmissionId { get; set; }
     public int FollowUpIndex { get; set; } = 0;
     public string? FollowUpPrompt { get; set; }
+    // Pinned at delivery. A missing mode identifies legacy, bounded follow-ups.
+    public string? RoleplayResponseMode { get; set; }
+    public string? GeneratedFollowUpAudioObjectKey { get; set; }
+    public bool RoleplaySpeakSlowly { get; set; }
+    public string RoleplayPlaybackState { get; set; } = "NOT_PLAYED";
+    public DateTime? RoleplayAudioAttemptedAt { get; set; }
     public string? GeneratedFollowUpPrompt { get; set; }
     public string? FollowUpGenerationStatus { get; set; }
     public Guid? FollowUpCorrelationId { get; set; }

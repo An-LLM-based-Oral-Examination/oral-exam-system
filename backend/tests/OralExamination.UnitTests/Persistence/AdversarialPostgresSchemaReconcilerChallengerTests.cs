@@ -197,12 +197,19 @@ public class AdversarialPostgresSchemaReconcilerChallengerTests
             "20261222143000_FollowUpVoiceWait",
             "20261226100000_ResultSections",
             "20261226110000_RemovePracticeSections",
-            "20261228100000_AppealAnswerScores");
+            "20261228100000_AppealAnswerScores",
+            "20261228160000_TimeBasedRoleplay");
 
         var migrator = db.GetService<IMigrator>();
         var upSql = migrator.GenerateScript(fromMigration: Migration.InitialDatabase, toMigration: migrations[^1]);
         var v4DeltaSql = migrator.GenerateScript(fromMigration: BaselineMigrationId, toMigration: Mf04V4MigrationId);
         var downSql = migrator.GenerateScript(fromMigration: migrations[^1], toMigration: Migration.InitialDatabase);
+        var roleplayUp = migrator.GenerateScript(migrations[^2], migrations[^1]);
+        roleplayUp.Should().Contain("finished_roleplay_question_ids")
+            .And.Contain("ck_exam_question_submissions_roleplay");
+        var roleplayDown = migrator.GenerateScript(migrations[^1], migrations[^2]);
+        roleplayDown.Should().Contain("Rollback blocked: time-based roleplay is in use")
+            .And.Contain("follow_up_index <= 5");
         const string beforeVoiceWait = "20261222115647_EnforceSingleActiveOfficialBlueprintPerCourse";
         const string voiceWait = "20261222143000_FollowUpVoiceWait";
         var resultAndAppealSql = migrator.GenerateScript(voiceWait, migrations[^1]);
