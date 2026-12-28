@@ -30,10 +30,10 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
         CreateQuestionAudioUploadAuthorizationCommand request,
         CancellationToken cancellationToken)
     {
-        if (request.FollowUpIndex < 0 || request.FollowUpIndex > OfficialExamRules.MaxFollowUpQuestions)
+        if (request.FollowUpIndex < 0 || request.FollowUpIndex == int.MaxValue)
         {
             return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(
-                $"UNPROCESSABLE: Chỉ số lượt câu hỏi phụ (followUpIndex) phải từ 0 đến {OfficialExamRules.MaxFollowUpQuestions}.");
+                "UNPROCESSABLE: Chỉ số lượt hội thoại không hợp lệ.");
         }
 
         var ticket = await context.StudentExamTickets
@@ -100,6 +100,8 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
         var examSetQuestion = await context.ExamSetQuestions
             .AsNoTracking()
             .Include(esq => esq.StructureSlot)
+                .ThenInclude(sl => sl!.QuestionType)
+            .Include(esq => esq.StructureSlot)
                 .ThenInclude(sl => sl!.Section)
             .FirstOrDefaultAsync(
                 esq => esq.ExamSetId == ticket.SessionSet.ExamSetId && esq.ExamQuestionId == request.QuestionId,
@@ -110,6 +112,8 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
             return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.SubmissionQuestionsMismatch);
         }
 
+        if (ticket.FinishedRoleplayQuestionIds.Contains(request.QuestionId))
+            return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.FollowUpNotEnabled);
         var slotConfig = OfficialExamHandedOverSetResolver.ResolveSlotConfig(examSetQuestion);
 
         var resolvedTypeId = examSetQuestion.StructureSlot?.QuestionTypeId
@@ -191,6 +195,14 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
             return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.FollowUpNotEnabled);
         }
 
+        if (slotConfig.RoleplayResponseMode is not null && request.FollowUpIndex > 0 &&
+            !await context.ExamQuestionSubmissions.AsNoTracking().AnyAsync(row =>
+                row.TicketId == ticket.Id && row.ExamQuestionId == request.QuestionId &&
+                row.QuestionItemId == request.QuestionItemId && row.FollowUpIndex == request.FollowUpIndex - 1 &&
+                row.RoleplayResponseMode == slotConfig.RoleplayResponseMode && row.GeneratedFollowUpPrompt != null,
+                cancellationToken))
+            return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.FollowUpParentPromptMissing);
+
         var objectKey = OfficialExamAudioObjectKey.CreateForQuestion(
             ticket.ShiftId,
             ticket.Id,
@@ -198,7 +210,8 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
             ticket.Student.StudentCode,
             examSetQuestion.OrderIndex,
             request.FollowUpIndex,
-            itemOrderIndex);
+            itemOrderIndex,
+            slotConfig.RoleplayResponseMode != null);
 
         var originalKey = objectKey;
         var previousCount = 0;
@@ -217,6 +230,8 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
                     return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline)>.Failure(OfficialExamErrors.TicketNotFound);
                 }
 
+                if (trackedTicket.FinishedRoleplayQuestionIds.Contains(request.QuestionId))
+                    return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline)>.Failure(OfficialExamErrors.FollowUpNotEnabled);
                 if (trackedTicket.Status == ExamTicketStatus.Locked || trackedTicket.IsLocked)
                 {
                     return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline)>.Failure(OfficialExamErrors.TicketLocked);

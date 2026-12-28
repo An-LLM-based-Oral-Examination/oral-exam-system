@@ -27,7 +27,8 @@ public static partial class OfficialExamAudioObjectKey
         string studentCode,
         int orderIndex,
         int followUpIndex = 0,
-        int? questionItemOrderIndex = null)
+        int? questionItemOrderIndex = null,
+        bool timeBasedRoleplay = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(studentCode);
         if (orderIndex < 1)
@@ -35,9 +36,9 @@ public static partial class OfficialExamAudioObjectKey
             throw new ArgumentOutOfRangeException(nameof(orderIndex), "Thứ tự câu hỏi phải lớn hơn hoặc bằng 1.");
         }
 
-        if (followUpIndex < 0 || followUpIndex > OfficialExamRules.MaxFollowUpQuestions)
+        if (followUpIndex < 0 || followUpIndex == int.MaxValue || (!timeBasedRoleplay && followUpIndex > OfficialExamRules.MaxFollowUpQuestions))
         {
-            throw new ArgumentOutOfRangeException(nameof(followUpIndex), "Chỉ số câu hỏi phụ phải từ 0 đến 5.");
+            throw new ArgumentOutOfRangeException(nameof(followUpIndex), "Chỉ số câu hỏi phụ không hợp lệ.");
         }
 
         if (questionItemOrderIndex.HasValue && questionItemOrderIndex.Value < 1)

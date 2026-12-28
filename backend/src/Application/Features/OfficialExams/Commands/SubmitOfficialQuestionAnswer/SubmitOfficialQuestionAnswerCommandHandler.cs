@@ -31,10 +31,10 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
         SubmitOfficialQuestionAnswerCommand request,
         CancellationToken cancellationToken)
     {
-        if (request.FollowUpIndex < 0 || request.FollowUpIndex > OfficialExamRules.MaxFollowUpQuestions)
+        if (request.FollowUpIndex < 0 || request.FollowUpIndex == int.MaxValue)
         {
             return Result<SubmitOfficialQuestionAnswerResponse>.Failure(
-                $"UNPROCESSABLE: Chỉ số lượt câu hỏi phụ (followUpIndex) phải từ 0 đến {OfficialExamRules.MaxFollowUpQuestions}.");
+                "UNPROCESSABLE: Chỉ số lượt hội thoại không hợp lệ.");
         }
 
         if (request.TimeSpentSeconds < 0 || request.TimeSpentSeconds > 14_400)
@@ -121,6 +121,8 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
         var examSetQuestion = await context.ExamSetQuestions
             .AsNoTracking()
             .Include(esq => esq.StructureSlot)
+                .ThenInclude(sl => sl!.QuestionType)
+            .Include(esq => esq.StructureSlot)
                 .ThenInclude(sl => sl!.Section)
             .FirstOrDefaultAsync(
                 esq => esq.ExamSetId == preTicket.SessionSet.ExamSetId && esq.ExamQuestionId == request.QuestionId,
@@ -132,6 +134,8 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
         }
 
         var slotConfig = OfficialExamHandedOverSetResolver.ResolveSlotConfig(examSetQuestion);
+        if (request.FollowUpIndex > slotConfig.MaxFollowUpQuestions)
+            return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.FollowUpNotEnabled);
         if (request.LocalRecordingCount.HasValue || request.ConfirmedTakeNumber.HasValue || request.LocalTakeTimesUtc != null)
         {
             if (request.EnableTakeSelection || request.LocalRecordingCount is not int count ||
@@ -272,7 +276,8 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
             preTicket.Student.StudentCode,
             examSetQuestion.OrderIndex,
             request.FollowUpIndex,
-            itemOrderIndex);
+            itemOrderIndex,
+            slotConfig.RoleplayResponseMode != null);
 
         if (lease?.RecordingKey is not null)
         {
@@ -324,11 +329,11 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                         preReplaySectionStates,
                         slotConfig.SectionId,
                         preNowUtc,
-                        effectiveExamDeadlineUtc: preEffectiveExamDeadline)
+                        effectiveExamDeadlineUtc: preEffectiveExamDeadline, timeBasedRoleplay: slotConfig.RoleplayResponseMode is not null)
                     && TicketSlotClockHelper.IsFollowUpAllowedBySlotClock(
                         preReplaySlotStates,
                         slotConfig.StructureSlotId,
-                        preNowUtc);
+                        preNowUtc, timeBasedRoleplay: slotConfig.RoleplayResponseMode is not null);
                 return Result<SubmitOfficialQuestionAnswerResponse>.Success(new SubmitOfficialQuestionAnswerResponse(
                     preExisting.Id,
                     preTicket.Id,
@@ -398,7 +403,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     "NOT_FOUND: Không tìm thấy bài nộp câu hỏi cha tương ứng cho lượt câu hỏi phụ này.");
             }
 
-            if (string.IsNullOrWhiteSpace(preParent.GeneratedFollowUpPrompt))
+            if (preParent.RoleplayResponseMode != slotConfig.RoleplayResponseMode || string.IsNullOrWhiteSpace(preParent.GeneratedFollowUpPrompt))
             {
                 return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.FollowUpParentPromptMissing);
             }
@@ -535,11 +540,11 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                                 replaySectionStates,
                                 slotConfig.SectionId,
                                 nowUtc,
-                                effectiveExamDeadlineUtc: replayExamDeadline)
+                                effectiveExamDeadlineUtc: replayExamDeadline, timeBasedRoleplay: slotConfig.RoleplayResponseMode is not null)
                             && TicketSlotClockHelper.IsFollowUpAllowedBySlotClock(
                                 replaySlotStates,
                                 slotConfig.StructureSlotId,
-                                nowUtc);
+                                nowUtc, timeBasedRoleplay: slotConfig.RoleplayResponseMode is not null);
                         return Result<SubmitOfficialQuestionAnswerResponse>.Success(new SubmitOfficialQuestionAnswerResponse(
                             existing.Id,
                             ticket.Id,
@@ -561,6 +566,9 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure("CONFLICT: SESSION_SYNC_ONLY");
                 if (ticket.ResumeState == "SEALED_SYNC" && allowed == null)
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SectionLocked);
+
+                if (ticket.FinishedRoleplayQuestionIds.Contains(request.QuestionId))
+                    return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.FollowUpNotEnabled);
 
                 var uploadAuthCountAfterVerify = await CountUploadAuthorizationsForAnswerAsync(
                     context,
@@ -617,7 +625,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                             "NOT_FOUND: Không tìm thấy bài nộp câu hỏi cha tương ứng cho lượt câu hỏi phụ này.");
                     }
 
-                    if (string.IsNullOrWhiteSpace(parent.GeneratedFollowUpPrompt))
+                    if (parent.RoleplayResponseMode != slotConfig.RoleplayResponseMode || string.IsNullOrWhiteSpace(parent.GeneratedFollowUpPrompt))
                     {
                         return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.FollowUpParentPromptMissing);
                     }
@@ -676,11 +684,11 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                         lockedSectionStates,
                         slotConfig.SectionId,
                         nowUtc,
-                        effectiveExamDeadlineUtc: effectiveExamDeadline)
+                        effectiveExamDeadlineUtc: effectiveExamDeadline, timeBasedRoleplay: slotConfig.RoleplayResponseMode is not null)
                     && TicketSlotClockHelper.IsFollowUpAllowedBySlotClock(
                         lockedSlotStates,
                         slotConfig.StructureSlotId,
-                        nowUtc);
+                        nowUtc, timeBasedRoleplay: slotConfig.RoleplayResponseMode is not null);
                 var canRequestFollowUp = ticket.ResumeState != "SEALED_SYNC" && slotConfig.HasFollowUp
                     && submission.FollowUpIndex < slotConfig.MaxFollowUpQuestions
                     && followUpAllowedByClock;
@@ -724,24 +732,28 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                         RecordingCount: existing.RecordingCount));
                 }
 
+                submission.RoleplayResponseMode = slotConfig.RoleplayResponseMode;
                 submission.RecordingCount = request.LocalRecordingCount ?? 1;
                 submission.SelectedTakeNumber = request.ConfirmedTakeNumber ?? 1;
                 submission.RecordingFinalized = true;
                 context.ExamQuestionSubmissions.Add(submission);
                 AuditRecording(submission, request, examSetQuestion.OrderIndex, itemOrderIndex, nowUtc, legacy: false);
-                context.GradingJobs.Add(new GradingJob
+                if (submission.RoleplayResponseMode is null || !submission.IsFollowUp)
                 {
-                    WaitForSectionStateId = part?.Id,
-                    Id = Guid.NewGuid(),
-                    SubmissionId = submission.Id,
-                    Status = "pending",
-                    AttemptCount = 0,
-                    NextAttemptAt = canRequestFollowUp
-                        ? nowUtc.AddSeconds(OfficialExamRules.FollowUpGradingDeferralSeconds)
-                        : nowUtc,
-                    CreatedAt = nowUtc,
-                    UpdatedAt = nowUtc
-                });
+                    context.GradingJobs.Add(new GradingJob
+                    {
+                        WaitForSectionStateId = part?.Id,
+                        Id = Guid.NewGuid(),
+                        SubmissionId = submission.Id,
+                        Status = "pending",
+                        AttemptCount = 0,
+                        NextAttemptAt = canRequestFollowUp
+                            ? nowUtc.AddSeconds(OfficialExamRules.FollowUpGradingDeferralSeconds)
+                            : nowUtc,
+                        CreatedAt = nowUtc,
+                        UpdatedAt = nowUtc
+                    });
+                }
 
                 await DequeueSubmittedRecordingKeyAsync(context, expectedObjectKey, ct);
                 await context.SaveChangesAsync(ct);

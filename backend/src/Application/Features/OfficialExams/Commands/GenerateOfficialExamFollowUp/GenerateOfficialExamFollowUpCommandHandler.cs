@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
+using OralExamination.Application.Features.OfficialExams.Commands.RoleplayAudio;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using OralExamination.Application.Common.Interfaces;
@@ -22,7 +23,9 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
     IStorageService? storageService = null,
     ISpeechToTextService? speechToTextService = null,
     ILogger<GenerateOfficialExamFollowUpCommandHandler>? logger = null,
-    TimeProvider? clock = null)
+    TimeProvider? clock = null,
+    IRoleplayDialogueService? dialogue = null,
+    ITextToSpeechService? tts = null)
     : IRequestHandler<GenerateOfficialExamFollowUpCommand, Result<OfficialExamNextFollowUpResponse>>
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
@@ -118,6 +121,15 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         }
 
         var slotConfig = OfficialExamHandedOverSetResolver.ResolveSlotConfig(examSetQuestion);
+        var conversation = slotConfig.RoleplayResponseMode is not null;
+        if (ticket.FinishedRoleplayQuestionIds.Contains(submission.ExamQuestionId) ||
+            submission.RoleplayResponseMode != slotConfig.RoleplayResponseMode)
+            return Result<OfficialExamNextFollowUpResponse>.Failure(OfficialExamErrors.FollowUpNotEnabled);
+        if (conversation && await context.ExamQuestionSubmissions.AsNoTracking().AnyAsync(later =>
+            later.TicketId == ticket.Id && later.ExamQuestionId == submission.ExamQuestionId &&
+            later.FollowUpIndex > submission.FollowUpIndex, cancellationToken))
+            return Result<OfficialExamNextFollowUpResponse>.Failure(OfficialExamErrors.FollowUpNotEnabled);
+        var audioOnly = slotConfig.RoleplayResponseMode == "AUDIO_ONLY";
         var hasFollowUp = slotConfig.HasFollowUp;
         var maxFollowUp = slotConfig.MaxFollowUpQuestions;
 
@@ -146,11 +158,11 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
             ticket.SectionStates,
             slotConfig.SectionId,
             nowUtc,
-            effectiveExamDeadlineUtc: preEffectiveExamDeadline);
+            effectiveExamDeadlineUtc: preEffectiveExamDeadline, timeBasedRoleplay: slotConfig.RoleplayResponseMode is not null);
         var slotAllowsFollowUp = TicketSlotClockHelper.IsFollowUpAllowedBySlotClock(
             ticket.SlotStates,
             slotConfig.StructureSlotId,
-            nowUtc);
+            nowUtc, timeBasedRoleplay: slotConfig.RoleplayResponseMode is not null);
         if (!sectionAllowsFollowUp || !slotAllowsFollowUp)
         {
             var releaseError = await ReleaseDeferredGradingJobAsync(
@@ -189,10 +201,10 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 MaxFollowUpQuestions: maxFollowUp,
                 ParentSubmissionId: submission.Id,
                 QuestionId: submission.ExamQuestionId,
-                FollowUpPrompt: submission.GeneratedFollowUpPrompt.Trim(),
+                FollowUpPrompt: audioOnly ? null : submission.GeneratedFollowUpPrompt.Trim(),
                 QuestionItemId: submission.QuestionItemId,
 
-                Outcome: OfficialExamFollowUpOutcome.Generated));
+                Outcome: OfficialExamFollowUpOutcome.Generated, RoleplayPlaybackState: submission.RoleplayPlaybackState));
         }
 
         var isVoiceOnly = string.Equals(slotConfig.InputMode, ExamInputMode.VoiceOnly, StringComparison.OrdinalIgnoreCase);
@@ -336,10 +348,10 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 MaxFollowUpQuestions: maxFollowUp,
                 ParentSubmissionId: submission.Id,
                 QuestionId: submission.ExamQuestionId,
-                FollowUpPrompt: preClaim.ExistingPrompt,
+                FollowUpPrompt: audioOnly ? null : preClaim.ExistingPrompt,
                 QuestionItemId: submission.QuestionItemId,
 
-                Outcome: OfficialExamFollowUpOutcome.Generated));
+                Outcome: OfficialExamFollowUpOutcome.Generated, RoleplayPlaybackState: submission.RoleplayPlaybackState));
         }
 
         var initialTranscript = (preClaim.Transcript ?? submission.TranscriptWhisper)?.Trim() ?? string.Empty;
@@ -350,6 +362,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         var effectiveTotalBudgetSeconds = needsVoiceSttFromR2
             ? VoiceOnlyTotalBudgetSeconds
             : LlmGenerationBudgetSeconds;
+        if (audioOnly) effectiveTotalBudgetSeconds += 12;
 
         var attemptClaim = await ClaimFollowUpAttemptAsync(
             context,
@@ -394,7 +407,14 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         cancellationToken = followUpTimeout.Token;
 
         var roleplay = string.Equals(slotConfig.ArchetypeCode, QuestionArchetype.AiRoleplay, StringComparison.OrdinalIgnoreCase);
-        var retry = new FollowUpRetry(roleplay ? 2 : 0);
+        // Only a failed server operation qualifies. Do not count ordinary processing, the
+        // interval before upload or a request cancelled by the kiosk as a service outage.
+        var retry = conversation
+            ? new FollowUpRetry(2, _clock, (start, end) => requestCancellationToken.IsCancellationRequested
+                ? Task.CompletedTask
+                : ExamSystemFault.RecordRoleplayFaultAsync(context, ticket.Id, submission.Id, slotConfig.SectionId,
+                    slotConfig.StructureSlotId, start, end, CancellationToken.None))
+            : new FollowUpRetry(roleplay ? 2 : 0);
         var hasExistingEval = preClaim.HasExistingEval;
         var existingEvalPrompt = preClaim.ExistingEvalPrompt;
         var existingEvalSuspicious = preClaim.ExistingEvalSuspicious;
@@ -471,11 +491,11 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                             pollSectionStates,
                             slotConfig.SectionId,
                             pollNowUtc,
-                            effectiveExamDeadlineUtc: pollEffectiveDeadline)
+                            effectiveExamDeadlineUtc: pollEffectiveDeadline, timeBasedRoleplay: slotConfig.RoleplayResponseMode is not null)
                         && TicketSlotClockHelper.IsFollowUpAllowedBySlotClock(
                             pollSlotStates,
                             slotConfig.StructureSlotId,
-                            pollNowUtc);
+                            pollNowUtc, timeBasedRoleplay: slotConfig.RoleplayResponseMode is not null);
 
                     if (!pollClockAllowsFollowUp)
                     {
@@ -497,10 +517,10 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                         MaxFollowUpQuestions: maxFollowUp,
                         ParentSubmissionId: submission.Id,
                         QuestionId: submission.ExamQuestionId,
-                        FollowUpPrompt: subSnap.GeneratedFollowUpPrompt.Trim(),
+                        FollowUpPrompt: audioOnly ? null : subSnap.GeneratedFollowUpPrompt.Trim(),
                         QuestionItemId: submission.QuestionItemId,
 
-                        Outcome: OfficialExamFollowUpOutcome.Generated));
+                        Outcome: OfficialExamFollowUpOutcome.Generated, RoleplayPlaybackState: submission.RoleplayPlaybackState));
                 }
 
                 if (!string.IsNullOrWhiteSpace(subSnap?.TranscriptWhisper))
@@ -663,7 +683,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
             }
         }
 
-        if (FollowUpPromptBuilder.IsStudentRefusalOrBlank(transcript))
+        if (conversation ? string.IsNullOrWhiteSpace(transcript) : FollowUpPromptBuilder.IsStudentRefusalOrBlank(transcript))
         {
             var releaseError = await ReleaseDeferredGradingJobAsync(
                 context,
@@ -725,7 +745,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
 
         var effectiveQuestionContent = KioskQuestionPresentation.WithRoleplayContext(
             question?.Content ?? string.Empty, slotConfig.ArchetypeCode, question?.AuthoringConfigJson);
-        if (string.Equals(slotConfig.ArchetypeCode, QuestionArchetype.AiRoleplay, StringComparison.OrdinalIgnoreCase)
+        if (!conversation && string.Equals(slotConfig.ArchetypeCode, QuestionArchetype.AiRoleplay, StringComparison.OrdinalIgnoreCase)
             && !string.IsNullOrWhiteSpace(examSetQuestion?.StructureSlot?.RoleplayRulesJson))
         {
             effectiveQuestionContent = AppendRoleplayRulesContext(
@@ -773,7 +793,39 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
 
         string? aiFollowUpPrompt = null;
         var noFollowUpRequired = hasExistingEval && (existingEvalSuspicious || string.IsNullOrWhiteSpace(existingEvalPrompt));
-        if (hasExistingEval)
+        string? replyKey = null;
+        var slow = false;
+        if (conversation)
+        {
+            // Keep the reply independent from grading and never pass answer keys or rubric to the actor.
+            noFollowUpRequired = false;
+            if (dialogue is not null && question is not null)
+            {
+                var history = priorSubmissions.Where(x => x.FollowUpIndex < submission.FollowUpIndex)
+                    .SelectMany(x => new[] { "Student: " + x.TranscriptWhisper, "AI: " + x.GeneratedFollowUpPrompt })
+                    .ToArray();
+                var scenario = question.Content + "\nRoles: " + KioskQuestionPresentation.RoleplayGradingRoles(question.AuthoringConfigJson);
+                try
+                {
+                    using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    budget.CancelAfter(TimeSpan.FromSeconds(LlmGenerationBudgetSeconds));
+                    var reply = await retry.RunAsync(token => dialogue.ReplyAsync(scenario, history, transcript!, token), budget.Token);
+                    slow = reply.SpeakSlowly;
+                    if (audioOnly)
+                    {
+                        if (tts is null || storageService is null) throw new InvalidOperationException("Missing speech service");
+                        replyKey = await retry.RunAsync(token => RoleplaySpeech.SynthesizeAsync(tts, storageService,
+                            ticket.Id, submission.Id, reply.Text, slow, token), cancellationToken, allowRetry: false);
+                    }
+                    aiFollowUpPrompt = reply.Text;
+                }
+                catch (Exception error) when (!cancellationToken.IsCancellationRequested)
+                {
+                    logger?.LogWarning("Dialogue unavailable for {Id} ({Error})", submission.Id, error.GetType().Name);
+                }
+            }
+        }
+        else if (hasExistingEval)
         {
             // Worker đã chấm xong trước: tái sử dụng FollowUpPrompt từ AiEvaluation, không gọi LLM trùng.
             if (!existingEvalSuspicious
@@ -918,6 +970,10 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
             async ct =>
             {
                 var nowUtc = UtcNow();
+                if (conversation && await context.StudentExamTickets.AsNoTracking().AnyAsync(t =>
+                    t.Id == request.TicketId && t.FinishedRoleplayQuestionIds.Contains(submission.ExamQuestionId), ct))
+                    return Result<OfficialExamNextFollowUpResponse>.Failure(OfficialExamErrors.FollowUpNotEnabled);
+
                 var (revalidationError, lockedEffectiveExamDeadline) = await ValidateTrackedTicketForFollowUpAsync(context, request, nowUtc, ct);
                 if (revalidationError is not null)
                 {
@@ -950,11 +1006,11 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                         latestSectionStates,
                         slotConfig.SectionId,
                         nowUtc,
-                        effectiveExamDeadlineUtc: lockedEffectiveExamDeadline)
+                        effectiveExamDeadlineUtc: lockedEffectiveExamDeadline, timeBasedRoleplay: slotConfig.RoleplayResponseMode is not null)
                     && TicketSlotClockHelper.IsFollowUpAllowedBySlotClock(
                         latestSlotStates,
                         slotConfig.StructureSlotId,
-                        nowUtc);
+                        nowUtc, timeBasedRoleplay: slotConfig.RoleplayResponseMode is not null);
 
                 var dirty = false;
                 if (string.Equals(tracked.GradingStatus, "pending", StringComparison.OrdinalIgnoreCase)
@@ -981,6 +1037,8 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 // Store strictly in GeneratedFollowUpPrompt (NEVER FollowUpPrompt -> preserves CHECK 23514 on main rows)
                 if (sectionStillAllowsFollowUp && string.IsNullOrWhiteSpace(tracked.GeneratedFollowUpPrompt))
                 {
+                    tracked.GeneratedFollowUpAudioObjectKey = replyKey;
+                    tracked.RoleplaySpeakSlowly = slow;
                     tracked.GeneratedFollowUpPrompt = aiFollowUpPrompt;
                     dirty = true;
                 }
@@ -1035,10 +1093,10 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                     MaxFollowUpQuestions: maxFollowUp,
                     ParentSubmissionId: tracked.Id,
                     QuestionId: tracked.ExamQuestionId,
-                    FollowUpPrompt: tracked.GeneratedFollowUpPrompt!.Trim(),
+                    FollowUpPrompt: audioOnly ? null : tracked.GeneratedFollowUpPrompt!.Trim(),
                     QuestionItemId: tracked.QuestionItemId,
 
-                    Outcome: OfficialExamFollowUpOutcome.Generated));
+                    Outcome: OfficialExamFollowUpOutcome.Generated, RoleplayPlaybackState: submission.RoleplayPlaybackState));
             },
             cancellationToken);
         }
@@ -1194,9 +1252,13 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
             0,
             persistedCompensatedCap);
 
+        // Conversation faults were already reconciled in the retry hook. A terminal status by
+        // itself (e.g. a stale claim, a failed integrity check or an expired Part) is not proof.
+        if (tracked.RoleplayResponseMode is not null)
+            compensatedSeconds = 0;
         tracked.FollowUpGenerationStatus = terminalStatus;
         tracked.FollowUpGenerationCompletedAt = nowUtc;
-        tracked.FollowUpCompensatedSeconds = 0;
+        if (tracked.RoleplayResponseMode is null) tracked.FollowUpCompensatedSeconds = 0;
 
         if (terminalStatus == OfficialExamRules.FollowUpStatusSkippedSystemError)
         {
@@ -1214,7 +1276,8 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
             }
         }
 
-        if (terminalStatus == OfficialExamRules.FollowUpStatusSkippedSystemError && maxCompensatedSeconds > 0)
+        if (tracked.RoleplayResponseMode is null &&
+            terminalStatus == OfficialExamRules.FollowUpStatusSkippedSystemError && maxCompensatedSeconds > 0)
         {
             // Informational only. This wait is accounted for here, never again at session resume.
             var student = await context.StudentExamTickets.Where(t => t.Id == ticketId)
