@@ -1040,7 +1040,8 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
         object responseSchema,
         int maxOutputTokens,
         bool includeThinkingConfig,
-        string thinkingLevel = "medium")
+        string thinkingLevel = "medium",
+        string? systemInstruction = null)
     {
         object generationConfig;
         if (IsGemini36OrNewer(modelName))
@@ -1101,14 +1102,15 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
             };
         }
 
-        var payload = new
+        var payload = new Dictionary<string, object>
         {
-            contents = new[]
-            {
-                new { parts = messageParts }
-            },
-            generationConfig
+            ["contents"] = new[] { new { parts = messageParts } },
+            ["generationConfig"] = generationConfig
         };
+        if (systemInstruction is not null)
+        {
+            payload["systemInstruction"] = new { parts = new[] { new { text = systemInstruction } } };
+        }
 
         return JsonSerializer.Serialize(payload, JsonOptions);
     }
@@ -1119,7 +1121,9 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
         List<string> candidateUrls,
         CancellationToken cancellationToken,
         bool hasInlineAudio = false,
-        string? thinkingLevelOverride = null)
+        string? thinkingLevelOverride = null,
+        object? responseSchema = null,
+        string? systemInstruction = null)
     {
         HttpResponseMessage? response = null;
         string lastError = "Tất cả Gemini API Key đều không hợp lệ hoặc đã bị vô hiệu hóa.";
@@ -1129,7 +1133,10 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
         var effectiveThinkingLevel = string.IsNullOrWhiteSpace(thinkingLevelOverride)
             ? _councilThinkingLevel
             : DualModelGradingOptions.NormalizeThinkingLevel(thinkingLevelOverride);
-        var shouldBypassHandlerRetry = _candidateApiKeys.Count > 1;
+        // FollowUpRetry owns the transient retry budget shared by STT and dialogue.
+        // Never multiply it by the number of models, keys and HTTP handler retries.
+        var isDialogue = ReferenceEquals(responseSchema, DialogueSchema);
+        var shouldBypassHandlerRetry = isDialogue || _candidateApiKeys.Count > 1;
         var primaryModelForCooldown = candidateUrls.Count > 0
             ? ResolveGeminiModelName(candidateUrls[0])
             : DefaultGeminiModel;
@@ -1159,6 +1166,11 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                 }
 
                 var modelName = ResolveGeminiModelName(targetUrl);
+                if (isDialogue && _keyHealthTracker.IsInCooldown(GeminiProviderName, activeApiKey, modelName))
+                {
+                    lastTransientStatusCode ??= HttpStatusCode.ServiceUnavailable;
+                    continue;
+                }
                 var includeThinkingConfig = ShouldIncludeThinkingConfigForModel(modelName);
                 var maxOutputTokens = IsGemini36OrNewer(modelName) || IsGemini35OrFlashLiteLatest(modelName)
                     ? Math.Max(2048, _councilMaxOutputTokens)
@@ -1173,10 +1185,11 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                             messageParts,
                             modelName,
                             temperature,
-                            GradingResponseSchema,
-                            maxOutputTokens,
+                            responseSchema ?? GradingResponseSchema,
+                            isDialogue ? 1024 : maxOutputTokens,
                             includeThinkingConfig,
-                            effectiveThinkingLevel);
+                            effectiveThinkingLevel,
+                            systemInstruction);
 
                         HttpResponseMessage attemptResponse;
                         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -1218,6 +1231,7 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                             _keyHealthTracker.MarkCooldown(GeminiProviderName, activeApiKey, modelName, CouncilCooldownDuration);
                             lastTransientStatusCode = statusCode;
                             attemptResponse.Dispose();
+                            if (isDialogue) return (null, lastError, statusCode);
                             break;
                         }
 
@@ -1294,6 +1308,7 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                         lastTransientStatusCode = HttpStatusCode.RequestTimeout;
                         lastObservedStatusCode = HttpStatusCode.RequestTimeout;
                         _logger.LogWarning("Gemini API request timed out after {TimeoutSeconds}s on {TargetUrl}.", (int)_geminiDefensiveTimeout.TotalSeconds, targetUrl);
+                        if (isDialogue) return (null, lastError, HttpStatusCode.RequestTimeout);
                         break;
                     }
                     catch (HttpRequestException ex)
@@ -1301,6 +1316,16 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                         var redactedMsg = ProviderKeyHealthTracker.RedactApiKeys(ex.Message);
                         lastObservedStatusCode ??= ex.StatusCode;
                         lastError = $"Gemini API network error ({targetUrl}): {redactedMsg}";
+                        // ExternalDependencyHttpHandler converts 503/429 responses to
+                        // exceptions. Treat them like direct HTTP responses, not dead keys.
+                        if (isDialogue && ex.InnerException is not BrokenCircuitException &&
+                            ExternalDependencyResilience.IsTransient(ex))
+                        {
+                            var status = ex.StatusCode ?? HttpStatusCode.ServiceUnavailable;
+                            _keyHealthTracker.MarkCooldown(GeminiProviderName, activeApiKey, modelName, CouncilCooldownDuration);
+                            _logger.LogWarning("Gemini dialogue unavailable for {Model} (HTTP {StatusCode}).", modelName, (int)status);
+                            return (null, lastError, status);
+                        }
                         _logger.LogError("Gemini API network error on {TargetUrl}: {Message}", targetUrl, redactedMsg);
 
                         if (ex.StatusCode is HttpStatusCode.Unauthorized

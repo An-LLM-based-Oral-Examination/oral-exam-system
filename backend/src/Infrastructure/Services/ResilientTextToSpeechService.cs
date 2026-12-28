@@ -10,6 +10,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Net.WebSockets;
 using System.Security;
@@ -101,6 +102,7 @@ public class ResilientTextToSpeechService : ITextToSpeechService
 
     private static readonly TtsCacheStore SharedProductionCache = new();
     private static long _edgeCooldownUntilUtcTicks;
+    private static int _edgeProbeInFlight;
     private static long _geminiTtsCooldownUntilUtcTicks;
 
     private readonly HttpClient _httpClient;
@@ -250,6 +252,42 @@ public class ResilientTextToSpeechService : ITextToSpeechService
     public static void ResetEdgeCooldown()
     {
         Interlocked.Exchange(ref _edgeCooldownUntilUtcTicks, 0);
+    }
+
+    // Only one request probes Edge after an outage. Other students can immediately
+    // use the existing fallback instead of waiting for another WebSocket handshake.
+    private bool TryStartEdge(out long probeDeadline)
+    {
+        probeDeadline = 0;
+        if (!_trackCooldown) return true;
+        var until = Interlocked.Read(ref _edgeCooldownUntilUtcTicks);
+        if (until == 0) return true;
+        if (until > DateTimeOffset.UtcNow.UtcTicks ||
+            Interlocked.CompareExchange(ref _edgeProbeInFlight, 1, 0) != 0)
+            return false;
+        if (Interlocked.Read(ref _edgeCooldownUntilUtcTicks) != until)
+        {
+            Interlocked.Exchange(ref _edgeProbeInFlight, 0);
+            return false;
+        }
+        probeDeadline = until;
+        return true;
+    }
+
+    private void CoolDownEdge(Exception error)
+    {
+        var seconds = int.TryParse(_configuration["Speech:EdgeCooldownSeconds"], CultureInfo.InvariantCulture,
+            out var configured) && configured > 0 ? configured : 60;
+        // A denied handshake will not normally recover on the next turn.
+        if (error is HttpRequestException { StatusCode: HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized })
+            seconds = Math.Max(seconds, 600);
+        var until = DateTimeOffset.UtcNow.AddSeconds(seconds).UtcTicks;
+        long observed;
+        do
+        {
+            observed = Interlocked.Read(ref _edgeCooldownUntilUtcTicks);
+            if (observed >= until) return;
+        } while (Interlocked.CompareExchange(ref _edgeCooldownUntilUtcTicks, until, observed) != observed);
     }
 
     /// <summary>
@@ -476,20 +514,15 @@ public class ResilientTextToSpeechService : ITextToSpeechService
             _configuration["Speech:DisableEdgePrimary"],
             "true",
             StringComparison.OrdinalIgnoreCase);
-        var isEdgeInCooldown = _trackCooldown &&
-            Interlocked.Read(ref _edgeCooldownUntilUtcTicks) > DateTimeOffset.UtcNow.UtcTicks;
-
-        if (!disablePrimary && !isEdgeInCooldown && !totalBudgetCts.IsCancellationRequested)
+        if (!disablePrimary && !totalBudgetCts.IsCancellationRequested && TryStartEdge(out var probeDeadline))
         {
             try
             {
                 var edgeBytes = await _primaryEdgeSynthesizer(plainText, resolvedVoice, clampedRate, totalBudgetCts.Token);
                 if (edgeBytes is { Length: > 0 })
                 {
-                    if (_trackCooldown && Interlocked.Read(ref _edgeCooldownUntilUtcTicks) > 0)
-                    {
-                        Interlocked.Exchange(ref _edgeCooldownUntilUtcTicks, 0);
-                    }
+                    if (probeDeadline != 0)
+                        Interlocked.CompareExchange(ref _edgeCooldownUntilUtcTicks, 0, probeDeadline);
 
                     StoreInCache(cacheKey, edgeBytes, "EdgeNeuralTts", usedFallback: geminiPrimaryFailed, contentType: "audio/mpeg");
                     return new SpeechSynthesisResult(
@@ -503,7 +536,7 @@ public class ResilientTextToSpeechService : ITextToSpeechService
                         CacheKeySha256: cacheKey);
                 }
 
-                primaryException = new InvalidOperationException("EdgeNeuralTts trả về dữ liệu âm thanh rỗng.");
+                throw new InvalidOperationException("EdgeNeuralTts trả về dữ liệu âm thanh rỗng.");
             }
             catch (OperationCanceledException) when (totalBudgetCts.IsCancellationRequested)
             {
@@ -512,20 +545,15 @@ public class ResilientTextToSpeechService : ITextToSpeechService
             catch (Exception ex)
             {
                 primaryException = ex;
-                if (_trackCooldown)
-                {
-                    var cooldownSeconds = int.TryParse(_configuration["Speech:EdgeCooldownSeconds"], CultureInfo.InvariantCulture, out var parsedCooldown) && parsedCooldown > 0
-                        ? parsedCooldown
-                        : 60;
-
-                    Interlocked.Exchange(
-                        ref _edgeCooldownUntilUtcTicks,
-                        DateTimeOffset.UtcNow.AddSeconds(cooldownSeconds).UtcTicks);
-                }
+                if (_trackCooldown) CoolDownEdge(ex);
                 _logger?.LogWarning(
                     ex,
                     "Phương án 1 (EdgeNeuralTts) gặp lỗi cho giọng '{Voice}'. Tự động chuyển sang nhánh dự phòng.",
                     resolvedVoice);
+            }
+            finally
+            {
+                if (probeDeadline != 0) Interlocked.Exchange(ref _edgeProbeInFlight, 0);
             }
         }
 
@@ -575,7 +603,7 @@ public class ResilientTextToSpeechService : ITextToSpeechService
             var maleWavBytes = TrySynthesizeWindowsOneCoreMaleVoice(plainText, clampedRate, totalBudgetCts.Token);
             if (maleWavBytes is { Length: > 0 })
             {
-                var isFallback = geminiPrimaryFailed || primaryException is not null || isEdgeInCooldown;
+                var isFallback = geminiPrimaryFailed || !disablePrimary;
                 StoreInCache(cacheKey, maleWavBytes, "WindowsOneCoreMaleTts", usedFallback: isFallback, contentType: "audio/wav");
                 return new SpeechSynthesisResult(
                     AudioBytes: maleWavBytes,
@@ -782,12 +810,20 @@ public class ResilientTextToSpeechService : ITextToSpeechService
             $"?TrustedClientToken={EdgeTrustedClientToken}&Sec-MS-GEC={secMsGec}&Sec-MS-GEC-Version={EdgeSecMsGecVersion}&ConnectionId={connectionId}");
 
         using var webSocket = new ClientWebSocket();
+        webSocket.Options.CollectHttpResponseDetails = true;
         webSocket.Options.SetRequestHeader("Pragma", "no-cache");
         webSocket.Options.SetRequestHeader("Cache-Control", "no-cache");
         webSocket.Options.SetRequestHeader("Origin", "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold");
         webSocket.Options.SetRequestHeader("User-Agent", EdgeUserAgent);
 
-        await webSocket.ConnectAsync(wsUri, ct);
+        try
+        {
+            await webSocket.ConnectAsync(wsUri, ct);
+        }
+        catch (WebSocketException) when (webSocket.HttpStatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
+        {
+            throw new HttpRequestException("Edge TTS denied the WebSocket handshake.", null, webSocket.HttpStatusCode);
+        }
 
         var timestamp = DateTimeOffset.UtcNow.ToString("ddd MMM dd yyyy HH:mm:ss 'GMT+0000 (Coordinated Universal Time)'", CultureInfo.InvariantCulture);
         var configMessage =
