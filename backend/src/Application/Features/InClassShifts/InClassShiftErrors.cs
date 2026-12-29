@@ -12,7 +12,8 @@ public static class InClassShiftErrors
     public const string ShiftNotClosable = "Chỉ ca đang chờ hoặc đang mở mới có thể đóng.";
     public const string ShiftNotActivatable = "Chỉ ca đang chờ mới có thể kích hoạt.";
     public const string StudentNotEnrolled = "Sinh viên không thuộc danh sách lớp học này.";
-    public const string InvalidOtp = "Mã OTP không chính xác hoặc đã hết hạn (chu kỳ 5 phút).";
+    public const string InvalidOtpCode = "INVALID_OTP";
+    public const string InvalidOtp = "INVALID_OTP: Mã OTP không chính xác hoặc đã hết hạn (chu kỳ 5 phút).";
     public const string ParticipantNotFound = "Sinh viên chưa tham gia ca thi này.";
     public const string AlreadyParticipated = "Bạn đã hoàn thành ca kiểm tra này và không thể tham gia lại.";
     public const string SubmissionNotFound = "Không tìm thấy bài nộp ca thi.";

@@ -109,7 +109,10 @@ public class InClassShiftsController(
         IInClassShiftSecurityMonitor.SanitizeAuditIpAddress(
             HttpContext?.Connection?.RemoteIpAddress?.ToString());
 
-    private async Task<string?> ResolveClientDeviceIdAsync(string? explicitDeviceId, CancellationToken cancellationToken)
+    private async Task<string?> ResolveClientDeviceIdAsync(
+        string? explicitDeviceId,
+        CancellationToken cancellationToken,
+        bool allowBodyFallback = true)
     {
         if (!string.IsNullOrWhiteSpace(explicitDeviceId))
         {
@@ -136,33 +139,88 @@ public class InClassShiftsController(
             return queryDeviceId.Trim();
         }
 
-        if ((request.ContentLength is > 0 ||
-             request.ContentType?.Contains("json", StringComparison.OrdinalIgnoreCase) == true) &&
-            request.Body is not null &&
-            request.Body.CanRead)
+        const int maxDeviceFallbackBodyBytes = 65_536;
+        if (!allowBodyFallback ||
+            request.ContentLength is 0 or > maxDeviceFallbackBodyBytes ||
+            request.Body is null ||
+            !request.Body.CanRead)
         {
-            try
+            return null;
+        }
+
+        var mayContainJsonBody = request.ContentLength is > 0 ||
+            request.ContentType?.Contains("json", StringComparison.OrdinalIgnoreCase) == true;
+        if (!mayContainJsonBody)
+        {
+            return null;
+        }
+
+        HttpRequestRewindExtensions.EnableBuffering(request);
+        if (request.Body.CanSeek && request.Body.Position > 0)
+        {
+            request.Body.Position = 0;
+        }
+
+        try
+        {
+            using var reader = new System.IO.StreamReader(
+                request.Body,
+                System.Text.Encoding.UTF8,
+                detectEncodingFromByteOrderMarks: true,
+                bufferSize: 1024,
+                leaveOpen: true);
+            var buffer = new char[maxDeviceFallbackBodyBytes + 1];
+            var totalChars = 0;
+            while (totalChars < buffer.Length)
             {
-                using var doc = await JsonDocument.ParseAsync(request.Body, cancellationToken: cancellationToken);
-                if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                var read = await reader.ReadAsync(
+                    buffer.AsMemory(totalChars, buffer.Length - totalChars),
+                    cancellationToken);
+                if (read == 0)
                 {
-                    foreach (var prop in doc.RootElement.EnumerateObject())
+                    break;
+                }
+
+                totalChars += read;
+            }
+
+            if (totalChars == 0 || totalChars > maxDeviceFallbackBodyBytes)
+            {
+                return null;
+            }
+
+            var rawBody = new string(buffer, 0, totalChars);
+            if (string.IsNullOrWhiteSpace(rawBody))
+            {
+                return null;
+            }
+
+            using var doc = JsonDocument.Parse(rawBody);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var prop in doc.RootElement.EnumerateObject())
+                {
+                    if (string.Equals(prop.Name, "deviceId", StringComparison.OrdinalIgnoreCase) &&
+                        prop.Value.ValueKind == JsonValueKind.String)
                     {
-                        if (string.Equals(prop.Name, "deviceId", StringComparison.OrdinalIgnoreCase) &&
-                            prop.Value.ValueKind == JsonValueKind.String)
+                        var bodyDeviceId = prop.Value.GetString();
+                        if (!string.IsNullOrWhiteSpace(bodyDeviceId))
                         {
-                            var bodyDeviceId = prop.Value.GetString();
-                            if (!string.IsNullOrWhiteSpace(bodyDeviceId))
-                            {
-                                return bodyDeviceId.Trim();
-                            }
+                            return bodyDeviceId.Trim();
                         }
                     }
                 }
             }
-            catch (JsonException)
+        }
+        catch (JsonException)
+        {
+            // Bỏ qua nếu body không phải JSON hợp lệ
+        }
+        finally
+        {
+            if (request.Body.CanSeek)
             {
-                // Bỏ qua nếu body không phải JSON hợp lệ
+                request.Body.Position = 0;
             }
         }
 
@@ -1003,7 +1061,7 @@ public class InClassShiftsController(
             return Unauthorized();
         }
 
-        var deviceId = await ResolveClientDeviceIdAsync(request.DeviceId, cancellationToken);
+        var deviceId = await ResolveClientDeviceIdAsync(request.DeviceId, cancellationToken, allowBodyFallback: false);
         var command = new EnterInClassShiftCommand(
             studentId,
             id,
@@ -1015,14 +1073,20 @@ public class InClassShiftsController(
 
         if (!result.IsSuccess)
         {
-            if (result.Error == InClassShiftErrors.InvalidOtp)
+            if (result.Error == InClassShiftErrors.InvalidOtp ||
+                string.Equals(
+                    ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(result.Error).ErrorCode,
+                    InClassShiftErrors.InvalidOtpCode,
+                    StringComparison.OrdinalIgnoreCase))
             {
-                return Unauthorized(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
+                var problem = Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Title = "Unauthorized",
                     Detail = ApiErrorMessageSanitizer.CleanDetail(result.Error),
                     Status = StatusCodes.Status401Unauthorized
-                }, result.Error));
+                }, result.Error);
+                problem.Extensions["errorCode"] = InClassShiftErrors.InvalidOtpCode;
+                return Unauthorized(problem);
             }
 
             return MapShiftFailure(result.Error);

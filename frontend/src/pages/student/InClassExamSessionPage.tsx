@@ -415,9 +415,10 @@ export function InClassExamSessionPage() {
   const [focusLossCount, setFocusLossCount] = useState(
     () => loadPersistedFocusState(targetShiftId).count,
   )
-  const [focusWarningVisible, setFocusWarningVisible] = useState(
-    () => loadPersistedFocusState(targetShiftId).warned,
-  )
+  const [focusWarningVisible, setFocusWarningVisible] = useState(() => {
+    const persisted = loadPersistedFocusState(targetShiftId)
+    return persisted.warned || persisted.count >= 3
+  })
   const focusLossCountRef = useRef(0)
   const isCurrentlyAwayRef = useRef(false)
   const awayStartedAtMsRef = useRef<number | null>(null)
@@ -1510,7 +1511,11 @@ export function InClassExamSessionPage() {
       const nextCount = Math.max(focusLossCountRef.current, persisted.count) + 1
       focusLossCountRef.current = nextCount
       setFocusLossCount(nextCount)
-      savePersistedFocusState(shiftRef.current.id, nextCount, persisted.warned)
+      const reachedThreshold = persisted.warned || nextCount >= 3
+      if (reachedThreshold) {
+        setFocusWarningVisible(true)
+      }
+      savePersistedFocusState(shiftRef.current.id, nextCount, reachedThreshold)
 
       clearAwayTimer()
       awayLongTimerRef.current = window.setTimeout(() => {
