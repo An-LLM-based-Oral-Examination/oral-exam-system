@@ -12,10 +12,30 @@ public static class ExamDistributionModes
     private static readonly Regex EnglishDistributionCodeRegex = new(
         @"^(ENT|PEN)[0-9]*$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled,
-        TimeSpan.FromMilliseconds(100));
+        TimeSpan.FromMilliseconds(500));
 
-    public static bool IsEnglishDistributionCode(string? code) =>
-        !string.IsNullOrWhiteSpace(code) && EnglishDistributionCodeRegex.IsMatch(code.Trim());
+    public static bool IsEnglishDistributionCode(string? code)
+    {
+        if (string.IsNullOrWhiteSpace(code))
+        {
+            return false;
+        }
+
+        var trimmed = code.Trim();
+        if (trimmed.Length > 64)
+        {
+            return false;
+        }
+
+        try
+        {
+            return EnglishDistributionCodeRegex.IsMatch(trimmed);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return false;
+        }
+    }
 
     public static bool IsEnglishCourse(string? programCode, string? courseCode) =>
         IsEnglishDistributionCode(programCode) || IsEnglishDistributionCode(courseCode);

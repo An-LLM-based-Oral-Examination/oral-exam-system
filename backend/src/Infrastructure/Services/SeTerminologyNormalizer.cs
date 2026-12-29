@@ -99,22 +99,64 @@ public static class SeTerminologyNormalizer
     private static readonly Regex EnglishSubjectCodeRegex = new(
         @"\b(?:ENT|PEN|ENG)\d{3}\b",
         RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant,
-        TimeSpan.FromMilliseconds(100));
+        TimeSpan.FromMilliseconds(500));
 
     private static readonly Regex EnglishProgramCodeExactRegex = new(
         @"^(?:ENT|PEN|ENG)(?:\d{3})?$",
         RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant,
-        TimeSpan.FromMilliseconds(100));
+        TimeSpan.FromMilliseconds(500));
 
-    public static bool IsEnglishCourseHint(string? vocabularyHint) =>
-        !string.IsNullOrWhiteSpace(vocabularyHint) &&
-        (string.Equals(vocabularyHint.Trim(), SpeechCourseLanguage.EnglishHint, StringComparison.OrdinalIgnoreCase) ||
-         EnglishSubjectCodeRegex.IsMatch(vocabularyHint) ||
-         EnglishProgramCodeExactRegex.IsMatch(vocabularyHint.Trim()));
+    public static bool IsEnglishCourseHint(string? vocabularyHint)
+    {
+        if (string.IsNullOrWhiteSpace(vocabularyHint))
+        {
+            return false;
+        }
 
-    public static bool IsEnglishCourseHint(string? courseCode, string? academicProgramCode) =>
-        IsEnglishCourseHint(courseCode) ||
-        (!string.IsNullOrWhiteSpace(academicProgramCode) && EnglishProgramCodeExactRegex.IsMatch(academicProgramCode.Trim()));
+        var trimmed = vocabularyHint.Trim();
+        if (string.Equals(trimmed, SpeechCourseLanguage.EnglishHint, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        try
+        {
+            return EnglishSubjectCodeRegex.IsMatch(trimmed)
+                || (trimmed.Length <= 64 && EnglishProgramCodeExactRegex.IsMatch(trimmed));
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return false;
+        }
+    }
+
+    public static bool IsEnglishCourseHint(string? courseCode, string? academicProgramCode)
+    {
+        if (IsEnglishCourseHint(courseCode))
+        {
+            return true;
+        }
+
+        if (string.IsNullOrWhiteSpace(academicProgramCode))
+        {
+            return false;
+        }
+
+        var trimmedProgram = academicProgramCode.Trim();
+        if (trimmedProgram.Length > 64)
+        {
+            return false;
+        }
+
+        try
+        {
+            return EnglishProgramCodeExactRegex.IsMatch(trimmedProgram);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return false;
+        }
+    }
 
     public static System.Collections.Generic.IReadOnlyList<string> BuildCustomVocabularyList(string? vocabularyHint, int maxTerms = 100)
     {
@@ -280,23 +322,23 @@ public static class SeTerminologyNormalizer
     private static readonly Regex ExpressiveBoldRegex = new(
         @"(?<!\*)\*\*([^\s*](?:[^*]{0,200}?[^\s*])?)\*\*(?!\*)",
         RegexOptions.Compiled,
-        TimeSpan.FromMilliseconds(200));
+        TimeSpan.FromMilliseconds(500));
     private static readonly Regex ExpressivePauseTagRegex = new(
         @"<\s*short\s+pause\s*>",
         RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant,
-        TimeSpan.FromMilliseconds(200));
+        TimeSpan.FromMilliseconds(500));
     private static readonly Regex ExpressiveDoublePipeRegex = new(
         @"\|\|",
         RegexOptions.Compiled | RegexOptions.CultureInvariant,
-        TimeSpan.FromMilliseconds(200));
+        TimeSpan.FromMilliseconds(500));
     private static readonly Regex HtmlXmlTagRegex = new(
         @"</?[a-zA-Z][^>]{0,120}>",
         RegexOptions.Compiled | RegexOptions.CultureInvariant,
-        TimeSpan.FromMilliseconds(200));
+        TimeSpan.FromMilliseconds(500));
     private static readonly Regex ConsecutiveShortPauseRegex = new(
         @"(?:<short pause>\s*){2,}",
         RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant,
-        TimeSpan.FromMilliseconds(200));
+        TimeSpan.FromMilliseconds(500));
     private static readonly Regex MarkdownSymbolsRegex = new(
         @"[*_`#~]+",
         RegexOptions.Compiled,
@@ -641,6 +683,22 @@ public static class SeTerminologyNormalizer
     /// sang chữ HOA nhấn mạnh và `||` sang `&lt;short pause&gt;` cho Gemini 3.8 TTS, đồng thời lọc bỏ thẻ HTML/XML khác.
     /// Khi false sẽ loại bỏ hoàn toàn `||`, `&lt;short pause&gt;` và ký hiệu Markdown để fallback (Edge/Google) không đọc thành chữ.
     /// </summary>
+    private static string SafeReplace(
+        Regex regex,
+        string input,
+        string replacement,
+        Func<string, string>? onTimeout = null)
+    {
+        try
+        {
+            return regex.Replace(input, replacement);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return onTimeout is not null ? onTimeout(input) : input;
+        }
+    }
+
     public static string PrepareTextForTts(string? text, bool preserveEmphasisForGemini)
     {
         if (string.IsNullOrWhiteSpace(text))
@@ -653,8 +711,8 @@ public static class SeTerminologyNormalizer
         if (preserveEmphasisForGemini)
         {
             // 1. Bảo toàn <short pause> và chuyển || sang placeholder trước khi lọc thẻ HTML/XML và Markdown
-            cleaned = ExpressivePauseTagRegex.Replace(cleaned, $" {ShortPausePlaceholder} ");
-            cleaned = ExpressiveDoublePipeRegex.Replace(cleaned, $" {ShortPausePlaceholder} ");
+            cleaned = SafeReplace(ExpressivePauseTagRegex, cleaned, $" {ShortPausePlaceholder} ");
+            cleaned = SafeReplace(ExpressiveDoublePipeRegex, cleaned, $" {ShortPausePlaceholder} ");
 
             // 2. Chuyển **từ khóa** sang CHỮ HOA nhấn trọng âm (hỗ trợ đầy đủ dấu tiếng Việt)
             try
@@ -671,8 +729,8 @@ public static class SeTerminologyNormalizer
         else
         {
             // Fallback (Edge Neural / Google Translate / SAPI): xóa sạch <short pause>, || và bóc **keyword** gọn không tạo khoảng trắng thừa trước dấu câu
-            cleaned = ExpressivePauseTagRegex.Replace(cleaned, " ");
-            cleaned = ExpressiveDoublePipeRegex.Replace(cleaned, " ");
+            cleaned = SafeReplace(ExpressivePauseTagRegex, cleaned, " ");
+            cleaned = SafeReplace(ExpressiveDoublePipeRegex, cleaned, " ");
             try
             {
                 cleaned = ExpressiveBoldRegex.Replace(cleaned, "$1");
@@ -696,21 +754,25 @@ public static class SeTerminologyNormalizer
             .Replace("10đ", "10 điểm", StringComparison.OrdinalIgnoreCase);
 
         // Loại bỏ mọi thẻ HTML/XML/SSML (như <b>, <script>) ở cả hai nhánh sau khi đã chuyển >= / <= và bảo toàn <short pause> qua placeholder
-        cleaned = HtmlXmlTagRegex.Replace(cleaned, " ");
+        cleaned = SafeReplace(
+            HtmlXmlTagRegex,
+            cleaned,
+            " ",
+            fallback => fallback.Replace("<", " ", StringComparison.Ordinal).Replace(">", " ", StringComparison.Ordinal));
 
         // Loại bỏ các ký hiệu định dạng Markdown (**, *, `, #, ~)
-        cleaned = MarkdownSymbolsRegex.Replace(cleaned, " ");
+        cleaned = SafeReplace(MarkdownSymbolsRegex, cleaned, " ");
 
         // Loại bỏ nhãn yêu cầu đề bài như (Y1), (Y2), (Y3), (Y1, Y2): khi TTS đọc câu hỏi
-        cleaned = RequirementMarkerRegex.Replace(cleaned, " ");
+        cleaned = SafeReplace(RequirementMarkerRegex, cleaned, " ");
 
-        cleaned = MultiWhitespaceRegex.Replace(cleaned, " ").Trim();
+        cleaned = SafeReplace(MultiWhitespaceRegex, cleaned, " ").Trim();
 
         if (preserveEmphasisForGemini)
         {
             cleaned = cleaned.Replace(ShortPausePlaceholder, "<short pause>", StringComparison.Ordinal);
-            cleaned = ConsecutiveShortPauseRegex.Replace(cleaned, "<short pause> ");
-            cleaned = MultiWhitespaceRegex.Replace(cleaned, " ").Trim();
+            cleaned = SafeReplace(ConsecutiveShortPauseRegex, cleaned, "<short pause> ");
+            cleaned = SafeReplace(MultiWhitespaceRegex, cleaned, " ").Trim();
         }
 
         return cleaned;

@@ -30,7 +30,7 @@ public static class SpeechCourseLanguage
     private static readonly Regex EnglishAcademicCourseCodeRegex = new(
         @"^(?:ENT|PEN|ENG)(?:$|[_-]|\d{3}(?!\d))",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled,
-        TimeSpan.FromMilliseconds(100));
+        TimeSpan.FromMilliseconds(500));
 
     /// <summary>
     /// Chương trình hoặc môn học tiếng Anh (ENT, ENT403, PEN, PEN401...) dùng STT tiếng Anh; khớp ExamDistributionModes.
@@ -53,14 +53,31 @@ public static class SpeechCourseLanguage
         {
             var trimmedProgram = academicProgramCode.Trim();
             if (ExamDistributionModes.IsEnglishDistributionCode(trimmedProgram)
-                || EnglishAcademicCourseCodeRegex.IsMatch(trimmedProgram))
+                || SafeMatchesEnglishAcademicCode(trimmedProgram))
             {
                 return true;
             }
         }
 
         return !string.IsNullOrWhiteSpace(courseCode)
-            && EnglishAcademicCourseCodeRegex.IsMatch(courseCode.Trim());
+            && SafeMatchesEnglishAcademicCode(courseCode.Trim());
+    }
+
+    private static bool SafeMatchesEnglishAcademicCode(string code)
+    {
+        if (code.Length == 0 || code.Length > 64)
+        {
+            return false;
+        }
+
+        try
+        {
+            return EnglishAcademicCourseCodeRegex.IsMatch(code);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return false;
+        }
     }
 
     public static bool IsEnglishHint(string? vocabularyHint) =>
@@ -177,6 +194,23 @@ public static class TranscriptHelper
         }
     }
 
+    private static string SafeTrimPunctuation(string input)
+    {
+        if (string.IsNullOrWhiteSpace(input))
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            return PunctuationTrimRegex.Replace(input, string.Empty).Trim();
+        }
+        catch (System.Text.RegularExpressions.RegexMatchTimeoutException)
+        {
+            return input.Trim();
+        }
+    }
+
     public static bool IsNoiseHallucination(string? text)
     {
         if (string.IsNullOrWhiteSpace(text))
@@ -191,7 +225,7 @@ public static class TranscriptHelper
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant).Trim();
         // 1. Kiểm tra nhanh khi cả văn bản sau khi khử lặp trùng khớp với mẫu ảo giác tiếng ồn
         var collapsedAll = CollapseRepetitions(trimmed);
-        var coreAll = PunctuationTrimRegex.Replace(collapsedAll, string.Empty).Trim();
+        var coreAll = SafeTrimPunctuation(collapsedAll);
         if (string.IsNullOrWhiteSpace(coreAll) || SafeIsNoiseMatch(coreAll))
         {
             return true;
@@ -212,7 +246,7 @@ public static class TranscriptHelper
         foreach (var s in sentences)
         {
             var collapsedSentence = CollapseRepetitions(s);
-            var core = PunctuationTrimRegex.Replace(collapsedSentence, string.Empty).Trim();
+            var core = SafeTrimPunctuation(collapsedSentence);
             if (string.IsNullOrWhiteSpace(core))
             {
                 continue;
@@ -364,7 +398,7 @@ public static class TranscriptHelper
     private static readonly Regex WhitespaceNormalizeRegex = new(
         @"\s+",
         RegexOptions.Compiled,
-        TimeSpan.FromMilliseconds(200));
+        TimeSpan.FromMilliseconds(500));
 
     public static int VerifiedTranscriptCacheCount
     {
