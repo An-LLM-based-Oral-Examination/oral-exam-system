@@ -24,7 +24,7 @@ public static partial class RecoveryGate
     internal static async Task<bool> BlocksUpload(IApplicationDbContext db, Guid ticket, Guid question,
         Guid? item, int turn, string? hash, CancellationToken ct)
     {
-        var locks = await db.ExamRecoveryIncidents.AsNoTracking().Where(i =>
+        var locks = await db.OperationalIncidents().AsNoTracking().Where(i =>
             i.TicketId == ticket && i.QuestionId == question && i.QuestionItemId == item &&
             (i.Kind == "SYNC_TIMEOUT" || i.Kind == "UPLOAD_PENDING") && i.CaptureId != null)
             .Select(i => new { i.CaptureId, i.Status, i.ConsumedAt }).ToListAsync(ct);
@@ -60,7 +60,7 @@ public sealed partial class RecoveryHandler
         };
         if (next == null) return Fail("INVALID_DECISION");
         // One operational request per ticket/kind/stage. Each answer keeps its own single-use permit and audit.
-        var group = await db.ExamRecoveryIncidents.Where(i => i.TicketId == ticket.Id && i.Kind == incident.Kind &&
+        var group = await db.OperationalIncidents().Where(i => i.TicketId == ticket.Id && i.Kind == incident.Kind &&
             i.Status == incident.Status).ToListAsync(ct);
         if (next == "LATE_ALLOWED" && group.Any(i => i.QuestionId.HasValue &&
             (RecoveryGate.Hash(i.CaptureId) is not { Length: 64 } hash || !hash.All(Uri.IsHexDigit))))

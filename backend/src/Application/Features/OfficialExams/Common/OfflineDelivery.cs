@@ -18,14 +18,21 @@ internal static class OfflineDelivery
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             $"{t.Id}|{t.DeviceUnlockCount}|{t.DeviceId}|{key}")));
 
-    private static IQueryable<AuditLog> Anchors(IApplicationDbContext db, Guid id) =>
-        db.AuditLogs.AsNoTracking().Where(x => x.EntityName == "StudentExamTicket" && x.EntityId == id && x.Action == Action);
+    private static IQueryable<AuditLog> Anchors(IApplicationDbContext db, Guid id, DateTime attemptStartedAtUtc)
+    {
+        var floorUtc = TicketSectionClockHelper.AsUtc(attemptStartedAtUtc);
+        return db.AuditLogs.AsNoTracking().Where(x =>
+            x.EntityName == "StudentExamTicket"
+            && x.EntityId == id
+            && x.Action == Action
+            && x.CreatedAt >= floorUtc);
+    }
 
     internal static async Task Register(IApplicationDbContext db, StudentExamTicket ticket, string key, DateTime now, CancellationToken ct)
     {
-        if (key.Length != 124 || ticket.ExamDeadlineUtc <= now) return;
+        if (key.Length != 124 || !ticket.ExamStartedAt.HasValue || ticket.ExamDeadlineUtc <= now) return;
         var binding = Binding(ticket, key);
-        var rows = await Anchors(db, ticket.Id).Select(x => x.NewValues).Take(32).ToListAsync(ct);
+        var rows = await Anchors(db, ticket.Id, ticket.ExamStartedAt.Value).Select(x => x.NewValues).Take(32).ToListAsync(ct);
         if (rows.Count >= 32 || rows.Contains(binding)) return;
         db.AuditLogs.Add(new AuditLog { UserId = ticket.StudentId, EntityName = "StudentExamTicket",
             EntityId = ticket.Id, Action = Action, CreatedAt = now, NewValues = binding });
@@ -71,7 +78,7 @@ internal static class OfflineDelivery
             .Where(x => x.HasValue).Select(x => TicketSectionClockHelper.AsUtc(x!.Value)).Min();
         if (now < deadline || now > deadline.AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds)) return null;
         var binding = Binding(ticket, seal.Key);
-        var anchors = await Anchors(db, ticket.Id).Select(x => new { x.CreatedAt, x.NewValues }).Take(32).ToListAsync(ct);
+        var anchors = await Anchors(db, ticket.Id, ticket.ExamStartedAt.Value).Select(x => new { x.CreatedAt, x.NewValues }).Take(32).ToListAsync(ct);
         var anchor = anchors.OrderBy(x => x.CreatedAt).FirstOrDefault(x => x.NewValues == binding);
         if (anchor == null || anchor.CreatedAt < ticket.ExamStartedAt) return null;
         var captured = TicketSectionClockHelper.AsUtc(anchor.CreatedAt).AddMilliseconds(seal.ElapsedMs);

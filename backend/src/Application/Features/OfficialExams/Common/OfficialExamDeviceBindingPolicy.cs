@@ -46,11 +46,25 @@ public static class OfficialExamDeviceBindingPolicy
             return false;
         }
 
-        var unlockLogs = await context.AuditLogs
+        var latestMakeupVoidAt = await context.AuditLogs
             .AsNoTracking()
-            .Where(a => a.Action == "OFFICIAL_TICKET_DEVICE_UNLOCKED" && a.EntityId == ticket.Id)
+            .Where(a => a.Action == "OFFICIAL_TICKET_VOIDED_FOR_MAKEUP"
+                && a.EntityName == "student_exam_tickets"
+                && a.EntityId == ticket.Id)
+            .Select(a => (DateTime?)a.CreatedAt)
+            .MaxAsync(cancellationToken);
+
+        var rawUnlockLogs = await context.AuditLogs
+            .AsNoTracking()
+            .Where(a => a.Action == "OFFICIAL_TICKET_DEVICE_UNLOCKED"
+                && a.EntityName == "student_exam_tickets"
+                && a.EntityId == ticket.Id)
             .Select(a => new { a.NewValues, a.CreatedAt })
             .ToListAsync(cancellationToken);
+
+        var unlockLogs = rawUnlockLogs
+            .Where(l => MatchesCurrentShiftOrAttempt(l.NewValues, l.CreatedAt, ticket.ShiftId, latestMakeupVoidAt))
+            .ToList();
 
         if (unlockLogs.Count == 0)
         {
@@ -113,6 +127,35 @@ public static class OfficialExamDeviceBindingPolicy
         {
             return false;
         }
+    }
+
+    private static bool MatchesCurrentShiftOrAttempt(
+        string? json,
+        DateTime createdAtUtc,
+        Guid currentShiftId,
+        DateTime? latestMakeupVoidAtUtc)
+    {
+        if (!string.IsNullOrWhiteSpace(json))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(json);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object
+                    && doc.RootElement.TryGetProperty("shiftId", out var shiftProp)
+                    && shiftProp.ValueKind == JsonValueKind.String
+                    && Guid.TryParse(shiftProp.GetString(), out var loggedShiftId)
+                    && loggedShiftId != Guid.Empty)
+                {
+                    return loggedShiftId == currentShiftId;
+                }
+            }
+            catch (JsonException)
+            {
+                // Fall back to timestamp isolation below for malformed or legacy entries.
+            }
+        }
+
+        return !latestMakeupVoidAtUtc.HasValue || createdAtUtc >= latestMakeupVoidAtUtc.Value;
     }
 
     private static int TryReadDeviceUnlockCount(string? json)

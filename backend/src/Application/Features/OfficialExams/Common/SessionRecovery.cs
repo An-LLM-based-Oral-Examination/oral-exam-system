@@ -82,7 +82,7 @@ public sealed partial class RecoveryHandler
             Consider(ticket.LastSyncAt);
         }
 
-        var priorConsumed = await db.ExamRecoveryIncidents
+        var priorConsumed = await db.OperationalIncidents()
             .AsNoTracking()
             .Where(i => i.TicketId == ticket.Id && i.Kind == "SESSION_INTERRUPTED" && i.Id != currentIncidentId)
             .MaxAsync(i => i.ConsumedAt, ct);
@@ -140,7 +140,7 @@ public sealed partial class RecoveryHandler
         var until = item.ReportedAt == default || item.ReportedAt > now
             ? now
             : TicketSectionClockHelper.AsUtc(item.ReportedAt);
-        var consumed = await db.ExamRecoveryIncidents
+        var consumed = await db.OperationalIncidents()
             .Where(i => i.TicketId == ticket.Id && i.Kind == "SESSION_INTERRUPTED" && i.Id != item.Id)
             .MaxAsync(i => i.ConsumedAt, ct);
         var lowerBound = consumed.HasValue && TicketSectionClockHelper.AsUtc(consumed.Value) > start
@@ -433,7 +433,7 @@ public sealed partial class RecoveryHandler
         if (ticket.IsLocked || ticket.Status != ExamTicketStatus.InProgress || ticket.Shift.Status != ExamShiftWindow.InProgress)
             return Fail("INCIDENT_NOT_OPEN");
         var now = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
-        var items = await db.ExamRecoveryIncidents.Where(i => i.TicketId == ticket.Id).ToListAsync(ct);
+        var items = await db.OperationalIncidents().Where(i => i.TicketId == ticket.Id).ToListAsync(ct);
         var item = PendingSession(items) ?? OpenSession(ticket, Guid.NewGuid(), now);
         return await DecideSession(ticket, item, req.ActorId, req.Decision, false, now, ct);
     }

@@ -577,7 +577,7 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
         var remainingStrikes = Math.Max(0, OfficialExamRules.WindowBlurLockThreshold - blurCount);
         var remainingExamSeconds = TicketSectionClockHelper.ComputeRemainingSeconds(effectiveExamDeadline, nowUtc);
 
-        var latestSessionIncident = await _context.ExamRecoveryIncidents
+        var latestSessionIncident = await _context.OperationalIncidents()
             .AsNoTracking()
             .Where(i => i.TicketId == ticket.Id && i.Kind == "SESSION_INTERRUPTED")
             .OrderByDescending(i => i.ConsumedAt ?? i.ReportedAt)
@@ -685,6 +685,7 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
             RecoveryMode: workstationRecoveryMode,
             FrozenRemainingSeconds: workstationFrozenRemainingSeconds,
             FrozenRemainingSlotSeconds: workstationFrozenRemainingSlotSeconds,
-            ShiftEndTimeUtc: workstationShiftEndTimeUtc));
+            ShiftEndTimeUtc: workstationShiftEndTimeUtc,
+            StorageNamespace: TicketConfiguration.StorageNamespace(ticket)));
     }
 }

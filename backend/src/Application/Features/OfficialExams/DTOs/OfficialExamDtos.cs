@@ -904,7 +904,8 @@ public sealed record ExamTicketResponse(
     string CheckInPhotoPolicy = OralExamination.Domain.Enums.CheckInPhotoPolicy.Disabled,
     string DirectCheckInVerificationStatus = OralExamination.Domain.Enums.DirectCheckInVerificationStatus.None,
     DateTime? DirectCheckInVerificationRequestedAtUtc = null,
-    DateTime? DirectCheckInVerificationConfirmedAtUtc = null);
+    DateTime? DirectCheckInVerificationConfirmedAtUtc = null,
+    string? StorageNamespace = null);
 
 public sealed class CheckInExamTicketRequest
 {
@@ -1065,7 +1066,8 @@ public sealed record StudentWorkstationTicketResponse(
     string? RecoveryMode = null,
     int? FrozenRemainingSeconds = null,
     int? FrozenRemainingSlotSeconds = null,
-    DateTime? ShiftEndTimeUtc = null);
+    DateTime? ShiftEndTimeUtc = null,
+    string? StorageNamespace = null);
 
 public sealed record OfficialExamTicketStateResponse(
     Guid TicketId,
@@ -1106,7 +1108,8 @@ public sealed record OfficialExamTicketStateResponse(
     string? RecoveryMode = null,
     int? FrozenRemainingSeconds = null,
     int? FrozenRemainingSlotSeconds = null,
-    DateTime? ShiftEndTimeUtc = null);
+    DateTime? ShiftEndTimeUtc = null,
+    string? StorageNamespace = null);
 
 public sealed record RequestDirectCheckInVerificationRequest(string? Reason);
 

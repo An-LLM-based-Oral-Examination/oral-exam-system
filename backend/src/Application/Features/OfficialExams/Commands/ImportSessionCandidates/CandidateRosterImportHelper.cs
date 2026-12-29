@@ -164,6 +164,7 @@ internal static class CandidateRosterImportEvaluator
 
             var sessionTicketsQuery = context.StudentExamTickets.Where(t => sessionShiftIds.Contains(t.ShiftId));
             var hasEvidenceOrAttendanceHistory = hasPublishedOrStartedShift
+                || await ShiftMutationGuard.HasMakeupAuditHistoryAsync(context, sessionTicketsQuery, cancellationToken)
                 || await ShiftMutationGuard.HasProtectedTicketActivityAsync(context, sessionTicketsQuery, cancellationToken)
                 || await context.ExamQuestionSubmissions.AsNoTracking().AnyAsync(
                     sub => sessionTicketsQuery.Any(t => t.Id == sub.TicketId), cancellationToken)

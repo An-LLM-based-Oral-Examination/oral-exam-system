@@ -354,7 +354,7 @@ public sealed class CompleteTicketSectionCommandHandler(
             if (isTimedOut || request.OfflineCompletedAtUtc.HasValue)
             {
                 var resumed = ticket.CompensatedSeconds > 0
-                    ? await context.ExamRecoveryIncidents.AsNoTracking()
+                    ? await context.OperationalIncidents().AsNoTracking()
                         .Where(i => i.TicketId == ticket.Id && i.Kind == "SESSION_INTERRUPTED" &&
                             i.Status == "RESUMED" && i.ConsumedAt != null && i.CompensationSeconds > 0 &&
                             i.DetectedAt >= completedAt)

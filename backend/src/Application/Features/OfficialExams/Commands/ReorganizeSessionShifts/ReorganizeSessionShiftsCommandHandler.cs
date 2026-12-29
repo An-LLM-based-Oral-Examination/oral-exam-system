@@ -648,6 +648,15 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
                 "BAD_REQUEST: Vui lòng chọn ít nhất một phòng đích (RecipientShiftIds) để nhận thí sinh chuyển sang.");
         }
 
+        if (normalizedMode == DissolveStudentModes.ReturnToWaitingList && sourceTickets.Count > 0)
+        {
+            var sourceTicketsForDeleteQuery = context.StudentExamTickets.Where(t => sourceIdSet.Contains(t.ShiftId));
+            if (await ShiftMutationGuard.HasMakeupAuditHistoryAsync(context, sourceTicketsForDeleteQuery, cancellationToken))
+            {
+                return Result<ReorganizeSessionShiftsResponse>.Failure(ShiftMutationGuard.MakeupAuditDeleteBlockedError);
+            }
+        }
+
         var recipientShifts = new List<RealExamSessionShift>(distinctRecipientIds.Count);
         if (normalizedMode == DissolveStudentModes.RedistributeToShifts && distinctRecipientIds.Count > 0)
         {

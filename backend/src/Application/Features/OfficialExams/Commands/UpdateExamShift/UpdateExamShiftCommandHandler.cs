@@ -286,8 +286,15 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
 
                 if (evictedTickets.Count > 0)
                 {
+                    var evictedTicketIdList = evictedTickets.Select(ticket => ticket.Id).ToList();
+                    var evictedTicketsQuery = context.StudentExamTickets.Where(ticket => evictedTicketIdList.Contains(ticket.Id));
+                    if (await ShiftMutationGuard.HasMakeupAuditHistoryAsync(context, evictedTicketsQuery, ct))
+                    {
+                        return Result.Failure(ShiftMutationGuard.MakeupAuditDeleteBlockedError);
+                    }
+
                     context.StudentExamTickets.RemoveRange(evictedTickets);
-                    evictedTicketIds = evictedTickets.Select(ticket => ticket.Id).ToArray();
+                    evictedTicketIds = evictedTicketIdList.ToArray();
                 }
 
                 var occupiedValidSeats = survivingTickets

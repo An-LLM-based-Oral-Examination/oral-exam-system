@@ -172,7 +172,7 @@ public sealed class GetOfficialExamTicketStateQueryHandler(
         var shiftCeilingUtc = ticket.Shift is not null && ticket.Shift.EndTime != default
             ? TicketSectionClockHelper.AsUtc(ExamShiftWindow.EndFor(ticket, ticket.Shift))
             : (DateTime?)null;
-        var latestSessionIncident = await context.ExamRecoveryIncidents
+        var latestSessionIncident = await context.OperationalIncidents()
             .AsNoTracking()
             .Where(i => i.TicketId == ticket.Id && i.Kind == "SESSION_INTERRUPTED")
             .OrderByDescending(i => i.ConsumedAt ?? i.ReportedAt)
@@ -247,6 +247,7 @@ public sealed class GetOfficialExamTicketStateQueryHandler(
             RecoveryMode: ticketStateRecoveryMode,
             FrozenRemainingSeconds: ticketStateFrozenRemainingSeconds,
             FrozenRemainingSlotSeconds: ticketStateFrozenRemainingSlotSeconds,
-            ShiftEndTimeUtc: shiftEndTimeUtc));
+            ShiftEndTimeUtc: shiftEndTimeUtc,
+            StorageNamespace: TicketConfiguration.StorageNamespace(ticket)));
     }
 }

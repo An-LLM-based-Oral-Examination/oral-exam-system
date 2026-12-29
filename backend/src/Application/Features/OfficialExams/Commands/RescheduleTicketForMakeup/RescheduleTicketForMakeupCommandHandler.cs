@@ -430,6 +430,15 @@ public sealed class RescheduleTicketForMakeupCommandHandler(
                 i.Id,
                 i.Kind,
                 i.Status,
+                i.CompensationSeconds,
+                i.QuestionId,
+                i.QuestionItemId,
+                i.CaptureId,
+                i.DetectedAt,
+                i.ReportedAt,
+                i.ResolvedBy,
+                i.ResolvedAt,
+                i.ConsumedAt,
                 i.Reason
             }).ToList(),
             OrphanedR2Keys = candidateKeys
@@ -447,11 +456,23 @@ public sealed class RescheduleTicketForMakeupCommandHandler(
 
         foreach (var incident in incidents)
         {
-            if (incident.Status is "OPEN" or "FORWARDED" or "APPROVED")
+            if (!string.Equals(incident.Status, RecoveryGate.VoidedMakeupStatus, StringComparison.Ordinal))
             {
-                incident.Status = "VOIDED_MAKEUP";
-                incident.ResolvedBy = request.ActorUserId;
-                incident.ResolvedAt = nowUtc;
+                var priorStatus = incident.Status;
+                incident.Status = RecoveryGate.VoidedMakeupStatus;
+                incident.ResolvedBy ??= request.ActorUserId;
+                incident.ResolvedAt ??= nowUtc;
+                _context.AuditLogs.Add(new AuditLog
+                {
+                    Id = Guid.NewGuid(),
+                    EntityName = "exam_recovery_incidents",
+                    EntityId = incident.Id,
+                    UserId = request.ActorUserId,
+                    Action = RecoveryGate.VoidedMakeupStatus,
+                    OldValues = priorStatus,
+                    NewValues = JsonSerializer.Serialize(new RecoveryDecision(RecoveryGate.VoidedMakeupStatus, trimmedReason)),
+                    CreatedAt = nowUtc
+                });
             }
         }
 

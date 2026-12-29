@@ -15,9 +15,13 @@ using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Commands.UpdateExamShiftStatus;
 
-public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext context)
+public sealed class UpdateExamShiftStatusCommandHandler(
+    IApplicationDbContext context,
+    TimeProvider? clock = null)
     : IRequestHandler<UpdateExamShiftStatusCommand, Result<ExamShiftResponse>>
 {
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+
     public async Task<Result<ExamShiftResponse>> Handle(
         UpdateExamShiftStatusCommand request,
         CancellationToken cancellationToken)
@@ -166,7 +170,7 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
                     }
                 }
 
-                var openAtUtc = DateTime.UtcNow;
+                var openAtUtc = _clock.GetUtcNow().UtcDateTime;
                 if (shift.EndTime != default && openAtUtc >= TicketSectionClockHelper.AsUtc(shift.EndTime))
                 {
                     return Result<ExamShiftResponse>.Failure(
@@ -258,7 +262,7 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
                         "CONFLICT: Ca thi phải đang diễn ra trước khi kết thúc.");
                 }
 
-                var closedAtUtc = DateTime.UtcNow;
+                var closedAtUtc = _clock.GetUtcNow().UtcDateTime;
                 if (await RecoveryGate.BlocksClose(context, shift.Id, ct, closedAtUtc))
                     return Result<ExamShiftResponse>.Failure("CONFLICT: Còn vé đang đồng bộ, chưa nộp xong hoặc có sự cố chưa xử lý. Kiểm tra danh sách nhận bài trước khi đóng ca.");
                 closeFinalization = await OfficialExamShiftCloseHelper.FinalizeInProgressTicketsAsync(
@@ -320,6 +324,11 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
                 if (hasProtectedActivity || hasSubmissions || hasAntiCheatLogs || hasAppeals)
                 {
                     return Result<ExamShiftResponse>.Failure("CONFLICT: Ca thi đã có thí sinh điểm danh/đang thi, có ảnh xác minh, bài nộp, nhật ký giám sát, đơn phúc khảo hoặc vé đã khóa, không thể hủy.");
+                }
+
+                if (await ShiftMutationGuard.HasMakeupAuditHistoryAsync(context, shiftTicketsQuery, ct))
+                {
+                    return Result<ExamShiftResponse>.Failure(ShiftMutationGuard.MakeupAuditDeleteBlockedError);
                 }
 
                 var scheduledTickets = await shiftTicketsQuery.ToListAsync(ct);
@@ -385,7 +394,7 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
                         revokedTicketIds = scheduledTickets.Select(t => t.Id).ToArray(),
                         updatedRequiredSetCount
                     }),
-                    CreatedAt = DateTime.UtcNow
+                    CreatedAt = _clock.GetUtcNow().UtcDateTime
                 });
 
                 await context.SaveChangesAsync(ct);

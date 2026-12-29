@@ -112,7 +112,8 @@ public sealed record OfficialExamSubmissionStatusResponse(
     int GradedSubmissions,
     int FailedSubmissions,
     string? ExamConfigVersion = null,
-    IReadOnlyList<RequiredAnswerReceipt>? RequiredAnswers = null);
+    IReadOnlyList<RequiredAnswerReceipt>? RequiredAnswers = null,
+    string? StorageNamespace = null);
 
 public sealed record RequiredAnswerReceipt(
     Guid QuestionId, Guid? QuestionItemId, int FollowUpIndex, string State,

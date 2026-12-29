@@ -545,6 +545,7 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
             CheckInPhotoPolicy: resolvedCheckInPhotoPolicy,
             DirectCheckInVerificationStatus: ticket.DirectCheckInVerificationStatus,
             DirectCheckInVerificationRequestedAtUtc: ticket.DirectCheckInVerificationRequestedAt,
-            DirectCheckInVerificationConfirmedAtUtc: ticket.DirectCheckInVerificationConfirmedAt);
+            DirectCheckInVerificationConfirmedAtUtc: ticket.DirectCheckInVerificationConfirmedAt,
+            StorageNamespace: TicketConfiguration.StorageNamespace(ticket));
     }
 }

@@ -9,6 +9,9 @@ namespace OralExamination.Application.Features.OfficialExams.Commands;
 
 internal static class ShiftMutationGuard
 {
+    public const string MakeupAuditDeleteBlockedError =
+        "CONFLICT: MAKEUP_AUDIT_HISTORY_PROTECTED: Vé thi đang lưu giữ hồ sơ kiểm toán của lượt thi trước đã hủy để xếp thi bù. Vui lòng chuyển vé sang phòng thi khác thay vì xóa vé hoặc hủy phòng.";
+
     public static async Task<string?> Conflict(IApplicationDbContext context, RealExamSessionShift shift,
         bool deleting, CancellationToken cancellationToken,
         bool allowRevokeUnusedTickets = false,
@@ -28,7 +31,30 @@ internal static class ShiftMutationGuard
         if (deleting && !allowRevokeUnusedTickets && await tickets.AnyAsync(cancellationToken)) return ShiftMutationErrors.HasTickets;
         if (await HasProtectedTicketActivityAsync(context, tickets, cancellationToken))
             return ShiftMutationErrors.HasUsedTickets;
+        if (deleting && allowRevokeUnusedTickets && await HasMakeupAuditHistoryAsync(context, tickets, cancellationToken))
+            return MakeupAuditDeleteBlockedError;
         return null;
+    }
+
+    internal static async Task<bool> HasMakeupAuditHistoryAsync(
+        IApplicationDbContext context,
+        IQueryable<StudentExamTicket> tickets,
+        CancellationToken cancellationToken)
+    {
+        if (await context.ExamRecoveryIncidents.AsNoTracking().AnyAsync(
+                incident => incident.Status == RecoveryGate.VoidedMakeupStatus
+                    && tickets.Any(ticket => ticket.Id == incident.TicketId),
+                cancellationToken))
+        {
+            return true;
+        }
+
+        return await context.AuditLogs.AsNoTracking().AnyAsync(
+            log => log.Action == "OFFICIAL_TICKET_VOIDED_FOR_MAKEUP"
+                && log.EntityName == "student_exam_tickets"
+                && log.EntityId.HasValue
+                && tickets.Any(ticket => ticket.Id == log.EntityId.Value),
+            cancellationToken);
     }
 
     internal static async Task<bool> HasProtectedTicketActivityAsync(
@@ -61,7 +87,7 @@ internal static class ShiftMutationGuard
             return true;
         }
 
-        if (await context.ExamRecoveryIncidents.AsNoTracking().AnyAsync(
+        if (await context.OperationalIncidents().AsNoTracking().AnyAsync(
             incident => tickets.Any(ticket => ticket.Id == incident.TicketId), cancellationToken))
         {
             return true;
@@ -88,12 +114,20 @@ internal static class ShiftMutationGuard
         CancellationToken cancellationToken)
     {
         var inProgressStatus = "status=" + ExamTicketStatus.InProgress;
+        var latestMakeupVoidAt = await context.AuditLogs.AsNoTracking()
+            .Where(log => log.Action == "OFFICIAL_TICKET_VOIDED_FOR_MAKEUP"
+                && log.EntityName == "student_exam_tickets"
+                && log.EntityId == ticketId)
+            .Select(log => (DateTime?)log.CreatedAt)
+            .MaxAsync(cancellationToken);
+
         // Old/NewValues use a JSONB value converter. Filter by ticket in SQL,
         // then inspect decoded strings; SQL LIKE on the JSONB column is not supported.
         var attendanceHistory = await context.AuditLogs.AsNoTracking()
             .Where(log => log.Action == "PROCTOR_ATTENDANCE_UPDATED"
                 && log.EntityName == "student_exam_tickets"
-                && log.EntityId == ticketId)
+                && log.EntityId == ticketId
+                && (!latestMakeupVoidAt.HasValue || log.CreatedAt > latestMakeupVoidAt.Value))
             .Select(log => new { log.OldValues, log.NewValues })
             .ToListAsync(cancellationToken);
 
@@ -110,9 +144,29 @@ internal static class ShiftMutationGuard
         // then inspect decoded strings; SQL LIKE on the JSONB column is not supported.
         var attendanceHistory = await context.AuditLogs.AsNoTracking()
             .Where(log => log.Action == "PROCTOR_ATTENDANCE_UPDATED"
-                && log.EntityName == "student_exam_tickets" && tickets.Any(ticket => ticket.Id == log.EntityId))
-            .Select(log => new { log.OldValues, log.NewValues }).ToListAsync(cancellationToken);
-        return attendanceHistory.Any(log => MatchesInProgressAttendance(log.OldValues, log.NewValues, inProgressStatus));
+                && log.EntityName == "student_exam_tickets"
+                && log.EntityId.HasValue
+                && tickets.Any(ticket => ticket.Id == log.EntityId.Value))
+            .Select(log => new { TicketId = log.EntityId!.Value, log.CreatedAt, log.OldValues, log.NewValues })
+            .ToListAsync(cancellationToken);
+        if (attendanceHistory.Count == 0)
+        {
+            return false;
+        }
+
+        var makeupVoidCutoffs = (await context.AuditLogs.AsNoTracking()
+            .Where(log => log.Action == "OFFICIAL_TICKET_VOIDED_FOR_MAKEUP"
+                && log.EntityName == "student_exam_tickets"
+                && log.EntityId.HasValue
+                && tickets.Any(ticket => ticket.Id == log.EntityId.Value))
+            .Select(log => new { TicketId = log.EntityId!.Value, log.CreatedAt })
+            .ToListAsync(cancellationToken))
+            .GroupBy(log => log.TicketId)
+            .ToDictionary(g => g.Key, g => g.Max(x => x.CreatedAt));
+
+        return attendanceHistory.Any(log =>
+            (!makeupVoidCutoffs.TryGetValue(log.TicketId, out var voidAt) || log.CreatedAt > voidAt)
+            && MatchesInProgressAttendance(log.OldValues, log.NewValues, inProgressStatus));
     }
 
     private static bool MatchesInProgressAttendance(string? oldValues, string? newValues, string inProgressStatus) =>

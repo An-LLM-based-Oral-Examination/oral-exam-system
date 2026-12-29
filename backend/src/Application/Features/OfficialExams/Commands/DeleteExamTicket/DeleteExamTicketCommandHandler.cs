@@ -129,6 +129,11 @@ public sealed class DeleteExamTicketCommandHandler(IApplicationDbContext context
                 "CONFLICT: Vé thi đã được điểm danh, gắn thiết bị, có ảnh xác minh, yêu cầu thoát khẩn cấp, đơn phúc khảo, nộp bài hoặc hậu kiểm, không thể xóa.");
         }
 
+        if (await ShiftMutationGuard.HasMakeupAuditHistoryAsync(context, singleTicketQuery, cancellationToken))
+        {
+            return Result.Failure(ShiftMutationGuard.MakeupAuditDeleteBlockedError);
+        }
+
         var oldValues = JsonSerializer.Serialize(new
         {
             ticket.Id,

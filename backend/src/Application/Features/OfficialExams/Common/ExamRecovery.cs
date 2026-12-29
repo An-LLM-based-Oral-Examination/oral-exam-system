@@ -21,6 +21,8 @@ public sealed record RecoveryRequest(Guid ActorId, Guid TargetId, SyncReport? Re
 
 public static partial class RecoveryGate
 {
+    public const string VoidedMakeupStatus = "VOIDED_MAKEUP";
+
     // The server must already possess exactly this text. No client timestamp extends the editing window.
     public static bool CanFinalizeSavedDraft(StudentExamTicket ticket, ExamQuestionSubmission? saved,
         string? text, int? version, TicketSectionState? section, TicketSlotState? slot, DateTime now)
@@ -55,7 +57,7 @@ public static partial class RecoveryGate
     {
         if (hash is not { Length: 64 }) return Task.FromResult<ExamRecoveryIncident?>(null);
         var normalizedHash = DeliveryKey(hash, followUpIndex);
-        return db.ExamRecoveryIncidents.FirstOrDefaultAsync(i => i.TicketId == ticket && i.QuestionId == question &&
+        return db.OperationalIncidents().FirstOrDefaultAsync(i => i.TicketId == ticket && i.QuestionId == question &&
             i.QuestionItemId == item && (i.Kind == "SYNC_TIMEOUT" || i.Kind == "UPLOAD_PENDING") && i.Status == "LATE_ALLOWED" &&
             i.CaptureId != null && i.CaptureId.ToLower() == normalizedHash && i.ConsumedAt == null, ct);
     }
@@ -80,7 +82,7 @@ public static partial class RecoveryGate
         var syncingTickets = await db.StudentExamTickets.AsNoTracking()
             .Where(t => t.ShiftId == shiftId
                 && t.Status == ExamTicketStatus.InProgress
-                && (t.PendingAnswerCount > 0 || t.LastSyncAt != null || t.ResumeState == "SYNC_ONLY" || t.ResumeState == "SEALED_SYNC"))
+                && (t.PendingAnswerCount > 0 || t.LastSyncAt != null || t.CompensatedSeconds > 0 || t.ResumeState == "SYNC_ONLY" || t.ResumeState == "SEALED_SYNC"))
             .Select(t => new { t.CompensatedSeconds, t.ExamDeadlineUtc, ShiftEndTime = t.Shift.EndTime })
             .ToListAsync(ct);
         if (syncingTickets.Count == 0) return false;
@@ -108,9 +110,12 @@ public static partial class RecoveryGate
             ((i.Kind == "SESSION_INTERRUPTED" && (i.Status == "OPEN" || i.Status == "FORWARDED")) ||
              ((i.Kind == "SYNC_TIMEOUT" || i.Kind == "UPLOAD_PENDING" || i.Kind == "NO_VALID_RECORDING") && (i.Status == "OPEN" || i.Status == "UPLOAD_REJECTED" || i.Status == "FORWARDED" || i.Status == "LATE_ALLOWED"))), ct);
 
-    // Legacy recording requests are retained only for audit. V3 restores via SESSION_INTERRUPTED.
+    // Legacy recording requests and voided makeup incidents are retained only for audit.
     public static IQueryable<ExamRecoveryIncident> OperationalIncidents(this IApplicationDbContext db) =>
-        db.ExamRecoveryIncidents.Where(i => i.Kind != "RECORDING_INTERRUPTED" && i.Kind != "RECORDING_REFUND");
+        db.ExamRecoveryIncidents.Where(i =>
+            i.Kind != "RECORDING_INTERRUPTED"
+            && i.Kind != "RECORDING_REFUND"
+            && i.Status != VoidedMakeupStatus);
 }
 
 public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvider? clock = null)
@@ -529,7 +534,9 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
                 now);
 
         return Result<object>.Success(new {
-            ticketId = ticket.Id, ticket.Status, pendingCount = ticket.PendingAnswerCount, ticket.LastSyncAt,
+            ticketId = ticket.Id,
+            storageNamespace = TicketConfiguration.StorageNamespace(ticket),
+            ticket.Status, pendingCount = ticket.PendingAnswerCount, ticket.LastSyncAt,
             ticket.ResumeState, resumeIncidentId = PendingSession(incidents)?.Id ?? req.ResumeId,
             compensationSeconds = incidents.FirstOrDefault(i => i.Id == req.ResumeId)?.CompensationSeconds ?? 0,
             compensatedSeconds = ticket.CompensatedSeconds,
@@ -592,7 +599,7 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
         if ((!optionalNote && reason.Length == 0) || reason.Length > 500) return Fail("REASON_REQUIRED");
         input = input with { Reason = reason };
         var now = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
-        var i = await db.ExamRecoveryIncidents.SingleAsync(x => x.Id == req.TargetId, ct);
+        var i = await db.OperationalIncidents().SingleAsync(x => x.Id == req.TargetId, ct);
         if (i.Kind == "SESSION_INTERRUPTED")
             return await DecideSession(ticket, i, req.ActorId, input, eo, now, ct);
         if (i.Kind is "UPLOAD_PENDING" or "SYNC_TIMEOUT" or "NO_VALID_RECORDING")

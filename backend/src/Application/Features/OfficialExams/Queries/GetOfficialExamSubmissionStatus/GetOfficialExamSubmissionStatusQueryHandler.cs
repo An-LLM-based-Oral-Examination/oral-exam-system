@@ -51,7 +51,7 @@ public sealed class GetOfficialExamSubmissionStatusQueryHandler(IApplicationDbCo
                 .ToListAsync(cancellationToken);
             var roots = paper.SelectMany(q => q.Items.DefaultIfEmpty()
                 .Select(item => (q.ExamQuestionId, item)));
-            if (paper.Count > 0 && !await context.ExamRecoveryIncidents.AsNoTracking().AnyAsync(i =>
+            if (paper.Count > 0 && !await context.OperationalIncidents().AsNoTracking().AnyAsync(i =>
                     i.TicketId == ticket.Id && (i.Status == "OPEN" || i.Status == "FORWARDED" ||
                     i.Status == "UPLOAD_REJECTED" || i.Status == "LATE_ALLOWED" && i.QuestionId != null),
                     cancellationToken))
@@ -66,7 +66,9 @@ public sealed class GetOfficialExamSubmissionStatusQueryHandler(IApplicationDbCo
             submittedSubmissions.Count(x => x.GradingStatus is "pending" or "transcribing" or "transcribed"),
             submittedSubmissions.Count(x => x.GradingStatus is "ai_graded" or "audited"),
             submittedSubmissions.Count(x => x.GradingStatus == "failed"),
-            version, manifest));
+            version,
+            manifest,
+            TicketConfiguration.StorageNamespace(ticket)));
     }
 
     internal static IReadOnlyList<RequiredAnswerReceipt>? BuildManifest(

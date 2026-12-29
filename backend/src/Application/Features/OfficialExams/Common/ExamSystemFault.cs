@@ -9,7 +9,7 @@ internal static class ExamSystemFault
     // follow-up processing pauses its own clock and is not an interruption.
     internal static async Task<int> RemainingSecondsAsync(IApplicationDbContext db, Guid ticketId, CancellationToken ct)
     {
-        var interrupted = await db.ExamRecoveryIncidents
+        var interrupted = await db.OperationalIncidents()
             .Where(i => i.TicketId == ticketId && i.Kind == "SESSION_INTERRUPTED" && i.CompensationSeconds > 0)
             .SumAsync(i => i.CompensationSeconds, ct);
         var unavailable = await db.ExamQuestionSubmissions
