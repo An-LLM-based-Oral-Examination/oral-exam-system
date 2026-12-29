@@ -114,15 +114,23 @@ public sealed partial class RecoveryHandler
     // Freeze the decision at forwarding, while retaining recent outage evidence across brief
     // pre-forward recoveries and blocking post-recovery blips or spoofed rollback timestamps.
     private async Task<string> DetermineCause(StudentExamTicket ticket, ExamRecoveryIncident item,
-        DateTime now, CancellationToken ct, bool allowUpgradeUnknown = false)
+        DateTime now, CancellationToken ct, bool allowUpgradeUnknown = false,
+        DateTime? deviceDetectedAt = null,
+        bool hasPendingDeviceEmergencyExit = false,
+        bool hasPendingInvalidCaptureTime = false)
     {
-        var priorRow = await db.AuditLogs
+        var priorRow = db.AuditLogs.Local
             .Where(a => a.EntityName == CauseEvidence && a.EntityId == item.Id)
             .OrderByDescending(a => a.CreatedAt)
-            .FirstOrDefaultAsync(ct);
+            .FirstOrDefault()
+            ?? await db.AuditLogs
+                .Where(a => a.EntityName == CauseEvidence && a.EntityId == item.Id)
+                .OrderByDescending(a => a.CreatedAt)
+                .FirstOrDefaultAsync(ct);
+        var priorCause = priorRow?.Action;
         if (priorRow != null)
         {
-            if (!allowUpgradeUnknown || priorRow.Action is "SYSTEM" or "ROOM_INFRASTRUCTURE")
+            if (!allowUpgradeUnknown || priorRow.Action == "ROOM_INFRASTRUCTURE")
             {
                 return priorRow.Action;
             }
@@ -156,18 +164,30 @@ public sealed partial class RecoveryHandler
             .Select(a => (DateTime?)a.CreatedAt)
             .MaxAsync(ct);
 
-        var hasDeviceEmergencyExit = await db.AuditLogs
-            .AsNoTracking()
-            .AnyAsync(a => a.EntityName == DeviceEvidence
+        var hasDeviceEmergencyExit = hasPendingDeviceEmergencyExit
+            || db.AuditLogs.Local.Any(a => a.EntityName == DeviceEvidence
                 && a.EntityId == item.Id
-                && a.Action == "EMERGENCY_EXIT", ct);
+                && a.Action == "EMERGENCY_EXIT")
+            || await db.AuditLogs
+                .AsNoTracking()
+                .AnyAsync(a => a.EntityName == DeviceEvidence
+                    && a.EntityId == item.Id
+                    && a.Action == "EMERGENCY_EXIT", ct);
+
+        var hasInvalidCaptureTime = hasPendingInvalidCaptureTime
+            || db.AuditLogs.Local.Any(l => l.EntityName == Entity
+                && l.EntityId == item.Id
+                && l.Action == InvalidCaptureTime)
+            || await db.AuditLogs
+                .AsNoTracking()
+                .AnyAsync(l => l.EntityName == Entity
+                    && l.EntityId == item.Id
+                    && l.Action == InvalidCaptureTime, ct);
 
         var hasValidCaptureEvidence = !string.IsNullOrWhiteSpace(item.CaptureId)
             && item.QuestionId.HasValue
-            && item.DetectedAt != default
-            && !await db.AuditLogs
-                .AsNoTracking()
-                .AnyAsync(l => l.EntityName == Entity && l.EntityId == item.Id && l.Action == InvalidCaptureTime, ct);
+            && (deviceDetectedAt.HasValue || item.DetectedAt != default)
+            && !hasInvalidCaptureTime;
 
         var faultTimeline = await db.AuditLogs
             .AsNoTracking()
@@ -181,9 +201,11 @@ public sealed partial class RecoveryHandler
             .Select(a => new { a.Action, a.CreatedAt })
             .ToListAsync(ct);
 
-        var detectedAnchor = item.DetectedAt == default
-            ? until
-            : TicketSectionClockHelper.AsUtc(item.DetectedAt);
+        var detectedAnchor = deviceDetectedAt.HasValue
+            ? TicketSectionClockHelper.AsUtc(deviceDetectedAt.Value)
+            : (item.DetectedAt == default
+                ? until
+                : TicketSectionClockHelper.AsUtc(item.DetectedAt));
         DateTime? matchedFaultUtc = null;
         for (var idx = 0; idx < faultTimeline.Count; idx++)
         {
@@ -232,6 +254,11 @@ public sealed partial class RecoveryHandler
                     continue;
                 }
 
+                if (hasInvalidCaptureTime)
+                {
+                    continue;
+                }
+
                 if (hasValidCaptureEvidence && detectedAnchor > nextRecoveryUtc.Value)
                 {
                     continue;
@@ -248,9 +275,37 @@ public sealed partial class RecoveryHandler
             cause = "SYSTEM";
             item.DetectedAt = TicketSectionClockHelper.MaxUtc(matchedFaultUtc.Value, activityFloorUtc);
         }
-        else if (latestPersonalExitUtc.HasValue || hasDeviceEmergencyExit)
+        else
         {
-            cause = "PERSONAL";
+            if (latestPersonalExitUtc.HasValue || hasDeviceEmergencyExit)
+            {
+                cause = "PERSONAL";
+            }
+
+            if (priorCause == "SYSTEM")
+            {
+                var forwardAtUtc = db.AuditLogs.Local
+                    .Where(a => a.EntityName == Entity && a.EntityId == item.Id && a.Action == "FORWARD")
+                    .OrderByDescending(a => a.CreatedAt)
+                    .Select(a => (DateTime?)TicketSectionClockHelper.AsUtc(a.CreatedAt))
+                    .FirstOrDefault()
+                    ?? await db.AuditLogs
+                        .AsNoTracking()
+                        .Where(a => a.EntityName == Entity && a.EntityId == item.Id && a.Action == "FORWARD")
+                        .OrderByDescending(a => a.CreatedAt)
+                        .Select(a => (DateTime?)a.CreatedAt)
+                        .FirstOrDefaultAsync(ct);
+
+                var fallbackDetectedAt = forwardAtUtc.HasValue
+                    ? TicketSectionClockHelper.AsUtc(forwardAtUtc.Value)
+                    : (item.ReportedAt != default
+                        ? TicketSectionClockHelper.AsUtc(item.ReportedAt)
+                        : now);
+
+                item.DetectedAt = !hasInvalidCaptureTime && deviceDetectedAt.HasValue
+                    ? TicketSectionClockHelper.MinUtc(fallbackDetectedAt, TicketSectionClockHelper.AsUtc(deviceDetectedAt.Value))
+                    : fallbackDetectedAt;
+            }
         }
 
         if (priorRow != null)
@@ -305,9 +360,13 @@ public sealed partial class RecoveryHandler
         IncidentReport signal,
         DateTime now,
         DateTime activityFloorUtc,
-        bool allowFirstForwardedEvidence = false,
-        bool lockServerSystemTimestamp = false)
+        bool allowFirstForwardedEvidence,
+        bool lockServerSystemTimestamp,
+        out DateTime? validatedDeviceDetectedAt,
+        out bool addedInvalidCaptureTime)
     {
+        validatedDeviceDetectedAt = null;
+        addedInvalidCaptureTime = false;
         var canAttachStatus = item.Status == "OPEN" || (allowFirstForwardedEvidence && item.Status == "FORWARDED");
         if (!canAttachStatus || item.CaptureId != null || string.IsNullOrWhiteSpace(signal.CaptureId)
             || signal.QuestionId == null) return false;
@@ -322,6 +381,7 @@ public sealed partial class RecoveryHandler
         {
             AuditSession(item.Id, ticket.StudentId,
                 new RecoveryDecision(InvalidCaptureTime, "Thời điểm ghi âm không hợp lệ. Tính từ lúc giám thị chuyển yêu cầu."), now);
+            addedInvalidCaptureTime = true;
             return true;
         }
 
@@ -333,6 +393,7 @@ public sealed partial class RecoveryHandler
                 AuditSession(item.Id, ticket.StudentId,
                     new RecoveryDecision(InvalidCaptureTime,
                         $"Thời điểm phát hiện sự cố lùi quá {OfficialExamRules.MaxRecoveryDetectedRollbackSeconds} giây so với hoạt động xác thực gần nhất trên máy chủ. Tính từ lúc giám thị chuyển yêu cầu."), now);
+                addedInvalidCaptureTime = true;
                 return true;
             }
 
@@ -346,6 +407,7 @@ public sealed partial class RecoveryHandler
                 : detected;
         }
 
+        validatedDeviceDetectedAt = detected;
         return true;
     }
 
@@ -407,6 +469,8 @@ public sealed partial class RecoveryHandler
         {
             case "FORWARD" when !officer && ticket.Shift.ProctorUserId == actor && item.Status == "OPEN":
                 if (string.IsNullOrWhiteSpace(item.CaptureId) || item.QuestionId == null ||
+                    db.AuditLogs.Local.Any(l => l.EntityName == Entity && l.EntityId == item.Id &&
+                        l.Action == InvalidCaptureTime) ||
                     await db.AuditLogs.AnyAsync(l => l.EntityName == Entity && l.EntityId == item.Id &&
                         l.Action == InvalidCaptureTime, ct))
                     item.DetectedAt = now;

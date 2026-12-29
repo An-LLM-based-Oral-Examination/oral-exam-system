@@ -286,7 +286,9 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
                     now,
                     activityFloorUtc,
                     allowFirstForwardedEvidence,
-                    lockServerSystemTimestamp: priorForwardedCause == "SYSTEM");
+                    lockServerSystemTimestamp: priorForwardedCause == "SYSTEM",
+                    out var validatedDeviceDetectedAt,
+                    out var addedInvalidCaptureTime);
 
                 if (!hadPriorDeviceReport && current.Status is "OPEN" or "FORWARDED")
                 {
@@ -300,6 +302,7 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
                     });
                 }
 
+                var addedDeviceEmergencyExit = false;
                 if ((current.Status == "OPEN" || allowFirstForwardedEvidence) &&
                     interruption.EvidenceCode is "APP_CRASH" or "EMERGENCY_EXIT" or "DEVICE_POWER" or "NETWORK_LOSS" &&
                     !await db.AuditLogs.AnyAsync(a => a.EntityName == DeviceEvidence && a.EntityId == current.Id, ct))
@@ -312,11 +315,47 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
                         UserId = ticket.StudentId,
                         CreatedAt = now
                     });
+                    addedDeviceEmergencyExit = interruption.EvidenceCode == "EMERGENCY_EXIT";
                 }
 
-                if (attachedEvidence && current.Status == "FORWARDED")
+                if ((attachedEvidence || addedDeviceEmergencyExit) && current.Status == "FORWARDED")
                 {
-                    await DetermineCause(ticket, current, now, ct, allowUpgradeUnknown: true);
+                    var effectiveDeviceDetectedAt = validatedDeviceDetectedAt;
+                    if (!effectiveDeviceDetectedAt.HasValue && addedDeviceEmergencyExit && !addedInvalidCaptureTime)
+                    {
+                        var startedAt = TicketSectionClockHelper.AsUtc(ticket.ExamStartedAt!.Value);
+                        var verifiedFloorUtc = TicketSectionClockHelper.MaxUtc(startedAt, activityFloorUtc);
+                        var reportedDetectedAt = interruption.DetectedAt.UtcDateTime;
+                        if (reportedDetectedAt >= startedAt && reportedDetectedAt <= now)
+                        {
+                            if (reportedDetectedAt >= verifiedFloorUtc)
+                            {
+                                effectiveDeviceDetectedAt = reportedDetectedAt;
+                            }
+                            else if ((verifiedFloorUtc - reportedDetectedAt).TotalSeconds <= OfficialExamRules.MaxRecoveryDetectedRollbackSeconds)
+                            {
+                                effectiveDeviceDetectedAt = verifiedFloorUtc <= now ? verifiedFloorUtc : now;
+                            }
+                            else
+                            {
+                                effectiveDeviceDetectedAt = now;
+                            }
+                        }
+                        else
+                        {
+                            effectiveDeviceDetectedAt = now;
+                        }
+                    }
+
+                    await DetermineCause(
+                        ticket,
+                        current,
+                        now,
+                        ct,
+                        allowUpgradeUnknown: true,
+                        deviceDetectedAt: effectiveDeviceDetectedAt,
+                        hasPendingDeviceEmergencyExit: addedDeviceEmergencyExit,
+                        hasPendingInvalidCaptureTime: addedInvalidCaptureTime);
                 }
             }
         }

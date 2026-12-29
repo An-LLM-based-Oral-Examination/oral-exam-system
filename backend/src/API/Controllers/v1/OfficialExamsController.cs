@@ -315,7 +315,9 @@ public class OfficialExamsController : ControllerBase
                     request.AuditedScore ?? 0m,
                     request.OverrideReason ?? string.Empty,
                     request.CriterionDetails ?? request.CriteriaScores,
-                    request.SubmissionId),
+                    request.SubmissionId,
+                    IsAuditConfirmation: false,
+                    AcceptedPronunciationIds: request.AcceptedPronunciationIds),
                 cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : MapAuditScoreProblem(result.Error);

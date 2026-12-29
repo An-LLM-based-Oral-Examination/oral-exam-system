@@ -76,7 +76,7 @@ describe('ExaminationOfficerShiftMonitorPage refreshes submission state', () => 
       </MemoryRouter>,
     )
 
-    expect(await screen.findByText('Đang thi')).toBeInTheDocument()
+    expect(await screen.findByText('PEN401 refresh')).toBeInTheDocument()
     expect(screen.getByText('Đang thi')).toBeInTheDocument()
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 3_200)) })
     await waitFor(() => expect(screen.getByText('Đã nộp bài')).toBeInTheDocument())
@@ -91,7 +91,7 @@ describe('ExaminationOfficerShiftMonitorPage refreshes submission state', () => 
         </Routes>
       </MemoryRouter>,
     )
-    await screen.findByText('Đang thi')
+    expect(await screen.findByText('PEN401 refresh')).toBeInTheDocument()
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
     await act(async () => { window.dispatchEvent(new Event('focus')) })
     await waitFor(() => expect(proctorService.getShiftAttendance).toHaveBeenCalledTimes(2))

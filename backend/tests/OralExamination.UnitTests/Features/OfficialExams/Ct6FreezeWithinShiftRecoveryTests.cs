@@ -939,4 +939,264 @@ public sealed class Ct6FreezeWithinShiftRecoveryTests
         clampState.Value.FrozenRemainingSlotSeconds.Should().Be(300);
         clampState.Value.ShiftEndTimeUtc.Should().Be(shiftStart.AddMinutes(36));
     }
+
+    [Fact(DisplayName = "CT-6.7 (M1 T1a): Giám thị FORWARD khi có SERVICE_FAILURE cũ (CauseEvidence=SYSTEM), sau đó Kiosk gửi báo cáo đầu tiên với EMERGENCY_EXIT -> đánh giá lại thành PERSONAL và giữ nguyên ROOM_INFRASTRUCTURE bất biến")]
+    public async Task ForwardWithStaleServiceFailure_ThenDelayedEmergencyExit_ReevaluatesToPersonal_WhileKeepingRoomInfrastructureImmutable()
+    {
+        // Nhánh A: Stale SERVICE_FAILURE + SERVICE_RECOVERED trong 300s khiến FORWARD ghi CauseEvidence = SYSTEM,
+        // sau đó báo cáo thiết bị đầu tiên đến muộn kèm EMERGENCY_EXIT -> phải cập nhật SYSTEM -> PERSONAL.
+        await using (var db = CreateDb())
+        {
+            var shiftStart = new DateTime(2026, 12, 28, 8, 0, 0, DateTimeKind.Utc);
+            var shiftEnd = shiftStart.AddMinutes(60);
+            var s = await SeedTwoSectionTicketAsync(db, shiftStart, shiftEnd, section1Minutes: 20, section2Minutes: 10);
+
+            db.AuditLogs.AddRange(
+                new AuditLog { EntityName = "ExamSystemFault", EntityId = s.Ticket.Id, UserId = s.Student.Id, Action = "SERVICE_FAILURE", CreatedAt = shiftStart.AddMinutes(2) },
+                new AuditLog { EntityName = "ExamSystemFault", EntityId = s.Ticket.Id, UserId = s.Student.Id, Action = "SERVICE_RECOVERED", CreatedAt = shiftStart.AddMinutes(2).AddSeconds(5) });
+            s.Ticket.LastSyncAt = shiftStart.AddMinutes(4);
+            s.Ticket.ResumeState = "HOLD";
+            await db.SaveChangesAsync();
+
+            var clock = new MutableClock(new DateTimeOffset(shiftStart.AddMinutes(5), TimeSpan.Zero));
+            var handler = new RecoveryHandler(db, clock);
+
+            var forwardRes = await handler.Handle(
+                new RecoveryRequest(
+                    s.Proctor.Id,
+                    s.Ticket.Id,
+                    Decision: new("FORWARD", "Giám thị chuyển yêu cầu trước khi Kiosk kịp gửi báo cáo"),
+                    ShiftId: s.Shift.Id),
+                CancellationToken.None);
+            forwardRes.IsSuccess.Should().BeTrue(forwardRes.Error);
+            var incId = (Guid)forwardRes.Value;
+
+            (await db.AuditLogs.AsNoTracking()
+                .SingleAsync(a => a.EntityName == "ExamRecoveryCause" && a.EntityId == incId))
+                .Action.Should().Be("SYSTEM");
+
+            // 20 giây sau, Kiosk gửi báo cáo đầu tiên với EvidenceCode = EMERGENCY_EXIT
+            clock.Advance(TimeSpan.FromSeconds(20));
+            var delayedDeviceReport = new RecoveryRequest(
+                s.Student.Id,
+                s.Ticket.Id,
+                new SyncReport(0, new IncidentReport(
+                    incId,
+                    "SESSION_INTERRUPTED",
+                    new DateTimeOffset(shiftStart.AddMinutes(5), TimeSpan.Zero),
+                    s.Question.Id,
+                    s.Item.Id,
+                    "cap-delayed-emergency",
+                    EvidenceCode: "EMERGENCY_EXIT")),
+                DeviceId: s.DeviceId,
+                SessionToken: s.SessionToken);
+            var reportRes = await handler.Handle(delayedDeviceReport, CancellationToken.None);
+            reportRes.IsSuccess.Should().BeTrue(reportRes.Error);
+
+            (await db.AuditLogs.AsNoTracking()
+                .SingleAsync(a => a.EntityName == "ExamDeviceEvidence" && a.EntityId == incId))
+                .Action.Should().Be("EMERGENCY_EXIT");
+            (await db.AuditLogs.AsNoTracking()
+                .SingleAsync(a => a.EntityName == "ExamRecoveryCause" && a.EntityId == incId))
+                .Action.Should().Be("PERSONAL");
+
+            clock.Advance(TimeSpan.FromMinutes(3));
+            (await handler.Handle(
+                new RecoveryRequest(s.Officer.Id, incId, Decision: new("APPROVE_RESUME", "Duyệt vào thi tiếp")),
+                CancellationToken.None)).IsSuccess.Should().BeTrue();
+            var resumeRes = await handler.Handle(delayedDeviceReport with { ResumeId = incId, Report = new SyncReport(0) }, CancellationToken.None);
+            resumeRes.IsSuccess.Should().BeTrue(resumeRes.Error);
+
+            var resumeJson = JsonSerializer.SerializeToElement(resumeRes.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            resumeJson.GetProperty("recoveryMode").GetString().Should().Be("REALTIME");
+            resumeJson.GetProperty("compensationSeconds").GetInt32().Should().Be(0);
+        }
+
+        // Nhánh B: Nếu CauseEvidence đã là ROOM_INFRASTRUCTURE trên sự cố FORWARDED, báo cáo EMERGENCY_EXIT đến muộn vẫn giữ nguyên ROOM_INFRASTRUCTURE bất biến.
+        await using (var dbInfra = CreateDb())
+        {
+            var shiftStart = new DateTime(2026, 12, 28, 8, 0, 0, DateTimeKind.Utc);
+            var shiftEnd = shiftStart.AddMinutes(60);
+            var s2 = await SeedTwoSectionTicketAsync(dbInfra, shiftStart, shiftEnd, section1Minutes: 20, section2Minutes: 10);
+
+            var inc2Id = Guid.NewGuid();
+            dbInfra.ExamRecoveryIncidents.Add(new ExamRecoveryIncident
+            {
+                Id = inc2Id,
+                TicketId = s2.Ticket.Id,
+                Kind = "SESSION_INTERRUPTED",
+                Status = "FORWARDED",
+                DetectedAt = shiftStart.AddMinutes(5),
+                ReportedAt = shiftStart.AddMinutes(5)
+            });
+            dbInfra.AuditLogs.Add(new AuditLog
+            {
+                EntityName = "ExamRecoveryCause",
+                EntityId = inc2Id,
+                UserId = s2.Officer.Id,
+                Action = "ROOM_INFRASTRUCTURE",
+                CreatedAt = shiftStart.AddMinutes(5)
+            });
+            s2.Ticket.LastSyncAt = shiftStart.AddMinutes(4);
+            s2.Ticket.ResumeState = "HOLD";
+            await dbInfra.SaveChangesAsync();
+
+            var clock2 = new MutableClock(new DateTimeOffset(shiftStart.AddMinutes(5).AddSeconds(20), TimeSpan.Zero));
+            var handler2 = new RecoveryHandler(dbInfra, clock2);
+            var delayedReport = new RecoveryRequest(
+                s2.Student.Id,
+                s2.Ticket.Id,
+                new SyncReport(0, new IncidentReport(
+                    inc2Id,
+                    "SESSION_INTERRUPTED",
+                    new DateTimeOffset(shiftStart.AddMinutes(5), TimeSpan.Zero),
+                    s2.Question.Id,
+                    s2.Item.Id,
+                    "cap-infra-immutable",
+                    EvidenceCode: "EMERGENCY_EXIT")),
+                DeviceId: s2.DeviceId,
+                SessionToken: s2.SessionToken);
+            (await handler2.Handle(delayedReport, CancellationToken.None)).IsSuccess.Should().BeTrue();
+
+            (await dbInfra.AuditLogs.AsNoTracking()
+                .SingleAsync(a => a.EntityName == "ExamRecoveryCause" && a.EntityId == inc2Id))
+                .Action.Should().Be("ROOM_INFRASTRUCTURE");
+        }
+    }
+
+    [Fact(DisplayName = "CT-6.8 (M1 T1b): Giám thị FORWARD khi có SERVICE_FAILURE cũ (CauseEvidence=SYSTEM), sau đó Kiosk gửi lùi DetectedAt (> 45s) -> INVALID_CAPTURE_TIME vô hiệu hóa hasValidCaptureEvidence ngay trong cùng request và cập nhật SYSTEM -> UNKNOWN")]
+    public async Task ForwardWithStaleServiceFailure_ThenDelayedRolledBackDetectedAt_DisablesValidCaptureEvidence_AndUpdatesCauseToUnknown()
+    {
+        await using var db = CreateDb();
+        var shiftStart = new DateTime(2026, 12, 28, 8, 0, 0, DateTimeKind.Utc);
+        var shiftEnd = shiftStart.AddMinutes(60);
+        var s = await SeedTwoSectionTicketAsync(db, shiftStart, shiftEnd, section1Minutes: 20, section2Minutes: 10);
+
+        db.AuditLogs.AddRange(
+            new AuditLog { EntityName = "ExamSystemFault", EntityId = s.Ticket.Id, UserId = s.Student.Id, Action = "SERVICE_FAILURE", CreatedAt = shiftStart.AddMinutes(2) },
+            new AuditLog { EntityName = "ExamSystemFault", EntityId = s.Ticket.Id, UserId = s.Student.Id, Action = "SERVICE_RECOVERED", CreatedAt = shiftStart.AddMinutes(2).AddSeconds(5) });
+        // LastSyncAt = 08:05:00 tạo sàn hoạt động xác thực cho lần báo cáo đầu tiên của Kiosk;
+        // lúc Giám thị FORWARD (08:06:00), DetermineCause(includeLastSyncAt: false) chỉ thấy shiftStart (08:00:00) nên ghi SYSTEM.
+        s.Ticket.LastSyncAt = shiftStart.AddMinutes(5);
+        s.Ticket.ResumeState = "HOLD";
+        await db.SaveChangesAsync();
+
+        var clock = new MutableClock(new DateTimeOffset(shiftStart.AddMinutes(6), TimeSpan.Zero));
+        var handler = new RecoveryHandler(db, clock);
+
+        var forwardRes = await handler.Handle(
+            new RecoveryRequest(
+                s.Proctor.Id,
+                s.Ticket.Id,
+                Decision: new("FORWARD", "Giám thị chuyển sự cố khi có lỗi cũ trong cửa sổ 300s"),
+                ShiftId: s.Shift.Id),
+            CancellationToken.None);
+        forwardRes.IsSuccess.Should().BeTrue(forwardRes.Error);
+        var incId = (Guid)forwardRes.Value;
+
+        (await db.AuditLogs.AsNoTracking()
+            .SingleAsync(a => a.EntityName == "ExamRecoveryCause" && a.EntityId == incId))
+            .Action.Should().Be("SYSTEM");
+
+        // 20 giây sau (08:06:20), Kiosk gửi báo cáo đầu tiên với DetectedAt lùi về 08:01:00 (lùi 240s > 45s so với sàn LastSyncAt 08:05:00)
+        clock.Advance(TimeSpan.FromSeconds(20));
+        var rolledBackReport = new RecoveryRequest(
+            s.Student.Id,
+            s.Ticket.Id,
+            new SyncReport(0, new IncidentReport(
+                incId,
+                "SESSION_INTERRUPTED",
+                new DateTimeOffset(shiftStart.AddMinutes(1), TimeSpan.Zero),
+                s.Question.Id,
+                s.Item.Id,
+                "cap-rolled-back")),
+            DeviceId: s.DeviceId,
+            SessionToken: s.SessionToken);
+        var reportRes = await handler.Handle(rolledBackReport, CancellationToken.None);
+        reportRes.IsSuccess.Should().BeTrue(reportRes.Error);
+
+        (await db.AuditLogs.AsNoTracking()
+            .AnyAsync(a => a.EntityName == "exam_recovery_incidents" && a.EntityId == incId && a.Action == "INVALID_CAPTURE_TIME"))
+            .Should().BeTrue();
+        (await db.AuditLogs.AsNoTracking()
+            .SingleAsync(a => a.EntityName == "ExamRecoveryCause" && a.EntityId == incId))
+            .Action.Should().Be("UNKNOWN");
+    }
+
+    [Fact(DisplayName = "CT-6.9 (Gate 2 Bug B): Giám thị FORWARD sau SERVICE_FAILURE cũ (CauseEvidence=SYSTEM), sau đó Kiosk gửi báo cáo đầu tiên với EMERGENCY_EXIT và CaptureId=null, QuestionId=null -> vẫn gọi DetermineCause, cập nhật PERSONAL và giữ REALTIME 0s")]
+    public async Task ForwardWithStaleServiceFailure_ThenDelayedEmergencyExitWithNullCaptureAndQuestion_UpdatesCauseToPersonal_AndDeniesFreezeOnResume()
+    {
+        await using var db = CreateDb();
+        var shiftStart = new DateTime(2026, 12, 28, 8, 0, 0, DateTimeKind.Utc);
+        var shiftEnd = shiftStart.AddMinutes(60);
+        var s = await SeedTwoSectionTicketAsync(db, shiftStart, shiftEnd, section1Minutes: 20, section2Minutes: 10);
+
+        db.AuditLogs.AddRange(
+            new AuditLog { EntityName = "ExamSystemFault", EntityId = s.Ticket.Id, UserId = s.Student.Id, Action = "SERVICE_FAILURE", CreatedAt = shiftStart.AddMinutes(2) },
+            new AuditLog { EntityName = "ExamSystemFault", EntityId = s.Ticket.Id, UserId = s.Student.Id, Action = "SERVICE_RECOVERED", CreatedAt = shiftStart.AddMinutes(2).AddSeconds(5) });
+        s.Ticket.LastSyncAt = shiftStart.AddMinutes(4);
+        s.Ticket.ResumeState = "HOLD";
+        await db.SaveChangesAsync();
+
+        var clock = new MutableClock(new DateTimeOffset(shiftStart.AddMinutes(5), TimeSpan.Zero));
+        var handler = new RecoveryHandler(db, clock);
+
+        // 1. Giám thị FORWARD trước khi Kiosk báo cáo -> ghi CauseEvidence = SYSTEM
+        var forwardRes = await handler.Handle(
+            new RecoveryRequest(
+                s.Proctor.Id,
+                s.Ticket.Id,
+                Decision: new("FORWARD", "Giám thị chuyển sự cố trước khi có gói thiết bị"),
+                ShiftId: s.Shift.Id),
+            CancellationToken.None);
+        forwardRes.IsSuccess.Should().BeTrue(forwardRes.Error);
+        var incId = (Guid)forwardRes.Value;
+
+        (await db.AuditLogs.AsNoTracking()
+            .SingleAsync(a => a.EntityName == "ExamRecoveryCause" && a.EntityId == incId))
+            .Action.Should().Be("SYSTEM");
+
+        // 2. Kiosk gửi báo cáo đầu tiên với EvidenceCode = EMERGENCY_EXIT nhưng CaptureId = null, QuestionId = null
+        clock.Advance(TimeSpan.FromSeconds(20));
+        var delayedReportWithoutCapture = new RecoveryRequest(
+            s.Student.Id,
+            s.Ticket.Id,
+            new SyncReport(0, new IncidentReport(
+                incId,
+                "SESSION_INTERRUPTED",
+                new DateTimeOffset(shiftStart.AddMinutes(5), TimeSpan.Zero),
+                QuestionId: null,
+                QuestionItemId: null,
+                CaptureId: null,
+                EvidenceCode: "EMERGENCY_EXIT")),
+            DeviceId: s.DeviceId,
+            SessionToken: s.SessionToken);
+        var reportRes = await handler.Handle(delayedReportWithoutCapture, CancellationToken.None);
+        reportRes.IsSuccess.Should().BeTrue(reportRes.Error);
+
+        var reportJson = JsonSerializer.SerializeToElement(reportRes.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        reportJson.GetProperty("recoveryMode").GetString().Should().Be("REALTIME");
+        reportJson.GetProperty("compensationSeconds").GetInt32().Should().Be(0);
+
+        (await db.AuditLogs.AsNoTracking()
+            .SingleAsync(a => a.EntityName == "ExamDeviceEvidence" && a.EntityId == incId))
+            .Action.Should().Be("EMERGENCY_EXIT");
+        (await db.AuditLogs.AsNoTracking()
+            .SingleAsync(a => a.EntityName == "ExamRecoveryCause" && a.EntityId == incId))
+            .Action.Should().Be("PERSONAL");
+
+        // 3. Khảo thí duyệt và thí sinh resume -> PHẢI là REALTIME với 0s đóng băng, không được hưởng FREEZE
+        clock.Advance(TimeSpan.FromMinutes(3));
+        (await handler.Handle(
+            new RecoveryRequest(s.Officer.Id, incId, Decision: new("APPROVE_RESUME", "Cho vào thi tiếp theo giờ thực")),
+            CancellationToken.None)).IsSuccess.Should().BeTrue();
+        var resumeRes = await handler.Handle(delayedReportWithoutCapture with { ResumeId = incId, Report = new SyncReport(0) }, CancellationToken.None);
+        resumeRes.IsSuccess.Should().BeTrue(resumeRes.Error);
+
+        var resumeJson = JsonSerializer.SerializeToElement(resumeRes.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        resumeJson.GetProperty("recoveryMode").GetString().Should().Be("REALTIME");
+        resumeJson.GetProperty("compensationSeconds").GetInt32().Should().Be(0);
+        s.Ticket.CompensatedSeconds.Should().Be(0);
+        s.SectionState1.DeadlineUtc.Should().Be(shiftStart.AddMinutes(20));
+    }
 }
