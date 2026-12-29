@@ -1,15 +1,6 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import {
-  AlertCircle,
-  Clock3,
-  KeyRound,
-  LoaderCircle,
-  Presentation,
-  RefreshCw,
-  Shield,
-  UsersRound,
-  X,
-} from 'lucide-react'
+import { AlertCircle, Clock3, KeyRound, LoaderCircle, Presentation, Shield, UsersRound, X } from 'lucide-react'
 import { scheduleUi } from '@/lib/scheduleUi'
 import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
@@ -273,18 +264,7 @@ export function InClassShiftProjectorDialog({
               <p className="text-sm font-semibold text-[#E2F1FA]">Đang lấy mã vào phòng...</p>
             </div>
           ) : error && !otp ? (
-            <div className="relative z-10 max-w-sm text-center">
-              <AlertCircle className="mx-auto size-8 text-[#BDE8F5]" />
-              <p className="mt-3 text-sm font-semibold text-[#E2F1FA]">{error}</p>
-              <button
-                type="button"
-                onClick={() => void refreshPassword(true)}
-                className="mt-4 inline-flex min-h-10 items-center gap-2 rounded-xl bg-white px-4 text-sm font-bold text-[#0F2854] transition-colors enabled:hover:bg-[#E7F3FB]"
-              >
-                <RefreshCw className="size-3.5" />
-                Thử lại
-              </button>
-            </div>
+            <ErrorState title={error} onRetry={() => void refreshPassword(true)} />
           ) : (
             <div className="relative z-10 flex w-full flex-col items-center">
               <p className="text-xs font-bold tracking-[0.18em] text-[#BDE8F5] uppercase">

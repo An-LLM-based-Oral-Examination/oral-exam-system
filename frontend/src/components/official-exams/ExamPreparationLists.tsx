@@ -20,7 +20,7 @@ export function ExamPaperRows({
   fullWidth = false,
 }: {
   fullWidth?: boolean
-  selection?: { ids: string[]; eligibleIds: string[]; onToggle: (id: string) => void }
+  selection?: { ids: string[]; eligibleIds: string[]; disabledReason?: (paper: ExamPaper) => string; onToggle: (id: string) => void }
   incompleteReason?: (paper: ExamPaper) => string | null
   onEdit?: (id: string) => void
   onDelete?: (paper: ExamPaper) => void
@@ -56,25 +56,32 @@ export function ExamPaperRows({
             selectedId === p.id && (fullWidth
               ? 'bg-[#E7F3FB] shadow-[inset_4px_0_0_0_#1C4D8D]'
               : ds.listRowViewing),
-              !fullWidth && selectedId !== p.id && ds.listRowHover,
+            !fullWidth && selectedId !== p.id &&
+              (selection?.ids.includes(p.id) ? ds.listRowSelected : ds.listRowHover),
           )}
         >
           <div className={cn('flex min-w-0 items-center gap-3', !fullWidth && 'col-span-2 @min-[42rem]:col-span-1')}>
-            {!fullWidth && (
+            {!fullWidth && !selection && (
               <span className={cn(ds.listRowIcon, 'hidden shrink-0 @min-[48rem]:grid')}>
                 <FileText className="size-5" aria-hidden="true" />
               </span>
             )}
             {selection && (
-              <input
-                type="checkbox"
-                aria-label={`Chọn bộ đề ${p.setCode}`}
-                checked={selection.ids.includes(p.id)}
-                disabled={!selection.eligibleIds.includes(p.id)}
-                onClick={(e) => e.stopPropagation()}
-                onChange={() => selection.onToggle(p.id)}
-                className="size-4 shrink-0 accent-[#1C4D8D]"
-              />
+              <span
+                className="flex w-4 shrink-0 items-center"
+                title={selection.disabledReason?.(p) || undefined}
+                onClick={(event) => event.stopPropagation()}
+              >
+                <input
+                  type="checkbox"
+                  aria-label={`Chọn bộ đề ${p.setCode}`}
+                  aria-description={selection.disabledReason?.(p) || undefined}
+                  checked={selection.ids.includes(p.id)}
+                  disabled={!selection.eligibleIds.includes(p.id)}
+                  onChange={() => selection.onToggle(p.id)}
+                  className="size-4 rounded border-[#4988C4] text-[#1C4D8D] accent-[#4988C4] focus:ring-[#1C4D8D] disabled:pointer-events-none"
+                />
+              </span>
             )}
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
@@ -167,16 +174,18 @@ export function ExamAssignmentRows({
   structureId,
   locked = false,
   onEdit,
+  onCap,
   onDelete,
 }: {
   assignments: ExamAuthoringAssignment[]
   structureId: string | null
   locked?: boolean
+  onCap?: (assignment: ExamAuthoringAssignment, count: number) => void
   onEdit?: (assignment: ExamAuthoringAssignment) => void
   onDelete?: (assignment: ExamAuthoringAssignment) => void
 }) {
   const [now] = useState(Date.now)
-  const showActions = !locked && Boolean(onEdit || onDelete)
+  const showActions = !locked && Boolean(onEdit || onCap || onDelete)
   return (
     <DividedList as="div" className={cn(ds.rowList, '@container')}>
       {assignments.map((a) => {
@@ -190,6 +199,7 @@ export function ExamAssignmentRows({
         ].filter(Boolean).join(' · ')
         const linkedPaperCount =
           a.draft + a.pending + a.needsRevision + completedCount + a.rejected
+        const submittedCount = a.pending + completedCount
         const canDelete = linkedPaperCount === 0
         const isOutdatedStructure = Boolean(structureId && a.structureId !== structureId)
         return (
@@ -248,6 +258,15 @@ export function ExamAssignmentRows({
             </div>
             {showActions && (
               <div className="flex flex-wrap items-center justify-end gap-2 @sm:col-span-2 @min-[58rem]:col-span-1">
+                {isOutdatedStructure && onCap && submittedCount > 0 && submittedCount < a.setCount && (
+                  <button
+                    type="button"
+                    className={cn(ds.outlineButton, ds.listRowAction)}
+                    onClick={() => onCap(a, submittedCount)}
+                  >
+                    Chốt {submittedCount} đề đã nộp
+                  </button>
+                )}
                 {onEdit && (
                   <button
                     type="button"

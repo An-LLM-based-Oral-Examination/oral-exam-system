@@ -388,6 +388,37 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     )
   })
 
+  it('rejects an earlier source in the same section even on a saved blueprint', async () => {
+    vi.mocked(courseQuestionTypeService.list).mockResolvedValue([
+      makeQuestionType('qt-oral', 'Vấn đáp', 'ORAL_STANDARD'),
+      makeQuestionType('qt-repro', 'Đối chiếu', 'ORAL_REPRODUCTION'),
+    ])
+    vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
+      hasBlueprint: true,
+      blueprint: makeBlueprint({
+        totalQuestions: 2,
+        sections: [{
+          id: 'sec-1', orderIndex: 1, title: 'Vấn đáp', description: null,
+          durationMinutes: 10, hasStrictSlotTimers: false, allowSlotCarryOver: false,
+          slots: [
+            makeSlot(1, { maxPoints: 5 }),
+            makeSlot(2, {
+              maxPoints: 5, questionTypeId: 'qt-repro', questionTypeName: 'Đối chiếu',
+              archetypeCode: 'ORAL_REPRODUCTION', gradingMode: 'CROSS_BLOCK_CHECK',
+              contextSourceGlobalOrderIndex: 1,
+            }),
+          ],
+        }],
+      }),
+    })
+    render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="ENT303" />)
+    expect(await screen.findByText('Cần có vị trí ở phần trước để đối chiếu.')).toBeInTheDocument()
+    expect(screen.queryByLabelText(/Vị trí nguồn đối chiếu/i)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Lưu khung đề/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/phần trước/i)
+    expect(officialBlueprintService.save).not.toHaveBeenCalled()
+  })
+
   it('OfficialBlueprintEditorPanel expands contextual controls for STIMULUS_MULTI_ORAL, TEXT_WRITING, and ORAL_REPRODUCTION with DAG enforcement', async () => {
     const qtStimulus = makeQuestionType('qt-stim', 'Đọc & Nghe hội thoại', 'STIMULUS_MULTI_ORAL', {
       displayOrder: 1,

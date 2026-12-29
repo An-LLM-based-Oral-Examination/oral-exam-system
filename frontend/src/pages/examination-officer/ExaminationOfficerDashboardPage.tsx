@@ -1,3 +1,4 @@
+import { usePageLoadFailure } from '@/components/common/usePageRefresh'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
@@ -8,7 +9,6 @@ import {
   ChevronDown,
   ClipboardCheck,
   FileBarChart2,
-  RefreshCw,
   ScanSearch,
   type LucideIcon,
 } from 'lucide-react'
@@ -177,10 +177,12 @@ export function ExaminationOfficerDashboardPage() {
   const [shifts, setShifts] = useState<ExamShift[]>([])
   const [appeals, setAppeals] = useState<Appeal[]>([])
   const [dlqTasks, setDlqTasks] = useState<DeadLetterQueueTask[]>([])
+  const [loadFailed, setLoadFailed] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
-  const [error, setError] = useState('')
+  const loaded = useRef(new Set<string>())
   const [sourceLoadErrors, setSourceLoadErrors] = useState({
+    sessions: false,
     shifts: false,
     appeals: false,
     dlq: false,
@@ -196,7 +198,6 @@ export function ExaminationOfficerDashboardPage() {
   const loadDashboard = useCallback(async () => {
     const epoch = ++loadEpochRef.current
     setIsRefreshing(true)
-    setError('')
     const [sessionResult, shiftResult, appealResult, dlqResult] = await Promise.allSettled([
       officialExamService.getSessions(),
       officialExamService.getShifts(),
@@ -204,21 +205,21 @@ export function ExaminationOfficerDashboardPage() {
       deadLetterQueueService.listForExaminationOfficer('pending'),
     ])
     if (epoch !== loadEpochRef.current) return
-    const failed = [sessionResult, shiftResult, appealResult, dlqResult].some(
-      (result) => result.status === 'rejected',
-    )
     if (sessionResult.status === 'fulfilled') setSessions(sessionResult.value)
     if (shiftResult.status === 'fulfilled') setShifts(shiftResult.value)
     if (appealResult.status === 'fulfilled') setAppeals(appealResult.value)
     if (dlqResult.status === 'fulfilled') setDlqTasks(dlqResult.value)
-    setSourceLoadErrors({
-      shifts: shiftResult.status === 'rejected',
-      appeals: appealResult.status === 'rejected',
-      dlq: dlqResult.status === 'rejected',
-    })
-    if (failed) {
-      setError('Một số dữ liệu tổng quan chưa tải được. Bạn có thể thử làm mới.')
+    const results = { sessions: sessionResult, shifts: shiftResult, appeals: appealResult, dlq: dlqResult }
+    setLoadFailed(Object.values(results).some(result => result.status === 'rejected'))
+    for (const [key, result] of Object.entries(results)) {
+      if (result.status === 'fulfilled') loaded.current.add(key)
     }
+    setSourceLoadErrors({
+      sessions: !loaded.current.has('sessions'),
+      shifts: !loaded.current.has('shifts'),
+      appeals: !loaded.current.has('appeals'),
+      dlq: !loaded.current.has('dlq'),
+    })
     setReferenceNowMs(Date.now())
     setIsLoading(false)
     setIsRefreshing(false)
@@ -233,6 +234,7 @@ export function ExaminationOfficerDashboardPage() {
       loadEpochRef.current += 1
     }
   }, [loadDashboard])
+  usePageLoadFailure(!isRefreshing && loadFailed, loadDashboard)
 
   const sessionsById = useMemo(
     () => new Map(sessions.map((item) => [item.id, item])),
@@ -385,14 +387,6 @@ export function ExaminationOfficerDashboardPage() {
                 {totalUrgentActions} việc cần xử lý ngay
               </BannerFact>
             ) : null}
-            <button
-              type="button"
-              onClick={() => void loadDashboard()}
-              disabled={isRefreshing}
-              className={eoUi.bannerBtnOutline}
-            >
-              <RefreshCw className={cn('size-4', isRefreshing && 'animate-spin')} /> Làm mới
-            </button>
             <Link to="/examination-officer/exams" className={cn(eoUi.bannerBtnPrimary, 'group')}>
               Tổ chức kỳ thi <ArrowRight className={cn('size-4', eoUi.arrowGlide)} />
             </Link>
@@ -400,19 +394,10 @@ export function ExaminationOfficerDashboardPage() {
         }
       />
 
-      {error ? (
-        <div
-          role="alert"
-          className="flex items-center justify-between gap-3 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm font-semibold text-[#9F1239]"
-        >
-          <span>{error}</span>
-          <button type="button" onClick={() => void loadDashboard()} className={eoUi.btnOutline}>
-            <RefreshCw className="size-4" /> Thử lại
-          </button>
-        </div>
-      ) : null}
-
       <section aria-label="Tổng quan Khảo thí" className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
+        {sourceLoadErrors.sessions ? (
+          <EmptyState compact title="Chưa thể hiển thị dữ liệu" />
+        ) : (
         <MetricCard
           to="/examination-officer/exams"
           label="Đợt thi"
@@ -421,6 +406,7 @@ export function ExaminationOfficerDashboardPage() {
           icon={CalendarDays}
           iconTone="brand"
         />
+        )}
         <MetricCard
           to="/examination-officer/monitor"
           label="Ca thi hôm nay"
@@ -518,12 +504,7 @@ export function ExaminationOfficerDashboardPage() {
         {isLoading && totalUrgentActions === 0 ? (
           <UrgentListSkeleton label="Đang kiểm tra đầu việc cần xử lý…" />
         ) : totalUrgentActions === 0 && (sourceLoadErrors.shifts || sourceLoadErrors.appeals) ? (
-          <div role="alert" className="flex items-center justify-between gap-3 bg-amber-50 px-5 py-3.5 text-sm font-semibold text-[#78350F]">
-            <span>Chưa tải được danh sách ca thi hoặc phúc khảo, nên số liệu có thể chưa đầy đủ.</span>
-            <button type="button" onClick={() => void loadDashboard()} disabled={isRefreshing} className={cn(eoUi.btnOutline, 'h-8 shrink-0 px-3 text-xs')}>
-              Thử lại
-            </button>
-          </div>
+          <EmptyState title="Chưa thể hiển thị dữ liệu" />
         ) : totalUrgentActions === 0 ? (
           <div className="flex items-center gap-3 bg-[linear-gradient(135deg,#ECFDF5_0%,#E2F8EE_100%)] px-5 py-3.5 text-sm font-semibold text-[#065F46]">
             <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white shadow-[0_4px_10px_-2px_rgba(5,150,105,0.45)]">
@@ -770,12 +751,7 @@ export function ExaminationOfficerDashboardPage() {
           </Link>
         </div>
         {sourceLoadErrors.shifts ? (
-          <div role="alert" className="flex items-center justify-between gap-3 border-b border-amber-300 bg-amber-50 px-5 py-2.5 text-sm font-semibold text-[#78350F]">
-            <span>Không tải được danh sách ca thi mới nhất.</span>
-            <button type="button" onClick={() => void loadDashboard()} disabled={isRefreshing} className={cn(eoUi.btnOutline, 'h-8 px-3 text-xs')}>
-              Thử lại
-            </button>
-          </div>
+          <EmptyState title="Chưa thể hiển thị dữ liệu" />
         ) : null}
         <div className="overflow-x-auto">
           <table className="w-full min-w-[760px] text-left text-sm">
@@ -945,12 +921,7 @@ export function ExaminationOfficerDashboardPage() {
                 ))}
               </div>
             ) : sourceLoadErrors.appeals ? (
-              <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-semibold text-[#78350F]">
-                <span>Không tải được danh sách phúc khảo.</span>
-                <button type="button" onClick={() => void loadDashboard()} disabled={isRefreshing} className={cn(eoUi.btnOutline, 'h-8 shrink-0 px-3 text-xs')}>
-                  Thử lại
-                </button>
-              </div>
+              <EmptyState title="Chưa thể hiển thị dữ liệu" />
             ) : (
               <>
                 {visibleBottomAppeals.map((appeal) => {
@@ -1088,12 +1059,7 @@ export function ExaminationOfficerDashboardPage() {
                 ))}
               </div>
             ) : sourceLoadErrors.dlq ? (
-              <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-semibold text-[#78350F]">
-                <span>Không tải được danh sách bài chấm.</span>
-                <button type="button" onClick={() => void loadDashboard()} disabled={isRefreshing} className={cn(eoUi.btnOutline, 'h-8 shrink-0 px-3 text-xs')}>
-                  Thử lại
-                </button>
-              </div>
+              <EmptyState title="Chưa thể hiển thị dữ liệu" />
             ) : (
               <>
                 {visibleBottomDlq.map((task) => (

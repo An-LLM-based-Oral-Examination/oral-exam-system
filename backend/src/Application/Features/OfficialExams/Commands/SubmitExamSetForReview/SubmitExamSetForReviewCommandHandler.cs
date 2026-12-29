@@ -90,9 +90,11 @@ public sealed class SubmitExamSetForReviewCommandHandler(IApplicationDbContext c
 
         if (request.ChangeAssignment)
         {
-            if (examSet.Status is ExamSetStatus.Rejected or ExamSetStatus.NeedsRevision)
+            if (examSet.Status == ExamSetStatus.Rejected)
+                return Result.Failure("UNPROCESSABLE: EXAM_SET_REJECTED: Bộ đề đã bị từ chối. Hãy chọn bộ đề khác.");
+            if (examSet.Status == ExamSetStatus.NeedsRevision)
                 return Result.Failure(
-                    "UNPROCESSABLE: EXAM_SET_REJECTED_REQUIRES_EDIT: Bộ đề đã bị trả về/từ chối. Vui lòng chỉnh sửa và lưu lại bản nháp trước khi gửi duyệt lại.");
+                    "UNPROCESSABLE: EXAM_SET_NEEDS_REVISION: Bộ đề cần chỉnh sửa. Vui lòng chỉnh sửa và lưu lại bản nháp trước khi gửi duyệt lại.");
 
             if (actor.Role != UserRole.Lecturer ||
                 examSet.Status != ExamSetStatus.Draft ||
@@ -109,11 +111,6 @@ public sealed class SubmitExamSetForReviewCommandHandler(IApplicationDbContext c
                 (target is null || target.Deadline <= DateTime.UtcNow ||
                     (target.SessionId.HasValue && target.Session?.Status != "scheduled")))
                 return Result.Failure("VALIDATION: Yêu cầu không phù hợp hoặc đã đóng.");
-
-            if (target is not null && await context.ExamSets.CountAsync(p => p.AssignmentId == target.Id &&
-                p.IsActive && (p.Status == ExamSetStatus.SubmittedForReview || p.Status == ExamSetStatus.Official),
-                cancellationToken) >= target.SetCount)
-                return Result.Failure("CONFLICT: Yêu cầu đã nhận đủ bộ đề.");
 
             examSet.Assignment = target;
             examSet.AssignmentId = target?.Id;
@@ -142,15 +139,25 @@ public sealed class SubmitExamSetForReviewCommandHandler(IApplicationDbContext c
             return Result.Failure("VALIDATION: Phân công soạn đề đã quá hạn nộp hoặc kỳ thi đã đóng.");
         }
 
-        if (examSet.Status is ExamSetStatus.Rejected or ExamSetStatus.NeedsRevision)
+        if (examSet.Status == ExamSetStatus.Rejected)
+            return Result.Failure("UNPROCESSABLE: EXAM_SET_REJECTED: Bộ đề đã bị từ chối. Hãy chọn bộ đề khác.");
+        if (examSet.Status == ExamSetStatus.NeedsRevision)
         {
             return Result.Failure(
-                "UNPROCESSABLE: EXAM_SET_REJECTED_REQUIRES_EDIT: Bộ đề đã bị trả về/từ chối. Vui lòng chỉnh sửa và lưu lại bản nháp trước khi gửi duyệt lại.");
+                "UNPROCESSABLE: EXAM_SET_NEEDS_REVISION: Bộ đề cần chỉnh sửa. Vui lòng chỉnh sửa và lưu lại bản nháp trước khi gửi duyệt lại.");
         }
 
         if (examSet.Status != ExamSetStatus.Draft)
         {
             return Result.Failure(OfficialExamErrors.ExamSetStatusInvalid);
+        }
+
+        if (examSet.AssignmentId.HasValue)
+        {
+            if (examSet.Assignment is null) return Result.Failure(OfficialExamErrors.Forbidden);
+            var countError = await ExamPaperRules.ValidateSubmissionCountAsync(
+                context, examSet.Assignment, 1, cancellationToken);
+            if (countError is not null) return Result.Failure(countError);
         }
 
         if (examSet.ExamSetQuestions.Any(esq =>

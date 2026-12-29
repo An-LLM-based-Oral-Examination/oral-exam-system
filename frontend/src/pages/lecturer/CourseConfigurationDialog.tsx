@@ -1,8 +1,9 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { FilterSwitch } from '@/components/common/FilterSwitch'
 import { SubmitDialogFooter } from '@/components/common/SubmitDialogFooter'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { RefreshCw, Save, Settings2 } from 'lucide-react'
+import { Save, Settings2 } from 'lucide-react'
 
 import { fieldLabelClass } from '@/components/common/formFieldClasses'
 import { toast } from '@/components/common/toastStore'
@@ -221,27 +222,18 @@ export function CourseConfigurationDialog({
         <p className="text-sm leading-5 text-[#385878]">
           Các thiết lập này áp dụng cho luyện tập và thi thử. Khung đề thi chính thức được cấu hình riêng.
         </p>
-        {error && (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#fff0f1] p-3 text-sm text-[#9f1239]"
-          >
-            <span>{error}</span>
-            {!draft && (
-              <button
-                type="button"
-                className={cn(ds.outlineButton, 'h-8 px-3 text-xs')}
-                onClick={() => {
-                  setError('')
-                  setLoaded(undefined)
-                  setReloadKey((current) => current + 1)
-                }}
-              >
-                <RefreshCw className="size-3.5" aria-hidden="true" />
-                Thử lại
-              </button>
-            )}
-          </div>
+        {error && !draft && (
+          <ErrorState
+            title={error}
+            onRetry={() => {
+              setError('')
+              setLoaded(undefined)
+              setReloadKey((current) => current + 1)
+            }}
+          />
+        )}
+        {error && draft && (
+          <div role="alert" className="rounded-xl bg-[#fff0f1] p-3 text-sm text-[#9f1239]">{error}</div>
         )}
         {!draft && !error && (
           <p role="status" className="text-sm text-[#1E3A5F]">

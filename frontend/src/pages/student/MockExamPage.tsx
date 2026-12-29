@@ -713,7 +713,7 @@ export function MockExamPage() {
   )
 
   return (
-    <div className={ds.page}>
+    <div className="flex min-w-0 flex-col gap-6">
       <PageBanner
         sceneClassName="lg:h-0"
         icon={ShieldCheck}
@@ -1089,17 +1089,16 @@ export function MockExamPage() {
           size="2xl"
           align="center"
           maxHeight="max-h-[min(94dvh,720px)]"
-          footer={(
+          footer={!archiveError && archiveTotalPages > 1 ? (
             <DialogFooter className="justify-center bg-white py-2 sm:justify-center">
               <CompactPagination
                 label="Phân trang lịch sử thi thử"
-                page={Math.min(archivePage, Math.max(1, archiveTotalPages))}
-                pageCount={Math.max(1, archiveTotalPages)}
+                page={Math.min(archivePage, archiveTotalPages)}
+                pageCount={archiveTotalPages}
                 onPageChange={setArchivePage}
               />
             </DialogFooter>
-            )
-          }
+          ) : undefined}
         >
             <div className="px-3 sm:px-5">
               {archiveError ? (

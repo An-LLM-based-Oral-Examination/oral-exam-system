@@ -59,6 +59,7 @@ const attendance = (status: 'IN_PROGRESS' | 'SUBMITTED') => ({
 describe('ExaminationOfficerShiftMonitorPage refreshes submission state', () => {
   beforeEach(() => {
     vi.useRealTimers()
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
     vi.clearAllMocks()
     vi.mocked(officialExamService.getAntiCheatLogs).mockResolvedValue([])
     vi.mocked(officialExamService.getKioskEnvironmentPolicy).mockRejectedValue(new Error('Unavailable'))
@@ -92,7 +93,6 @@ describe('ExaminationOfficerShiftMonitorPage refreshes submission state', () => 
       </MemoryRouter>,
     )
     await screen.findByText('Đang thi')
-    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
     await act(async () => { window.dispatchEvent(new Event('focus')) })
     await waitFor(() => expect(proctorService.getShiftAttendance).toHaveBeenCalledTimes(2))
   })

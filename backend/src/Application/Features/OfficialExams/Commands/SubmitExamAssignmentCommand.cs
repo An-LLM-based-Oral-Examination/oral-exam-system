@@ -59,8 +59,10 @@ public sealed class SubmitExamAssignmentCommandHandler(IApplicationDbContext db)
             (!c.ChangeAssignment && p.AssignmentId != assignment.Id)))
             return Fail("VALIDATION: Chỉ gửi bộ đề hợp lệ của bạn và khớp khung đề của yêu cầu.");
 
-        if (papers.Any(p => p.Status is ExamSetStatus.Rejected or ExamSetStatus.NeedsRevision))
-            return Fail("UNPROCESSABLE: EXAM_SET_REJECTED_REQUIRES_EDIT: Bộ đề đã bị trả về/từ chối. Vui lòng chỉnh sửa và lưu lại bản nháp trước khi gửi duyệt lại.");
+        if (papers.Any(p => p.Status == ExamSetStatus.Rejected))
+            return Fail("UNPROCESSABLE: EXAM_SET_REJECTED: Bộ đề đã bị từ chối. Hãy chọn bộ đề khác.");
+        if (papers.Any(p => p.Status == ExamSetStatus.NeedsRevision))
+            return Fail("UNPROCESSABLE: EXAM_SET_NEEDS_REVISION: Bộ đề cần chỉnh sửa. Vui lòng chỉnh sửa và lưu lại bản nháp trước khi gửi duyệt lại.");
 
         if (papers.Any(p => p.Status != ExamSetStatus.Draft))
             return Fail("VALIDATION: Chỉ gửi bộ đề hợp lệ của bạn và khớp khung đề của yêu cầu.");
@@ -68,11 +70,8 @@ public sealed class SubmitExamAssignmentCommandHandler(IApplicationDbContext db)
         if (c.ChangeAssignment && await db.OfficialExamSessionSets.AnyAsync(s => ids.Contains(s.ExamSetId), ct))
             return Fail("VALIDATION: Bộ đề đã được bàn giao cho kỳ thi.");
 
-        var submitted = await db.ExamSets.AsNoTracking().CountAsync(p => p.AssignmentId == assignment.Id && p.IsActive &&
-            (p.Status == ExamSetStatus.SubmittedForReview || p.Status == ExamSetStatus.Official), ct);
-        var remaining = Math.Max(0, assignment.SetCount - submitted);
-        if (c.ChangeAssignment && papers.Count != remaining)
-            return Fail($"VALIDATION: Yêu cầu còn thiếu {remaining} bộ đề. Hãy chọn đúng số bộ còn thiếu trước khi gửi duyệt.");
+        var countError = await ExamPaperRules.ValidateSubmissionCountAsync(db, assignment, papers.Count, ct);
+        if (countError is not null) return Fail(countError);
 
         foreach (var paper in papers)
         {
@@ -159,8 +158,6 @@ public sealed class SubmitExamAssignmentCommandHandler(IApplicationDbContext db)
             }
         }
 
-        if (submitted + papers.Count < assignment.SetCount)
-            return Fail($"VALIDATION: Cần ít nhất {assignment.SetCount} bộ đề hợp lệ theo phân công trước khi gửi duyệt.");
         var reuseError = await Common.ExamReuseRules.ValidateSubmission(db, papers, ct);
         if (reuseError is not null) return Fail(reuseError);
 

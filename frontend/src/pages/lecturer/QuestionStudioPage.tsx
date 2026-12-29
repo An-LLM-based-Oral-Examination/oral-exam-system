@@ -79,11 +79,6 @@ const MY_STATUS_TABS: Array<{
   dotClass: string
 }> = [
   {
-    value: '',
-    label: 'Tất cả',
-    dotClass: 'bg-[#4988C4]',
-  },
-  {
     value: 'DRAFT',
     label: 'Bản nháp',
     dotClass: 'bg-[#7a8aa0]',
@@ -99,14 +94,19 @@ const MY_STATUS_TABS: Array<{
     dotClass: 'bg-[#c2415b]',
   },
   {
+    value: 'REJECTED',
+    label: 'Từ chối',
+    dotClass: 'bg-[#a84070]',
+  },
+  {
     value: 'APPROVED',
     label: 'Đã duyệt',
     dotClass: 'bg-[#16836a]',
   },
   {
-    value: 'REJECTED',
-    label: 'Từ chối',
-    dotClass: 'bg-[#a84070]',
+    value: '',
+    label: 'Tất cả',
+    dotClass: 'bg-[#4988C4]',
   },
 ]
 
@@ -442,8 +442,7 @@ export function QuestionStudioPage() {
           items
             .filter(
               (question) =>
-                (question.approvalStatus === 'DRAFT' ||
-                  question.approvalStatus === 'NEEDS_REVISION') &&
+                question.approvalStatus === 'DRAFT' &&
                 canManageQuestion(question, user?.id),
             )
             .map(({ id }) => id),
@@ -556,7 +555,7 @@ export function QuestionStudioPage() {
   const selectedCourseId = selectedQuestions[0]?.courseId
   const draftQuestions = questions.filter(
     (question) =>
-      (question.approvalStatus === 'DRAFT' || question.approvalStatus === 'NEEDS_REVISION') &&
+      question.approvalStatus === 'DRAFT' &&
       canManageQuestion(question, user?.id),
   )
   const pendingReviewQuestions = useMemo(
@@ -635,7 +634,7 @@ export function QuestionStudioPage() {
   }, [courses])
 
   const toggleQuestion = (question: QuestionSummary) => {
-    if (question.approvalStatus !== 'DRAFT' && question.approvalStatus !== 'NEEDS_REVISION') return
+    if (question.approvalStatus !== 'DRAFT') return
     if (!canManageQuestion(question, user?.id)) {
       toast.warning('Bạn chỉ có thể gửi thẩm định các bản nháp do chính mình tạo.')
       return
@@ -827,7 +826,7 @@ export function QuestionStudioPage() {
   }
 
   const handleSubmitSingleFromDrawer = async () => {
-    if (!selectedQuestion || isSubmitting) return
+    if (selectedQuestion?.approvalStatus !== 'DRAFT' || isSubmitting) return
     setIsSubmitting(true)
     try {
       const result = await questionService.batchSubmitReview(
@@ -965,10 +964,10 @@ export function QuestionStudioPage() {
       })
       setIsDeleteConfirmOpen(false)
       closeDetail()
-      toast.success('Đã thu hồi bản nháp câu hỏi.')
+      toast.success(selectedQuestion.approvalStatus === 'DRAFT' ? 'Đã thu hồi bản nháp câu hỏi.' : 'Đã thu hồi câu hỏi.')
       setReloadKey((key) => key + 1)
     } catch (deleteError) {
-      toast.error(userMessage(deleteError, 'Không thu hồi được bản nháp. Vui lòng thử lại.'))
+      toast.error(userMessage(deleteError, 'Không thu hồi được câu hỏi. Vui lòng thử lại.'))
     } finally {
       setIsMutatingQuestion(false)
     }
@@ -1014,6 +1013,9 @@ export function QuestionStudioPage() {
     }
   }
 
+  const canWithdrawQuestion = selectedQuestion &&
+    ['DRAFT', 'NEEDS_REVISION', 'REJECTED'].includes(selectedQuestion.approvalStatus) &&
+    (canManageQuestion(selectedQuestion, user?.id) || (canReviewQuestions && !selectedQuestion.submittedBy))
   const showDraftSelectionActions = workspace === 'mine' && statusTab === 'DRAFT'
   const showReviewActions = workspace === 'review' && canReviewQuestions
   const showRowCheckbox = showDraftSelectionActions || showReviewActions
@@ -1281,7 +1283,7 @@ export function QuestionStudioPage() {
             </div>
           ) : <SectionListLoading label="Đang tải ngân hàng câu hỏi..." />
         ) : loadError ? (
-          <SectionListError title="Không tải được danh sách câu hỏi" onRetry={() => setReloadKey((key) => key + 1)} />
+          <SectionListError hasRefresh title="Không tải được danh sách câu hỏi" onRetry={() => setReloadKey((key) => key + 1)} />
         ) : questions.length === 0 ? (
           <div className={ds.listState}>
             <EmptyState
@@ -1321,8 +1323,7 @@ export function QuestionStudioPage() {
               const canSelect = showReviewActions
                 ? question.approvalStatus === 'SUBMITTED_FOR_REVIEW' && !selfSubmitted
                 : showDraftSelectionActions &&
-                  (question.approvalStatus === 'DRAFT' ||
-                    question.approvalStatus === 'NEEDS_REVISION') &&
+                  question.approvalStatus === 'DRAFT' &&
                   isOwned &&
                   (!selectedCourseId || selectedCourseId === question.courseId || isSelected)
 
@@ -1569,18 +1570,14 @@ export function QuestionStudioPage() {
           footer={
             selectedQuestion &&
             !isDetailLoading &&
-            (((selectedQuestion.approvalStatus === 'DRAFT' ||
-              selectedQuestion.approvalStatus === 'NEEDS_REVISION') &&
-              (isSelfSubmitted(selectedQuestion.submittedBy, user?.id) || canReviewQuestions)) ||
+            (canWithdrawQuestion ||
               (canReviewQuestions &&
                 (selectedQuestion.approvalStatus === 'SUBMITTED_FOR_REVIEW' ||
                   selectedQuestion.approvalStatus === 'APPROVED'))) && (
               <div className="flex flex-wrap items-center justify-end gap-2">
-                {(selectedQuestion.approvalStatus === 'DRAFT' ||
-                  selectedQuestion.approvalStatus === 'NEEDS_REVISION') &&
-                  (isSelfSubmitted(selectedQuestion.submittedBy, user?.id) ||
-                    canReviewQuestions) && (
-                    <>
+                {canWithdrawQuestion && (
+                  <>
+                    {selectedQuestion.approvalStatus !== 'REJECTED' && (
                       <button
                         type="button"
                         disabled={isSubmitting || isMutatingQuestion}
@@ -1590,23 +1587,20 @@ export function QuestionStudioPage() {
                         <PencilLine className="size-3.5 shrink-0" />
                         Chỉnh sửa
                       </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={isSubmitting || isMutatingQuestion}
+                      onClick={() => setIsDeleteConfirmOpen(true)}
+                      className={drawerButtons.danger}
+                    >
+                      <Trash2 className="size-3.5 shrink-0" />
+                      Thu hồi
+                    </button>
+                  </>
+                )}
 
-                      {selectedQuestion.approvalStatus === 'DRAFT' && (
-                        <button
-                          type="button"
-                          disabled={isSubmitting || isMutatingQuestion}
-                          onClick={() => setIsDeleteConfirmOpen(true)}
-                          className={drawerButtons.danger}
-                        >
-                          <Trash2 className="size-3.5 shrink-0" />
-                          Thu hồi
-                        </button>
-                      )}
-                    </>
-                  )}
-
-                {(selectedQuestion.approvalStatus === 'DRAFT' ||
-                  selectedQuestion.approvalStatus === 'NEEDS_REVISION') &&
+                {selectedQuestion.approvalStatus === 'DRAFT' &&
                   isSelfSubmitted(selectedQuestion.submittedBy, user?.id) && (
                     <button
                       type="button"
@@ -1756,8 +1750,8 @@ export function QuestionStudioPage() {
         <ConfirmDialog
           tone="danger"
           eyebrow="Ngân hàng câu hỏi"
-          title="Thu hồi bản nháp câu hỏi?"
-          message={`Bạn có chắc chắn muốn thu hồi bản nháp "${selectedQuestion.title}" không? Câu hỏi nháp này sẽ được loại khỏi danh sách soạn thảo.`}
+          title="Thu hồi câu hỏi?"
+          message={`Bạn có chắc chắn muốn thu hồi câu hỏi "${selectedQuestion.title}" không?`}
           confirmLabel="Xác nhận thu hồi"
           cancelLabel="Giữ lại"
           pending={isMutatingQuestion}

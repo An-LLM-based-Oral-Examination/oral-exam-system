@@ -21,6 +21,7 @@ public static class InClassShiftAutoSubmit
         "GRADED",
         "FINALIZED",
         "COMPLETED",
+        "SUSPENDED",
         "ABSENT"
     ];
 

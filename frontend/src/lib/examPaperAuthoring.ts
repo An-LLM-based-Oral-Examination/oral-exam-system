@@ -671,8 +671,8 @@ export function questionErrors(
   if (!q.content.trim()) errors.content = 'Vui lòng nhập nội dung câu hỏi.'
   const isClozeArchetype = slotRules?.archetypeCode === 'ORAL_CLOZE_READ_ALOUD'
   const clozeHasItems = isClozeArchetype && (q.items?.length ?? 0) > 0
-  if (!isReadOnlyBankQuestion && !clozeHasItems && q.sampleAnswer.trim().length < 50)
-    errors.sampleAnswer = 'Đáp án mẫu cần ít nhất 50 ký tự.'
+  if (!isReadOnlyBankQuestion && !clozeHasItems && !q.sampleAnswer.trim())
+    errors.sampleAnswer = 'Đáp án mẫu không được để trống.'
   const trimmedCloId = q.cloId.trim()
   if (targetCloId) {
     if (trimmedCloId !== targetCloId) {
@@ -828,7 +828,7 @@ export function parsePaperKeyPoints(raw?: string) {
 }
 export function savedQuestion(q: PaperQuestion): PaperQuestionDraft {
   return {
-    id: q.questionId,
+    id: q.isBankQuestion ? q.questionId : (q.sourceQuestionId ?? q.questionId),
     originId: q.sourceQuestionId ?? q.questionId,
     persisted: true,
     origin: q.isBankQuestion ? 'bank' : q.source === 'flm_api' ? 'ai' : 'manual',

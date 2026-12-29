@@ -1,3 +1,4 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { deliveryLabels } from '@/lib/examRecoveryRules'
 import { RecoveryCause } from '../official-exams/RecoveryCause'
 import { useEffect, useState } from 'react'
@@ -5,7 +6,6 @@ import { useSearchParams } from 'react-router-dom'
 import {
   ChevronDown,
   ChevronRight,
-  CircleAlert,
   History,
   RefreshCw,
   SearchX,
@@ -311,15 +311,7 @@ export function IncidentCenter() {
         )}
       </div>
       {error && (
-        <div role="alert">
-          <EmptyState
-            icon={CircleAlert}
-            className="m-4 border-rose-200 bg-rose-50 [&>svg]:text-rose-700"
-            title="Không thể tải danh sách sự cố"
-            description={error}
-            action={<Button variant="outline" onClick={refresh}>Thử lại</Button>}
-          />
-        </div>
+        <ErrorState className="m-4" title="Không tải được danh sách sự cố" onRetry={refresh} />
       )}
       {focus && !focused && !loading && !error && (
         <div role="alert" className="flex items-center gap-2 px-4 py-2 text-sm">

@@ -1,5 +1,6 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { Check, ChevronLeft, ChevronRight, LoaderCircle, Pencil, RefreshCw, Search, Trash2, UserPlus, UsersRound, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, LoaderCircle, Pencil, Search, Trash2, UserPlus, UsersRound, X } from 'lucide-react'
 import { officialExamService } from '@/services/officialExam.service'
 import { proctorService } from '@/services/proctor.service'
 import type { ExamShift, SessionCandidateItem } from '@/types/officialExam.types'
@@ -512,23 +513,9 @@ function RoomStudentsModalContent({
                 </label>
 
                 {candidatesError ? (
-                  <div
-                    role="alert"
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700"
-                  >
-                    <span>{candidatesError}</span>
-                    <button
-                      type="button"
-                      disabled={loadingCandidates || isBusy}
-                      onClick={() =>
+                  <ErrorState title={candidatesError} onRetry={() =>
                         void loadUnallocatedCandidates(candidatePage, debouncedCandidateSearch)
-                      }
-                      className={cn(eoUi.btnOutline, 'h-7 px-2.5 text-xs')}
-                    >
-                      <RefreshCw className={cn('size-3', loadingCandidates && 'animate-spin')} />
-                      Thử lại
-                    </button>
-                  </div>
+                      } disabled={loadingCandidates || isBusy} />
                 ) : null}
 
                 <select

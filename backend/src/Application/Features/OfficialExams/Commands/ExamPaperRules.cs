@@ -19,6 +19,55 @@ public sealed record ExamSetSlotAssignmentInput(Guid StructureSlotId, Guid Quest
 
 public static class ExamPaperRules
 {
+    // A returned paper can later become a draft or be archived. Keep the decision tied
+    // to its original assignment, even when the draft is subsequently reassigned.
+    public static async Task<HashSet<Guid>> ReturnedAssignmentsAsync(
+        IApplicationDbContext db, List<Guid> assignmentIds, CancellationToken ct)
+    {
+        if (assignmentIds.Count == 0) return [];
+        var papers = db.ExamSets.AsNoTracking().Where(p =>
+            p.AssignmentId.HasValue && assignmentIds.Contains(p.AssignmentId.Value));
+        var returned = (await papers.Where(p => p.Status == ExamSetStatus.NeedsRevision ||
+                p.Status == ExamSetStatus.Rejected)
+            .Select(p => p.AssignmentId!.Value).Distinct().ToListAsync(ct)).ToHashSet();
+
+        var snapshots = await db.AuditLogs.AsNoTracking()
+            .Where(log => log.EntityName == "ExamSet" && log.EntityId.HasValue &&
+                (log.Action == "EXAM_SET_NEEDS_REVISION" || log.Action == "EXAM_SET_RETURNED_FOR_REVISION")
+                && log.NewValues != null && papers.Any(p => p.Id == log.EntityId.Value &&
+                    p.Status == ExamSetStatus.Draft))
+            .Select(log => log.NewValues).ToListAsync(ct);
+        foreach (var snapshot in snapshots)
+        {
+            try
+            {
+                using var json = JsonDocument.Parse(snapshot!);
+                if (json.RootElement.ValueKind == JsonValueKind.Object &&
+                    json.RootElement.TryGetProperty("AssignmentId", out var key) &&
+                    key.ValueKind == JsonValueKind.String && key.TryGetGuid(out var id) &&
+                    assignmentIds.Contains(id))
+                    returned.Add(id);
+            }
+            catch (JsonException) { /* Legacy entries may not contain a JSON snapshot. */ }
+        }
+        return returned;
+    }
+
+    public static async Task<string?> ValidateSubmissionCountAsync(
+        IApplicationDbContext db, ExamAuthoringAssignment assignment, int count, CancellationToken ct)
+    {
+        var submitted = await db.ExamSets.AsNoTracking().CountAsync(p =>
+            p.AssignmentId == assignment.Id && p.IsActive &&
+            (p.Status == ExamSetStatus.SubmittedForReview || p.Status == ExamSetStatus.Official ||
+             p.Status == ExamSetStatus.HandedOver), ct);
+        var remaining = assignment.SetCount - submitted;
+        if (remaining <= 0) return "CONFLICT: Yêu cầu đã nhận đủ bộ đề.";
+        if (count > remaining)
+            return $"VALIDATION: Số bộ đề đã chọn ({count}) vượt giới hạn còn được gửi ({remaining}). Hãy bỏ bớt {count - remaining} bộ đề.";
+        return count == remaining ? null
+            : $"VALIDATION: Yêu cầu còn thiếu {remaining} bộ đề. Hãy chọn đúng số bộ còn thiếu trước khi gửi duyệt.";
+    }
+
     public static async Task<bool> CanAuthor(IApplicationDbContext db, ExamSet set, Guid actor, string? role, CancellationToken ct, bool allowInactive = false)
     {
         if (role != UserRole.Lecturer || !await OfficialExamAuthorization.IsActiveClaimedActorAsync(db, actor, role, role, ct)) return false;
@@ -111,10 +160,10 @@ public static class ExamPaperRules
             var q = item.ExamQuestion;
             if (q is null || !q.IsPaperCopy || !q.IsActive || q.IsDeleted || q.CourseId != set.CourseId
                 || string.IsNullOrWhiteSpace(q.Title) || string.IsNullOrWhiteSpace(q.Content)
-                || string.IsNullOrWhiteSpace(q.SampleAnswer) || q.SampleAnswer.Trim().Length < 50
+                || string.IsNullOrWhiteSpace(q.SampleAnswer)
                 || !BloomLevel.All.Contains(q.BloomLevel))
             {
-                return "VALIDATION: Mỗi câu phải đủ nội dung, đáp án mẫu tối thiểu 50 ký tự và mức độ Bloom hợp lệ.";
+                return "VALIDATION: Mỗi câu phải đủ nội dung, đáp án mẫu và mức độ Bloom hợp lệ.";
             }
 
             var (_, audioErrCode, audioErrMsg) = QuestionAuthoringV4Validator.ValidateAudioObjectKey(q.AudioObjectKey, set.CourseId);

@@ -2801,6 +2801,10 @@ namespace OralExamination.Infrastructure.Migrations
 
             modelBuilder.Entity("OralExamination.Domain.Entities.InClassShiftParticipant", b =>
                 {
+                    b.Property<string>("SuspensionReason").HasMaxLength(500).HasColumnType("character varying(500)").HasColumnName("suspension_reason");
+                    b.Property<Guid?>("SuspendedBy").HasColumnType("uuid").HasColumnName("suspended_by");
+                    b.Property<DateTime?>("SuspendedAt").IsConcurrencyToken().HasColumnType("timestamp with time zone").HasColumnName("suspended_at");
+
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid")
@@ -2868,7 +2872,7 @@ namespace OralExamination.Infrastructure.Migrations
 
                     b.ToTable("in_class_shift_participants", null, t =>
                         {
-                            t.HasCheckConstraint("ck_in_class_shift_participants_status", "status IN ('JOINED', 'IN_PROGRESS', 'SUBMITTED', 'GRADED', 'FINALIZED', 'ABSENT')");
+                            t.HasCheckConstraint("ck_in_class_shift_participants_status", "status IN ('JOINED', 'IN_PROGRESS', 'SUBMITTED', 'GRADED', 'FINALIZED', 'ABSENT', 'SUSPENDED')");
                         });
                 });
 

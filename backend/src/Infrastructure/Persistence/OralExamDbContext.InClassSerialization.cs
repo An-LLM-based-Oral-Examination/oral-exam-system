@@ -73,7 +73,7 @@ public partial class OralExamDbContext
           AND NOT s.is_locked
           AND s.status <> 'FINALIZED'
           AND p.finished_at IS NULL
-          AND p.status NOT IN ('GRADED', 'FINALIZED', 'COMPLETED', 'ABSENT')
+          AND p.status NOT IN ('GRADED', 'FINALIZED', 'COMPLETED', 'ABSENT', 'SUSPENDED')
         FOR SHARE OF s;
         """;
 
@@ -89,12 +89,38 @@ public partial class OralExamDbContext
           AND s.status <> 'FINALIZED';
         """;
 
-    public async Task<InClassSubmissionSnapshot?> LoadInClassSubmissionSnapshotAsync(
+    private static string SubmissionKey(Guid shiftId, Guid studentId) =>
+        $"oes:in-class:submit:{shiftId:N}:{studentId:N}";
+
+    public Task<T> ExecuteInClassSubmissionWithSnapshotAsync<T>(
+        Guid shiftId, Guid studentId, Guid questionId, int followUpIndex,
+        Func<InClassSubmissionSnapshot?, CancellationToken, Task<T>> submit,
+        CancellationToken cancellationToken)
+    {
+        if (!Database.IsNpgsql())
+            return ExecuteInClassSubmissionAsync(shiftId, studentId, async ct =>
+                await submit(await LoadInClassSubmissionSnapshotAsync(shiftId, studentId, questionId, followUpIndex, ct), ct),
+                cancellationToken);
+
+        return ExecuteMutationTransactionAsync(async ct =>
+        {
+            var snapshot = await ReadSubmissionAsync(shiftId, studentId, questionId, followUpIndex,
+                SubmissionKey(shiftId, studentId), ct);
+            return await submit(snapshot, ct);
+        }, cancellationToken);
+    }
+
+    public Task<InClassSubmissionSnapshot?> LoadInClassSubmissionSnapshotAsync(
+        Guid shiftId, Guid studentId, Guid questionId, int followUpIndex, CancellationToken cancellationToken = default) =>
+        ReadSubmissionAsync(shiftId, studentId, questionId, followUpIndex, null, cancellationToken);
+
+    private async Task<InClassSubmissionSnapshot?> ReadSubmissionAsync(
         Guid shiftId,
         Guid studentId,
         Guid questionId,
         int followUpIndex,
-        CancellationToken cancellationToken = default)
+        string? lockKey,
+        CancellationToken cancellationToken)
     {
         if (Database.IsRelational() && Database.GetDbConnection() is NpgsqlConnection npgsqlConnection)
         {
@@ -108,6 +134,14 @@ public partial class OralExamDbContext
             {
                 var currentTx = Database.CurrentTransaction?.GetDbTransaction() as NpgsqlTransaction;
                 await using var batch = new NpgsqlBatch(npgsqlConnection, currentTx);
+
+                // Separate commands keep READ COMMITTED snapshots fresh after a lock wait.
+                if (lockKey is not null)
+                {
+                    var acquire = new NpgsqlBatchCommand("SELECT pg_advisory_xact_lock(hashtextextended(@key, 0))");
+                    acquire.Parameters.AddWithValue("key", lockKey);
+                    batch.BatchCommands.Add(acquire);
+                }
 
                 var shiftCmd = new NpgsqlBatchCommand(LoadShiftAndQuestionValidSql);
                 shiftCmd.Parameters.Add(new NpgsqlParameter<Guid>("shift_id", NpgsqlDbType.Uuid) { TypedValue = shiftId });
@@ -127,6 +161,8 @@ public partial class OralExamDbContext
                 batch.BatchCommands.Add(subCmd);
 
                 await using var reader = await batch.ExecuteReaderAsync(cancellationToken);
+                if (lockKey is not null && !await reader.NextResultAsync(cancellationToken))
+                    throw new InvalidOperationException("Missing submission snapshot after advisory lock.");
                 if (!await reader.ReadAsync(cancellationToken))
                 {
                     return null;
@@ -344,7 +380,7 @@ public partial class OralExamDbContext
 
     public Task<T> ExecuteInClassSubmissionAsync<T>(Guid shiftId, Guid studentId,
         Func<CancellationToken, Task<T>> submit, CancellationToken cancellationToken = default) =>
-        ExecuteTransactionLockAsync($"oes:in-class:submit:{shiftId:N}:{studentId:N}", submit, cancellationToken);
+        ExecuteTransactionLockAsync(SubmissionKey(shiftId, studentId), submit, cancellationToken);
 
     public Task<T> ExecuteMockExamGradingAsync<T>(Guid sessionId,
         Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default) =>
@@ -581,6 +617,25 @@ public partial class OralExamDbContext
             return await mutation(cancellationToken);
         }
 
+        return await ExecuteMutationTransactionAsync(async ct =>
+        {
+            // Transaction-scoped locks cannot survive a lost connection. The execution strategy retries the
+            // complete transaction and reacquires the lock before rerunning any database mutation.
+            await Database.ExecuteSqlRawAsync(
+                "SELECT pg_advisory_xact_lock(hashtextextended({0}, 0))",
+                [key],
+                ct);
+
+            if (joiningShiftId.HasValue)
+                await LockShiftRowAsync(joiningShiftId.Value, false, ct);
+
+            return await mutation(ct);
+        }, cancellationToken);
+    }
+
+    private async Task<T> ExecuteMutationTransactionAsync<T>(
+        Func<CancellationToken, Task<T>> mutation, CancellationToken cancellationToken)
+    {
         var attempt = 0;
         return await Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
@@ -593,16 +648,6 @@ public partial class OralExamDbContext
             await using var transaction = await Database.BeginTransactionAsync(
                 IsolationLevel.ReadCommitted,
                 cancellationToken);
-
-            // Transaction-scoped locks cannot survive a lost connection. The execution strategy retries the
-            // complete transaction and reacquires the lock before rerunning any database mutation.
-            await Database.ExecuteSqlRawAsync(
-                "SELECT pg_advisory_xact_lock(hashtextextended({0}, 0))",
-                [key],
-                cancellationToken);
-
-            if (joiningShiftId.HasValue)
-                await LockShiftRowAsync(joiningShiftId.Value, false, cancellationToken);
 
             var result = await mutation(cancellationToken);
             await transaction.CommitAsync(cancellationToken);

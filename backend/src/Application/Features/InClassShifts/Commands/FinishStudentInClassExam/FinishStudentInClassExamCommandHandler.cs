@@ -59,10 +59,10 @@ public sealed class FinishStudentInClassExamCommandHandler(
                     return new FinishOutcome(Result<FinishStudentInClassExamResponse>.Failure(InClassShiftErrors.ParticipantNotFound), []);
                 }
 
-                if (string.Equals(participant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase))
+                if ((participant.Status == "SUSPENDED" || string.Equals(participant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase)))
                 {
                     return new FinishOutcome(
-                        Result<FinishStudentInClassExamResponse>.Failure("CONFLICT: Sinh viên đang ở trạng thái vắng mặt (ABSENT), không thể chốt bài thi."),
+                        Result<FinishStudentInClassExamResponse>.Failure("CONFLICT: Sinh viên đang ở trạng thái vắng mặt hoặc bị đình chỉ, không thể chốt bài thi."),
                         []);
                 }
 

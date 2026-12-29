@@ -25,6 +25,7 @@ vi.mock('@/services/inClassShift.service', () => ({
     finalizeGrades: vi.fn(),
     getActivePassword: vi.fn(),
     markParticipantAbsent: vi.fn(),
+    suspendParticipant: vi.fn(),
     exportShiftGrades: vi.fn(),
     closeShift: vi.fn(),
     activateShift: vi.fn(),
@@ -118,7 +119,7 @@ describe('InClassShiftResultsPage M5-2 ABSENT handling', () => {
     )
 
     expect(await screen.findByText('Trần Vắng Mặt')).toBeInTheDocument()
-    expect(screen.getAllByText('Vắng mặt').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByText('Vắng mặt')).toBeVisible()
     expect(screen.getByText(/1 SV vắng mặt/)).toBeInTheDocument()
     expect(screen.queryByText(/SV đang làm/)).toBeNull()
 
@@ -132,7 +133,7 @@ describe('InClassShiftResultsPage M5-2 ABSENT handling', () => {
     expect(screen.queryByRole('button', { name: /Chỉnh điểm cả bài/i })).toBeNull()
   })
 
-  it('Wave 1B: keeps finalize locked while partial GRADING, supports per-question gradeAnswer, markParticipantAbsent, and exportShiftGrades', async () => {
+  it('Wave 1B: keeps finalize locked while partial GRADING, supports per-question gradeAnswer, suspension, and exportShiftGrades', async () => {
     vi.mocked(inClassShiftService.getShift).mockResolvedValue({
       id: 'shift-closed-2',
       classId: 'cls-1',
@@ -260,16 +261,16 @@ describe('InClassShiftResultsPage M5-2 ABSENT handling', () => {
       expect(inClassShiftService.exportShiftGrades).toHaveBeenCalledWith('shift-closed-2'),
     )
 
-    // Đánh dấu vắng mặt cho SV chưa nộp bài qua ConfirmDialog
-    fireEvent.click(screen.getByRole('button', { name: /^Đánh dấu vắng$/i }))
-    expect(await screen.findByText('Đánh dấu sinh viên vắng mặt?')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận vắng mặt' }))
-    await waitFor(() =>
-      expect(inClassShiftService.markParticipantAbsent).toHaveBeenCalledWith(
-        'shift-closed-2',
-        'stu-empty',
-      ),
-    )
+    expect(screen.queryByRole('button', { name: /^Đánh dấu vắng$/i })).toBeNull()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Đình chỉ' })[1])
+    const confirm = screen.getByRole('button', { name: 'Xác nhận đình chỉ' })
+    expect(confirm).toBeDisabled()
+    fireEvent.change(screen.getByLabelText(/Lý do đình chỉ/), { target: { value: ' Vi phạm ' } })
+    fireEvent.click(confirm)
+    await waitFor(() => expect(inClassShiftService.suspendParticipant).toHaveBeenCalledWith(
+      'shift-closed-2', 'stu-empty', 'Vi phạm',
+    ))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Xác nhận đình chỉ' })).toBeNull())
 
     // Mở bài SV đang chấm -> thấy điểm riêng câu 1 (8.0/10) và Chỉnh điểm câu này gọi gradeAnswer
     fireEvent.click(screen.getByText('Lê Đang Chấm'))

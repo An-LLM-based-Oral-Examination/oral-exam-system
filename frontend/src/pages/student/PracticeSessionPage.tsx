@@ -816,7 +816,8 @@ export const PracticeSessionPage: React.FC = () => {
         }
         if (notifyUser) {
           setPageError('')
-          setSessionNotice('Đã đồng bộ trạng thái chấm mới nhất từ máy chủ.')
+          setSessionNotice('')
+          toast.info('Đã đồng bộ trạng thái chấm mới nhất từ máy chủ.')
         }
       } catch (syncError) {
         const problem = getErrorInfo(syncError)
@@ -1108,7 +1109,8 @@ export const PracticeSessionPage: React.FC = () => {
           setAnswerInputMode('voice')
           setTextAnswer('')
         }
-        setSessionNotice('Đã khôi phục phiên luyện tập đang làm dở từ máy chủ.')
+        setSessionNotice('')
+        toast.info('Đã khôi phục phiên luyện tập đang làm dở từ máy chủ.')
       } catch (hydrateError) {
         if (cancelled) return
         const problem = getErrorInfo(hydrateError)
@@ -1792,9 +1794,7 @@ export const PracticeSessionPage: React.FC = () => {
         setTextAnswer('')
 
         if (!isLastQuestion) {
-          setSessionNotice(
-            `Đã lưu an toàn câu ${questionIndex + 1}/${runtimeAtSubmission.questions.length} trên máy chủ. Tiếp tục câu kế tiếp.`,
-          )
+          setSessionNotice('')
           setIsSubmitting(false)
           return
         }
@@ -1927,7 +1927,8 @@ export const PracticeSessionPage: React.FC = () => {
             'Máy chủ chưa ghi nhận câu trả lời. Nội dung đã được khôi phục để bạn nộp lại.'
           setBufferError(message)
           setPageError(message)
-          setSessionNotice('Đã xác minh không có bản ghi trùng cho lần nộp vừa rồi.')
+          setSessionNotice('')
+          toast.info('Đã xác minh không có bản ghi trùng cho lần nộp vừa rồi.')
           return 'not_found'
         }
 
@@ -2596,7 +2597,7 @@ export const PracticeSessionPage: React.FC = () => {
     setBufferError('')
     setBufferWarning('')
     setHideRecognizedAnswerHeader(false)
-    setSessionNotice(`Đã quay lại câu ${previousIndex + 1}.`)
+    setSessionNotice('')
     isTransitioningRef.current = false
   }
 
@@ -3122,6 +3123,11 @@ export const PracticeSessionPage: React.FC = () => {
                           ? 'Luyện tập'
                           : 'Câu hỏi luyện tập'}
                     </span>
+                      {runtime.config.mode === 'FULL_SESSION' && runtime.drafts.length > 0 && (
+                        <span role="status" className="text-xs font-semibold text-emerald-800">
+                          Đã lưu {runtime.drafts.length}/{runtime.questions.length} câu
+                        </span>
+                      )}
                     {currentCloCode && (
                       <span className="rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2.5 py-0.5 text-xs font-bold text-[#1C4D8D]">
                         {currentCloCode}
@@ -3721,7 +3727,8 @@ export const PracticeSessionPage: React.FC = () => {
               persistAnswerDraft('', 'voice', false, null, '')
             }
             setHideRecognizedAnswerHeader(true)
-            setSessionNotice('Đã hủy bản ghi âm cũ. Hãy bấm phím Cách hoặc nút Micro để thu âm lại.')
+            setSessionNotice('')
+            toast.info('Đã hủy bản ghi âm cũ. Hãy bấm phím Cách hoặc nút Micro để thu âm lại.')
           }}
           isSubmitting={isSubmitting}
           errorMessage={bufferError}

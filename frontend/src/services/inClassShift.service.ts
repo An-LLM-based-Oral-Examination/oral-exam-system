@@ -384,6 +384,7 @@ function groupStudents(
       email: string
       joinedAt: string
       submittedAt: string | null
+      suspensionReason?: string
       participantStatus: string
       answers: ParsedSubmissionAnswerRow[]
       assigned: InClassQuestionAnswer[]
@@ -417,6 +418,7 @@ function groupStudents(
     row.code = readString(raw, 'studentCode') || row.code
     row.email = readString(raw, 'studentEmail', 'email') || row.email
     row.joinedAt = readString(raw, 'joinedAt') || row.joinedAt
+    row.suspensionReason = readString(raw, 'suspensionReason')
     row.participantStatus = readString(raw, 'status').toUpperCase()
     unwrapList(raw.assignedQuestions).forEach((item, index) => {
       if (!isRecord(item)) return
@@ -567,7 +569,9 @@ function groupStudents(
       row.participantStatus === 'FINALIZED' ||
       row.participantStatus === 'COMPLETED'
     let status: InClassSubmission['status'] = 'JOINED'
-    if (isAbsent) {
+    if (row.participantStatus === 'SUSPENDED') {
+      status = 'SUSPENDED'
+    } else if (isAbsent) {
       status = 'ABSENT'
     } else if (overridden && allGraded && (allDone || participationDone)) {
       status = 'AUDITED'
@@ -586,7 +590,7 @@ function groupStudents(
     } else if (answers.some((item) => item.status !== 'PENDING') || row.participantStatus === 'IN_PROGRESS') {
       status = 'IN_PROGRESS'
     }
-    if (shiftLocked && status !== 'JOINED' && status !== 'IN_PROGRESS' && status !== 'ABSENT') {
+    if (shiftLocked && status !== 'SUSPENDED' && status !== 'JOINED' && status !== 'IN_PROGRESS' && status !== 'ABSENT') {
       status = 'FINALIZED'
     }
     return {
@@ -598,7 +602,8 @@ function groupStudents(
       studentName: row.name,
       status,
       aiScore,
-      finalScore,
+      finalScore: status === 'SUSPENDED' ? 0 : finalScore,
+      suspensionReason: row.suspensionReason,
       overridden,
       overrideReason: answers.find((item) => item.lecturerComment)?.lecturerComment ?? null,
       transcript: answers.find((item) => item.transcript)?.transcript ?? null,
@@ -1009,6 +1014,13 @@ export const inClassShiftService = {
     await apiClient.delete(`/lecturer/in-class-shifts/${encodeURIComponent(shiftId)}`)
   },
 
+  async suspendParticipant(shiftId: string, studentId: string, reason: string): Promise<void> {
+    await apiClient.post(
+      `/lecturer/in-class-shifts/${encodeURIComponent(shiftId)}/participants/${encodeURIComponent(studentId)}/suspend`,
+      { reason },
+    )
+  },
+
   async markParticipantAbsent(shiftId: string, studentId: string): Promise<void> {
     await apiClient.post(
       `/lecturer/in-class-shifts/${encodeURIComponent(shiftId)}/participants/${encodeURIComponent(studentId)}/absent`,
@@ -1036,6 +1048,10 @@ export const inClassShiftService = {
     const shift = normalizeShift(response.data)
     if (!shift) {
       throw Object.assign(new Error('Không tìm thấy ca thi.'), { detail: 'Không tìm thấy ca thi.' })
+    }
+    const participants = isRecord(response.data) ? unwrapList(response.data.participants) : []
+    if (participants.some((p) => isRecord(p) && readString(p, 'status') === 'SUSPENDED')) {
+      shift.myParticipationStatus = 'SUSPENDED'
     }
     return shift
   },

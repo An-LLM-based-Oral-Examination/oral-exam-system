@@ -321,13 +321,9 @@ describe('AiCalibrationDashboardPage', () => {
 
     renderDashboard('Admin')
 
-    const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('Dịch vụ phân tích tạm gián đoạn')
-    expect(alert).toHaveTextContent(
-      'Hệ thống đang tổng hợp dữ liệu hậu kiểm, vui lòng thử lại sau ít phút.',
-    )
-
-    fireEvent.click(screen.getByRole('button', { name: /Thử lại/i }))
+    expect(await screen.findByText('Chưa thể hiển thị dữ liệu')).toBeVisible()
+    expect(screen.queryByText('Dịch vụ phân tích tạm gián đoạn')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Làm mới/i }))
 
     expect(await screen.findByText('0.842')).toBeInTheDocument()
     expect(analyticsService.getAiCalibration).toHaveBeenCalledTimes(2)

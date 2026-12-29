@@ -1,3 +1,5 @@
+import { toast } from '@/components/common/toastStore'
+import { ErrorState } from '@/components/common/ErrorState'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useBlocker, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
@@ -33,6 +35,7 @@ import { courseService } from '@/services/course.service'
 import { practiceService } from '@/services/practice.service'
 import {
   GeminiLiveSessionController,
+  NUDGE_RATE_LIMIT_MS,
   coalesceTurns,
   getAudioContextConstructor,
   getLiveTerminationReasonLabel,
@@ -275,7 +278,8 @@ export function PracticeLiveSessionPage({
   const [warningReason, setWarningReason] = useState('')
   const [idleWarningRemainingSec, setIdleWarningRemainingSec] = useState<number | null>(null)
   const [showStuckTurnNudge, setShowStuckTurnNudge] = useState(false)
-  const [nudgeCooldownNotice, setNudgeCooldownNotice] = useState('')
+  const [nudgeSeconds, setNudgeSeconds] = useState(0)
+  const nudgeAvailableAt = useRef(0)
 
   // Completion / Study Summary state
   const [summaryResult, setSummaryResult] = useState<CompleteLivePracticeSessionResponse | null>(null)
@@ -756,7 +760,8 @@ export function PracticeLiveSessionPage({
     setElapsedSeconds(0)
     setIdleWarningRemainingSec(null)
     setShowStuckTurnNudge(false)
-    setNudgeCooldownNotice('')
+    nudgeAvailableAt.current = 0
+    setNudgeSeconds(0)
     setSummaryResult(null)
     setPendingCompletePayload(null)
     setFsmStateSync('REQUESTING_TOKEN')
@@ -1020,6 +1025,7 @@ export function PracticeLiveSessionPage({
       }
 
       // Turn Watchdog (8s sau khi sinh viên nói xong mà Trợ giảng AI chưa phản hồi)
+      setNudgeSeconds(Math.max(0, Math.ceil((nudgeAvailableAt.current - now) / 1000)))
       const waitingSince = waitingForTutorSinceMsRef.current
       if (waitingSince !== null && !aiSpeakingRef.current && now - waitingSince >= TURN_WATCHDOG_MS) {
         setShowStuckTurnNudge(true)
@@ -1159,10 +1165,11 @@ export function PracticeLiveSessionPage({
     const sent = controllerRef.current?.nudgeExaminer(isEnglish) ?? false
     if (sent) {
       waitingForTutorSinceMsRef.current = Date.now()
-      setShowStuckTurnNudge(false)
-      setNudgeCooldownNotice('Đã nhắc Trợ giảng AI tiếp tục trao đổi.')
+      nudgeAvailableAt.current = Date.now() + NUDGE_RATE_LIMIT_MS
+      setNudgeSeconds(Math.ceil(NUDGE_RATE_LIMIT_MS / 1000))
+      toast.info('Đã nhắc Trợ giảng AI tiếp tục trao đổi.')
     } else {
-      setNudgeCooldownNotice('Vui lòng chờ tối thiểu 10 giây trước khi nhắc lại.')
+      toast.warning('Chưa thể nhắc Trợ giảng AI. Vui lòng thử lại sau.')
     }
   }
 
@@ -1205,7 +1212,8 @@ export function PracticeLiveSessionPage({
       preflightRef.current = nextPreflight
       setMicDeviceLabel(nextPreflight.deviceLabel)
       setMicDisconnected(false)
-      setStatusNotice('Đã kết nối lại micro thành công.')
+      setStatusNotice('')
+      toast.success('Đã kết nối lại micro thành công.')
     } catch (error) {
       if (mountedRef.current) {
         setStatusNotice(
@@ -1241,7 +1249,7 @@ export function PracticeLiveSessionPage({
             }
           : prev,
       )
-      setStatusNotice(
+      toast.success(
         result.quotaRefunded
           ? `Đã hủy phiên sớm và hoàn lại lượt trong ngày (còn ${result.remainingSessionsTodayForCourse} lượt).`
           : 'Đã hủy buổi trò chuyện.',
@@ -1249,9 +1257,9 @@ export function PracticeLiveSessionPage({
       setTokenSession(null)
       tokenSessionRef.current = null
       setFsmStateSync('IDLE')
-    } catch (error) {
+    } catch {
       if (!mountedRef.current) return
-      setStatusNotice(userMessage(error, 'Đã đóng buổi trò chuyện trên trình duyệt.'))
+      toast.warning('Đã đóng phiên trên trình duyệt. Chưa xác nhận được trên máy chủ.')
       setTokenSession(null)
       tokenSessionRef.current = null
       setFsmStateSync('IDLE')
@@ -1291,14 +1299,14 @@ export function PracticeLiveSessionPage({
             }
           : prev,
       )
-      setStatusNotice(
+      toast.success(
         result.quotaRefunded
           ? `Đã hủy phiên và hoàn lại lượt trong ngày (còn ${result.remainingSessionsTodayForCourse} lượt).`
           : 'Đã đóng phiên trò chuyện hiện tại. Bạn có thể bắt đầu phiên mới.',
       )
     } catch {
       if (!mountedRef.current) return
-      setStatusNotice('Đã dọn dẹp phiên trò chuyện hiện tại trên trình duyệt.')
+      toast.warning('Đã đóng phiên trên trình duyệt. Chưa xác nhận được trên máy chủ.')
     } finally {
       if (mountedRef.current) {
         setTokenSession(null)
@@ -1477,20 +1485,7 @@ export function PracticeLiveSessionPage({
               <LoadingState label="Đang tải cấu hình Trợ giảng AI Live…" className="min-h-44" />
             </section>
           ) : setupError ? (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#f0c5c9] bg-[#fff5f6] px-5 py-4 text-sm text-[#a43c47]"
-            >
-              <span className="font-medium">{setupError}</span>
-              <button
-                type="button"
-                onClick={() => void loadCourses()}
-                className={cn(ds.outlineButton, 'h-8 min-h-8 px-3 text-xs')}
-              >
-                <RefreshCw className="size-3.5" aria-hidden="true" />
-                Thử lại
-              </button>
-            </div>
+            <ErrorState title={setupError} onRetry={() => void loadCourses()} />
           ) : courses.length === 0 ? (
             <section className={cn(ds.section, 'p-6')}>
               <div
@@ -2201,16 +2196,14 @@ export function PracticeLiveSessionPage({
                       <button
                         type="button"
                         onClick={handleNudgeTutor}
+                      disabled={nudgeSeconds > 0}
                         className={cn(ds.outlineButton, 'h-7 min-h-7 px-2.5 text-xs')}
                       >
-                        Nhắc trợ giảng tiếp tục
+                        {nudgeSeconds > 0 ? `Nhắc lại sau ${nudgeSeconds}s` : 'Nhắc trợ giảng tiếp tục'}
                       </button>
                     </div>
                   ) : null}
 
-                  {nudgeCooldownNotice ? (
-                    <p className="mt-2 text-xs text-[#475569]">{nudgeCooldownNotice}</p>
-                  ) : null}
                 </div>
 
                 {/* Unified Bottom Control Dock */}

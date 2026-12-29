@@ -550,19 +550,19 @@ public sealed class QuestionBankDualTrackTests
         result.Error.Should().Contain("10.00 điểm");
     }
 
-    [Fact(DisplayName = "9. MF-03 Invariant: Model Answer khi được cung cấp bắt buộc phải từ 50 ký tự trở lên")]
-    public async Task Handle_Should_Reject_When_ModelAnswer_Is_Under_50_Characters()
+    [Fact(DisplayName = "9. MF-03 Invariant: Model Answer không được để trống")]
+    public async Task Handle_Should_Reject_When_ModelAnswer_Is_Blank()
     {
         using var context = CreateDbContext();
         var (lecturer, course, clo, _) = await SeedEntitiesAsync(context);
         var handler = new CreateDraftQuestionCommandHandler(context);
 
-        var command = CreateCommand(course.Id, lecturer.Id, sampleAnswer: "Dưới 50 ký tự.", cloId: clo.Id);
+        var command = CreateCommand(course.Id, lecturer.Id, sampleAnswer: "   ", cloId: clo.Id);
 
         var result = await handler.Handle(command, CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Contain("50 ký tự");
+        result.Error.Should().Contain("không được để trống");
     }
 
     [Fact(DisplayName = "10. R8 Toàn trình vòng đời Kho Luyện tập độc lập (practice): Tạo DRAFT -> Gửi duyệt -> Truy vấn -> Trưởng BM phê duyệt APPROVED & kích hoạt IsActive")]

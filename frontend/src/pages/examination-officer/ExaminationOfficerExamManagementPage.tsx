@@ -1,12 +1,7 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import {
-  ArrowRight,
-  CalendarDays,
-  Plus,
-  RefreshCw,
-  Send,
-} from 'lucide-react'
+import { ArrowRight, CalendarDays, Plus, Send } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { apiClient } from '@/services/api.client'
 import { authService } from '@/services/auth.service'
@@ -2315,36 +2310,6 @@ export function ExaminationOfficerExamManagementPage() {
 
   return (
     <div className={eoUi.page}>
-      {error && !isCreateShiftOpen ? (
-        <div
-          role="alert"
-          className={cn(
-            eoUi.focusDanger,
-            'flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm font-medium text-[#B8344B]',
-          )}
-        >
-          <span>{error}</span>
-          <button type="button" onClick={() => void loadPage()} className={eoUi.btnOutline}>
-            <RefreshCw className="size-4" /> Thử lại
-          </button>
-        </div>
-      ) : null}
-
-      {preparationsLoadError && !isCreateShiftOpen ? (
-        <div
-          role="status"
-          className={cn(
-            eoUi.focusWarn,
-            'flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs font-medium text-[#8A5307]',
-          )}
-        >
-          <span>{preparationsLoadError}</span>
-          <button type="button" onClick={() => void loadPage()} className={eoUi.btnOutline}>
-            <RefreshCw className="size-4" /> Thử lại
-          </button>
-        </div>
-      ) : null}
-
       <header className={eoUi.pageHeader}>
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
@@ -2391,6 +2356,10 @@ export function ExaminationOfficerExamManagementPage() {
       </header>
 
       <section className={eoUi.card}>
+        {(error || preparationsLoadError) && !isCreateShiftOpen ? (
+          <ErrorState hasRefresh title={error || preparationsLoadError} onRetry={() => void loadPage()} />
+        ) : null}
+
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#CBD8E6] bg-white px-4 py-3 sm:px-5">
           <div className="min-w-0">
             <h3 className="text-sm font-bold text-[#0F2854]">Danh sách đợt thi</h3>

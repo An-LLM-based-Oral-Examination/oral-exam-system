@@ -112,8 +112,8 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         return rubric;
     }
 
-    [Fact(DisplayName = "P1-01A: UpdateExamSet cho phép sửa DRAFT/REJECTED về DRAFT, kiểm tra TotalQuestions/M3 guards & chặn trạng thái khóa")]
-    public async Task P1_01_UpdateExamSet_AllowsOwnerEditRejectedBackToDraft_EnforcesM3Guards_AndTotalQuestions()
+    [Fact(DisplayName = "P1-01A: UpdateExamSet cho phép sửa DRAFT/NEEDS_REVISION về DRAFT, kiểm tra TotalQuestions/M3 guards & chặn trạng thái khóa")]
+    public async Task P1_01_UpdateExamSet_BlocksRejectedAndAllowsRevision_EnforcesM3Guards_AndTotalQuestions()
     {
         await using var db = CreateDbContext();
 
@@ -198,6 +198,11 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
             .Error.Should().StartWith("CONFLICT:");
 
         // 3. v3 cho phép lưu nháp thiếu câu nhưng chặn nộp duyệt khi lệch TotalQuestions (structure.TotalQuestions = 2, gửi 1 câu) -> UNPROCESSABLE
+        var blocked = await updateHandler.Handle(new UpdateExamSetCommand(rejectedSet.Id, null, [q1.Id], lec1.Id, UserRole.Lecturer), CancellationToken.None);
+        blocked.IsSuccess.Should().BeFalse();
+        rejectedSet.Status.Should().Be(ExamSetStatus.Rejected);
+        rejectedSet.Status = ExamSetStatus.NeedsRevision;
+        await db.SaveChangesAsync();
         var partialDraft = await updateHandler.Handle(new UpdateExamSetCommand(rejectedSet.Id, null, [q1.Id], lec1.Id, UserRole.Lecturer), CancellationToken.None);
         partialDraft.IsSuccess.Should().BeTrue(because: partialDraft.Error);
         var submitIncomplete = await new SubmitExamSetForReviewCommandHandler(db).Handle(
@@ -205,8 +210,8 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         submitIncomplete.IsSuccess.Should().BeFalse();
         submitIncomplete.Error.Should().StartWith("UNPROCESSABLE:");
 
-        // Đưa lại về REJECTED để tiếp tục kiểm chứng các guard sửa bộ đề REJECTED -> DRAFT
-        rejectedSet.Status = ExamSetStatus.Rejected;
+        // Đưa lại về NEEDS_REVISION để tiếp tục kiểm chứng các guard sửa bộ đề NEEDS_REVISION -> DRAFT
+        rejectedSet.Status = ExamSetStatus.NeedsRevision;
         rejectedSet.ReviewNotes = "Thay câu bị trùng";
         await db.SaveChangesAsync();
 
@@ -222,7 +227,7 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
             CancellationToken.None);
         sampleQuestionAllowed.IsSuccess.Should().BeTrue(sampleQuestionAllowed.Error);
 
-        // 5. Sửa hợp lệ bộ đề REJECTED (giữ lại q1 + thay q2 bằng q3; mã bộ đề do hệ thống cấp nên không đổi) -> Status về DRAFT và nộp duyệt lại thành công
+        // 5. Sửa hợp lệ bộ đề NEEDS_REVISION (giữ lại q1 + thay q2 bằng q3; mã bộ đề do hệ thống cấp nên không đổi) -> Status về DRAFT và nộp duyệt lại thành công
         var updated = await updateHandler.Handle(new UpdateExamSetCommand(
             rejectedSet.Id, null, [q1.Id, q3.Id], lec1.Id, UserRole.Lecturer), CancellationToken.None);
         updated.IsSuccess.Should().BeTrue(because: updated.Error);
@@ -546,7 +551,7 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         var wrongSumRubric = BuildRubricEntity(course.Id, 4.00m, 4.00m);
 
         var qSelfAuthored = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qType.Id, RubricId = validRubric.Id, Title = "Self Q", Content = "C", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.SubmittedForReview, SubmittedBy = head.Id, IsPaperCopy = true, IsActive = true };
-        var qShortAnswer = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qType.Id, RubricId = validRubric.Id, Title = "Short Q", Content = "C", SampleAnswer = "Quá ngắn", ApprovalStatus = ApprovalStatus.SubmittedForReview, SubmittedBy = lec.Id, IsPaperCopy = true, IsActive = true };
+        var qShortAnswer = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qType.Id, RubricId = validRubric.Id, Title = "Short Q", Content = "C", SampleAnswer = "  ", ApprovalStatus = ApprovalStatus.SubmittedForReview, SubmittedBy = lec.Id, IsPaperCopy = true, IsActive = true };
         var qThreeDecimals = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qType.Id, RubricId = threeDecimalRubric.Id, Title = "3Dec Q", Content = "C", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.SubmittedForReview, SubmittedBy = lec.Id, IsPaperCopy = true, IsActive = true };
         var qWrongSum = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qType.Id, RubricId = wrongSumRubric.Id, Title = "WrongSum Q", Content = "C", SampleAnswer = ValidSampleAnswer, ApprovalStatus = ApprovalStatus.SubmittedForReview, SubmittedBy = lec.Id, IsPaperCopy = true, IsActive = true };
 
@@ -576,7 +581,7 @@ public sealed class P1HardeningMf03ExamSetsRubricAndCloTests
         (await handler.Handle(new ApproveExamSetCommand(setSelfQ.Id, null, head.Id, UserRole.DepartmentHead), CancellationToken.None))
             .Error.Should().StartWith("FORBIDDEN:");
         (await handler.Handle(new ApproveExamSetCommand(setShort.Id, null, head.Id, UserRole.DepartmentHead), CancellationToken.None))
-            .Error.Should().StartWith("VALIDATION:").And.Contain("50 ký tự");
+            .Error.Should().StartWith("VALIDATION:").And.Contain("đáp án mẫu");
         (await handler.Handle(new ApproveExamSetCommand(set3Dec.Id, null, head.Id, UserRole.DepartmentHead), CancellationToken.None))
             .Error.Should().StartWith("VALIDATION:").And.Contain("rubric");
         (await handler.Handle(new ApproveExamSetCommand(setWrong.Id, null, head.Id, UserRole.DepartmentHead), CancellationToken.None))

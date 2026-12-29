@@ -387,19 +387,19 @@ function createEmptySection(
 
 function pruneInvalidContextSources(sections: EditableSection[]): EditableSection[] {
   const seenIds = new Set<string>()
-  return sections.map((sec) => ({
-    ...sec,
-    slots: sec.slots.map((slot) => {
+  return sections.map((sec) => {
+    const slots = sec.slots.map((slot) => {
       const validSource =
         slot.contextSourceLocalId && seenIds.has(slot.contextSourceLocalId)
           ? slot.contextSourceLocalId
           : ''
-      seenIds.add(slot.localId)
       return validSource === slot.contextSourceLocalId
         ? slot
         : { ...slot, contextSourceLocalId: validSource }
-    }),
-  }))
+    })
+    for (const slot of slots) seenIds.add(slot.localId)
+    return { ...sec, slots }
+  })
 }
 
 function mapBlueprintToSections(
@@ -779,7 +779,6 @@ export function OfficialBlueprintEditorPanel({
     selectSection(sectionId)
     setFocusedSlot(slotId)
   }
-  const [saveNotice, setSaveNotice] = useState('')
   const [saving, setSaving] = useState(false)
   useEffect(() => {
     onSavingChange?.(saving)
@@ -1030,7 +1029,6 @@ export function OfficialBlueprintEditorPanel({
   function distributePointsEvenly() {
     if (sections.reduce((acc, sec) => acc + sec.slots.length, 0) <= 0) return
     clearValidation()
-    setSaveNotice('')
     setPercentDrafts({})
     setHasEditedPoints(true)
     setSections((current) => {
@@ -1157,7 +1155,6 @@ export function OfficialBlueprintEditorPanel({
 
   function moveSection(secId: string, direction: -1 | 1) {
     clearValidation()
-    setSaveNotice('')
     setSections((current) => {
       const idx = current.findIndex((sec) => sec.localId === secId)
       const target = idx + direction
@@ -1188,7 +1185,6 @@ export function OfficialBlueprintEditorPanel({
 
   function updateSection(secId: string, updater: (section: EditableSection) => EditableSection) {
     clearValidation()
-    setSaveNotice('')
     setSections((current) =>
       pruneInvalidContextSources(
         current.map((sec) => (sec.localId === secId ? updater(sec) : sec)),
@@ -1211,7 +1207,6 @@ export function OfficialBlueprintEditorPanel({
   function addSection() {
     if (summary.totalQuestions >= 20) return
     clearValidation()
-    setSaveNotice('')
     const defaultQt = questionTypes[0]?.id ?? ''
     const defaultArch = normalizeQuestionArchetype(questionTypes[0]?.archetypeCode)
     const remainingCents = 1000 - summary.totalCents
@@ -1235,7 +1230,6 @@ export function OfficialBlueprintEditorPanel({
 
   function removeSection(secId: string) {
     clearValidation()
-    setSaveNotice('')
     if (sections.length <= 1) return
     const idx = sections.findIndex((sec) => sec.localId === secId)
     const filtered = sections.filter((sec) => sec.localId !== secId)
@@ -1247,7 +1241,6 @@ export function OfficialBlueprintEditorPanel({
   function addSlot(secId: string) {
     if (summary.totalQuestions >= 20) return
     clearValidation()
-    setSaveNotice('')
     const defaultQt = questionTypes[0]?.id ?? ''
     const defaultArch = normalizeQuestionArchetype(questionTypes[0]?.archetypeCode)
     const remainingCents = 1000 - summary.totalCents
@@ -1277,7 +1270,6 @@ export function OfficialBlueprintEditorPanel({
   function duplicateSlot(secId: string, slotId: string) {
     if (summary.totalQuestions >= 20) return
     clearValidation()
-    setSaveNotice('')
     const cloneId = makeId('slot')
     revealSlot(secId, cloneId)
     setSections((current) => {
@@ -1309,7 +1301,6 @@ export function OfficialBlueprintEditorPanel({
       if (neighbor) revealSlot(secId, neighbor.localId)
       else selectSection(secId)
     }
-    setSaveNotice('')
     setPercentDrafts((prev) => {
       if (!(slotId in prev)) return prev
       const next = { ...prev }
@@ -1340,7 +1331,6 @@ export function OfficialBlueprintEditorPanel({
     value: EditableSlot[K],
   ) {
     clearValidation()
-    setSaveNotice('')
     updateSection(secId, (sec) => {
       return {
         ...sec,
@@ -1666,7 +1656,7 @@ export function OfficialBlueprintEditorPanel({
     if (meta.requiresContextSource || effectiveGradingMode === 'CROSS_BLOCK_CHECK') {
       if (!slot.contextSourceLocalId) {
         return {
-          message: `Kiểu bài "${meta.label}" bắt buộc chọn Vị trí nguồn đứng trước để đối chiếu.`,
+          message: `Kiểu bài "${meta.label}" bắt buộc chọn Vị trí nguồn ở phần trước để đối chiếu.`,
           sectionId: sec.localId,
           slotId: slot.localId,
           fieldId: `slot-source-${slot.localId}`,
@@ -1676,10 +1666,12 @@ export function OfficialBlueprintEditorPanel({
       if (
         resolvedGlobal == null ||
         resolvedGlobal < 1 ||
-        resolvedGlobal >= (slotGlobalOrderMap.get(slot.localId) ?? 0)
+        !sections.slice(0, sections.indexOf(sec)).some((section) =>
+          section.slots.some((source) => source.localId === slot.contextSourceLocalId),
+        )
       ) {
         return {
-          message: `Vị trí nguồn đối chiếu phải đứng trước vị trí hiện tại (không được tự trỏ hoặc tạo vòng lặp).`,
+          message: `Vị trí nguồn đối chiếu phải thuộc một phần trước phần hiện tại.`,
           sectionId: sec.localId,
           slotId: slot.localId,
           fieldId: `slot-source-${slot.localId}`,
@@ -2040,7 +2032,6 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
     savePendingRef.current = true
     setSaving(true)
     clearValidation()
-    setSaveNotice('')
     try {
       const response = await officialBlueprintService.save(courseId, {
         ...(selectedVersion === null
@@ -2051,17 +2042,12 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
         name: trimmedName,
         sections: payloadSections,
       })
-      const message = response.createdNewVersion
-        ? `Đã nâng cấp Khung đề thi thật lên phiên bản v${response.blueprint.version} và kích hoạt làm bản hoạt động (bản cũ vẫn được giữ nguyên cho bộ đề trước đó). Với các đợt thi chưa bàn giao đề, bạn có thể vào mục Chuẩn bị đề thi để chọn áp dụng v${response.blueprint.version}.`
-        : `Đã lưu Khung đề thi thật phiên bản v${response.blueprint.version}.`
       if (!isMountedRef.current) return
-      if (onDismiss)
-        toast.success(
-          response.createdNewVersion
-            ? 'Đã tạo phiên bản ' + response.blueprint.version + ' của khung đề.'
-            : 'Đã lưu khung đề.',
-        )
-      else setSaveNotice(message)
+      toast.success(
+        response.createdNewVersion
+          ? 'Đã tạo phiên bản ' + response.blueprint.version + ' của khung đề.'
+          : 'Đã lưu khung đề.',
+      )
       if (selectedVersion === undefined) await load()
       if (!isMountedRef.current) return
       onChanged?.()
@@ -2100,9 +2086,6 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
     clearValidation()
     setPreviewVersion(null)
     setHistoryOpen(false)
-    setSaveNotice(
-      `Đã nạp nội dung Khung đề v${detail.version} vào trình chỉnh sửa. Kiểm tra lại và bấm "Lưu Khung đề thi thật" để áp dụng.`,
-    )
     toast.success(`Đã nạp Khung đề v${detail.version} vào trình chỉnh sửa.`)
   }
 
@@ -2128,12 +2111,9 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
     if (activatingVersionId || saving) return
     setActivatingVersionId(structureId)
     try {
-      const activated = await officialBlueprintService.activateVersion(courseId, structureId)
+      await officialBlueprintService.activateVersion(courseId, structureId)
       if (!isMountedRef.current) return
       setPreviewVersion(null)
-      setSaveNotice(
-        `Đã kích hoạt Khung đề v${activated.version} (${activated.name}) làm phiên bản hoạt động của môn ${courseCode}.`,
-      )
       toast.success(`Đã chọn Khung đề v${versionNumber} làm bản hoạt động.`)
       if (selectedVersion === undefined) await load()
       if (!isMountedRef.current) return
@@ -2399,7 +2379,6 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
       },
     ]
     clearValidation()
-    setSaveNotice('')
     setPercentDrafts({})
     setClozeDrafts({})
     setHasEditedPoints(true)
@@ -2423,7 +2402,6 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
     }
     setPercentDrafts({})
     setHasEditedPoints(false)
-    setSaveNotice('')
     clearValidation()
     setDiscard(false)
     setEditing(false)
@@ -2496,18 +2474,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
         />
       )}
       {error && (
-        <div
-          role="alert"
-          className="m-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f3bdc9] bg-[#fff1f3] px-4 py-3 text-sm text-[#9f1239]"
-        >
-          <span className="inline-flex items-center gap-2">
-            <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
-            {error}
-          </span>
-          <button type="button" className={ds.outlineButton} onClick={() => void load()}>
-            Thử lại
-          </button>
-        </div>
+        <ErrorState title="Không tải được khung đề" onRetry={() => void load()} />
       )}
 
       {historyOpen && !editing && (
@@ -2619,11 +2586,6 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
         <LoadingState />
       ) : overview ? (
         <div className="space-y-3 p-4 sm:p-5">
-          {saveNotice && (
-            <p role="status" className="text-sm font-semibold text-emerald-800">
-              {saveNotice}
-            </p>
-          )}
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="min-w-0 flex-1 basis-52 text-base font-bold [overflow-wrap:anywhere] text-[#0F2854]">
               {overview.name}
@@ -2705,15 +2667,6 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                 </button>
               </div>
             )}
-            {saveNotice && (
-              <div
-                role="status"
-                className="flex items-center gap-2 rounded-xl border border-[#a9dfc7] bg-[#eaf8f1] px-3.5 py-2.5 text-xs font-semibold text-[#14765e]"
-              >
-                <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
-                {saveNotice}
-              </div>
-            )}
 
             <div className="min-w-0">
               <label
@@ -2740,7 +2693,6 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                   onChange={(e) => {
                     setName(e.target.value)
                     clearValidation()
-                    setSaveNotice('')
                   }}
                   className={cn(
                     ds.field,
@@ -3343,7 +3295,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                         }[archetype]
                         const currentGlobalOrder = slotGlobalOrderMap.get(slot.localId) ?? 1
                         const priorSlotOptions = flatSlots.filter(
-                          (candidate) => candidate.globalOrderIndex < currentGlobalOrder,
+                          (candidate) => candidate.sectionIndex < sectionIndex,
                         )
                         const isTextWriting = archetype === 'TEXT_WRITING'
                         const effectiveSlotGradingMode: SlotGradingMode =
@@ -4232,7 +4184,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                                     </label>
                                     {priorSlotOptions.length === 0 ? (
                                       <p className="mt-1 rounded-lg border border-[#efd092] bg-[#fff8eb] px-3 py-1.5 text-xs font-medium text-[#855209]">
-                                        Cần ít nhất 1 vị trí đứng trước để đối chiếu.
+                                        Cần có vị trí ở phần trước để đối chiếu.
                                       </p>
                                     ) : (
                                       <FilterDropMenu
@@ -4933,7 +4885,7 @@ function BlueprintDrawerBody({
           <EmptyState compact icon={Layers} title="Khung đề chưa có phần thi" />
         )
       ) : detailError ? (
-        <ErrorState compact title="Không tải được khung đề" description={detailError} onRetry={() => { setDetailError(''); setDetailRetry((n) => n + 1) }} />
+        <ErrorState compact title="Không tải được khung đề" onRetry={() => { setDetailError(''); setDetailRetry((n) => n + 1) }} />
       ) : (
         <LoadingState />
       )}
@@ -5090,7 +5042,7 @@ export function CourseBlueprintList(props: OfficialBlueprintEditorPanelProps) {
       {loading ? (
         <LoadingState />
       ) : error ? (
-        <div className={ds.listState}><ErrorState title="Không tải được khung đề" description={error} onRetry={() => refresh((n) => n + 1)} /></div>
+        <div className={ds.listState}><ErrorState title="Không tải được khung đề" onRetry={() => refresh((n) => n + 1)} /></div>
       ) : !catalog.rows.length ? (
         <div className={ds.sectionBody}>
           <EmptyState

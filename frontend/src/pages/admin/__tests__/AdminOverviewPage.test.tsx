@@ -141,9 +141,9 @@ describe('AdminOverviewPage', () => {
       </MemoryRouter>,
     )
 
-    const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('Dịch vụ người dùng tạm thời quá tải.')
-    expect(screen.getByText('1/2')).toBeInTheDocument()
+    expect(await screen.findByText('1/2')).toBeInTheDocument()
+    expect(screen.queryByText('Dịch vụ người dùng tạm thời quá tải.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.getByText('Tình trạng học thuật cần lưu ý')).toBeInTheDocument()
   })
 

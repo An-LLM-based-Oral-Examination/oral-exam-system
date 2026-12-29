@@ -119,10 +119,10 @@ public sealed class UpdateExamSetCommandHandler(IApplicationDbContext context)
             return Result<ExamSetDto>.Failure("CONFLICT: Bộ đề đã bị xóa mềm và không thể chỉnh sửa.");
         }
 
-        if (examSet.Status is not (ExamSetStatus.Draft or ExamSetStatus.NeedsRevision or ExamSetStatus.Rejected))
+        if (examSet.Status is not (ExamSetStatus.Draft or ExamSetStatus.NeedsRevision))
         {
             return Result<ExamSetDto>.Failure(
-                "CONFLICT: Chỉ có thể chỉnh sửa bộ đề đang ở trạng thái DRAFT, NEEDS_REVISION hoặc REJECTED.");
+                "CONFLICT: Chỉ có thể chỉnh sửa bộ đề đang ở trạng thái DRAFT hoặc NEEDS_REVISION.");
         }
 
         var hasActiveHandover = await context.OfficialExamSessionSets
@@ -280,7 +280,7 @@ public sealed class UpdateExamSetCommandHandler(IApplicationDbContext context)
         }
 
         examSet.SetCode = targetSetCode;
-        if (examSet.Status is ExamSetStatus.Rejected or ExamSetStatus.NeedsRevision)
+        if (examSet.Status == ExamSetStatus.NeedsRevision)
         {
             examSet.Status = ExamSetStatus.Draft;
             examSet.SubmittedAt = null;

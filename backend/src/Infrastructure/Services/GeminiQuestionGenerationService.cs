@@ -364,7 +364,7 @@ public class GeminiQuestionGenerationService : IAiQuestionGenerationService
                     !selectedClos.TryGetValue(item.CloCode.Trim(), out var clo) ||
                     string.IsNullOrWhiteSpace(item.Title) || item.Title.Trim().Length > 300 ||
                     string.IsNullOrWhiteSpace(item.Content) || string.IsNullOrWhiteSpace(item.ModelAnswer) ||
-                    item.ModelAnswer.Trim().Length < 50 || item.KeyPoints is null || item.KeyPoints.Count == 0 ||
+                    item.KeyPoints is null || item.KeyPoints.Count == 0 ||
                     item.KeyPoints.Any(string.IsNullOrWhiteSpace) ||
                     item.HasFollowUp || !string.IsNullOrWhiteSpace(item.FollowUpPrompt))
                     return new();

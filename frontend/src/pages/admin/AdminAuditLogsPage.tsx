@@ -1,3 +1,4 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { formatViDateTime } from '@/lib/formatViDateTime'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -379,20 +380,7 @@ export function AdminAuditLogsPage() {
           </div>
 
           {actorsError ? (
-            <div
-              role="status"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900"
-            >
-              <span>Không tải được danh sách người thực hiện để lọc nhanh; nhật ký kiểm toán vẫn hiển thị bình thường.</span>
-              <button
-                type="button"
-                onClick={() => void loadActors()}
-                disabled={actorsLoading}
-                className="inline-flex min-h-11 items-center rounded-lg px-2 font-semibold text-[#1C4D8D] underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:opacity-50"
-              >
-                Tải lại danh bạ
-              </button>
-            </div>
+            <ErrorState compact title="Không tải được danh sách người thực hiện" onRetry={() => void loadActors()} disabled={actorsLoading} />
           ) : null}
 
           {showAdvancedCodes ? (

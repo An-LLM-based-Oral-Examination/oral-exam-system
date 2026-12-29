@@ -1,4 +1,4 @@
-import { ErrorState } from '@/components/common/ErrorState'
+import { SectionLoadError } from '@/components/common/ErrorState'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
@@ -167,11 +167,6 @@ export function ProctorAttendancePage() {
   >('all')
   const [reload, setReload] = useState(0)
   const [notice, setNotice] = useState<ExamAntiCheatLog | null>(null)
-  useEffect(() => {
-    if (!notice) return
-    const id = setTimeout(() => setNotice(null), 7500)
-    return () => clearTimeout(id)
-  }, [notice])
   const [acknowledgedAlertByTicket, setAcknowledgedAlertByTicket] = useState<
     Record<string, string>
   >({})
@@ -983,28 +978,7 @@ export function ProctorAttendancePage() {
       )}
 
       {shiftsError ? (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-500 bg-[#fdecec] px-4 py-3 text-sm font-semibold text-[#b8344b]"
-        >
-          <span>{shiftsError}</span>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={loadingShifts}
-            onClick={() => void loadAvailableShifts(shiftId)}
-            className="min-h-11"
-          >
-            <RefreshCw
-              className={cn(
-                'size-4 shrink-0',
-                loadingShifts && 'animate-spin motion-reduce:animate-none',
-              )}
-              aria-hidden="true"
-            />
-            Thử lại
-          </Button>
-        </div>
+        <SectionLoadError heading="Danh sách ca coi thi" title={shiftsError} onRetry={() => void loadAvailableShifts(shiftId)} disabled={loadingShifts} />
       ) : null}
 
       {monitor && monitor.shiftId === shiftId && (
@@ -1038,7 +1012,7 @@ export function ProctorAttendancePage() {
           }
         />
       ) : !monitor ? (
-        <ErrorState title="Không tải được sơ đồ ca" onRetry={() => void loadAttendanceFor(shiftId, { force: true })} />
+        <SectionLoadError heading="Sơ đồ phòng thi" title="Không tải được sơ đồ ca" onRetry={() => void loadAttendanceFor(shiftId, { force: true })} />
       ) : (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,31%)] lg:items-start">
           {renderedSeats.length === 0 ? (

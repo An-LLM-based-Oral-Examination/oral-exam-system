@@ -860,10 +860,10 @@ public sealed class MilestoneM3RegressionTests
         sessionAItem.MaxUses.Should().Be(1);
         availSessionA.Value.Items.Where(i => i.QuestionId == qLegacy.Id || i.QuestionId == qPendingLegacy.Id)
             .Should().HaveCount(2).And.OnlyContain(i => i.CanSelect && i.UsedCount == 0);
-        // P1-7: sessionB (RE) cùng (CourseId, SemesterId) với sessionA (FE) nên qPendingSessionB được tính vào hạn mức tái sử dụng học kỳ
+        // Câu đang chờ duyệt ở đợt B chưa bàn giao và không tiêu hao lượt của đợt A.
         var sessionBItem = availSessionA.Value.Items.Single(i => i.QuestionId == qPendingSessionB.Id);
-        sessionBItem.CanSelect.Should().BeFalse();
-        sessionBItem.UsedCount.Should().Be(1);
+        sessionBItem.CanSelect.Should().BeTrue();
+        sessionBItem.UsedCount.Should().Be(0);
         sessionBItem.MaxUses.Should().Be(1);
         availSessionA.Value.Items.Where(i => i.IsYellowPendingByOtherLecturer).Should().BeEmpty();
 
@@ -1187,10 +1187,10 @@ public sealed class MilestoneM3RegressionTests
         var structureB = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "RE B Blueprint", StructureKind = ExamStructureKind.Official, TotalQuestions = 2, MediumCount = 2, IsActive = true };
         var sessionA = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = sem.Id, ExamStructureId = structureA.Id, Title = "FE A", ExamAttemptType = "FE", RequiredSetCount = 2, ReusePercent = 10 };
         var sessionB = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = semPrev.Id, ExamStructureId = structureB.Id, Title = "RE B", ExamAttemptType = "RE", RequiredSetCount = 2, ReusePercent = 10 };
-        var assignLecA = new ExamAuthoringAssignment { Id = Guid.NewGuid(), CourseId = course.Id, SessionId = sessionA.Id, StructureId = structureA.Id, LecturerId = lecA.Id, AssignedBy = head.Id, SetCount = 2, Deadline = DateTime.UtcNow.AddDays(5) };
-        var assignLecB = new ExamAuthoringAssignment { Id = Guid.NewGuid(), CourseId = course.Id, SessionId = sessionA.Id, StructureId = structureA.Id, LecturerId = lecB.Id, AssignedBy = head.Id, SetCount = 2, Deadline = DateTime.UtcNow.AddDays(5) };
-        var assignLecC = new ExamAuthoringAssignment { Id = Guid.NewGuid(), CourseId = course.Id, SessionId = sessionA.Id, StructureId = structureA.Id, LecturerId = lecC.Id, AssignedBy = head.Id, SetCount = 2, Deadline = DateTime.UtcNow.AddDays(5) };
-        var assignLecD = new ExamAuthoringAssignment { Id = Guid.NewGuid(), CourseId = course.Id, SessionId = sessionA.Id, StructureId = structureA.Id, LecturerId = lecD.Id, AssignedBy = head.Id, SetCount = 2, Deadline = DateTime.UtcNow.AddDays(5) };
+        var assignLecA = new ExamAuthoringAssignment { Id = Guid.NewGuid(), CourseId = course.Id, SessionId = sessionA.Id, StructureId = structureA.Id, LecturerId = lecA.Id, AssignedBy = head.Id, SetCount = 1, Deadline = DateTime.UtcNow.AddDays(5) };
+        var assignLecB = new ExamAuthoringAssignment { Id = Guid.NewGuid(), CourseId = course.Id, SessionId = sessionA.Id, StructureId = structureA.Id, LecturerId = lecB.Id, AssignedBy = head.Id, SetCount = 1, Deadline = DateTime.UtcNow.AddDays(5) };
+        var assignLecC = new ExamAuthoringAssignment { Id = Guid.NewGuid(), CourseId = course.Id, SessionId = sessionA.Id, StructureId = structureA.Id, LecturerId = lecC.Id, AssignedBy = head.Id, SetCount = 1, Deadline = DateTime.UtcNow.AddDays(5) };
+        var assignLecD = new ExamAuthoringAssignment { Id = Guid.NewGuid(), CourseId = course.Id, SessionId = sessionA.Id, StructureId = structureA.Id, LecturerId = lecD.Id, AssignedBy = head.Id, SetCount = 1, Deadline = DateTime.UtcNow.AddDays(5) };
         var assignLecBSesB = new ExamAuthoringAssignment { Id = Guid.NewGuid(), CourseId = course.Id, SessionId = sessionB.Id, StructureId = structureB.Id, LecturerId = lecB.Id, AssignedBy = head.Id, SetCount = 2, Deadline = DateTime.UtcNow.AddDays(5) };
         var rubric = new Rubric
         {
@@ -1346,6 +1346,8 @@ public sealed class MilestoneM3RegressionTests
         updateBlockedByApproved.IsSuccess.Should().BeFalse();
         updateBlockedByApproved.Error.Should().StartWith("UNPROCESSABLE:");
 
+        assignLecC.SetCount = 2;
+        await context.SaveChangesAsync();
         // 3b. Cùng SessionA: lecC tự dùng lại qYellow1 ở đề thứ 2 trong SessionA -> bị chặn REUSE_PERCENT_EXCEEDED khi Submit
         var selfReuseDraft = await createHandler.Handle(
             new CreateExamSetCommand(structureA.Id, course.Id, sessionA.Id, "SESA-C-SELF", [qYellow1.Id, qExtraA.Id], lecC.Id, UserRole.Lecturer, AssignmentId: assignLecC.Id),

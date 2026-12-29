@@ -1,3 +1,4 @@
+import { ToastHost } from '@/components/common/toast'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -262,6 +263,7 @@ describe('AdminUsersPage', () => {
 
     render(
       <MemoryRouter>
+        <ToastHost />
         <AdminUsersPage />
       </MemoryRouter>,
     )
@@ -301,7 +303,7 @@ describe('AdminUsersPage', () => {
         temporaryPassword: 'TempPass#2026',
         reason: 'Quên mật khẩu',
       })
-      expect(screen.getByRole('status')).toHaveTextContent(/buộc đổi mật khẩu khi đăng nhập/i)
+      expect(screen.getAllByRole('status').at(-1)).toHaveTextContent(/buộc đổi mật khẩu khi đăng nhập/i)
     })
   })
 
@@ -536,6 +538,7 @@ describe('AdminUsersPage', () => {
 
     render(
       <MemoryRouter>
+        <ToastHost />
         <AdminUsersPage />
       </MemoryRouter>,
     )
@@ -564,7 +567,7 @@ describe('AdminUsersPage', () => {
         fullName: 'Nguyễn Văn A Updated',
         studentCode: 'SE180199',
       })
-      expect(screen.getByRole('status')).toHaveTextContent(
+      expect(screen.getAllByRole('status').at(-1)).toHaveTextContent(
         /đã thu hồi các phiên đăng nhập cũ/i,
       )
     })

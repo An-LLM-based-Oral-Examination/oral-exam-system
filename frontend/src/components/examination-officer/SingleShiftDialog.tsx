@@ -1,3 +1,4 @@
+import { toast } from '@/components/common/toastStore'
 import {
   computeDefaultRequiredExamSets,
   buildShiftRoomRecommendation,
@@ -900,9 +901,11 @@ function CreateShiftWizardContent({
           : `Còn ${remainingEmptySlots} vị trí chưa đủ nhân sự khả dụng không trùng nhau — bạn có thể chọn thủ công.`,
       )
     } else if (filledSlots > 0) {
-      setAutoFillNotice('Đã tự điền đầy đủ Giám thị và Giám khảo không trùng nhau cho ca hiện tại.')
+      setAutoFillNotice('')
+      toast.success('Đã tự điền đầy đủ Giám thị và Giám khảo không trùng nhau cho ca hiện tại.')
     } else {
-      setAutoFillNotice('Tất cả các phòng trong ca hiện tại đã có Giám thị và Giám khảo.')
+      setAutoFillNotice('')
+      toast.info('Tất cả các phòng trong ca hiện tại đã có Giám thị và Giám khảo.')
     }
   }
 

@@ -74,14 +74,6 @@ const AI_INELIGIBLE_ARCHETYPES = new Set([
   'AUDIO_PROMPT_ORAL',
 ])
 
-function readErrorStatus(failure: unknown): number | undefined {
-  if (typeof failure !== 'object' || failure === null) return undefined
-  const record = failure as { status?: unknown; response?: { status?: unknown } }
-  if (typeof record.status === 'number') return record.status
-  if (typeof record.response?.status === 'number') return record.response.status
-  return undefined
-}
-
 function isAudioRequiredForSlot(
   slot: Pick<QuestionSlot, 'maxAudioPlays' | 'archetypeCode' | 'questionTypeCode'>,
   question?: Pick<PaperQuestionDraft, 'archetypeCode'>,
@@ -480,36 +472,28 @@ export function ExamPaperAuthoringDialog({
               ...(c.bandDescriptorsJson ? { bandDescriptorsJson: c.bandDescriptorsJson } : {}),
             })),
           }
-          let savedQuestionId: string | undefined
-          if (q.id && q.origin !== 'bank' && typeof questionService.updateDraft === 'function') {
-            try {
-              const updated = await questionService.updateDraft(q.id, {
-                title: q.title.trim(),
-                content: q.content.trim(),
-                sampleAnswer: effectiveSampleAnswer,
-                keyPoints: q.keyPoints,
-                difficulty: slots[i].difficulty,
-                bloomLevel: q.bloomLevel || 'Apply',
-                cloId: resolvedCloId,
-                ...(resolvedQuestionTypeId ? { questionTypeId: resolvedQuestionTypeId } : {}),
-                imageUrl: safeImageUrl,
-                imageDescription: safeImageDescription,
-                clearImage: !safeImageUrl,
-                audioObjectKey: safeAudioObjectKey,
-                clearAudio: !safeAudioObjectKey,
-                authoringConfigJson: safeAuthoringConfigJson,
-                items: serializedItems.length > 0 ? serializedItems : null,
-                rubric: normalizedRubric,
-              })
-              savedQuestionId = updated.questionId || q.id
-            } catch (updateError) {
-              const updateStatus = readErrorStatus(updateError)
-              if (updateStatus !== 404 && updateStatus !== 409) {
-                throw updateError
-              }
-            }
-          }
-          if (!savedQuestionId) {
+          let savedQuestionId: string
+          if (q.id && q.origin !== 'bank') {
+            const updated = await questionService.updateDraft(q.id, {
+              title: q.title.trim(),
+              content: q.content.trim(),
+              sampleAnswer: effectiveSampleAnswer,
+              keyPoints: q.keyPoints,
+              difficulty: slots[i].difficulty,
+              bloomLevel: q.bloomLevel || 'Apply',
+              cloId: resolvedCloId,
+              ...(resolvedQuestionTypeId ? { questionTypeId: resolvedQuestionTypeId } : {}),
+              imageUrl: safeImageUrl,
+              imageDescription: safeImageDescription,
+              clearImage: !safeImageUrl,
+              audioObjectKey: safeAudioObjectKey,
+              clearAudio: !safeAudioObjectKey,
+              authoringConfigJson: safeAuthoringConfigJson,
+              items: serializedItems.length > 0 ? serializedItems : null,
+              rubric: normalizedRubric,
+            })
+            savedQuestionId = updated.questionId || q.id
+          } else {
             const created = await service.createQuestion({
               courseId: preparation.courseId,
               title: q.title.trim(),

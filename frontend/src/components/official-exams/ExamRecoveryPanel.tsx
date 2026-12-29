@@ -1,3 +1,4 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { RecoveryCause } from './RecoveryCause'
 import { formatViDateTime } from '@/lib/formatViDateTime'
 import { markViewed } from '@/services/incidentCenter.service'
@@ -94,16 +95,16 @@ function RecordingHistory({ shiftId, ticketId }: { shiftId: string; ticketId: st
         >
           <span aria-hidden="true">{open ? '▾' : '▸'} </span>Lịch sử ghi âm
         </button>
-        {open && (failed || history) && (
+        {open && !failed && history && (
           <button type="button" className="cursor-pointer text-blue-800 underline" onClick={load}>
-            {failed ? 'Thử lại' : 'Cập nhật lịch sử'}
+            Cập nhật lịch sử
           </button>
         )}
       </div>
       {open && (
         <div className="mt-1 rounded-md bg-slate-50 px-2 py-1">
           {failed ? (
-            <p role="alert">Không tải được lịch sử ghi âm.</p>
+            <ErrorState compact title="Không tải được lịch sử ghi âm." onRetry={load} />
           ) : !history ? (
             <p role="status">Đang tải lịch sử…</p>
           ) : !history.length ? (

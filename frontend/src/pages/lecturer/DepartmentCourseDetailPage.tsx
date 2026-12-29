@@ -1,3 +1,4 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { examPreparationService } from '@/services/examPreparation.service'
 import type { ExamPreparation } from '@/types/examPreparation.types'
@@ -312,25 +313,10 @@ function CourseDetail() {
         {!detail ? (
           <LoadingState label="Đang tải môn học…" className={cn(ds.section, 'p-5')} />
         ) : detail.error ? (
-          <div
-            role="alert"
-            className={cn(
-              ds.section,
-              'flex flex-wrap items-center justify-between gap-3 p-5 text-sm text-[#9f1239]',
-            )}
-          >
-            <span>{detail.error}</span>
-            <button
-              type="button"
-              className={ds.outlineButton}
-              onClick={() => {
+          <ErrorState title="Không tải được chi tiết môn học" onRetry={() => {
                 setResult(undefined)
                 setCourseReload((count) => count + 1)
-              }}
-            >
-              Thử lại
-            </button>
-          </div>
+              }} />
         ) : !detail.course ? (
           <EmptyState icon={BookOpen} title="Không tìm thấy môn học thuộc bộ môn" />
         ) : (
@@ -405,22 +391,10 @@ function CourseDetail() {
                 )}
               </div>
               {termError && (
-                <div
-                  role="alert"
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#f3bdc9] bg-[#fff1f3] px-3.5 py-2.5 text-xs font-semibold text-[#9f1239]"
-                >
-                  <span>{termError}</span>
-                  <button
-                    type="button"
-                    className={cn(ds.outlineButton, 'h-8 px-3 text-xs')}
-                    onClick={() => {
+                <ErrorState title={termError} onRetry={() => {
                       setTermResult(undefined)
                       setTermReload((count) => count + 1)
-                    }}
-                  >
-                    Thử lại
-                  </button>
-                </div>
+                    }} />
               )}
               <div
                 role="tablist"

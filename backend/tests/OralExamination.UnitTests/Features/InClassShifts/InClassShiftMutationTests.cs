@@ -1,4 +1,6 @@
 using FluentAssertions;
+using OralExamination.Application.Features.InClassShifts.Commands.MarkInClassParticipantAbsent;
+using OralExamination.Application.Features.InClassShifts.Commands.FinalizeInClassShiftGrades;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.InClassShifts;
@@ -13,6 +15,45 @@ namespace OralExamination.UnitTests.Features.InClassShifts;
 
 public class InClassShiftMutationTests
 {
+    [Fact]
+    public async Task Suspension_RequiresJoinedStudentAndReason_PreservesEvidenceAndZeroOnFinalize()
+    {
+        var (db, shift, actor) = await Seed();
+        await using var context = db;
+        shift.Status = "IN_PROGRESS";
+        var student = new User { Email = "student@test.local", FullName = "Student", Role = UserRole.Student, IsActive = true };
+        db.ClassEnrollments.Add(new ClassEnrollment { Class = shift.Class, Student = student });
+        await db.SaveChangesAsync();
+        var handler = new MarkInClassParticipantAbsentCommandHandler(db);
+        var absent = new MarkInClassParticipantAbsentCommand(actor.Id, shift.Id, student.Id);
+        var suspend = absent with { Suspend = true, Reason = "  Vi phạm quy chế  " };
+        (await handler.Handle(suspend, default)).IsSuccess.Should().BeFalse();
+        var participant = new InClassShiftParticipant { Shift = shift, Student = student };
+        db.InClassShiftParticipants.Add(participant);
+        await db.SaveChangesAsync();
+        (await handler.Handle(absent, default)).IsSuccess.Should().BeFalse();
+        (await handler.Handle(suspend with { Reason = " " }, default)).IsSuccess.Should().BeFalse();
+        (await handler.Handle(suspend with { ActorUserId = student.Id }, default)).IsSuccess.Should().BeFalse();
+        db.InClassExamSubmissions.Add(new InClassExamSubmission {
+            Shift = shift, Student = student, QuestionId = Guid.NewGuid(), Transcript = "Evidence"
+        });
+        await db.SaveChangesAsync();
+        var result = await handler.Handle(suspend, default);
+        result.IsSuccess.Should().BeTrue(result.Error);
+        participant.SuspensionReason.Should().Be("Vi phạm quy chế");
+        participant.SuspendedBy.Should().Be(actor.Id);
+        participant.SuspendedAt.Should().NotBeNull();
+        shift.Status = "CLOSED";
+        await db.SaveChangesAsync();
+        var finalized = await new FinalizeInClassShiftGradesCommandHandler(db)
+            .Handle(new FinalizeInClassShiftGradesCommand(actor.Id, shift.Id), default);
+        finalized.IsSuccess.Should().BeTrue(finalized.Error);
+        participant.Status.Should().Be("SUSPENDED");
+        participant.TotalFinalScore.Should().Be(0m);
+        db.InClassExamSubmissions.Single().Transcript.Should().Be("Evidence");
+        (await handler.Handle(suspend, default)).IsSuccess.Should().BeFalse();
+    }
+
     private static async Task<(OralExamDbContext Db, InClassExamShift Shift, User Actor)> Seed()
     {
         var db = new OralExamDbContext(new DbContextOptionsBuilder<OralExamDbContext>()

@@ -1,5 +1,5 @@
+import { usePageLoadFailure } from '@/components/common/usePageRefresh'
 import { formatViDateTime } from '@/lib/formatViDateTime'
-import { ErrorState } from '@/components/common/ErrorState'
 import { coloredCardTones } from '@/design/coloredCardTones'
 import { CompactPagination } from '@/components/common/CompactPagination'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -22,7 +22,6 @@ import {
 } from 'lucide-react'
 import { useAuth } from '@/hooks/useAuth'
 import { cn } from '@/lib/utils'
-import { userMessage } from '@/lib/userMessage'
 import { ds } from '@/design/system'
 import apiClient from '@/services/api.client'
 import {
@@ -550,9 +549,12 @@ export function StudentDashboardPage() {
   const [shifts, setShifts] = useState<InClassShift[] | null>(null)
   const [classCount, setClassCount] = useState(0)
   const [activeSemesterLabel, setActiveSemesterLabel] = useState('')
-  const [loadError, setLoadError] = useState('')
+  const [historyFailed, setHistoryFailed] = useState(false)
+  const [scheduleFailed, setScheduleFailed] = useState(false)
   const [classesLoadFailed, setClassesLoadFailed] = useState(false)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
+  const hasClasses = useRef(false)
   const dashboardEpochRef = useRef(0)
 
   useEffect(() => {
@@ -563,7 +565,8 @@ export function StudentDashboardPage() {
   const loadDashboard = useCallback(async () => {
     const epoch = ++dashboardEpochRef.current
     setIsLoading(true)
-    setLoadError('')
+    setHistoryFailed(false)
+    setScheduleFailed(false)
     setClassesLoadFailed(false)
 
     const [
@@ -586,75 +589,32 @@ export function StudentDashboardPage() {
 
     if (dashboardEpochRef.current !== epoch) return
 
-    const enrolledIds = new Set(
-      classesResult.status === 'fulfilled'
-        ? classesResult.value.map((item) => item.courseId).filter(Boolean)
-        : [],
-    )
-    const nextCourses =
-      coursesResult.status === 'fulfilled'
-        ? coursesResult.value.filter((course) => enrolledIds.has(course.id))
-        : []
-    const nextHistory = historyResult.status === 'fulfilled' ? historyResult.value : []
-    const nextMockHistory =
-      mockHistoryResult.status === 'fulfilled' ? mockHistoryResult.value.items : []
-    const dashboardOverview =
-      dashboardResult.status === 'fulfilled'
-        ? extractDashboardOverview(dashboardResult.value.data)
-        : { officialExamTickets: [], courseQuotas: [] }
-    const currentSemester =
-      semestersResult.status === 'fulfilled'
-        ? pickCurrentSemester(semestersResult.value)
-        : null
-
-    setClassCount(classesResult.status === 'fulfilled' ? classesResult.value.length : 0)
-    setClassesLoadFailed(classesResult.status === 'rejected')
-    setCourses(nextCourses)
-    setHistory(nextHistory)
-    setMockHistory(nextMockHistory)
-    setOfficialTickets(dashboardOverview.officialExamTickets)
-    setQuotas(dashboardOverview.courseQuotas)
-    setActiveSemesterLabel(currentSemester ? currentSemester.name || currentSemester.code : '')
-    setShifts(shiftsResult.status === 'fulfilled' ? shiftsResult.value : null)
-
-    if (coursesResult.status === 'rejected' && historyResult.status === 'rejected') {
-      const message = userMessage(
-        coursesResult.reason,
-        'Không tải được dữ liệu tổng quan. Vui lòng thử lại.',
-      )
-      setLoadError(message)
-    } else if (coursesResult.status === 'rejected') {
-      const message = userMessage(
-        coursesResult.reason,
-        'Không tải được dữ liệu tổng quan. Vui lòng thử lại.',
-      )
-      setLoadError(message)
-    } else if (dashboardResult.status === 'rejected') {
-      const message = userMessage(
-        dashboardResult.reason,
-        'Không tải được lịch thi chính thức và hạn ngạch thi thử. Vui lòng thử lại.',
-      )
-      setLoadError(message)
-    } else if (historyResult.status === 'rejected') {
-      const message = userMessage(
-        historyResult.reason,
-        'Không tải được lịch sử luyện tập. Vui lòng thử lại.',
-      )
-      setLoadError(message)
-    } else if (mockHistoryResult.status === 'rejected') {
-      const message = userMessage(
-        mockHistoryResult.reason,
-        'Không tải được lịch sử thi thử. Vui lòng thử lại.',
-      )
-      setLoadError(message)
-    } else if (semestersResult.status === 'rejected') {
-      const message = userMessage(
-        semestersResult.reason,
-        'Không tải được thông tin học kỳ hiện tại. Vui lòng thử lại.',
-      )
-      setLoadError(message)
+    const failed = [coursesResult, classesResult, historyResult, mockHistoryResult,
+      dashboardResult, shiftsResult, semestersResult].some(result => result.status === 'rejected')
+    setLoadFailed(failed)
+    if (classesResult.status === 'fulfilled') {
+      setClassCount(classesResult.value.length)
+      if (coursesResult.status === 'fulfilled') {
+        const enrolled = new Set(classesResult.value.map(item => item.courseId))
+        setCourses(coursesResult.value.filter(course => enrolled.has(course.id)))
+      }
     }
-
+    if (classesResult.status === 'fulfilled' && coursesResult.status === 'fulfilled') hasClasses.current = true
+    if (historyResult.status === 'fulfilled') setHistory(historyResult.value)
+    if (mockHistoryResult.status === 'fulfilled') setMockHistory(mockHistoryResult.value.items)
+    if (dashboardResult.status === 'fulfilled') {
+      const overview = extractDashboardOverview(dashboardResult.value.data)
+      setOfficialTickets(overview.officialExamTickets)
+      setQuotas(overview.courseQuotas)
+    }
+    if (semestersResult.status === 'fulfilled') {
+      const current = pickCurrentSemester(semestersResult.value)
+      setActiveSemesterLabel(current ? current.name || current.code : '')
+    }
+    if (shiftsResult.status === 'fulfilled') setShifts(shiftsResult.value)
+    setClassesLoadFailed(!hasClasses.current && (classesResult.status === 'rejected' || coursesResult.status === 'rejected'))
+    setScheduleFailed(dashboardResult.status === 'rejected' || shiftsResult.status === 'rejected')
+    setHistoryFailed(historyResult.status === 'rejected' || mockHistoryResult.status === 'rejected')
     setIsLoading(false)
   }, [])
 
@@ -665,6 +625,7 @@ export function StudentDashboardPage() {
       dashboardEpochRef.current += 1
     }
   }, [loadDashboard])
+  usePageLoadFailure(!isLoading && loadFailed, loadDashboard)
 
   const overviewStats = useMemo(
     () => buildOverviewStats(courses, history, mockHistory, quotas, classCount, now),
@@ -682,7 +643,9 @@ export function StudentDashboardPage() {
   ).slice(0, 3)
   const upcomingShifts = [
     ...(shifts ?? [])
-      .filter((shift) => !hasSubmittedShift(shift) && (shift.status === 'ACTIVE' || shift.status === 'SCHEDULED'))
+      .filter((shift) => !hasSubmittedShift(shift) &&
+        !['SUSPENDED', 'ABSENT'].includes(shift.myParticipationStatus?.toUpperCase() ?? '') &&
+        (shift.status === 'ACTIVE' || shift.status === 'SCHEDULED'))
       .map((shift) => ({
         id: `class-${shift.id}`,
         kind: 'Kiểm tra trên lớp',
@@ -777,10 +740,6 @@ export function StudentDashboardPage() {
           </Suspense>
         }
       />
-
-      {loadError && !isLoading && (
-        <ErrorState compact title="Không tải được dữ liệu tổng quan" description={loadError} onRetry={() => void loadDashboard()} />
-      )}
 
       {publishedSuspendedTickets.length > 0 && !isLoading && (
         <section
@@ -904,8 +863,8 @@ export function StudentDashboardPage() {
               </div>
             ) : isLoading ? (
               <p role="status" className="text-sm text-[#1E3A5F]">Đang tải lịch kiểm tra và thi…</p>
-            ) : !shifts ? (
-              <ErrorState compact className="min-h-[202px] w-full flex-1 justify-center" title="Không tải được lịch kiểm tra" onRetry={() => void loadDashboard()} />
+            ) : scheduleFailed ? (
+              <EmptyState compact className="min-h-[202px] w-full flex-1 justify-center" title="Chưa thể hiển thị dữ liệu" />
             ) : (
               <EmptyState compact className="min-h-[202px] w-full flex-1 justify-center" icon={CalendarDays} title="Chưa có lịch kiểm tra hoặc thi sắp tới"
                 description="Lịch kiểm tra và thi chính thức sẽ hiển thị khi bạn được xếp ca."
@@ -969,7 +928,7 @@ export function StudentDashboardPage() {
             ) : isLoading ? (
               <p role="status" className="text-sm text-[#1E3A5F]">Đang tải phiên học…</p>
             ) : classesLoadFailed ? (
-              <ErrorState compact className="min-h-[202px] w-full flex-1 justify-center" title="Không tải được danh sách lớp" onRetry={() => void loadDashboard()} />
+              <EmptyState compact className="min-h-[202px] w-full flex-1 justify-center" title="Chưa thể hiển thị dữ liệu" />
             ) : (
               <EmptyState
                 compact
@@ -1024,7 +983,10 @@ export function StudentDashboardPage() {
         </div>
 
         <div className={displayedActivities.length ? "px-4 pt-1 pb-5 sm:px-5" : ds.sectionBody}>
-          {!isLoading && displayedActivities.length === 0 && (
+          {historyFailed && !isLoading && !displayedActivities.length && (
+            <EmptyState compact title="Chưa thể hiển thị dữ liệu" />
+          )}
+          {!historyFailed && !isLoading && displayedActivities.length === 0 && (
             <EmptyState
               compact
               className="w-full justify-center"

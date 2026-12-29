@@ -1,3 +1,4 @@
+import { toast } from '@/components/common/toastStore'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
@@ -117,7 +118,6 @@ export function AdminUsersPage() {
   const [totalPages, setTotalPages] = useState(0)
   const [loading, setLoading] = useState(true)
   const [listProblem, setListProblem] = useState<NormalizedProblem | null>(null)
-  const [statusMessage, setStatusMessage] = useState('')
   const requestIdRef = useRef(0)
 
   // Create user dialog
@@ -299,7 +299,7 @@ export function AdminUsersPage() {
       }
       await adminService.createUser(payload)
       const successMsg = `Đã tạo tài khoản ${normalizedEmail} (buộc đổi mật khẩu lần đầu).`
-      setStatusMessage(successMsg)
+      toast.success(successMsg)
       setShowCreateDialog(false)
       if (page !== 1) {
         setParams({ page: 1 })
@@ -403,7 +403,7 @@ export function AdminUsersPage() {
           ? ' (đã thu hồi các phiên đăng nhập cũ)'
           : ''
       const successMsg = `Đã cập nhật hồ sơ cho ${updated.email}${authNotice}.`
-      setStatusMessage(successMsg)
+      toast.success(successMsg)
       setEditProfileUser(null)
       await loadUsers({ silent: true })
     } catch (err: unknown) {
@@ -467,7 +467,7 @@ export function AdminUsersPage() {
           : { role: nextRole },
       )
       const successMsg = `Đã đổi vai trò cho ${editRoleUser.fullName} thành ${getAdminRoleShortLabel(nextRole)} và thu hồi phiên đăng nhập cũ.`
-      setStatusMessage(successMsg)
+      toast.success(successMsg)
       setEditRoleUser(null)
       setNextRoleStudentCode('')
       setNextRoleStudentCodeError('')
@@ -502,7 +502,7 @@ export function AdminUsersPage() {
       const successMsg = targetActive
         ? `Đã mở khóa tài khoản ${statusUser.email}.`
         : `Đã khóa tài khoản ${statusUser.email} và thu hồi các phiên đăng nhập hiện tại.`
-      setStatusMessage(successMsg)
+      toast.success(successMsg)
       setStatusUser(null)
       setStatusReason('')
       void loadUsers()
@@ -542,7 +542,7 @@ export function AdminUsersPage() {
         reason: resetReason.trim() || undefined,
       })
       const successMsg = `Đã cấp lại mật khẩu tạm thời cho ${resetPwdUser.email} (buộc đổi mật khẩu khi đăng nhập).`
-      setStatusMessage(successMsg)
+      toast.success(successMsg)
       setResetPwdUser(null)
       setTempPassword('')
       setShowResetPassword(false)
@@ -586,11 +586,9 @@ export function AdminUsersPage() {
 
       <AdminStateBanner
         problem={listProblem}
-        statusMessage={statusMessage}
         onRetry={listProblem ? () => void loadUsers() : undefined}
         onDismiss={() => {
           setListProblem(null)
-          setStatusMessage('')
         }}
       />
 
@@ -1578,7 +1576,7 @@ export function AdminUsersPage() {
         onClose={() => setShowImportDialog(false)}
         onImported={(createdCount, skippedCount) => {
           const msg = `Đã import ${createdCount} tài khoản mới từ Excel/CSV${skippedCount > 0 ? ` (bỏ qua ${skippedCount} dòng lỗi/trùng)` : ''}.`
-          setStatusMessage(msg)
+          toast.success(msg)
           if (page !== 1) {
             setParams({ page: 1 })
           } else {

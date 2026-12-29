@@ -88,11 +88,11 @@ public sealed class BatchSubmitQuestionsForReviewCommandHandler
                 "FORBIDDEN: Chỉ người soạn được gửi câu hỏi nháp hoặc cần chỉnh sửa của chính mình.");
         }
 
-        if (examQuestions.Any(q => q.ApprovalStatus is not (ApprovalStatus.Draft or ApprovalStatus.NeedsRevision)) ||
-            practiceQuestions.Any(q => q.ApprovalStatus is not (ApprovalStatus.Draft or ApprovalStatus.NeedsRevision)))
+        if (examQuestions.Any(q => q.ApprovalStatus != ApprovalStatus.Draft) ||
+            practiceQuestions.Any(q => q.ApprovalStatus != ApprovalStatus.Draft))
         {
             return Result<BatchSubmitQuestionsForReviewResponseDto>.Failure(
-                "Chỉ bản nháp hoặc câu cần chỉnh sửa được gửi duyệt.");
+                "Chỉ có thể gửi duyệt câu hỏi ở trạng thái bản nháp.");
         }
 
         if (await _context.QuestionReviewRequestItems.AnyAsync(
@@ -102,7 +102,7 @@ public sealed class BatchSubmitQuestionsForReviewCommandHandler
                 "CONFLICT: Câu hỏi đã nằm trong yêu cầu chờ duyệt.");
         }
 
-        // 3. HARD VERIFICATION GATE: Kiểm tra Barem 10.0 và Model Answer >= 50 ký tự cho TỪNG CÂU
+        // 3. HARD VERIFICATION GATE: Kiểm tra Barem 10.0 và Model Answer không rỗng cho TỪNG CÂU
         foreach (var q in examQuestions)
         {
             var validationError = ValidateQuestionForSubmission(q.Title, q.SampleAnswer, q.Rubric);
@@ -211,9 +211,9 @@ public sealed class BatchSubmitQuestionsForReviewCommandHandler
 
     private static string? ValidateQuestionForSubmission(string title, string? sampleAnswer, Rubric? rubric)
     {
-        if (string.IsNullOrWhiteSpace(sampleAnswer) || sampleAnswer.Trim().Length < 50)
+        if (string.IsNullOrWhiteSpace(sampleAnswer))
         {
-            return $"Câu hỏi '{title}' có Model Answer ngắn hơn 50 ký tự. Vui lòng bổ sung đầy đủ trước khi gửi thẩm định.";
+            return $"Câu hỏi '{title}' thiếu câu trả lời mẫu. Vui lòng bổ sung đầy đủ trước khi gửi thẩm định.";
         }
 
         if (rubric == null || rubric.Criteria.Count < 2)

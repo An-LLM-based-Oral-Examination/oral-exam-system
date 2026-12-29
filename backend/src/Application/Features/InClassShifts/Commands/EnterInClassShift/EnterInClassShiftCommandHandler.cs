@@ -143,6 +143,7 @@ public sealed class EnterInClassShiftCommandHandler(
 
         if (existingParticipant is not null)
         {
+            if (existingParticipant.Status == "SUSPENDED") return Failure("CONFLICT: Bạn đã bị đình chỉ trong ca này.");
             if (string.Equals(existingParticipant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase))
             {
                 return Failure("CONFLICT: Sinh viên đang ở trạng thái vắng mặt (ABSENT), không thể tham gia lại ca kiểm tra này.");
@@ -425,7 +426,8 @@ public sealed class EnterInClassShiftCommandHandler(
     public static bool IsCompletedParticipation(string? status)
     {
         if (string.IsNullOrWhiteSpace(status)) return false;
-        return status.Equals("SUBMITTED", StringComparison.OrdinalIgnoreCase)
+        return status.Equals("SUSPENDED", StringComparison.OrdinalIgnoreCase)
+            || status.Equals("SUBMITTED", StringComparison.OrdinalIgnoreCase)
             || status.Equals("GRADED", StringComparison.OrdinalIgnoreCase)
             || status.Equals("FINALIZED", StringComparison.OrdinalIgnoreCase)
             || status.Equals("COMPLETED", StringComparison.OrdinalIgnoreCase)

@@ -12,6 +12,7 @@ export type InClassSubmissionStatus =
   | 'AUDITED'
   | 'FINALIZED'
   | 'ABSENT'
+  | 'SUSPENDED'
 
 export type InClassDifficulty = 'easy' | 'medium' | 'hard'
 
@@ -81,7 +82,7 @@ export interface InClassShift {
   createdAt: string
   finalizedAt?: string | null
   endTime?: string | null
-  /** Trạng thái tham gia của SV hiện tại: JOINED | IN_PROGRESS | SUBMITTED | GRADED | AUDITED | FINALIZED | ABSENT */
+  /** Trạng thái tham gia của SV hiện tại: JOINED | IN_PROGRESS | SUBMITTED | GRADED | AUDITED | FINALIZED | ABSENT | SUSPENDED */
   myParticipationStatus?: string | null
   /** Thời điểm SV vào phòng (ISO UTC). */
   myJoinedAt?: string | null
@@ -155,6 +156,7 @@ export interface InClassSubmission {
   status: InClassSubmissionStatus
   aiScore: number | null
   finalScore: number | null
+  suspensionReason?: string
   overridden: boolean
   overrideReason?: string | null
   /** @deprecated Dùng answers[].transcript — giữ để tương thích mock cũ */

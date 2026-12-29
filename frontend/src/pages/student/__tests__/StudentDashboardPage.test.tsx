@@ -1,3 +1,4 @@
+import { PageRefreshAction, PageRefreshProvider } from '@/components/common/PageRefresh'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
@@ -369,36 +370,46 @@ describe('StudentDashboardPage (Shared Portal UI)', () => {
     )
   })
 
-  it('renders inline error banner with retry button instead of silent 00 when overview fails', async () => {
+  it('renders a section placeholder with retry button instead of silent 00 when overview fails', async () => {
     vi.mocked(studentOverviewService.getCourses).mockRejectedValueOnce(new Error('500 Server Error'))
 
     render(
       <MemoryRouter>
-        <StudentDashboardPage />
+        <PageRefreshProvider>
+          <header><PageRefreshAction /></header>
+          <StudentDashboardPage />
+        </PageRefreshProvider>
       </MemoryRouter>,
     )
 
-    const alert = await screen.findByRole('alert')
-    expect(alert).toBeInTheDocument()
-    const retryBtn = screen.getByRole('button', { name: /Thử lại/i })
+    const alert = await screen.findByText('Chưa thể hiển thị dữ liệu')
+    expect(alert.closest('section')).not.toBeNull()
+    expect(screen.queryByRole('button', { name: /Thử lại/ })).toBeNull()
+    expect(screen.queryByText('Không tải được dữ liệu tổng quan')).not.toBeInTheDocument()
+    const retryBtn = await screen.findByRole('button', { name: /Làm mới/i })
     fireEvent.click(retryBtn)
 
     expect(await screen.findByText('2/3 lượt thi thử còn lại hôm nay')).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('shows inline error banner with retry button when /student/dashboard API fails', async () => {
+  it('shows a section placeholder with retry button when /student/dashboard API fails', async () => {
     vi.mocked(apiClient.get).mockRejectedValueOnce(new Error('503 Service Unavailable'))
 
     render(
       <MemoryRouter>
-        <StudentDashboardPage />
+        <PageRefreshProvider>
+          <header><PageRefreshAction /></header>
+          <StudentDashboardPage />
+        </PageRefreshProvider>
       </MemoryRouter>,
     )
 
-    const alert = await screen.findByRole('alert')
-    expect(alert).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Thử lại/i })).toBeInTheDocument()
+    const alert = await screen.findByText('Chưa thể hiển thị dữ liệu')
+    expect(alert.closest('section')).not.toBeNull()
+    expect(screen.queryByRole('button', { name: /Thử lại/ })).toBeNull()
+    expect(screen.queryByText('Không tải được dữ liệu tổng quan')).not.toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /Làm mới/i })).toBeInTheDocument()
   })
 
   it('excludes expired official tickets from upcoming exams', async () => {

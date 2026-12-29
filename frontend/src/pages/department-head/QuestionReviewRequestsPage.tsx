@@ -1,3 +1,4 @@
+import { NotePopover } from '@/components/common/NotePopover'
 import { ErrorState } from '@/components/common/ErrorState'
 import { drawerButtons } from '@/design/drawerButtons'
 import { RefreshButton } from '@/components/common/RefreshButton'
@@ -19,7 +20,6 @@ import {
   BookOpenCheck,
   Clock3,
   Mail,
-  MessageSquareText,
   Check,
   CheckCheck,
   Eye,
@@ -133,7 +133,6 @@ export default function QuestionReviewRequestsPage() {
   const [detail, setDetail] = useState<ReviewRequestDetail>()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [endpointUnavailable, setEndpointUnavailable] = useState(false)
   const [revision, setRevision] = useState(0)
   useEffect(() => {
     if (revision) refreshBadge?.((value) => value + 1)
@@ -169,7 +168,6 @@ export default function QuestionReviewRequestsPage() {
     const load = async () => {
       setLoading(true)
       setError('')
-      setEndpointUnavailable(false)
       setSelected([])
       setViewing(undefined)
       let redirected = false
@@ -220,13 +218,6 @@ export default function QuestionReviewRequestsPage() {
         }
       } catch (failure) {
         if (!controller.signal.aborted) {
-          setEndpointUnavailable(
-            !requestId &&
-              typeof failure === 'object' &&
-              failure !== null &&
-              'status' in failure &&
-              failure.status === 404,
-          )
           setError(userMessage(failure, 'Không tải được yêu cầu gửi duyệt.'))
         }
       } finally {
@@ -356,6 +347,9 @@ export default function QuestionReviewRequestsPage() {
                         {summary.submittedAt && 'Gửi '}
                         {dateLabel(summary.submittedAt)}
                       </span>
+                      {summary.notes?.trim() && (
+                        <NotePopover key={requestId} label="Ghi chú của giảng viên" notes={summary.notes} />
+                      )}
                     </div>
                   )
                 ) : (
@@ -402,15 +396,6 @@ export default function QuestionReviewRequestsPage() {
           </div>
           {requestId && summary && (
             <div className="space-y-2 border-b border-[#B7CBE0] bg-[#F4F8FC] px-4 py-3 sm:px-5">
-              {summary.notes?.trim() && (
-                <div className="flex items-start gap-2 text-sm leading-relaxed text-[#1E3A5F]">
-                  <MessageSquareText aria-hidden className="mt-1 size-4 shrink-0 text-[#1C4D8D]" />
-                  <div className="min-w-0">
-                    <span className="font-bold">Ghi chú của giảng viên · </span>
-                    <span className="wrap-anywhere whitespace-pre-wrap">{summary.notes}</span>
-                  </div>
-                </div>
-              )}
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                 <p className="text-sm font-semibold text-[#0F2854]">
                   Đã xử lý{' '}
@@ -451,9 +436,8 @@ export default function QuestionReviewRequestsPage() {
             )}
           >
             {error ? (
-              <ErrorState
+              <ErrorState hasRefresh
                 title="Không tải được yêu cầu duyệt"
-                description={endpointUnavailable ? 'Dịch vụ yêu cầu duyệt chưa sẵn sàng. Vui lòng thử lại sau ít phút.' : error}
                 onRetry={() => setRevision((value) => value + 1)}
               />
             ) : loading ? (

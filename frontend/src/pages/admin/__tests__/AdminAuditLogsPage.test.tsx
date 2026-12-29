@@ -216,7 +216,7 @@ describe('AdminAuditLogsPage', () => {
 
     await waitFor(() => {
       expect(adminService.getUsers).toHaveBeenCalledWith({ page: 1, pageSize: 100 })
-      expect(screen.getByRole('status')).toHaveTextContent(
+      expect(screen.getByRole('alert')).toHaveTextContent(
         /Không tải được danh sách người thực hiện/i,
       )
     })
@@ -229,7 +229,7 @@ describe('AdminAuditLogsPage', () => {
     expect(await screen.findByRole('option', { name: 'ID: u-missing (tùy chỉnh)' })).toBeInTheDocument()
 
     // Retry loading actors directory
-    fireEvent.click(screen.getByRole('button', { name: 'Tải lại danh bạ' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }))
     await waitFor(() => {
       expect(adminService.getUsers).toHaveBeenCalledTimes(2)
       expect(screen.queryByText(/Không tải được danh sách người thực hiện/i)).toBeNull()

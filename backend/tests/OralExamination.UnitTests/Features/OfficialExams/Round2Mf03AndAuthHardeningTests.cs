@@ -741,11 +741,11 @@ public sealed class Round2Mf03AndAuthHardeningTests
         revMeta["courseId"].Should().Be(course.Id.ToString());
         revMeta.Should().ContainKey("sessionId").And.ContainKey("assignmentId");
 
-        // 3. Chặn nộp duyệt trực tiếp bộ đề REJECTED trước khi chỉnh sửa/lưu nháp
-        var directSubmitRejected = await new SubmitExamSetForReviewCommandHandler(db).Handle(
+        // 3. Chặn nộp duyệt trực tiếp bộ đề NEEDS_REVISION trước khi chỉnh sửa/lưu nháp
+        var directSubmitRevision = await new SubmitExamSetForReviewCommandHandler(db).Handle(
             new SubmitExamSetForReviewCommand(created.Value.Id, lec.Id, UserRole.Lecturer), CancellationToken.None);
-        directSubmitRejected.IsSuccess.Should().BeFalse();
-        directSubmitRejected.Error.Should().Contain("EXAM_SET_REJECTED_REQUIRES_EDIT");
+        directSubmitRevision.IsSuccess.Should().BeFalse();
+        directSubmitRevision.Error.Should().Contain("EXAM_SET_NEEDS_REVISION");
 
         // 4. UpdateExamSet trả đầy đủ chi tiết & BankCurationStatus = PENDING_CURATION
         var updated = await new UpdateExamSetCommandHandler(db).Handle(

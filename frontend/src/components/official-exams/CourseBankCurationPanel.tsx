@@ -47,6 +47,23 @@ function bandLabel(band: string) {
   return 'Tương đồng thấp'
 }
 
+function QuestionDetails({ items, hasAudio }: Pick<BankCurationCandidate, 'items' | 'hasAudio'>) {
+  return (
+    <>
+      {hasAudio && <span className={cn(ds.infoChip, 'mt-2')}>Có âm thanh</span>}
+      {items && items.length > 0 && (
+        <ol className="mt-2 space-y-1.5 border-l-2 border-[#CBD8E6] pl-3 text-sm text-[#1E3A5F]">
+          {items.map((item) => (
+            <li key={item.id} className="whitespace-pre-wrap wrap-anywhere">
+              <strong>Ý {item.orderIndex}. </strong>{item.promptText}
+            </li>
+          ))}
+        </ol>
+      )}
+    </>
+  )
+}
+
 export function CourseBankCurationPanel({
   courses: initialCourses,
 }: {
@@ -663,6 +680,7 @@ function CandidateComparisonCard({
           <p className="mt-2 text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere text-[#0F2854]">
             {candidate.content}
           </p>
+          <QuestionDetails items={candidate.items} hasAudio={candidate.hasAudio} />
           <p className="mt-3 text-xs text-[#1E3A5F]">
             {candidate.submittedByName ? `Người soạn: ${candidate.submittedByName} · ` : ''}
             {preparationDate(candidate.createdAt)}
@@ -703,6 +721,7 @@ function CandidateComparisonCard({
                   <p className="mt-2 text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere text-[#1E3A5F]">
                     {match.content}
                   </p>
+                  <QuestionDetails items={match.items} hasAudio={match.hasAudio} />
                 </div>
               ))}
             </div>

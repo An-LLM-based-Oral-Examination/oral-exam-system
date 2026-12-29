@@ -122,7 +122,8 @@ public sealed record InClassShiftParticipantResponse(
     IReadOnlyList<InClassAssignedQuestionDto>? AssignedQuestions = null,
     decimal? TotalAiScore = null,
     decimal? TotalFinalScore = null,
-    string? StudentCode = null
+    string? StudentCode = null,
+    string? SuspensionReason = null
 );
 
 public sealed record InClassCriterionScoreResponse(

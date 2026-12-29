@@ -1315,10 +1315,22 @@ export function InClassExamSessionPage() {
     } catch {
       connection = null
     }
+    const leaveSuspended = () => {
+      if (cancelled || remoteCloseHandledRef.current) return
+      remoteCloseHandledRef.current = true
+      endedRef.current = true
+      cancelActiveRecorder()
+      clearInClassExamDrafts(shiftId)
+      leaveWithMessage('Bạn đã bị đình chỉ trong ca kiểm tra này. Vui lòng liên hệ giảng viên.')
+    }
     const watch = async () => {
       if (remoteCloseHandledRef.current || endedRef.current) return
       try {
         const latest = await inClassShiftService.getStudentShift(shiftId)
+        if (latest.myParticipationStatus === 'SUSPENDED') {
+          leaveSuspended()
+          return
+        }
         if (
           !cancelled &&
           !remoteCloseHandledRef.current &&
@@ -1435,6 +1447,7 @@ export function InClassExamSessionPage() {
     }
     if (connection) {
       connection.on('InClassShiftGradesFinalized', handleRemoteStateEvent)
+      connection.on('InClassParticipantSuspended', leaveSuspended)
       connection.on('InClassShiftClosed', handleRemoteStateEvent)
       connection.on('ShiftClosed', handleRemoteStateEvent)
       connection.on('InClassSubmissionGraded', handleSubmissionGradedEvent)
@@ -1471,8 +1484,11 @@ export function InClassExamSessionPage() {
     window.addEventListener('auth:session-expired', onSessionExpired)
 
     void startConnection()
+    let checks = 0
     const timer = window.setInterval(() => {
-      if (!connection || connection.state !== HubConnectionState.Connected) {
+      // Reconcile even on a connected hub in case an event was missed during group registration.
+      if (!connection || connection.state !== HubConnectionState.Connected || ++checks >= 5) {
+        checks = 0
         void watch()
       }
     }, 3000)
@@ -1487,6 +1503,7 @@ export function InClassExamSessionPage() {
       }
       if (connection) {
         connection.off('InClassShiftGradesFinalized', handleRemoteStateEvent)
+        connection.off('InClassParticipantSuspended', leaveSuspended)
         connection.off('InClassShiftClosed', handleRemoteStateEvent)
         connection.off('ShiftClosed', handleRemoteStateEvent)
         connection.off('InClassSubmissionGraded', handleSubmissionGradedEvent)
@@ -1498,7 +1515,7 @@ export function InClassExamSessionPage() {
           })
       }
     }
-  }, [flushPendingDraftsBestEffort, leaveWithMessage, shiftId])
+  }, [cancelActiveRecorder, flushPendingDraftsBestEffort, leaveWithMessage, shiftId])
 
   useEffect(() => {
     if (!isRecordingNow) {

@@ -110,7 +110,6 @@ export function CandidateRosterImportPanel({
   const [removingBusy, setRemovingBusy] = useState(false)
   const [error, setError] = useState('')
   const [isReplaceConflictError, setIsReplaceConflictError] = useState(false)
-  const [notice, setNotice] = useState('')
   const [manualQuery, setManualQuery] = useState('')
   const [debouncedManualQuery, setDebouncedManualQuery] = useState('')
   const [lookupResults, setLookupResults] = useState<OfficialExamStudentLookup[]>([])
@@ -251,7 +250,6 @@ export function CandidateRosterImportPanel({
     manualAddPendingRef.current = true
     setManualAdding(true)
     setError('')
-    setNotice('')
     setManualResult(null)
     try {
       const response = await officialExamService.addSessionCandidates(sessionId, payload)
@@ -259,11 +257,9 @@ export function CandidateRosterImportPanel({
       if (idCount > 0) setSelectedStudentIds([])
       if (codeCount > 0) setManualCodesInput('')
       if (response.addedCount > 0) {
-        const msg = `Đã thêm thủ công ${response.addedCount} thí sinh vào đợt ${formatAttemptTypeLabel(response.examAttemptType)} (tổng ${response.totalCandidateCount} SV · đề xuất ${response.recommendedTotalRooms} phòng).`
-        setNotice(msg)
-        toast.success(`Đã thêm ${response.addedCount} thí sinh vào đợt thi.`)
+        toast.success(`Đã thêm thủ công ${response.addedCount} thí sinh vào đợt ${formatAttemptTypeLabel(response.examAttemptType)} (tổng ${response.totalCandidateCount} SV · đề xuất ${response.recommendedTotalRooms} phòng).`)
       } else {
-        setNotice(
+        toast.info(
           `Không có thí sinh mới nào được thêm (tổng hiện tại ${response.totalCandidateCount} SV).`,
         )
       }
@@ -292,7 +288,6 @@ export function CandidateRosterImportPanel({
       setPreviewing(true)
       setError('')
       setIsReplaceConflictError(false)
-      setNotice('')
       try {
         const result = await officialExamService.previewCandidateImport(sessionId, file, targetMode)
         if (epoch !== previewEpochRef.current) return
@@ -348,7 +343,6 @@ export function CandidateRosterImportPanel({
     setPreviewPage(1)
     setError('')
     setIsReplaceConflictError(false)
-    setNotice('')
     void runPreview(file, mode)
   }
 
@@ -439,12 +433,7 @@ export function CandidateRosterImportPanel({
         result.mode === 'APPEND'
           ? `Đã thêm ${result.importedCount} thí sinh mới vào đợt ${formatAttemptTypeLabel(result.examAttemptType)} (tổng ${result.totalCandidateCount} SV · đề xuất ${result.recommendedTotalRooms} phòng).`
           : `Đã cập nhật danh sách gồm ${result.importedCount} thí sinh cho đợt ${formatAttemptTypeLabel(result.examAttemptType)} (tổng ${result.totalCandidateCount} SV · đề xuất ${result.recommendedTotalRooms} phòng)${revokedSuffix}.`
-      setNotice(successMsg)
-      toast.success(
-        result.mode === 'APPEND'
-          ? `Đã thêm ${result.importedCount} thí sinh mới vào đợt thi.`
-          : `Đã thay thế danh sách thí sinh (${result.totalCandidateCount} SV).`,
-      )
+      toast.success(successMsg)
       if (pageNumber !== 1) {
         setPageNumber(1)
       } else {
@@ -698,15 +687,6 @@ export function CandidateRosterImportPanel({
             </div>
           ) : null}
 
-          {notice ? (
-            <div
-              role="status"
-              className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800"
-            >
-              <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
-              <span>{notice}</span>
-            </div>
-          ) : null}
 
           {entryMode === 'manual' && canManualAdd ? (
             <div className="grid gap-4 lg:grid-cols-2">

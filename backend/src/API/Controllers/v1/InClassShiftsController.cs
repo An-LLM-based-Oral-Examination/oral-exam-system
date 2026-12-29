@@ -565,6 +565,34 @@ public class InClassShiftsController(
         return Ok(result.Value);
     }
 
+    public sealed record SuspendRequest(string Reason);
+
+    [HttpPost("{id:guid}/participants/{studentId:guid}/suspend")]
+    [HttpPost("/api/v1/lecturer/in-class-shifts/{id:guid}/participants/{studentId:guid}/suspend")]
+    [Authorize(Roles = "lecturer")]
+    public async Task<IActionResult> SuspendParticipant(Guid id, Guid studentId,
+        [FromBody] SuspendRequest body, CancellationToken cancellationToken)
+    {
+        var actor = GetAuthenticatedUserId();
+        if (actor == Guid.Empty) return Unauthorized();
+        var result = await sender.Send(new MarkInClassParticipantAbsentCommand(
+            actor, id, studentId, Suspend: true, Reason: body.Reason), cancellationToken);
+        if (!result.IsSuccess) return MapShiftFailure(result.Error);
+        if (inClassHubContext is not null)
+        {
+            try
+            {
+                await inClassHubContext.Clients.Group(InClassShiftHub.StudentGroupName(id, studentId))
+                    .InClassParticipantSuspended(new { shiftId = id });
+            }
+            catch (Exception)
+            {
+                // The persisted status is authoritative. Clients also check it on reconnect.
+            }
+        }
+        return Ok(result.Value);
+    }
+
     /// <summary>
     /// Giảng viên xuất bảng điểm ca kiểm tra trên lớp ra tệp Excel (.xlsx).
     /// </summary>

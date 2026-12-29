@@ -1,3 +1,5 @@
+import { toast } from '@/components/common/toastStore'
+import { ErrorState } from '@/components/common/ErrorState'
 import { useIncidentCount } from '@/hooks/useIncidentCenter'
 import { IncidentCenter } from '@/components/examination-officer/IncidentCenter'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -97,7 +99,6 @@ function RoomSelector() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [semesters, setSemesters] = useState<SemesterOption[]>([])
   const [semesterFilter, setSemesterFilter] = useState<string>('ALL')
-  const [semesterFallbackNotice, setSemesterFallbackNotice] = useState('')
   const [shifts, setShifts] = useState<ExamShift[]>([])
   const [sessions, setSessions] = useState<OfficialExamSession[]>([])
   const [search, setSearch] = useState('')
@@ -110,6 +111,7 @@ function RoomSelector() {
   const loadEpochRef = useRef(0)
   const initialSemesterParamRef = useRef(searchParams.get('semester')?.trim() ?? '')
   const semesterFilterRef = useRef<string>('ALL')
+  const fallbackSemesterRef = useRef('')
   const userPickedSemesterRef = useRef(false)
   const userPickedTabRef = useRef(false)
 
@@ -161,30 +163,26 @@ function RoomSelector() {
     let resolvedSemesterFilter = semesterFilterRef.current
 
     if (!userPickedSemesterRef.current) {
+      let fallbackCode = ''
       const requested = initialSemesterParamRef.current
       const currentSemester = pickCurrentSemester(sortedSemesters)
       if (requested.toUpperCase() === 'ALL') {
         resolvedSemesterFilter = 'ALL'
-        setSemesterFallbackNotice('')
       } else if (requested) {
         const matched = sortedSemesters.find(
           (item) => item.id === requested || item.code.toLowerCase() === requested.toLowerCase(),
         )
         if (matched) {
           resolvedSemesterFilter = matched.id
-          setSemesterFallbackNotice('')
         } else if (currentSemester) {
           const hasInCurrent = loadedShifts.some((shift) =>
             shiftMatchesSemester(shift, currentSemester, sessionMap),
           )
           if (hasInCurrent || loadedShifts.length === 0) {
             resolvedSemesterFilter = currentSemester.id
-            setSemesterFallbackNotice('')
           } else {
             resolvedSemesterFilter = 'ALL'
-            setSemesterFallbackNotice(
-              `Kỳ ${currentSemester.code} chưa có ca thi — đang hiển thị tất cả học kỳ.`,
-            )
+            fallbackCode = currentSemester.code
           }
         }
       } else if (currentSemester) {
@@ -193,14 +191,15 @@ function RoomSelector() {
         )
         if (hasInCurrent || loadedShifts.length === 0) {
           resolvedSemesterFilter = currentSemester.id
-          setSemesterFallbackNotice('')
         } else {
           resolvedSemesterFilter = 'ALL'
-          setSemesterFallbackNotice(
-            `Kỳ ${currentSemester.code} chưa có ca thi — đang hiển thị tất cả học kỳ.`,
-          )
+          fallbackCode = currentSemester.code
         }
       }
+      if (fallbackCode && fallbackCode !== fallbackSemesterRef.current) {
+        toast.info(`Kỳ ${fallbackCode} chưa có ca thi — đang hiển thị tất cả học kỳ.`)
+      }
+      fallbackSemesterRef.current = fallbackCode
       setSemesterFilter(resolvedSemesterFilter)
     }
 
@@ -328,7 +327,6 @@ function RoomSelector() {
   const handleSemesterChange = (nextSemesterId: string) => {
     userPickedSemesterRef.current = true
     setSemesterFilter(nextSemesterId)
-    setSemesterFallbackNotice('')
     setPageNumber(1)
     setSearchParams(
       (previous) => {
@@ -435,14 +433,6 @@ function RoomSelector() {
           />
         </div>
 
-        {semesterFallbackNotice ? (
-          <div
-            role="status"
-            className="mx-5 mt-4 rounded-xl border border-blue-200/80 bg-blue-50/60 px-4 py-2.5 text-xs font-medium text-[#1C4D8D]"
-          >
-            {semesterFallbackNotice}
-          </div>
-        ) : null}
 
         {sessionsWarning ? (
           <div
@@ -454,15 +444,7 @@ function RoomSelector() {
         ) : null}
 
         {error ? (
-          <div
-            role="alert"
-            className="mx-5 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm font-medium text-rose-700"
-          >
-            <span>{error}</span>
-            <button type="button" onClick={() => void load()} className={eoUi.btnOutline}>
-              <RefreshCw className="size-4" /> Thử lại
-            </button>
-          </div>
+          <ErrorState hasRefresh title={error} onRetry={() => void load()} />
         ) : null}
 
         <div

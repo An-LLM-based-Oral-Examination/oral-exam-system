@@ -55,7 +55,8 @@ describe('MF-05 End-to-End Frontend Hardening (Follow-up Ordering, Score Compens
       classCode: 'SE1801',
       className: 'PRN231 - SE1801',
       courseCode: 'PRN231',
-      shiftName: 'Kiểm tra Vấn đáp Chương 2',
+      courseName: 'Cross-Platform .NET',
+      shiftName: 'Kiểm tra Vấn đáp PRN231 - Cross-Platform .NET',
       status: 'CLOSED',
       isLocked: false,
       startTime: '2026-11-16T07:00:00Z',
@@ -171,6 +172,13 @@ describe('MF-05 End-to-End Frontend Hardening (Follow-up Ordering, Score Compens
     )
 
     expect(await screen.findByText('Nguyễn Văn A')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Kiểm tra Vấn đáp PRN231' })).toBeVisible()
+    expect(screen.getByText('Cross-Platform .NET')).toBeVisible()
+    const filters = within(screen.getByRole('tablist', { name: 'Lọc trạng thái bài làm' }))
+    expect(filters.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+      'Đang làm0', 'Đang chấm0', 'Đã chấm AI1', 'Đã hậu kiểm0', 'Vắng / Đình chỉ0', 'Tất cả1',
+    ])
+    expect(filters.getByRole('tab', { selected: true })).toHaveTextContent('Tất cả')
 
     // Mở ngăn xem bài chi tiết của sinh viên
     fireEvent.click(screen.getByRole('button', { name: /^Xem bài$/i }))

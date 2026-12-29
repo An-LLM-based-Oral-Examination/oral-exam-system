@@ -301,6 +301,8 @@ public sealed class Pr1SecurityAuthBolaAndLockTests
 
         // Assigned lecturer A creates draft set
         var templateAssignment = await db.ExamAuthoringAssignments.SingleAsync(a => a.Id == preparationTemplate.AssignmentId);
+        templateAssignment.SetCount = 1;
+        await db.SaveChangesAsync();
         var createdByLecA = await createHandler.Handle(
             new CreateExamSetCommand(structureA.Id, courseA.Id, templateAssignment.SessionId, "SET-LECA", [questionA.Id], lecA.Id, UserRole.Lecturer, preparationTemplate.AssignmentId),
             CancellationToken.None);

@@ -1,3 +1,4 @@
+import { toast } from '@/components/common/toastStore'
 import { formatViDateTime } from '@/lib/formatViDateTime'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
@@ -51,7 +52,6 @@ export function AdminConfigsPage() {
   const [configs, setConfigs] = useState<SystemConfigItem[]>([])
   const [loading, setLoading] = useState(true)
   const [listProblem, setListProblem] = useState<NormalizedProblem | null>(null)
-  const [statusMessage, setStatusMessage] = useState('')
   const [isInitializing, setIsInitializing] = useState(false)
   const [isInitializingLive, setIsInitializingLive] = useState(false)
   const requestIdRef = useRef(0)
@@ -122,7 +122,6 @@ export function AdminConfigsPage() {
     actionPendingRef.current = true
     setIsInitializingLive(true)
     setListProblem(null)
-    setStatusMessage('')
     let initProblem: NormalizedProblem | null = null
     try {
       await Promise.all(
@@ -135,7 +134,7 @@ export function AdminConfigsPage() {
         }),
       )
       const msg = `Đã khởi tạo ${missingLiveKeys.length} tham số mặc định cho Trợ giảng AI Live.`
-      setStatusMessage(msg)
+      toast.success(msg)
     } catch (err: unknown) {
       initProblem = extractProblemDetails(
         err,
@@ -156,7 +155,6 @@ export function AdminConfigsPage() {
     actionPendingRef.current = true
     setIsInitializing(true)
     setListProblem(null)
-    setStatusMessage('')
     let initProblem: NormalizedProblem | null = null
     try {
       await Promise.all(
@@ -169,7 +167,7 @@ export function AdminConfigsPage() {
         }),
       )
       const msg = `Đã khởi tạo ${missingCanonicalKeys.length} tham số mặc định cho luồng luyện tập.`
-      setStatusMessage(msg)
+      toast.success(msg)
     } catch (err: unknown) {
       initProblem = extractProblemDetails(err, 'Không thể khởi tạo các tham số mặc định cho luồng luyện tập.')
     } finally {
@@ -256,7 +254,7 @@ export function AdminConfigsPage() {
         ),
       )
       const msg = `Đã cập nhật cấu hình [${targetKey}].`
-      setStatusMessage(msg)
+      toast.success(msg)
       setEditConfig(null)
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Không thể cập nhật cấu hình.')
@@ -327,11 +325,9 @@ export function AdminConfigsPage() {
 
       <AdminStateBanner
         problem={listProblem}
-        statusMessage={statusMessage}
         onRetry={listProblem ? () => void loadConfigs() : undefined}
         onDismiss={() => {
           setListProblem(null)
-          setStatusMessage('')
         }}
       />
 

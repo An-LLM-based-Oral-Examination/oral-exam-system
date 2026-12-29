@@ -32,10 +32,12 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
             return Result<SubmitInClassAnswerResponse>.Failure(validation.Errors[0].ErrorMessage);
         }
 
-        var outcome = await context.ExecuteInClassSubmissionAsync(
+        var outcome = await context.ExecuteInClassSubmissionWithSnapshotAsync(
             request.ShiftId,
             request.StudentId,
-            ct => HandleSerialized(request, ct),
+            request.QuestionId,
+            request.IsFollowUp ? request.FollowUpIndex : 0,
+            (snapshot, ct) => HandleSerialized(request, snapshot, ct),
             cancellationToken);
 
         // External queue writes must not run inside the retryable database transaction.
@@ -69,18 +71,10 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
 
     private async Task<SubmissionMutationOutcome> HandleSerialized(
         SubmitInClassShiftAnswerCommand request,
+        InClassSubmissionSnapshot? snapshot,
         CancellationToken cancellationToken)
     {
         var effectiveFollowUpIndex = request.IsFollowUp ? request.FollowUpIndex : 0;
-
-        // Gộp 4 lượt đọc (Shift+Class/Course/Offering, Participant, ExistingSubmission, PracticeQuestion)
-        // vào 1 NpgsqlBatch round-trip duy nhất (không track EF ChangeTracker trên PostgreSQL).
-        var snapshot = await context.LoadInClassSubmissionSnapshotAsync(
-            request.ShiftId,
-            request.StudentId,
-            request.QuestionId,
-            effectiveFollowUpIndex,
-            cancellationToken);
 
         if (snapshot is null)
         {
@@ -135,7 +129,7 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
             string.Equals(participant.Status, "GRADED", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(participant.Status, "FINALIZED", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(participant.Status, "COMPLETED", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(participant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase))
+            (participant.Status == "SUSPENDED" || string.Equals(participant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase)))
         {
             return Failure($"CONFLICT: {InClassShiftErrors.AlreadyParticipated}");
         }

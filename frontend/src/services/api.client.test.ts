@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AxiosError, AxiosHeaders, type AxiosAdapter } from 'axios'
 import apiClient from './api.client'
-import { dismissToast, getToasts } from '@/components/common/toastStore'
+import { dismissToast, getToasts, LOAD_FAILURE_TOAST, toast } from '@/components/common/toastStore'
 import { NETWORK_ERROR_TOAST } from '@/lib/userMessage'
 
 afterEach(() => {
@@ -19,6 +19,15 @@ function rejectingAdapter(status: number, data: unknown): AxiosAdapter {
 }
 
 describe('ProblemDetails consumer', () => {
+  it.each([
+    [NETWORK_ERROR_TOAST, LOAD_FAILURE_TOAST],
+    [LOAD_FAILURE_TOAST, NETWORK_ERROR_TOAST],
+  ])('keeps only the network error when the first toast is %s', (first, second) => {
+    toast.error(first)
+    toast.error(second)
+    expect(getToasts().map(item => item.message)).toEqual([NETWORK_ERROR_TOAST])
+  })
+
   it('shows one Vietnamese toast for simultaneous network failures', async () => {
     const adapter: AxiosAdapter = async (config) => {
       throw new AxiosError('Network Error', 'ERR_NETWORK', config)

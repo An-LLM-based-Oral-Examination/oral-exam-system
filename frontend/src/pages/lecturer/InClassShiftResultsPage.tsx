@@ -1,3 +1,4 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { ExamPrompt } from '@/components/question/ExamPrompt'
 import { formatViDateTime } from '@/lib/formatViDateTime'
 import { drawerButtons } from '@/design/drawerButtons'
@@ -51,27 +52,21 @@ import { createInClassShiftHubConnection } from '@/services/signalr.service'
 import type { ClassStudent } from '@/types/class.types'
 import type { InClassQuestionAnswer, InClassShift, InClassSubmission } from '@/types/inClassShift.types'
 
-type SubmissionFilter = 'ALL' | 'PENDING' | 'GRADING' | 'AI' | 'OVERRIDE' | 'LOCKED' | 'ABSENT'
+type SubmissionFilter = 'ALL' | 'PENDING' | 'GRADING' | 'AI' | 'OVERRIDE' | 'ABSENT'
 
 const SUBMISSION_TABS: Array<{
   value: SubmissionFilter
   label: string
   dotClass: string
-  countIdleClass?: string
 }> = [
   {
-    value: 'ALL',
-    label: 'Tất cả',
-    dotClass: 'bg-[#4988C4]',
-  },
-  {
     value: 'PENDING',
-    label: 'Chưa nộp',
+    label: 'Đang làm',
     dotClass: 'bg-[#d99a10]',
   },
   {
     value: 'GRADING',
-    label: 'Đang chấm AI',
+    label: 'Đang chấm',
     dotClass: 'bg-[#4988C4]',
   },
   {
@@ -85,15 +80,14 @@ const SUBMISSION_TABS: Array<{
     dotClass: 'bg-[#16836a]',
   },
   {
-    value: 'LOCKED',
-    label: 'Đã chốt',
-    countIdleClass: 'bg-[#eef3f8] text-[#42556f]',
-    dotClass: 'bg-[#1C4D8D]',
+    value: 'ABSENT',
+    label: 'Vắng / Đình chỉ',
+    dotClass: 'bg-[#c2415b]',
   },
   {
-    value: 'ABSENT',
-    label: 'Vắng mặt',
-    dotClass: 'bg-[#c2415b]',
+    value: 'ALL',
+    label: 'Tất cả',
+    dotClass: 'bg-[#4988C4]',
   },
 ]
 
@@ -116,11 +110,6 @@ function isAllAnswersGraded(item: InClassSubmission): boolean {
   return item.status === 'GRADED' || item.status === 'AUDITED' || item.status === 'FINALIZED'
 }
 
-function canMarkRowAbsent(item: InClassSubmission): boolean {
-  if (isAbsent(item.status) || !isInProgress(item.status)) return false
-  const list = Array.isArray(item.answers) ? item.answers : []
-  return list.every((answer) => answer.status === 'PENDING' || answer.answerId.startsWith('pending-'))
-}
 
 function answerStatusMeta(
   status: InClassQuestionAnswer['status'],
@@ -157,9 +146,9 @@ function answerStatusMeta(
 }
 
 function submissionBucket(item: InClassSubmission): SubmissionFilter {
-  if (isAbsent(item.status)) return 'ABSENT'
+  if (isAbsent(item.status) || item.status === 'SUSPENDED') return 'ABSENT'
   if (isInProgress(item.status)) return 'PENDING'
-  if (item.status === 'FINALIZED') return 'LOCKED'
+  if (item.status === 'FINALIZED') return item.overridden ? 'OVERRIDE' : 'AI'
   if (item.status === 'GRADING' || item.status === 'SUBMITTED' || !isAllAnswersGraded(item)) {
     return 'GRADING'
   }
@@ -173,6 +162,9 @@ function submissionStatusBadge(
   isShiftClosed = false,
 ): { label: string; className: string } {
   const bucket = submissionBucket(item)
+  if (item.status === 'SUSPENDED') {
+    return { label: 'Đình chỉ', className: 'border-rose-300 bg-rose-100 text-rose-900' }
+  }
   if (bucket === 'ABSENT') {
     return {
       label: 'Vắng mặt',
@@ -197,16 +189,16 @@ function submissionStatusBadge(
       className: 'border-[#82aedb]/60 bg-[#F4FBFD] text-[#1C4D8D]',
     }
   }
+  if (item.status === 'FINALIZED') {
+    return {
+      label: 'Đã khóa · Chốt điểm',
+      className: 'border-[#c5d0e0] bg-[#eef3f8] text-[#42556f]',
+    }
+  }
   if (bucket === 'OVERRIDE') {
     return {
       label: 'Đã hậu kiểm',
       className: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#16836a]',
-    }
-  }
-  if (bucket === 'LOCKED') {
-    return {
-      label: 'Đã khóa · Chốt điểm',
-      className: 'border-[#c5d0e0] bg-[#eef3f8] text-[#42556f]',
     }
   }
   return {
@@ -288,6 +280,8 @@ export function InClassShiftResultsPage() {
   const [examCommentError, setExamCommentError] = useState('')
   const [confirmFinalize, setConfirmFinalize] = useState(false)
   const [confirmCloseShift, setConfirmCloseShift] = useState(false)
+  const [suspendTarget, setSuspendTarget] = useState<InClassSubmission | null>(null)
+  const [suspensionReason, setSuspensionReason] = useState('')
   const [absentTarget, setAbsentTarget] = useState<{
     studentId: string
     studentName: string
@@ -455,6 +449,7 @@ export function InClassShiftResultsPage() {
   }, [selected?.id])
 
   const viewingInProgress = selected ? isInProgress(selected.status) : false
+  const viewingSuspended = selected?.status === 'SUSPENDED'
   const viewingAbsent = selected ? isAbsent(selected.status) : false
 
   const filtered = useMemo(() => {
@@ -479,7 +474,8 @@ export function InClassShiftResultsPage() {
     const ready = activeParticipants.filter((item) => !isInProgress(item.status))
     const graded = ready.filter((item) => {
       const bucket = submissionBucket(item)
-      return (bucket === 'AI' || bucket === 'OVERRIDE' || bucket === 'LOCKED') && item.finalScore != null
+      if (item.status === 'SUSPENDED') return true
+      return (bucket === 'AI' || bucket === 'OVERRIDE') && item.finalScore != null
     })
     const avg =
       graded.length === 0
@@ -523,12 +519,8 @@ export function InClassShiftResultsPage() {
   }, [canFinalize, locked, shift, stats.graded, stats.inProgressCount, stats.total])
 
   const rosterAbsentCandidates = useMemo(() => {
-    const byStudentId = new Map(submissions.map((item) => [item.studentId, item]))
-    return classRoster.filter((student) => {
-      const existing = byStudentId.get(student.studentId)
-      if (!existing) return true
-      return canMarkRowAbsent(existing)
-    })
+    const registered = new Set(submissions.map((item) => item.studentId))
+    return classRoster.filter((student) => !registered.has(student.studentId))
   }, [classRoster, submissions])
 
   const filterCounts = useMemo(() => {
@@ -538,7 +530,6 @@ export function InClassShiftResultsPage() {
       GRADING: 0,
       AI: 0,
       OVERRIDE: 0,
-      LOCKED: 0,
       ABSENT: 0,
     }
     for (const item of submissions) {
@@ -614,7 +605,7 @@ export function InClassShiftResultsPage() {
   }, [reviewOpen, gradeDialogOpen, busy, hasPrevReview, hasNextReview, openAdjacentReview])
 
   const openGradeDialog = (mode: 'answer' | 'exam') => {
-    if (!selected || locked || viewingInProgress || viewingAbsent) return
+    if (!selected || locked || viewingSuspended || viewingInProgress || viewingAbsent) return
     if (mode === 'answer') {
       if (!activeAnswer || activeAnswer.status === 'PENDING' || activeAnswer.answerId.startsWith('pending-')) {
         return
@@ -645,7 +636,7 @@ export function InClassShiftResultsPage() {
     if (
       !shiftId ||
       !selected ||
-      locked ||
+      locked || viewingSuspended ||
       busy ||
       gradePendingRef.current ||
       viewingInProgress ||
@@ -794,18 +785,40 @@ export function InClassShiftResultsPage() {
   }
 
   const openAbsentPicker = async () => {
-    if (!effectiveClassId || !canMutateAttendance) return
+    if (!effectiveClassId || !shiftId || !canMutateAttendance) return
     setAbsentPickerOpen(true)
     setRosterLoading(true)
     setRosterError('')
     try {
-      const detail = await classService.getClassDetail(effectiveClassId)
+      const [detail, current] = await Promise.all([
+        classService.getClassDetail(effectiveClassId),
+        inClassShiftService.listSubmissions(shiftId),
+      ])
+      setSubmissions(current)
       setClassRoster(detail.students)
     } catch (err) {
       setClassRoster([])
       setRosterError(userMessage(err, 'Không tải được danh sách sinh viên trong lớp.'))
     } finally {
       setRosterLoading(false)
+    }
+  }
+
+  const confirmSuspension = async () => {
+    const reason = suspensionReason.trim()
+    if (!shiftId || !suspendTarget || !reason || !canMutateAttendance || busy || absentPendingRef.current) return
+    absentPendingRef.current = true
+    setBusy(true)
+    try {
+      await inClassShiftService.suspendParticipant(shiftId, suspendTarget.studentId, reason)
+      toast.success('Đã đình chỉ sinh viên và ghi nhận 0 điểm.')
+      setSuspendTarget(null)
+      await load(false)
+    } catch (error) {
+      toast.error(userMessage(error, 'Không thể đình chỉ sinh viên.'))
+    } finally {
+      absentPendingRef.current = false
+      setBusy(false)
     }
   }
 
@@ -839,10 +852,11 @@ export function InClassShiftResultsPage() {
       )
       setSubmissions((current) =>
         current.map((item) =>
-          isAbsent(item.status)
+          isAbsent(item.status) || item.status === 'SUSPENDED'
             ? item
             : {
                 ...item,
+                overridden: item.overridden || item.status === 'AUDITED',
                 status: 'FINALIZED',
                 finalScore: item.finalScore ?? item.aiScore,
               },
@@ -859,6 +873,14 @@ export function InClassShiftResultsPage() {
   }
 
 
+  const title = shift?.title ?? 'Đang tải thông tin ca...'
+  const separator = shift?.courseCode ? `${shift.courseCode} - ` : ''
+  const courseName = shift?.courseName?.trim() ||
+    (separator && title.includes(separator) ? title.slice(title.indexOf(separator) + separator.length).trim() : '')
+  const shortTitle = courseName && title.endsWith(courseName)
+    ? title.slice(0, -courseName.length).replace(/\s*[-–—·:]?\s*$/, '')
+    : ''
+
   return (
     <DialogScope name={shift?.title}>
       <div lang="vi" className={cn(ds.page, 'pb-28')}>
@@ -867,19 +889,23 @@ export function InClassShiftResultsPage() {
           to={classId ? `/lecturer/classes/${classId}?tab=shifts` : shift?.classId ? `/lecturer/classes/${shift.classId}?tab=shifts` : '/lecturer/classes'}>Về lớp</BackLink>
 
         <section className={cn(ds.section, 'overflow-hidden')} aria-labelledby="shift-results-title">
-        <div className={cn(ds.sectionHeader, 'flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between')}>
-          <div className={cn(ds.sectionHeading, 'min-w-0 flex-1')}>
+        <div className={cn(ds.sectionHeader, 'grid gap-x-4 gap-y-3 xl:grid-cols-[minmax(0,1fr)_auto] xl:items-start')}>
+          <div className={ds.sectionHeading}>
             <div className="flex items-start gap-2.5">
               <span className={cn(ds.sectionIconWrap, 'shrink-0')}><ClipboardList className={ds.sectionIcon} aria-hidden="true" /></span>
-              <div className={cn(ds.sectionTitleRow, 'min-w-0')}>
-                <h1 id="shift-results-title" className={cn(ds.sectionTitle, 'min-w-0 break-words')}>{shift?.title ?? 'Đang tải thông tin ca...'}</h1>
-                {shift && (
-                  <span className={cn(shift.status === 'ACTIVE' && !locked ? ds.successChip : ds.infoChip, 'shrink-0')}>{shiftStatusLabel(shift.status)}</span>
-                )}
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <h1 id="shift-results-title" className={cn(ds.sectionTitle, 'min-w-0 wrap-anywhere')}>{shortTitle || title}</h1>
+                  {shift && (
+                    <span className={cn(shift.status === 'ACTIVE' && !locked ? ds.successChip : ds.infoChip, 'shrink-0')}>{shiftStatusLabel(shift.status)}</span>
+                  )}
+                </div>
+                {shortTitle && <p className={cn(ds.sectionHint, 'wrap-anywhere')}>{courseName}</p>}
               </div>
             </div>
+          </div>
             {shift && (
-              <ul className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-sm text-[#1E3A5F] tabular-nums">
+              <ul className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-sm text-[#1E3A5F] tabular-nums xl:col-span-2">
                 {(shift.className || (shift.courseCode && !shift.title.includes(shift.courseCode))) && (
                   <li className="inline-flex items-start gap-1.5">
                     <GraduationCap className="mt-0.5 size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
@@ -909,10 +935,9 @@ export function InClassShiftResultsPage() {
               </ul>
             )}
             {shift?.description ? (
-              <p className={cn(ds.sectionHint, 'line-clamp-1')}>{shift.description}</p>
+              <p className={cn(ds.sectionHint, 'line-clamp-1 xl:col-span-2')}>{shift.description}</p>
             ) : null}
-          </div>
-          <div className="flex flex-wrap items-center gap-2 xl:max-w-[46%] xl:justify-end">
+          <div className="flex flex-wrap items-center gap-2 xl:col-start-2 xl:row-start-1 xl:justify-end [&>button]:px-3">
                     {shift?.status === 'SCHEDULED' && !locked && (
                       <button
                         type="button"
@@ -960,11 +985,11 @@ export function InClassShiftResultsPage() {
                     </button>
           </div>
         </div>
-        <div className={ds.listFilters}>
-          <div className="flex flex-wrap items-end justify-between gap-x-3">
+        <div className={cn(ds.listFilters, '@container')}>
+          <div className="flex flex-col gap-x-3 @min-[68rem]:flex-row @min-[68rem]:items-end">
           <StatusTabs
             label="Lọc trạng thái bài làm"
-            className="order-last w-full xl:order-none xl:w-auto xl:flex-1"
+            className="order-last w-full flex-nowrap overflow-x-auto @min-[68rem]:order-none @min-[68rem]:w-auto @min-[68rem]:flex-1 [&>button]:shrink-0 [&>button]:px-2.5"
             value={filter}
             options={SUBMISSION_TABS.map((tab) => ({ ...tab, count: filterCounts[tab.value] }))}
             onChange={(status) => {
@@ -972,7 +997,7 @@ export function InClassShiftResultsPage() {
               setPage(1)
             }}
           />
-          <div className={cn(ds.searchControl, 'relative mb-2 ml-auto')}>
+          <div className="relative mb-2 ml-auto w-full shrink-0 sm:w-52">
             <SearchField
               value={searchInput.draft}
               onChange={(event) => searchInput.change(event.target.value)}
@@ -1008,7 +1033,7 @@ export function InClassShiftResultsPage() {
               const finalLabel =
                 inProgress || absent || grading || item.finalScore == null ? '—' : item.finalScore.toFixed(1)
               const badge = submissionStatusBadge(item, shift?.status === 'CLOSED')
-              const eligibleAbsent = canMutateAttendance && canMarkRowAbsent(item)
+              const eligibleSuspension = canMutateAttendance && !absent && item.status !== 'SUSPENDED' && item.status !== 'FINALIZED'
               return (
                 <article
                   key={item.id}
@@ -1049,8 +1074,8 @@ export function InClassShiftResultsPage() {
                         {badge.label}
                       </span>
                     </div>
-                    <p className="mt-1 text-sm text-[#8794a6]">
-                      {absent
+                    <p className="mt-1 wrap-anywhere text-sm text-[#526D89]">
+                      {item.status === 'SUSPENDED' ? 'Đình chỉ · ' + (item.suspensionReason || '0 điểm') : absent
                         ? 'Vắng mặt · Không dự thi'
                         : inProgress
                           ? 'Đang làm bài'
@@ -1087,22 +1112,19 @@ export function InClassShiftResultsPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    {eligibleAbsent && (
+                    {eligibleSuspension && (
                       <button
                         type="button"
                         disabled={busy}
                         onClick={(event) => {
                           event.stopPropagation()
-                          setAbsentTarget({
-                            studentId: item.studentId,
-                            studentName: item.studentName,
-                            studentCode: item.studentCode,
-                          })
+                          setSuspensionReason('')
+                          setSuspendTarget(item)
                         }}
                         className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-3 text-xs font-bold text-[#a43c47] transition enabled:hover:bg-[#ffe9ed] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c2415b] disabled:opacity-50"
                       >
                         <UserX className="size-3.5" aria-hidden="true" />
-                        Đánh dấu vắng
+                        Đình chỉ
                       </button>
                     )}
                     <ViewSubmissionButton viewing={viewing} onOpen={() => openReview(item.id)} />
@@ -1184,7 +1206,7 @@ export function InClassShiftResultsPage() {
                       </span>
                     ) : null}
                     <span className="rounded-full border border-[#CBD8E6] bg-[#eef3f8] px-2 py-0.5 text-[11px] font-semibold text-[#5b6b84]">
-                      {viewingAbsent
+                      {viewingSuspended ? 'Đình chỉ · ' + (selected.suspensionReason || '0 điểm') : viewingAbsent
                         ? 'Vắng mặt'
                         : viewingInProgress
                           ? 'Đang làm bài'
@@ -1258,23 +1280,6 @@ export function InClassShiftResultsPage() {
                           Chưa nộp xong nên chưa mở bảng điểm. Không hiển thị nội dung câu hỏi, câu
                           trả lời, nhận xét AI hay điểm cho đến khi sinh viên hoàn tất bài.
                         </p>
-                        {canMutateAttendance && canMarkRowAbsent(selected) && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() =>
-                              setAbsentTarget({
-                                studentId: selected.studentId,
-                                studentName: selected.studentName,
-                                studentCode: selected.studentCode,
-                              })
-                            }
-                            className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-3 text-xs font-bold text-[#a43c47] transition enabled:hover:bg-[#ffe9ed] disabled:opacity-50"
-                          >
-                            <UserX className="size-3.5" />
-                            Đánh dấu vắng mặt
-                          </button>
-                        )}
                       </section>
                     ) : !activeAnswer ? (
                       <EmptyState
@@ -1289,7 +1294,7 @@ export function InClassShiftResultsPage() {
                           const isClosedShift = shift?.status === 'CLOSED'
                           const qStatus = answerStatusMeta(activeAnswer.status, isClosedShift)
                           const isPendingAiOnClosedShift =
-                            !locked &&
+                            !locked && !viewingSuspended &&
                             isClosedShift &&
                             (activeAnswer.status === 'GRADING' || activeAnswer.status === 'ANSWERED')
                           const qEffectiveScore =
@@ -1400,7 +1405,7 @@ export function InClassShiftResultsPage() {
 
                 {!viewingInProgress && !viewingAbsent && (
                   <div className={drawerButtons.footer}>
-                    {!locked ? (
+                    {!locked && !viewingSuspended ? (
                       <div className="flex w-full flex-wrap items-center justify-end gap-2">
                         <button
                           type="button"
@@ -1426,7 +1431,7 @@ export function InClassShiftResultsPage() {
                       </div>
                     ) : (
                       <p className="w-full rounded-xl border border-[#82aedb]/55 bg-[#f3f6fa] px-3 py-2.5 text-center text-xs text-[#5b6b84]">
-                        Ca đã chốt. Không thể chỉnh điểm.
+                        {viewingSuspended ? 'Bài đã bị đình chỉ. Không thể chỉnh điểm.' : 'Ca đã chốt. Không thể chỉnh điểm.'}
                       </p>
                     )}
                   </div>
@@ -1486,7 +1491,7 @@ export function InClassShiftResultsPage() {
         </footer>
       )}
 
-      {gradeDialogOpen && selected && !locked && !viewingInProgress && !viewingAbsent && (
+      {gradeDialogOpen && selected && !viewingSuspended && !locked && !viewingInProgress && !viewingAbsent && (
         <FormDialog
           titleId="grade-exam-dialog-title"
           eyebrow={
@@ -1614,7 +1619,7 @@ export function InClassShiftResultsPage() {
           }}
         >
           <p className="text-xs leading-relaxed text-[#1E3A5F]">
-            Chọn sinh viên thuộc lớp chưa vào ca hoặc chưa nộp câu trả lời nào để đánh dấu{' '}
+            Chọn sinh viên thuộc lớp chưa vào ca để đánh dấu{' '}
             <strong className="text-[#0F2854]">Vắng mặt (ABSENT)</strong>.
           </p>
           {rosterLoading ? (
@@ -1623,26 +1628,14 @@ export function InClassShiftResultsPage() {
               Đang tải danh sách sinh viên lớp...
             </div>
           ) : rosterError ? (
-            <div
-              role="alert"
-              className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-3.5 py-2.5 text-xs font-semibold text-[#a43c47]"
-            >
-              <span>{rosterError}</span>
-              <button
-                type="button"
-                onClick={() => void openAbsentPicker()}
-                className="rounded-lg border border-[#c2415b] bg-white px-2.5 py-1 text-xs font-bold text-[#a43c47] transition-colors enabled:hover:border-[#a43c47] enabled:hover:bg-[#fff0f1]"
-              >
-                Thử lại
-              </button>
-            </div>
+            <ErrorState title={rosterError} onRetry={() => void openAbsentPicker()} />
           ) : rosterAbsentCandidates.length === 0 ? (
             <div className="mt-3">
               <EmptyState
                 compact
                 icon={UsersRound}
                 title="Không có sinh viên đủ điều kiện đánh dấu vắng"
-                description="Tất cả sinh viên trong lớp đã nộp bài hoặc đã được đánh dấu vắng mặt."
+                description="Tất cả sinh viên trong lớp đã vào ca hoặc đã được đánh dấu vắng mặt."
               />
             </div>
           ) : (
@@ -1678,6 +1671,35 @@ export function InClassShiftResultsPage() {
               ))}
             </ul>
           )}
+        </FormDialog>
+      )}
+
+      {suspendTarget && canMutateAttendance && (
+        <FormDialog
+          titleId="suspend-student-title"
+          title="Đình chỉ sinh viên"
+          icon={UserX}
+          size="md"
+          busy={busy}
+          onClose={() => { if (!busy) setSuspendTarget(null) }}
+          footer={
+            <DialogFooter>
+              <button type="button" className={ds.outlineButton} disabled={busy} onClick={() => setSuspendTarget(null)}>Hủy</button>
+              <button type="button" className={ds.dangerOutlineButton} disabled={busy || !suspensionReason.trim()} onClick={() => void confirmSuspension()}>
+                Xác nhận đình chỉ
+              </button>
+            </DialogFooter>
+          }
+        >
+          <p className="font-bold text-[#0F2854]">{suspendTarget.studentName} · {suspendTarget.studentCode}</p>
+          <p className="my-3 rounded-xl bg-rose-50 p-3 text-sm text-rose-900">
+            Sinh viên sẽ bị dừng thi, không thể vào lại và nhận 0 điểm. Các câu trả lời đã gửi được giữ làm minh chứng. Thao tác này không thể hoàn tác.
+          </p>
+          <label className="block text-sm font-semibold">
+            Lý do đình chỉ (bắt buộc)
+            <textarea required maxLength={500} rows={4} className="mt-2 block w-full rounded-xl border border-[#7290B0] p-3 font-normal"
+              value={suspensionReason} onChange={(event) => setSuspensionReason(event.target.value)} />
+          </label>
         </FormDialog>
       )}
 

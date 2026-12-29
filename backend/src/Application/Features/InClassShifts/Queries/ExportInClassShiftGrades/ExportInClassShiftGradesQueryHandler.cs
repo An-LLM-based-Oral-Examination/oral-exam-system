@@ -182,7 +182,7 @@ public sealed class ExportInClassShiftGradesQueryHandler(
                 Status: status,
                 AiScore: aiScore,
                 FinalScore: finalScore,
-                LecturerNotes: latestNotes,
+                LecturerNotes: status == "SUSPENDED" ? $"Đình chỉ: {participant?.SuspensionReason}" : latestNotes,
                 JoinedAtUtc: participant?.JoinedAt,
                 FinishedAtUtc: participant?.FinishedAt));
         }

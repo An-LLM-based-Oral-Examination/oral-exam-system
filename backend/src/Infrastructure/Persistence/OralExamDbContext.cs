@@ -1842,7 +1842,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
         {
             entity.ToTable("in_class_shift_participants", t =>
             {
-                t.HasCheckConstraint("ck_in_class_shift_participants_status", "status IN ('JOINED', 'IN_PROGRESS', 'SUBMITTED', 'GRADED', 'FINALIZED', 'ABSENT')");
+                t.HasCheckConstraint("ck_in_class_shift_participants_status", "status IN ('JOINED', 'IN_PROGRESS', 'SUBMITTED', 'GRADED', 'FINALIZED', 'ABSENT', 'SUSPENDED')");
             });
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
@@ -1855,6 +1855,10 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.JoinedAt).HasColumnName("joined_at").HasDefaultValueSql("CURRENT_TIMESTAMP");
             entity.Property(e => e.FinishedAt).HasColumnName("finished_at");
             entity.Property(e => e.Status).HasColumnName("status").HasMaxLength(20).HasDefaultValue("JOINED").IsRequired();
+
+            entity.Property(e => e.SuspensionReason).HasColumnName("suspension_reason").HasMaxLength(500);
+            entity.Property(e => e.SuspendedBy).HasColumnName("suspended_by");
+            entity.Property(e => e.SuspendedAt).HasColumnName("suspended_at").IsConcurrencyToken();
 
             // Unique constraint on (ShiftId, StudentId)
             entity.HasIndex(e => new { e.ShiftId, e.StudentId })

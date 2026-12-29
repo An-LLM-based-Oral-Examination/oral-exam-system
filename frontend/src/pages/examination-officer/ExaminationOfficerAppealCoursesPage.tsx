@@ -1,3 +1,4 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, BookOpenCheck, ChevronDown, ChevronUp, RefreshCw, Search, TriangleAlert } from 'lucide-react'
 import { Link } from 'react-router-dom'
@@ -319,15 +320,6 @@ export function ExaminationOfficerAppealCoursesPage() {
         </div>
       </header>
 
-      {error ? (
-        <div role="alert" className="flex flex-col gap-3 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-900 sm:flex-row sm:items-center sm:justify-between">
-          <span>{error}</span>
-          <button type="button" className={eoUi.btnOutline} onClick={() => void load()}>
-            Thử lại
-          </button>
-        </div>
-      ) : null}
-
       {grouped.unmatchedAppeals.length > 0 ? (
         <section
           role="status"
@@ -401,6 +393,10 @@ export function ExaminationOfficerAppealCoursesPage() {
       ) : null}
 
       <section aria-label="Tìm và lọc môn học" className="flex flex-col gap-3 rounded-2xl border-[1.5px] border-[#6392C4] bg-white p-3.5 shadow-[0_4px_14px_-6px_rgba(15,40,84,0.12)] sm:p-4">
+        {error ? (
+          <ErrorState hasRefresh title={error} onRetry={() => void load()} />
+        ) : null}
+
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
           <label className="relative min-w-0 flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#314D70]" aria-hidden="true" />

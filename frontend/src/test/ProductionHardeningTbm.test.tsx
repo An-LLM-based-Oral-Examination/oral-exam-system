@@ -315,7 +315,7 @@ describe('Production Hardening — TBM Slice', () => {
 
     const loadAlert = await screen.findByRole('alert')
     expect(loadAlert).toHaveTextContent('Máy chủ tạm bận')
-    fireEvent.click(within(loadAlert).getByRole('button', { name: /Thử lại/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Thử lại/ }))
 
     const bufferInput = (await screen.findByLabelText(
       /Kiểm tra nhận diện/i,
@@ -434,7 +434,14 @@ describe('Production Hardening — TBM Slice', () => {
         notes: null,
         requestedAt: '2026-10-01T00:00:00Z',
         handedOverAt: null,
-        assignments: [],
+        assignments: [{
+          id: 'assignment-1', lecturerId: 'lecturer-1', lecturerName: 'Giảng viên',
+          structureId: 'struct-1', setCount: 2, deadline: '2099-12-30T12:00:00Z',
+          assignedAt: '2026-10-02T00:00:00Z', notes: null,
+          blueprint: { name: 'PRN231', version: 1, totalQuestions: 2, durationMinutes: 30,
+            easyCount: 1, mediumCount: 1, hardCount: 0, cloIds: [] },
+          draft: 1, pending: 0, needsRevision: 0, rejected: 0, approved: 1, handedOver: 0,
+        }],
       },
     ])
     vi.mocked(officialExamService.getSessions).mockResolvedValue([
@@ -658,7 +665,15 @@ describe('Production Hardening — TBM Slice', () => {
             maxSimilarityScore: 0.85,
             maxSimilarityPercent: 85,
             highestBand: 'RED_80_PLUS',
-            matches: [],
+            hasAudio: true,
+            items: [{ id: 'i1', orderIndex: 1, promptText: 'Ví dụ về DI' }],
+            matches: [{
+              comparedQuestionId: 'bank-1', title: 'DI', content: 'Mô tả DI',
+              difficulty: 'medium', bloomLevel: 'Understand', bankCurationStatus: 'CURATED_INTO_BANK',
+              isFromExistingBank: true, sourceSetCodes: [], similarityScore: 0.85,
+              similarityPercent: 85, band: 'RED_80_PLUS', hasAudio: true,
+              items: [{ id: 'i2', orderIndex: 1, promptText: 'Ứng dụng DI' }],
+            }],
           },
           {
             questionId: 'q-2',
@@ -701,6 +716,9 @@ describe('Production Hardening — TBM Slice', () => {
     )
 
     expect(await screen.findByText('Dependency Injection cơ bản')).toBeInTheDocument()
+    expect(screen.getAllByText('Có âm thanh')).toHaveLength(2)
+    expect(screen.getByText('Ví dụ về DI')).toBeVisible()
+    expect(screen.getByText('Ứng dụng DI')).toBeVisible()
     // Exactly 1 element with id="dh-exam-panel-curation" (no duplicate inside panel)
     expect(document.querySelectorAll('#dh-exam-panel-curation')).toHaveLength(1)
 
@@ -829,7 +847,7 @@ describe('Production Hardening — TBM Slice', () => {
     expect(await screen.findByRole('button', { name: /Cấu hình Luyện tập & Thi thử/i })).toBeTruthy()
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Lỗi tải học kỳ mở môn')
-    fireEvent.click(within(alert).getByRole('button', { name: 'Thử lại' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }))
     await waitFor(() => expect(screen.queryByText('Lỗi tải học kỳ mở môn')).toBeNull())
   })
 })

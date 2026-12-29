@@ -1,3 +1,4 @@
+import { notifyLoadFailure } from '@/components/common/usePageRefresh'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -9,7 +10,6 @@ import {
   CheckCircle2,
   Download,
   Gauge,
-  RefreshCw,
   Scale,
   ShieldAlert,
   SlidersHorizontal,
@@ -197,6 +197,7 @@ export function AiCalibrationDashboardPage() {
         setData(result)
       } catch (err) {
         if (signal?.aborted || isAbortedError(err) || requestSeq !== requestSeqRef.current) return
+        notifyLoadFailure()
         setError(
           extractProblemDetails(
             err,
@@ -452,30 +453,8 @@ export function AiCalibrationDashboardPage() {
 
       {/* Trạng thái lỗi RFC 7807 */}
       {error ? (
-        <section
-          role="alert"
-          className="rounded-2xl border border-[#f3c2c8] bg-[#fdecec] p-5 text-[#9f1239]"
-        >
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div className="flex items-start gap-3">
-              <AlertTriangle className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
-              <div className="space-y-1">
-                <h2 className="text-base font-bold text-[#7f1d1d]">{error.title}</h2>
-                <p className="text-sm text-[#9f1239]">{error.detail}</p>
-                {error.traceId ? (
-                  <p className="text-xs text-[#9f1239]/80">Mã tra cứu: {error.traceId}</p>
-                ) : null}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={handleRefresh}
-              className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#9f1239] bg-white px-4 text-sm font-bold text-[#9f1239] transition hover:bg-[#fff5f5] focus-visible:outline-2 focus-visible:outline-[#9f1239]"
-            >
-              <RefreshCw className="size-4" aria-hidden="true" />
-              Thử lại
-            </button>
-          </div>
+        <section className={ds.section} aria-label="Hiệu chuẩn điểm AI">
+          <EmptyState className="m-4" compact title="Chưa thể hiển thị dữ liệu" />
         </section>
       ) : null}
 

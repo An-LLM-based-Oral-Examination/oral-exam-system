@@ -246,6 +246,15 @@ describe('Student MF-05 Portal & Session Refresh Resilience (RC-3)', () => {
     expect(inClassShiftService.resumeStudentShift).toHaveBeenCalledWith('shift-refresh-1')
   })
 
+  it('shows a suspended student zero points and blocks joining', async () => {
+    vi.mocked(inClassShiftService.listStudentShifts).mockResolvedValue([
+      buildShift({ id: 'sh-suspended', title: 'Ca đình chỉ', status: 'ACTIVE', myParticipationStatus: 'SUSPENDED' }),
+    ])
+    render(<MemoryRouter initialEntries={['/in-class-exam']}><StudentInClassExamPage /></MemoryRouter>)
+    expect(await screen.findByText('Đình chỉ · 0 điểm')).toBeVisible()
+    expect(screen.queryByRole('button', { name: /Tham gia|Tiếp tục/i })).toBeNull()
+  })
+
   it('M5-2: renders Vắng mặt badge and hides join button when student participation status is ABSENT', async () => {
     vi.mocked(inClassShiftService.listStudentShifts).mockResolvedValue([
       buildShift({

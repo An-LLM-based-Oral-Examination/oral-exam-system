@@ -46,6 +46,7 @@ function normalizeCourseAuthoringAssignment(value: unknown): CourseAuthoringAssi
     draft: readNumber(record, 'draft') ?? 0,
     readyDraftCount: readNumber(record, 'readyDraftCount') ?? undefined,
     pending: readNumber(record, 'pending') ?? 0,
+    hasReturnedPapers: readBoolean(record, 'hasReturnedPapers') ?? false,
     needsRevision: readNumber(record, 'needsRevision') ?? 0,
     rejected: readNumber(record, 'rejected') ?? 0,
     approved: readNumber(record, 'approved') ?? 0,

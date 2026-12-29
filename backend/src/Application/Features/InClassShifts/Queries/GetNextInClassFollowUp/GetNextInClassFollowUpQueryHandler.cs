@@ -109,7 +109,7 @@ public sealed class GetNextInClassFollowUpQueryHandler(
             string.Equals(participant.Status, "GRADED", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(participant.Status, "FINALIZED", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(participant.Status, "COMPLETED", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(participant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase) ||
+            (participant.Status == "SUSPENDED" || string.Equals(participant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase)) ||
             (string.Equals(participant.Status, "SUBMITTED", StringComparison.OrdinalIgnoreCase) &&
              string.IsNullOrWhiteSpace(submission.Transcript)))
         {
@@ -390,7 +390,7 @@ public sealed class GetNextInClassFollowUpQueryHandler(
                         string.Equals(latestParticipant.Status, "GRADED", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(latestParticipant.Status, "FINALIZED", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(latestParticipant.Status, "COMPLETED", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(latestParticipant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase) ||
+                        (latestParticipant.Status == "SUSPENDED" || string.Equals(latestParticipant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase)) ||
                         (string.Equals(latestParticipant.Status, "SUBMITTED", StringComparison.OrdinalIgnoreCase) &&
                          string.IsNullOrWhiteSpace(latestSubmission.Transcript)))
                     {

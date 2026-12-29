@@ -12,6 +12,8 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { LoadingState } from '@/components/common/LoadingState'
 import { toast } from '@/components/common/toastStore'
 import { examPreparationService as service } from '@/services/examPreparation.service'
+import { examSetBankService } from '@/services/examSetBank.service'
+import type { ExamSetBankItemDto } from '@/types/mf04V3.types'
 import { officialExamService } from '@/services/officialExam.service'
 import type { OfficialExamSession } from '@/types/officialExam.types'
 import { lecturerAssignmentService } from '@/services/lecturerAssignment.service'
@@ -1608,6 +1610,26 @@ export function ExamDeliveryDialog({
   const alreadyHandedOverCount = Math.max(preparation.handedOverSetCount, handedOverIds.size)
   const remainingNeeded = Math.max(0, preparation.requiredSetCount - alreadyHandedOverCount)
   const eligible = papers.filter((p) => isDeliverable(p, preparation, handedOverIds))
+  const [bankItems, setBankItems] = useState<ExamSetBankItemDto[]>([])
+  useEffect(() => {
+    let active = true
+    void examSetBankService.list(preparation.courseId, {
+      sessionId: preparation.sessionId,
+      structureId: preparation.examStructureId ?? undefined,
+      status: 'OFFICIAL',
+      pageNumber: 1,
+      pageSize: 100,
+    }).then((result) => {
+      if (active) setBankItems(result.items.filter((item) => !item.isSampleSet && !item.usedInCurrentSemester && !item.handedOverToCurrentSession))
+    }).catch(() => {
+      if (active) setBankItems([])
+    })
+    return () => { active = false }
+  }, [preparation.courseId, preparation.examStructureId, preparation.sessionId])
+  const eligibleBank = bankItems.filter((item) =>
+    !eligible.some((paper) => paper.id === item.id) &&
+    (!preparation.examStructureId || !item.structureId || item.structureId === preparation.examStructureId),
+  )
   const [selected, setSelected] = useState(() =>
     eligible.slice(0, remainingNeeded).map((p) => p.id),
   )
@@ -1632,9 +1654,34 @@ export function ExamDeliveryDialog({
       setBusy(false)
     }
   }
+  const renderDeliveryRow = (p: { id: string; code: string; count: number; source: string }) => (
+    <label
+      key={p.id}
+      className={cn(
+        'flex cursor-pointer items-center gap-3 border-b border-[#E5EDF5] px-3 py-2.5 text-sm text-[#0F2854] transition-colors last:border-b-0',
+        selected.includes(p.id) ? 'bg-[#EAF4FC]' : 'bg-white hover:bg-[#F7FAFD]',
+        busy && 'cursor-wait',
+      )}
+    >
+      <input
+        type="checkbox"
+        className="size-4 shrink-0 accent-[#1C4D8D]"
+        checked={selected.includes(p.id)}
+        disabled={busy}
+        onChange={(e) => setSelected((ids) => e.target.checked ? [...ids, p.id] : ids.filter((id) => id !== p.id))}
+      />
+        <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
+          <strong className="min-w-0 wrap-anywhere text-[15px] leading-tight">{p.code}</strong>
+          <span className="flex shrink-0 items-center gap-2 text-xs text-[#1E3A5F]">
+            <span className={ds.successChip}>Đã duyệt</span>
+            <span>{p.count} câu</span>
+          </span>
+      </span>
+    </label>
+  )
   return (
     <FormDialog
-      title="Bàn giao đề thi"
+      title="Chọn bộ đề bàn giao"
       eyebrow={preparation.title}
       icon={Send}
       size="md"
@@ -1643,7 +1690,7 @@ export function ExamDeliveryDialog({
       footer={
         <SubmitDialogFooter
           form="exam-delivery"
-          label="Xác nhận bàn giao"
+          label="Bàn giao bộ đề"
           busyLabel="Đang bàn giao…"
           busy={busy}
           disabled={selected.length !== remainingNeeded || remainingNeeded === 0}
@@ -1653,71 +1700,27 @@ export function ExamDeliveryDialog({
       }
     >
       <form id="exam-delivery" onSubmit={(event) => void send(event)} className="space-y-3">
-        <div className="grid grid-cols-3 gap-2">
-          {[
-            {
-              label: alreadyHandedOverCount > 0 ? 'Cần giao thêm' : 'Cần bàn giao',
-              count: remainingNeeded,
-              tone: 'border-[#9EB7D2] bg-[#E7F3FB] text-[#1C4D8D]',
-            },
-            {
-              label: 'Đủ điều kiện',
-              count: eligible.length,
-              tone: 'border-[#a9dfc7] bg-[#eaf8f1] text-[#14765e]',
-            },
-            {
-              label: 'Đang chọn',
-              count: selected.length,
-              tone: 'border-[#cfc0ef] bg-[#f2edfc] text-[#7046ba]',
-            },
-          ].map((item) => (
-            <div key={item.label} className={cn('rounded-xl border p-3 shadow-sm', item.tone)}>
-              <p className="text-xs font-semibold">{item.label}</p>
-              <p className="mt-1 text-xl font-bold tabular-nums">
-                {item.count} <span className="text-xs font-medium">bộ đề</span>
-              </p>
-            </div>
-          ))}
+        <div className="flex items-center justify-between rounded-xl border border-[#C5D9EB] bg-[#EAF4FC] px-4 py-3 text-sm text-[#0F2854]">
+          <span className="font-semibold">Bộ đề đủ điều kiện</span>
+          <span className="font-bold tabular-nums text-[#1C4D8D]">{selected.length}/{remainingNeeded}</span>
         </div>
-        <div>
-          <h3 className="text-sm font-bold text-[#0F2854]">Bộ đề đã duyệt</h3>
-          <p className="mt-1 text-sm text-[#1E3A5F]">
-            Chọn đúng {remainingNeeded} bộ đề theo cấu trúc hiện tại để bàn giao cho Khảo thí.
-          </p>
-        </div>
-        {eligible.length ? (
-          <div className={cn(ds.dividedRows, 'max-h-72 overflow-y-auto rounded-xl border border-[#9EB7D2] bg-white')}>
-            {eligible.map((p) => (
-              <label
-                key={p.id}
-                className={cn(
-                  'flex cursor-pointer items-center gap-3 p-3 text-sm font-bold text-[#0F2854] transition-colors',
-                  selected.includes(p.id) ? 'bg-[#E7F3FB]' : ds.listRowHover,
-                  busy && 'cursor-wait',
-                )}
-              >
-                <input
-                  type="checkbox"
-                  className="size-4 shrink-0 accent-[#1C4D8D]"
-                  checked={selected.includes(p.id)}
-                  disabled={busy}
-                  onChange={(e) =>
-                    setSelected((ids) =>
-                      e.target.checked ? [...ids, p.id] : ids.filter((id) => id !== p.id),
-                    )
-                  }
-                />
-                <span className="min-w-0 flex-1 wrap-anywhere">{p.setCode}</span>
-                <span className={ds.successChip}>{p.questions.length} câu</span>
-              </label>
+        {eligible.length || eligibleBank.length ? (
+          <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
+            {[
+              { label: 'Bộ đề của giảng viên', items: eligible.map((p) => ({ id: p.id, code: p.setCode, count: p.questions.length, source: 'Giảng viên' })) },
+              { label: 'Bộ đề trong kho', items: eligibleBank.map((p) => ({ id: p.id, code: p.setCode, count: p.questionCount, source: 'Kho đề' })) },
+            ].map((group) => group.items.length > 0 && (
+              <section key={group.label}>
+                <h3 className="mb-1 px-1 text-xs font-bold text-[#1C4D8D]">{group.label} <span className="font-normal text-[#6C85A2]">({group.items.length})</span></h3>
+                <div className="overflow-hidden rounded-xl border border-[#C5D9EB] bg-white shadow-sm">
+                  {group.items.map(renderDeliveryRow)}
+                </div>
+              </section>
             ))}
           </div>
         ) : (
           <EmptyState title="Chưa có đề đủ điều kiện bàn giao" />
         )}
-        <div className="rounded-xl border border-[#f3d19a] bg-[#fff8eb] p-3 text-sm text-[#92600c]">
-          Sau khi bàn giao, nội dung bộ đề sẽ được khóa.
-        </div>
         {error && <ExamLoadError message={error} />}
       </form>
     </FormDialog>

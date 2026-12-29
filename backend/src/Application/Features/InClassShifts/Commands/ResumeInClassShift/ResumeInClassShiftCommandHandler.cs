@@ -84,10 +84,10 @@ public sealed class ResumeInClassShiftCommandHandler(
             return Result<JoinInClassShiftResponse>.Failure(InClassShiftErrors.ParticipantNotFound);
         }
 
-        if (string.Equals(participant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase))
+        if ((participant.Status == "SUSPENDED" || string.Equals(participant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase)))
         {
             return Result<JoinInClassShiftResponse>.Failure(
-                "CONFLICT: Sinh viên đang ở trạng thái vắng mặt (ABSENT), không thể tiếp tục ca kiểm tra này.");
+                "CONFLICT: Sinh viên đang ở trạng thái vắng mặt hoặc bị đình chỉ, không thể tiếp tục ca kiểm tra này.");
         }
 
         var utcNow = DateTime.UtcNow;

@@ -1252,7 +1252,7 @@ function OfficialExamLists({
           })}
         </ul>
       )}
-      {rows.length > 0 && (
+      {rows.length > 0 && pageCount > 1 && (
         <ListPagination compact label="Phân trang lịch thi chính thức" page={currentPage} pageCount={pageCount} onPageChange={setPage} />
       )}
     </div>
@@ -1544,7 +1544,7 @@ export function StudentOfficialExamsPage() {
           align="center"
           maxHeight="max-h-[min(88vh,720px)]"
           onClose={closeAppealsDialog}
-          footer={!loading && !appealsUnavailable && appeals.length > 0 ? (
+          footer={!loading && !appealsUnavailable && appealsPageCount > 1 ? (
             <DialogFooter className="justify-center bg-white sm:justify-center">
               <CompactPagination
                 label="Phân trang đơn phúc khảo"

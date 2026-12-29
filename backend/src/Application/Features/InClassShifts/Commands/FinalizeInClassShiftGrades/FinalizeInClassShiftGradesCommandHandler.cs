@@ -82,9 +82,11 @@ public sealed class FinalizeInClassShiftGradesCommandHandler(
                         ShouldAutoSubmit: false);
                 }
 
-                var hasPendingSubmission = shift.Submissions.Any(submission => !submission.FinalScore.HasValue);
+                var suspended = shift.Participants.Where(p => p.Status == "SUSPENDED").Select(p => p.StudentId).ToHashSet();
+                var hasPendingSubmission = shift.Submissions.Any(submission =>
+                    !suspended.Contains(submission.StudentId) && !submission.FinalScore.HasValue);
                 var hasIncompleteParticipant = shift.Participants
-                    .Where(participant => !string.Equals(participant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase))
+                    .Where(participant => participant.Status is not ("ABSENT" or "SUSPENDED"))
                     .Any(participant =>
                     {
                         var assignedIds = EnterInClassShiftCommandHandler.ParseGuidList(participant.AssignedQuestionIdsJson);
@@ -117,7 +119,7 @@ public sealed class FinalizeInClassShiftGradesCommandHandler(
 
                 foreach (var participant in shift.Participants)
                 {
-                    if (string.Equals(participant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase))
+                    if (participant.Status is "ABSENT" or "SUSPENDED")
                     {
                         continue;
                     }

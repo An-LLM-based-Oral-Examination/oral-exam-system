@@ -1,3 +1,5 @@
+import { ErrorState } from '@/components/common/ErrorState'
+import { NotePopover } from '@/components/common/NotePopover'
 import { DateField, ClockField } from '@/components/common/DateTimeFields'
 import { BlueprintSections } from './BlueprintSections'
 import {
@@ -11,7 +13,7 @@ import { BackButton } from '@/components/common/BackLink'
 import { CalendarClock, ClipboardList, FileText } from 'lucide-react'
 import { StatusTabs } from '@/components/common/StatusTabs'
 import { RefreshButton } from '@/components/common/RefreshButton'
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { BookOpenCheck, Eye, Pencil, Trash2, UserRoundPlus, UsersRound } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
 import { FilterSwitch } from '@/components/common/FilterSwitch'
@@ -54,6 +56,7 @@ import type {
 
 type Course = { id: string; code: string; name: string; offeringIds?: string[] }
 type Props = {
+  offeringError?: React.ReactNode
   pendingQueue?: boolean
   courseId: string
   courseCode: string
@@ -575,6 +578,7 @@ export function CourseExamSetBankPanel(props: Props) {
         <div className="flex flex-wrap gap-x-2">
           <strong>
             {r.label} {r.progress}/{r.total} bộ
+            {r.spare > 0 && <span> +{r.spare} dự phòng</span>}
           </strong>
           {r.pending > 0 && (
             <span className="font-semibold text-[#915005]">{r.pending} chờ duyệt</span>
@@ -677,7 +681,7 @@ export function CourseExamSetBankPanel(props: Props) {
               value={tab}
               onChange={(v) => {
                 setTab(v)
-                if (v === 'requests') setStatus(bankStates[0].value)
+                if (v === 'requests') setStatus(source === 'free' ? 'pending' : bankStates[0].value)
                 setPage(1)
                 closeReview()
               }}
@@ -690,6 +694,7 @@ export function CourseExamSetBankPanel(props: Props) {
         </section>
       )}
       <section className={ds.section}>
+        {props.offeringError}
         {selected ? (
           <>
             <SectionHeader
@@ -705,6 +710,7 @@ export function CourseExamSetBankPanel(props: Props) {
                     className={cn(
                       ds.mutedChip,
                       selected.state === 'done' && ds.successChip,
+                      selected.state === 'processed' && ds.infoChip,
                       selected.state === 'pending' && ds.warningChip,
                       selected.state === 'revision' && ds.dangerChip,
                       selected.state === 'draft' && ds.infoChip,
@@ -728,7 +734,7 @@ export function CourseExamSetBankPanel(props: Props) {
                     {timing(selected, true)}
                   </span>
                   {assignment?.notes?.trim() && (
-                    <AssignmentNote key={detail} notes={assignment.notes} />
+                    <NotePopover label="Ghi chú phân công" key={detail} notes={assignment.notes} />
                   )}
                 </span>
               }
@@ -788,6 +794,7 @@ export function CourseExamSetBankPanel(props: Props) {
                 {selected.label}{' '}
                 <strong className="text-[#0F2854]">
                   {selected.progress}/{selected.total} bộ đề
+                  {selected.spare > 0 && <span> +{selected.spare} dự phòng</span>}
                 </strong>
               </span>
               <ProgressBar
@@ -842,6 +849,9 @@ export function CourseExamSetBankPanel(props: Props) {
                           ]}
                           onChange={(v) => {
                             setSource(v)
+                            if (v === 'free' && status === 'draft') setStatus('pending')
+                            if (v === 'free' && (status === 'done' || status === 'revision')) setStatus('processed')
+                            if (v === 'assigned' && status === 'processed') setStatus('done')
                             setPage(1)
                           }}
                         />
@@ -886,7 +896,10 @@ export function CourseExamSetBankPanel(props: Props) {
                       setStatus(v)
                       setPage(1)
                     }}
-                    options={bankStates.map((s) => ({
+                    options={bankStates.filter(({ value }) =>
+                      source === 'free' ? ['pending', 'processed', 'all'].includes(value)
+                        : source !== 'assigned' || value !== 'processed',
+                    ).map((s) => ({
                       ...s,
                       count: candidates.filter((r) => s.value === 'all' || r.state === s.value)
                         .length,
@@ -898,12 +911,7 @@ export function CourseExamSetBankPanel(props: Props) {
           )
         )}
         {error ? (
-          <div role="alert" className="flex items-center gap-3 p-5 text-rose-700">
-            {error}
-            <button className={actionClass} onClick={() => void loadBank()}>
-              Thử lại
-            </button>
-          </div>
+          <ErrorState hasRefresh title="Không tải được ngân hàng bộ đề" onRetry={() => void loadBank()} />
         ) : loading ? (
           <LoadingState label="Đang tải ngân hàng đề…" />
         ) : detailId && !selected ? (
@@ -962,6 +970,7 @@ export function CourseExamSetBankPanel(props: Props) {
                             ds.mutedChip,
                             r.state === 'pending' && ds.warningChip,
                             r.state === 'done' && ds.successChip,
+                            r.state === 'processed' && ds.infoChip,
                             r.state === 'revision' && ds.dangerChip,
                             r.state === 'draft' && ds.infoChip,
                           )}
@@ -1217,15 +1226,7 @@ export function CourseExamSetBankPanel(props: Props) {
                   )}
                 />
                 {metaError ? (
-                  <div
-                    role="alert"
-                    className="mt-1 flex items-center justify-between gap-2 text-xs text-rose-700"
-                  >
-                    {metaError}
-                    <button type="button" className={actionClass} onClick={() => void loadMeta()}>
-                      Thử lại
-                    </button>
-                  </div>
+                  <ErrorState title="Không tải được thông tin bộ đề" onRetry={() => void loadMeta()} />
                 ) : versionsLoadedFor === courseId && !available.length ? (
                   <p className="mt-1 text-xs text-amber-800">
                     Hãy kích hoạt khung đề trong chi tiết môn học trước khi giao.
@@ -1253,19 +1254,7 @@ export function CourseExamSetBankPanel(props: Props) {
                 {offeringsLoading || lecturersLoading ? (
                   <LoadingState />
                 ) : lecturersError ? (
-                  <div
-                    role="alert"
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#f3bdc9] bg-[#fff1f3] px-3.5 py-2.5 text-sm text-[#9f1239]"
-                  >
-                    <span>{lecturersError}</span>
-                    <button
-                      type="button"
-                      className={cn(ds.outlineButton, 'h-8 px-3 text-xs')}
-                      onClick={() => setLecturersRetry((count) => count + 1)}
-                    >
-                      Thử lại
-                    </button>
-                  </div>
+                  <ErrorState title="Không tải được danh sách giảng viên" onRetry={() => setLecturersRetry((count) => count + 1)} />
                 ) : assignedLecturers.length === 0 ? (
                   <p className="rounded-xl border border-dashed border-[#ABC7E5] bg-[#F7FBFE] p-3 text-sm text-[#49698C]">
                     Chưa có giảng viên phụ trách môn này.
@@ -1536,69 +1525,5 @@ function BankDeadlineFields({
         }}
       />
     </div>
-  )
-}
-
-function AssignmentNote({ notes }: { notes: string }) {
-  const id = useId()
-  const trigger = useRef<HTMLButtonElement>(null)
-  const bubble = useRef<HTMLSpanElement>(null)
-  const [open, setOpen] = useState(false)
-
-  function position() {
-    const panel = bubble.current
-    const anchor = trigger.current?.getBoundingClientRect()
-    if (!panel || !anchor) return
-    const viewport = document.documentElement.clientWidth
-    const width = Math.min(336, viewport - 24)
-    const center = anchor.left + anchor.width / 2
-    const left = Math.max(12, Math.min(center - width / 2, viewport - width - 12))
-    const below = anchor.top < 112 && window.innerHeight - anchor.bottom > anchor.top
-    const space = below ? window.innerHeight - anchor.bottom : anchor.top
-    panel.style.width = width + 'px'
-    panel.style.left = left + 'px'
-    panel.style.top = below ? anchor.bottom + 12 + 'px' : 'auto'
-    panel.style.bottom = below ? 'auto' : window.innerHeight - anchor.top + 12 + 'px'
-    panel.style.setProperty('--note-height', Math.min(280, space - 26) + 'px')
-    panel.style.setProperty('--note-arrow', center - left + 'px')
-    panel.dataset.side = below ? 'bottom' : 'top'
-  }
-
-  useEffect(() => {
-    if (!open) return
-    window.addEventListener('resize', position)
-    window.addEventListener('scroll', position, true)
-    return () => {
-      window.removeEventListener('resize', position)
-      window.removeEventListener('scroll', position, true)
-    }
-  }, [open])
-
-  return (
-    <>
-      <button
-        type="button"
-        ref={trigger}
-        popoverTarget={id}
-        className="shrink-0 font-semibold text-[#1C4D8D] underline underline-offset-4 hover:text-[#0F2854]"
-      >
-        Ghi chú
-      </button>
-      <span
-        ref={bubble}
-        id={id}
-        popover="auto"
-        role="note"
-        aria-label="Ghi chú phân công"
-        onBeforeToggle={event => { if (event.newState === 'open') position() }}
-        onToggle={event => setOpen(event.newState === 'open')}
-        className="group fixed inset-auto m-0 overflow-visible rounded-xl border border-[#9EB7D2] bg-white p-0 text-left text-sm font-normal text-[#0F2854] shadow-[0_6px_22px_rgba(15,40,84,0.16)]"
-      >
-        <span aria-hidden="true" className="absolute -bottom-2 left-[var(--note-arrow)] size-4 -translate-x-1/2 rotate-45 border-r border-b border-[#9EB7D2] bg-white group-data-[side=bottom]:-top-2 group-data-[side=bottom]:rotate-225" />
-        <span className="relative block max-h-[var(--note-height)] overflow-y-auto overscroll-contain rounded-xl bg-white px-4 py-3 leading-relaxed wrap-anywhere whitespace-pre-wrap">
-          {notes}
-        </span>
-      </span>
-    </>
   )
 }

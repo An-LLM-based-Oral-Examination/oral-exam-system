@@ -1311,25 +1311,7 @@ function AppealManagementPageContent({
         </button>
       </header>
 
-      {embedded && !listFailed && <StatusToast error={error} notice={notice} onDismiss={() => { setError(''); setNotice('') }} />}
-      {!embedded && !listFailed && (error || notice) && (
-        <div
-          role={error ? 'alert' : 'status'}
-          className={cn(
-            'flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm font-medium',
-            error
-              ? 'border-rose-200 bg-rose-50 text-rose-700'
-              : 'border-emerald-200 bg-emerald-50 text-emerald-800',
-          )}
-        >
-          <span>{error || notice}</span>
-          {error ? (
-            <button type="button" className={eoUi.btnOutline} onClick={() => void loadAppeals()}>
-              <RefreshCw className="size-4" /> Thử lại
-            </button>
-          ) : null}
-        </div>
-      )}
+      {!listFailed && <StatusToast error={error} notice={notice} onDismiss={() => { setError(''); setNotice('') }} />}
 
       {canManageAppeals && (
         <section className={cn(eoUi.cardPadded, 'p-4 sm:p-5')}>

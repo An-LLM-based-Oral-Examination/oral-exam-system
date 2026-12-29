@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExamAuthoringPage } from '../ExamAuthoringPage'
@@ -125,6 +125,56 @@ describe('ExamAuthoringPage DRAFT vs NEEDS_REVISION sync', () => {
     })
   })
 
+  it('groups assigned papers by next action and keeps overdue work distinct from completed work', async () => {
+    const bank = await examSetBankService.list('c-1')
+    const requests = [
+      { id: 'open', setCount: 2 },
+      { id: 'returned', setCount: 2, rejected: 1 },
+      { id: 'ready' },
+      { id: 'pending', pending: 1 },
+      { id: 'complete', approved: 1 },
+      { id: 'late', deadline: '2020-01-01' },
+    ].map((request) => ({
+      lecturerId: 'lec-1', courseId: 'c-1', structureId: 'bp-1', structureName: request.id,
+      sessionId: null, isBankAssignment: true, deadline: '2099-01-01', setCount: 1,
+      pending: 0, approved: 0, needsRevision: 0, rejected: 0, ...request,
+    }))
+    vi.mocked(examSetBankService.listAuthoringAssignments).mockResolvedValue(requests as never)
+    const items = [...requests.map(({ id }) => id), 'old'].map((id) => ({
+      ...bank.items[0], id, assignmentId: id, setCode: id,
+    }))
+    vi.mocked(examSetBankService.list).mockResolvedValue({ ...bank, items, totalCount: items.length })
+    render(<MemoryRouter><ExamAuthoringPage /></MemoryRouter>)
+    const tabs = within(await screen.findByRole('tablist', { name: 'Trạng thái yêu cầu soạn đề' }))
+    await waitFor(() => expect(tabs.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+      'Đang chuẩn bị2', 'Chờ duyệt1', 'Cần bổ sung1', 'Đã đóng2', 'Hoàn thành1', 'Tất cả7',
+    ]))
+    expect(tabs.getByRole('tab', { selected: true })).toHaveTextContent('Đang chuẩn bị')
+    fireEvent.click(tabs.getByRole('tab', { name: /Cần bổ sung/ }))
+    expect(tabs.getByRole('tab', { selected: true })).toHaveTextContent('Cần bổ sung')
+    fireEvent.click(tabs.getByRole('tab', { name: /Đã đóng/ }))
+    expect(screen.getByText('Yêu cầu trước đây')).toBeVisible()
+    expect(screen.getByText('Quá hạn')).toBeVisible()
+    fireEvent.click(tabs.getByRole('tab', { name: /Tất cả/ }))
+    expect(tabs.getByRole('tab', { selected: true })).toHaveTextContent('Tất cả7')
+    const pages = within(screen.getByRole('navigation', { name: 'Phân trang bộ đề' }))
+    fireEvent.click(pages.getByRole('button', { name: 'Trang 2' }))
+    expect(screen.getByText('Yêu cầu trước đây')).toBeVisible()
+  })
+
+  it.each([['rejected', 1], ['needsRevision', 1], ['hasReturnedPapers', true]] as const)(
+    'shows Cần bổ sung for an open assignment with %s',
+    async (key, value) => {
+      vi.mocked(examSetBankService.listAuthoringAssignments).mockResolvedValue([{
+        id: 'request', lecturerId: 'lec-1', courseId: 'c-1', structureId: 'bp-1', structureName: 'Khung đề',
+        sessionId: null, isBankAssignment: true, deadline: '2099-01-01', setCount: 2,
+        pending: 0, approved: 1, needsRevision: 0, rejected: 0, [key]: value,
+      }] as never)
+      render(<MemoryRouter><ExamAuthoringPage /></MemoryRouter>)
+      expect((await screen.findAllByText('Cần bổ sung')).length).toBeGreaterThan(0)
+    },
+  )
+
   it('allows selecting DRAFT paper for direct submission while blocking NEEDS_REVISION until re-saved as draft', async () => {
     render(
       <MemoryRouter initialEntries={['/lecturer/exam-authoring']}>
@@ -137,6 +187,14 @@ describe('ExamAuthoringPage DRAFT vs NEEDS_REVISION sync', () => {
     fireEvent.click(await screen.findByRole('tab', { name: /Đề chủ động/i }))
     expect(await screen.findByText('SET-DRAFT-01')).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: 'Chọn bộ đề SET-DRAFT-01' })).toBeEnabled()
+
+    const tabs = within(screen.getByRole('tablist', { name: 'Trạng thái bộ đề chủ động' }))
+    const all = tabs.getAllByRole('tab').at(-1)!
+    expect(all).toHaveTextContent('Tất cả2')
+    fireEvent.click(all)
+    expect(screen.getByText('SET-DRAFT-01')).toBeVisible()
+    expect(screen.getByText('SET-NEEDS-REV-02')).toBeVisible()
+    expect(screen.queryByRole('checkbox', { name: 'Chọn bộ đề SET-NEEDS-REV-02' })).toBeNull()
 
     fireEvent.click(screen.getByRole('tab', { name: /Cần chỉnh sửa/i }))
     expect(await screen.findByText('SET-NEEDS-REV-02')).toBeInTheDocument()

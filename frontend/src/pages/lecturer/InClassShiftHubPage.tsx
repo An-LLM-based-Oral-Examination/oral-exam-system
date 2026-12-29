@@ -1,3 +1,4 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { DateField, ClockField } from '@/components/common/DateTimeFields'
 import { StatusTabs } from '@/components/common/StatusTabs'
@@ -9,26 +10,7 @@ import { TwoStepProgress } from '@/design/TwoStepProgress'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import {
-  AlertCircle,
-  CheckCircle2,
-  ChevronRight,
-  CircleStop,
-  ClipboardList,
-  Clock3,
-  Layers,
-  LoaderCircle,
-  Lock,
-  Pencil,
-  Plus,
-  Presentation,
-  RefreshCw,
-  Save,
-  Timer,
-  Trash2,
-  UsersRound,
-  X,
-} from 'lucide-react'
+import { AlertCircle, CheckCircle2, ChevronRight, CircleStop, ClipboardList, Clock3, Layers, LoaderCircle, Lock, Pencil, Plus, Presentation, Save, Timer, Trash2, UsersRound, X } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
@@ -1280,17 +1262,7 @@ function CreateInClassShiftDialog({
                   role="alert"
                   className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs text-rose-900"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="font-bold text-rose-800">{poolLoadError.title}</p>
-                    <button
-                      type="button"
-                      onClick={() => setPoolReloadTick((tick) => tick + 1)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-rose-500 bg-white px-2.5 py-1 text-xs font-bold text-rose-800 hover:bg-rose-100"
-                    >
-                      <RefreshCw className="size-3" />
-                      Thử lại
-                    </button>
-                  </div>
+                  <ErrorState title={poolLoadError.title} onRetry={() => setPoolReloadTick((tick) => tick + 1)} />
                   <p className="mt-1 leading-relaxed text-rose-800">{poolLoadError.detail}</p>
                 </div>
               ) : poolStats ? (
@@ -1602,7 +1574,7 @@ export function InClassShiftHubPage({
         </div>
 
         <div className={embedded ? undefined : ds.sectionBody}>
-          {!loading && loadError && <SectionListError title="Không tải được danh sách ca kiểm tra" onRetry={() => setReloadKey((key) => key + 1)} />}
+          {!loading && loadError && <SectionListError hasRefresh title="Không tải được danh sách ca kiểm tra" onRetry={() => setReloadKey((key) => key + 1)} />}
           {loading ? (
             <SectionListLoading label="Đang tải danh sách ca..." />
           ) : loadError && filtered.length === 0 ? null : filtered.length === 0 ? (

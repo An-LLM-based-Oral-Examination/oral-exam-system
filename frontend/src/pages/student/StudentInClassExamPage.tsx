@@ -117,6 +117,7 @@ const MY_PARTICIPATION_STATUS: Record<string, { label: string; chip: string }> =
   AUDITED: { label: 'Đã hậu kiểm', chip: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]' },
   FINALIZED: { label: 'Đã khóa · Chốt điểm', chip: 'border-[#9EB7D2] bg-[#eef5fb] text-[#0F2854]' },
   COMPLETED: { label: 'Đã nộp bài', chip: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]' },
+  SUSPENDED: { label: 'Đình chỉ', chip: 'border-rose-300 bg-rose-50 text-rose-800' },
   ABSENT: { label: 'Vắng mặt', chip: 'border-[#f0c5c9] bg-[#fff5f6] text-[#a43c47]' },
 }
 
@@ -409,6 +410,10 @@ export function StudentInClassExamPage() {
   )
 
   const openJoin = useCallback((shift: InClassShift, mode: 'enter' | 'resume' = 'enter') => {
+    if (shift.myParticipationStatus?.toUpperCase() === 'SUSPENDED') {
+      setError('Bạn đã bị đình chỉ trong ca này.')
+      return
+    }
     if ((shift.myParticipationStatus ?? '').toUpperCase() === 'ABSENT') {
       setError('Bạn đã được đánh dấu vắng mặt trong ca này và không thể tham gia.')
       return
@@ -652,7 +657,7 @@ export function StudentInClassExamPage() {
     if (!target) return
 
     const timer = window.setTimeout(() => {
-      const isAbsent = target.myParticipationStatus?.toUpperCase() === 'ABSENT'
+      const isAbsent = ['ABSENT', 'SUSPENDED'].includes(target.myParticipationStatus?.toUpperCase() ?? '')
       if (resultId && target.status === 'FINALIZED' && participationDone(target.myParticipationStatus)) {
         void openResults(target)
       } else if (
@@ -1003,7 +1008,7 @@ export function StudentInClassExamPage() {
               setShiftPage(1)
             }} />
         </div>
-          {!loading && shiftLoadError && <SectionListError title="Không tải được danh sách ca kiểm tra" onRetry={() => void load()} />}
+          {!loading && shiftLoadError && <SectionListError hasRefresh title="Không tải được danh sách ca kiểm tra" onRetry={() => void load()} />}
           {loading ? (
             <SectionListLoading label="Đang tải ca kiểm tra…" />
           ) : filteredShifts.length === 0 ? (
@@ -1081,6 +1086,8 @@ export function StudentInClassExamPage() {
                           </div>
                         )}
                       </div>
+                    ) : myStatusKey === 'SUSPENDED' ? (
+                      <span className="font-semibold text-rose-800">Đình chỉ · 0 điểm</span>
                     ) : myStatusKey === 'ABSENT' ? (
                       <div className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 text-sm font-bold text-[#a43c47]">
                         Vắng mặt · Không thể tham gia
@@ -1111,7 +1118,7 @@ export function StudentInClassExamPage() {
               })}
             </ul>
           )}
-          {!loading && filteredShifts.length > 0 && (
+          {!loading && filteredShifts.length > 0 && pageCount > 1 && (
             <ListPagination compact
               label="Phân trang ca kiểm tra"
               page={currentPage}

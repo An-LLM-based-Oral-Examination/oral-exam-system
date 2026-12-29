@@ -256,7 +256,7 @@ describe('AdminConfigsPage — MF-01 Configs Validation & Management (M3)', () =
     expect(mockUpdateSystemConfig).not.toHaveBeenCalled()
   })
 
-  it('5. Cập nhật thành công giá trị biên và hiện inline banner + toast', async () => {
+  it('5. Cập nhật thành công giá trị biên và chỉ hiện một toast', async () => {
     mockUpdateSystemConfig.mockResolvedValue({
       id: 'cfg-1',
       key: 'MaxPracticeFollowUpQuestions',
@@ -286,8 +286,8 @@ describe('AdminConfigsPage — MF-01 Configs Validation & Management (M3)', () =
         value: '1',
         description: 'Số câu hỏi phụ tối đa khi điểm câu gốc trong [4.0, 8.0].',
       })
-      expect(mockToastSuccess).not.toHaveBeenCalled()
-      expect(screen.getByRole('status')).toHaveTextContent(
+      expect(mockToastSuccess).toHaveBeenCalledTimes(1)
+      expect(mockToastSuccess).toHaveBeenCalledWith(
         'Đã cập nhật cấu hình [MaxPracticeFollowUpQuestions].',
       )
     })
@@ -365,8 +365,8 @@ describe('AdminConfigsPage — MF-01 Configs Validation & Management (M3)', () =
 
     await waitFor(() => {
       expect(mockUpdateSystemConfig).toHaveBeenCalledTimes(5)
-      expect(screen.getByRole('status')).toHaveTextContent(
-        /Đã khởi tạo 5 tham số mặc định/i,
+      expect(mockToastSuccess).toHaveBeenCalledWith(
+        expect.stringMatching(/Đã khởi tạo 5 tham số mặc định/i),
       )
     })
   })

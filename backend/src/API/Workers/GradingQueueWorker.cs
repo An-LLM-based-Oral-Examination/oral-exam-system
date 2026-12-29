@@ -1592,7 +1592,7 @@ public class GradingQueueWorker : BackgroundService
                         p => p.ShiftId == shiftId && p.StudentId == studentId,
                         ct);
 
-                if (participant != null)
+                if (participant != null && participant.Status != "SUSPENDED")
                 {
                     var otherSubs = await dbContext.InClassExamSubmissions
                         .AsNoTracking()

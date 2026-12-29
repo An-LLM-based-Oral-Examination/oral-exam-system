@@ -206,7 +206,8 @@ public sealed class GetInClassShiftByIdQueryHandler(
                     pDtos,
                     canStudentViewScores && !hideAbsentScores ? p.TotalAiScore : null,
                     canStudentViewScores && !hideAbsentScores ? p.TotalFinalScore : null,
-                    p.Student?.StudentCode
+                    p.Student?.StudentCode,
+                    p.SuspensionReason
                 );
             })
             .ToList();

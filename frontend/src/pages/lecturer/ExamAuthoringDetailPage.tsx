@@ -1,3 +1,4 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { DialogScope } from '@/design/DialogContext'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -89,8 +90,10 @@ export function ExamAuthoringDetailPage() {
     ? data.preparation.assignments.find((a) => a.id === assignmentId && a.lecturerId === user?.id)
     : undefined
   const loadedStructureId = loadedAssignment?.structureId
+  const [metaRevision, setMetaRevision] = useState(0)
+  const retryBlueprint = () => setMetaRevision((value) => value + 1)
   const metaScopeKey =
-    loadedCourseId && loadedStructureId ? `${loadedCourseId}:${loadedStructureId}` : ''
+    loadedCourseId && loadedStructureId ? `${loadedCourseId}:${loadedStructureId}:${metaRevision}` : ''
   const metaLoading = Boolean(metaScopeKey) && metaState.scopeKey !== metaScopeKey
   const officialBlueprint =
     metaScopeKey && metaState.scopeKey === metaScopeKey ? metaState.officialBlueprint : null
@@ -128,6 +131,13 @@ export function ExamAuthoringDetailPage() {
     })
     return () => controller.abort()
   }, [loadedCourseId, loadedStructureId, metaScopeKey])
+  const deadline = Date.parse(loadedAssignment?.deadline ?? '')
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!Number.isFinite(deadline) || deadline <= now) return
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.min(2_147_483_647, Math.max(0, deadline - Date.now())))
+    return () => window.clearTimeout(timer)
+  }, [deadline, now])
   const firstDraftId = loadedAssignment
     ? data?.papers.find(
         (p) =>
@@ -246,7 +256,9 @@ export function ExamAuthoringDetailPage() {
       : blueprint.totalQuestions
   const readyIdSet = new Set(ready.map((p) => p.id))
   const neededCount = Math.max(0, assignment.setCount - committed)
-  const hasExtraReadyDrafts = neededCount > 0 && ready.length > neededCount
+  const expired = !(deadline > now)
+  const submissionOpen = !locked && !expired && neededCount > 0
+  const hasExtraReadyDrafts = ready.length > neededCount
   const checkedReady = ready.filter((p) => checkedIds.includes(p.id))
   const defaultSubmitBatch =
     status === 'DRAFT'
@@ -254,13 +266,15 @@ export function ExamAuthoringDetailPage() {
       : hasExtraReadyDrafts
         ? ready.slice(0, neededCount)
         : ready
-  const sendable = status === 'DRAFT' ? checkedReady : ready
+  const sendable = defaultSubmitBatch
+  const validSelection = (ids: string[]) => submissionOpen && ids.length === neededCount &&
+    new Set(ids).size === neededCount && ids.every(id => readyIdSet.has(id))
   const canSubmit =
-    !locked &&
+    submissionOpen &&
     !loading &&
     !metaLoading &&
     sendable.length > 0 &&
-    committed + sendable.length >= assignment.setCount
+    sendable.length === neededCount
   function getDraftIncompleteLabel(paper: ExamPaper): string | null {
     if (paper.status !== 'DRAFT' || readyIdSet.has(paper.id)) return null
     if (expectedTotalQuestions > 0 && paper.questions.length < expectedTotalQuestions) {
@@ -315,6 +329,14 @@ export function ExamAuthoringDetailPage() {
     .filter((summary) => summary.yellowCount > 0 && (summary.ratio > 0.7 || summary.ratio >= 0.5))
   async function submit() {
     if (pending.current || !submitIds?.length) return
+    if (!(deadline > Date.now())) {
+      setSubmitError('Đã quá hạn gửi duyệt.')
+      return
+    }
+    if (!validSelection(submitIds)) {
+      setSubmitError(`Hãy chọn đúng ${neededCount} bộ đề hợp lệ.`)
+      return
+    }
     pending.current = true
     setBusy(true)
     setSubmitError('')
@@ -436,7 +458,7 @@ export function ExamAuthoringDetailPage() {
                     aria-describedby="authoring-submit-progress-note"
                     title={
                       !canSubmit
-                        ? status === 'DRAFT' &&
+                        ? expired ? 'Đã quá hạn gửi duyệt' : neededCount === 0 ? 'Đã gửi đủ bộ đề' : status === 'DRAFT' &&
                           checkedReady.length === 0 &&
                           committed + ready.length >= assignment.setCount
                           ? 'Tích chọn các bản nháp hoàn chỉnh trước khi gửi duyệt'
@@ -467,10 +489,10 @@ export function ExamAuthoringDetailPage() {
         />
         {!locked && (
           <p id="authoring-submit-progress-note" className="px-5 pt-5 text-xs text-[#1E3A5F]">
-            Đã có {committed + ready.length}/{assignment.setCount} bộ đề hợp lệ
-            {hasExtraReadyDrafts
-              ? ` (có ${ready.length - neededCount} bản nháp dự phòng). Bấm "Gửi duyệt" để chọn đúng các bộ đề muốn nộp.`
-              : '. Có thể soạn thêm; chỉ gửi các bản nháp hoàn chỉnh.'}
+            {expired && neededCount > 0 && 'Đã quá hạn gửi duyệt. '}
+            Đã có {Math.min(committed + ready.length, assignment.setCount)}/{assignment.setCount} bộ đề hợp lệ
+            {hasExtraReadyDrafts && <span className={ds.infoChip}>+{ready.length - neededCount} dự phòng</span>}
+            {submissionOpen && ' Chỉ gửi các bản nháp hoàn chỉnh.'}
           </p>
         )}
         <div className={ds.listFilters}>
@@ -502,7 +524,7 @@ export function ExamAuthoringDetailPage() {
             }))}
           />
         </div>
-        {!locked && status === 'DRAFT' && ready.length > 0 && (
+        {submissionOpen && status === 'DRAFT' && ready.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#9EB7D2] bg-[#F4FBFD] px-5 py-3">
             <div className="flex flex-wrap items-center gap-2">
               {hasExtraReadyDrafts && (
@@ -517,7 +539,7 @@ export function ExamAuthoringDetailPage() {
                   Chọn đủ {neededCount} đề
                 </button>
               )}
-              {checkedReady.length < ready.length && (
+              {!hasExtraReadyDrafts && checkedReady.length < ready.length && (
                 <button
                   type="button"
                   disabled={loading}
@@ -584,16 +606,7 @@ export function ExamAuthoringDetailPage() {
         {!loading && error && <SectionListError title="Không tải được danh sách bộ đề" onRetry={refresh} />}
 
         {!loading && !metaLoading && blueprintFetchError && (
-          <div
-            role="status"
-            className="mx-5 mt-3 flex items-start gap-2.5 rounded-xl border border-[#efd092] bg-[#fff7e6] px-4 py-3 text-xs leading-relaxed text-[#94600e]"
-          >
-            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            <div>
-              <strong>Không tải được chi tiết Khung đề thi thật theo Phần/Slot:</strong>{' '}
-              {blueprintFetchError}
-            </div>
-          </div>
+          <ErrorState className="mx-5 mt-3" title="Không tải được chi tiết khung đề" onRetry={retryBlueprint} />
         )}
         {loading ? (
           <SectionListLoading label="Đang tải bộ đề…" />
@@ -645,10 +658,10 @@ export function ExamAuthoringDetailPage() {
                     }
               }
               selection={
-                !locked && status === 'DRAFT'
+                submissionOpen && status === 'DRAFT'
                   ? {
                       ids: checkedReady.map((p) => p.id),
-                      eligibleIds: ready.map((p) => p.id),
+                      eligibleIds: (checkedReady.length >= neededCount ? checkedReady : ready).map((p) => p.id),
                       onToggle: (id) =>
                         setCheckedIds((ids) =>
                           ids.includes(id) ? ids.filter((v) => v !== id) : [...ids, id],
@@ -845,7 +858,7 @@ export function ExamAuthoringDetailPage() {
             size="lg"
             onClose={() => setShowBlueprint(false)}
           >
-            <ExamLoadError message={`Không tải được chi tiết Khung đề: ${blueprintFetchError}`} />
+            <ErrorState title="Không tải được chi tiết khung đề" onRetry={retryBlueprint} />
           </FormDialog>
         ) : (
           <ExamBlueprintDialog
@@ -877,9 +890,7 @@ export function ExamAuthoringDetailPage() {
             size="md"
             onClose={() => setEditing(undefined)}
           >
-            <ExamLoadError
-              message={`Không tải được chi tiết Khung đề thi thật: ${blueprintFetchError}`}
-            />
+            <ErrorState title="Không tải được chi tiết khung đề" onRetry={retryBlueprint} />
           </FormDialog>
         ) : (
           <ExamPaperAuthoringDialog
@@ -941,7 +952,7 @@ export function ExamAuthoringDetailPage() {
                 type="button"
                 className={ds.primaryButton}
                 disabled={
-                  busy || !submitIds.length || committed + submitIds.length < assignment.setCount
+                  busy || !validSelection(submitIds)
                 }
                 onClick={() => void submit()}
               >
@@ -990,7 +1001,7 @@ export function ExamAuthoringDetailPage() {
                   Chọn đúng {neededCount} đề
                 </button>
               )}
-              {ready.length > 1 && submitIds.length < ready.length && (
+              {!hasExtraReadyDrafts && ready.length > 1 && submitIds.length < ready.length && (
                 <button
                   type="button"
                   disabled={busy}
@@ -1032,7 +1043,7 @@ export function ExamAuthoringDetailPage() {
                   type="checkbox"
                   className="size-4 shrink-0 accent-[#1C4D8D]"
                   checked={submitIds.includes(p.id)}
-                  disabled={busy}
+                  disabled={busy || !submissionOpen || (!submitIds.includes(p.id) && submitIds.length >= neededCount)}
                   onChange={(e) =>
                     setSubmitIds((ids) =>
                       e.target.checked ? [...(ids ?? []), p.id] : ids?.filter((id) => id !== p.id),
@@ -1069,14 +1080,14 @@ export function ExamAuthoringDetailPage() {
             <p
               className={cn(
                 'text-xs',
-                committed + submitIds.length >= assignment.setCount
+                validSelection(submitIds)
                   ? 'text-[#0f765b]'
                   : 'text-[#945808]',
               )}
             >
-              {committed + submitIds.length >= assignment.setCount
+              {validSelection(submitIds)
                 ? 'Đã đủ số lượng theo phân công.'
-                : `Chọn thêm ${assignment.setCount - committed - submitIds.length} bộ đề để đủ số lượng phân công.`}
+                : expired ? 'Đã quá hạn gửi duyệt.' : `Chọn thêm ${assignment.setCount - committed - submitIds.length} bộ đề để đủ số lượng phân công.`}
             </p>
           </div>
           {selectedSubmitYellowWarnings.length > 0 && (

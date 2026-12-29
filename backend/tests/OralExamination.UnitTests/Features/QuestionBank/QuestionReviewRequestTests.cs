@@ -171,6 +171,9 @@ public sealed class QuestionReviewRequestTests
         (await service.Decide(head.Id, request.Id, new([second.Id], "NEEDS_REVISION", "Please improve reasoning.", 1), default)).IsSuccess.Should().BeTrue();
         (await service.Decide(head.Id, request.Id, new([third.Id], "REJECTED", "Question is out of scope.", 2), default)).IsSuccess.Should().BeTrue();
         (await service.List(head.Id, null, "COMPLETED", null, 1, default)).Items.Should().ContainSingle();
+        (await Submit(db, lecturer, course, [questions[1]])).IsSuccess.Should().BeFalse();
+        (await Submit(db, lecturer, course, [questions[2]])).IsSuccess.Should().BeFalse();
+        questions[1].ApprovalStatus = ApprovalStatus.Draft;
         questions[1].Title = "Revised question";
         await db.SaveChangesAsync();
         (await Submit(db, lecturer, course, [questions[1]])).IsSuccess.Should().BeTrue();

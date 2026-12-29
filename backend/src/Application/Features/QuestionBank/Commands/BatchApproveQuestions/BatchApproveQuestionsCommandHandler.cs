@@ -255,9 +255,9 @@ public sealed class BatchApproveQuestionsCommandHandler
                 }
             }
 
-            if (string.IsNullOrWhiteSpace(item.ModelAnswer) || item.ModelAnswer.Trim().Length < 50)
+            if (string.IsNullOrWhiteSpace(item.ModelAnswer))
             {
-                errors.Add($"Câu hỏi index [{i}], Model Answer phải có ít nhất 50 ký tự.");
+                errors.Add($"Câu hỏi index [{i}], Model Answer không được để trống.");
             }
 
             var rubricCriteria = item.Rubric?.Criteria;

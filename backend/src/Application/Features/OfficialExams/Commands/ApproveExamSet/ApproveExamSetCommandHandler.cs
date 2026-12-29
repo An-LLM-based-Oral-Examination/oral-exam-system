@@ -90,6 +90,12 @@ public sealed class ApproveExamSetCommandHandler(IApplicationDbContext context)
             .Select(esq => esq.SourceQuestionId ?? esq.ExamQuestion?.OriginQuestionId ?? esq.ExamQuestionId)
             .Distinct()
             .ToList();
+        if (examSet.Assignment?.Session is { } session)
+        {
+            var conflict = await Common.ExamReuseRules.ValidateAttemptAsync(context, session, [examSet], cancellationToken);
+            if (conflict is not null) return Result<ApproveExamSetResultDto>.Failure(conflict);
+        }
+
         var sourceQuestions = allSourceIds.Count > 0
             ? await context.ExamQuestions
                 .Where(q => allSourceIds.Contains(q.Id))

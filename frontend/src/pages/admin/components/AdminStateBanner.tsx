@@ -1,3 +1,4 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { useContext } from 'react'
 import { AlertTriangle, CheckCircle2, LockKeyhole, RefreshCw, Timer } from 'lucide-react'
 import { Link } from 'react-router-dom'
@@ -36,6 +37,9 @@ export function AdminStateBanner({
 
   if (!effectiveError && !statusMessage?.trim()) return null
 
+  if (effectiveError && onRetry && !problem?.isAuthError && !problem?.isRateLimited && !onDismiss) {
+    return <ErrorState title={effectiveError} onRetry={onRetry} className={className} />
+  }
   if (effectiveError) {
     const isAuth = problem?.isAuthError
     const isRateLimited = problem?.isRateLimited

@@ -806,14 +806,6 @@ export function PaperQuestionFields({
                   )}
                 >
                   <span>Đáp án mẫu{!readOnly && <RequiredMark />}</span>
-                  <span
-                    className={cn(
-                      'normal-case',
-                      q.sampleAnswer.trim().length >= 50 ? 'text-[#0f765b]' : 'text-[#b03a46]',
-                    )}
-                  >
-                    {q.sampleAnswer.trim().length}/50 ký tự tối thiểu
-                  </span>
                 </span>
                 <textarea
                   rows={3}

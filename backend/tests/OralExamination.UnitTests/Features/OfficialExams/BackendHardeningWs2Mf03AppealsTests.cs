@@ -1170,13 +1170,13 @@ public sealed class BackendHardeningWs2Mf03AppealsTests
             new SubmitExamSetForReviewCommand(needsRevisionSet.Id, lecturer.Id, UserRole.Lecturer, AssignmentId: activeAssignment.Id, ChangeAssignment: true),
             CancellationToken.None);
         singleBypass.IsSuccess.Should().BeFalse();
-        singleBypass.Error.Should().Contain("EXAM_SET_REJECTED_REQUIRES_EDIT");
+        singleBypass.Error.Should().Contain("EXAM_SET_NEEDS_REVISION");
 
         var batchBypass = await new SubmitExamAssignmentCommandHandler(db).Handle(
             new SubmitExamAssignmentCommand(activeAssignment.Id, [needsRevisionSet.Id], lecturer.Id, UserRole.Lecturer, ChangeAssignment: true),
             CancellationToken.None);
         batchBypass.IsSuccess.Should().BeFalse();
-        batchBypass.Error.Should().Contain("EXAM_SET_REJECTED_REQUIRES_EDIT");
+        batchBypass.Error.Should().Contain("EXAM_SET_NEEDS_REVISION");
 
         // 2. ReturnExamSetForRevision không hạ privateSource đang có phiếu duyệt ngân hàng độc lập PENDING
         var returnRes = await new ReturnExamSetForRevisionCommandHandler(db).Handle(

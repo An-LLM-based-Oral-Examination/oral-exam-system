@@ -120,12 +120,7 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
                 {
                     var sessionUsages = await ExamReuseRules.SessionOnlyCountsAsync(db, session.Id, ct);
                     var sessionLimit = ExamReuseRules.Limit(b.RequiredSetCount, session.ReusePercent);
-                    var semesterUsages = await ExamReuseRules.Counts(db, session.Id, ct);
-                    var projectedSemesterDenominator = await ExamReuseRules.GetEffectiveSemesterSetDenominatorAsync(
-                        db, session, [], ct, overrideSessionRequiredSetCount: b.RequiredSetCount);
-                    var semesterLimit = ExamReuseRules.Limit(Math.Max(b.RequiredSetCount, projectedSemesterDenominator), session.ReusePercent);
-                    var exceedsSemesterCap = sessionUsages.Keys.Any(qId => semesterUsages.GetValueOrDefault(qId) > semesterLimit);
-                    if (sessionUsages.Values.Any(v => v > sessionLimit) || exceedsSemesterCap)
+                    if (sessionUsages.Values.Any(v => v > sessionLimit))
                         return Fail("CONFLICT: Giảm số đề sẽ làm vượt giới hạn tái sử dụng câu hỏi hiện tại. Vui lòng lưu trữ hoặc xóa bớt các bộ đề nháp thừa trước khi hạ số lượng.");
                 }
             }
@@ -262,11 +257,7 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
             if (c.ReusePercent is null or < 10 or > 50) return Fail("VALIDATION: Tỷ lệ tái sử dụng phải từ 10% đến 50%.");
             var sessionUsages = await ExamReuseRules.SessionOnlyCountsAsync(db, session.Id, ct);
             var sessionLimit = ExamReuseRules.Limit(requiredSetCount, c.ReusePercent.Value);
-            var semesterUsages = await ExamReuseRules.Counts(db, session.Id, ct);
-            var semesterDenominator = await ExamReuseRules.GetEffectiveSemesterSetDenominatorAsync(db, session, [], ct);
-            var semesterLimit = ExamReuseRules.Limit(Math.Max(requiredSetCount, semesterDenominator), c.ReusePercent.Value);
-            var exceedsSemesterCap = sessionUsages.Keys.Any(qId => semesterUsages.GetValueOrDefault(qId) > semesterLimit);
-            if (sessionUsages.Values.Any(v => v > sessionLimit) || exceedsSemesterCap)
+            if (sessionUsages.Values.Any(v => v > sessionLimit))
                 return Fail("CONFLICT: Tỷ lệ mới thấp hơn số lượt câu đã được sử dụng trong kỳ thi.");
             db.AuditLogs.Add(new AuditLog
             {
@@ -297,17 +288,13 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
                 return Fail("VALIDATION: CLO phải đang hoạt động và thuộc môn của kỳ thi.");
             var sessionUsages = await ExamReuseRules.SessionOnlyCountsAsync(db, session.Id, ct);
             var sessionLimit = ExamReuseRules.Limit(requiredSetCount, b.ReusePercent);
-            var semesterUsages = await ExamReuseRules.Counts(db, session.Id, ct);
-            var semesterDenominator = await ExamReuseRules.GetEffectiveSemesterSetDenominatorAsync(db, session, [], ct);
-            var semesterLimit = ExamReuseRules.Limit(Math.Max(requiredSetCount, semesterDenominator), b.ReusePercent);
-            var exceedsSemesterCap = sessionUsages.Keys.Any(qId => semesterUsages.GetValueOrDefault(qId) > semesterLimit);
-            if (sessionUsages.Values.Any(v => v > sessionLimit) || exceedsSemesterCap)
+            if (sessionUsages.Values.Any(v => v > sessionLimit))
                 return Fail("CONFLICT: Tỷ lệ mới thấp hơn số lượt câu đã được sử dụng trong kỳ thi.");
 
             if (await db.OfficialExamSessionSets.AsNoTracking()
                 .AnyAsync(ss => ss.SessionId == session.Id && ss.RevokedAt == null, ct))
             {
-                return Fail("CONFLICT: SESSION_HAS_HANDED_OVER_SETS: Kỳ thi đã có bộ đề được bàn giao. Hãy rút các bộ đề bàn giao trước khi thay đổi cấu trúc đề.");
+                return Fail("CONFLICT: SESSION_HAS_HANDED_OVER_SETS: Khung đề đã khóa vì kỳ thi đã được bàn giao đề.");
             }
 
             var hasPublishedShift = await db.RealExamSessionShifts.AsNoTracking()
@@ -529,7 +516,7 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
             if (await db.OfficialExamSessionSets.AsNoTracking()
                 .AnyAsync(ss => ss.SessionId == session.Id && ss.RevokedAt == null, ct))
             {
-                return Fail("CONFLICT: SESSION_HAS_HANDED_OVER_SETS: Kỳ thi đã có bộ đề được bàn giao. Hãy rút các bộ đề bàn giao trước khi đổi phiên bản Khung đề.");
+                return Fail("CONFLICT: SESSION_HAS_HANDED_OVER_SETS: Khung đề đã khóa vì kỳ thi đã được bàn giao đề.");
             }
 
             var hasPublishedShift = await db.RealExamSessionShifts.AsNoTracking()
@@ -1225,7 +1212,7 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
         {
             if (!await ExamPaperRules.CanAuthor(db, set, c.ActorId, c.ActorRole, ct, allowInactive: true)) return Fail(OfficialExamErrors.Forbidden);
             if (!set.IsActive) return Fail("CONFLICT: Bộ đề đã bị xóa trước đó.");
-            if (set.Status is not (ExamSetStatus.Draft or ExamSetStatus.NeedsRevision or ExamSetStatus.Rejected)) return Fail(OfficialExamErrors.ExamSetStatusInvalid);
+            if (set.Status is not (ExamSetStatus.Draft or ExamSetStatus.NeedsRevision)) return Fail(OfficialExamErrors.ExamSetStatusInvalid);
             if (set.Assignment?.Session is { ExamStructureId: Guid activeSessionStructureId }
                 && set.Assignment.StructureId != activeSessionStructureId)
             {

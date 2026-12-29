@@ -171,7 +171,7 @@ public sealed class GenerateQuestionsFromCloCommandHandler
             });
         }
 
-        // 7. Trả về kết quả dự thảo kèm Barem Rubric 10.0đ và Model Answer >= 50 ký tự
+        // 7. Trả về kết quả dự thảo kèm Barem Rubric 10.0đ và Model Answer không rỗng
         var response = new GenerateQuestionsFromCloResponseDto(
             course.Id,
             course.Code,

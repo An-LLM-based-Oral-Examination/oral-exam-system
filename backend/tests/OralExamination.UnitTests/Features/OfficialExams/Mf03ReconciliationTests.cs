@@ -147,7 +147,7 @@ public class Mf03ReconciliationTests
         OfficialExamSession Session,
         Guid StructureId,
         Guid AssignmentAId,
-        Guid AssignmentBId)> CreateAssignedPreparationAsync(int requiredSetCount = 2, int reusePercent = 30, int totalQuestions = 1, int hardCount = 0)
+        Guid AssignmentBId)> CreateAssignedPreparationAsync(int requiredSetCount = 2, int reusePercent = 30, int totalQuestions = 1, int hardCount = 0, int? authorCount = null)
     {
         var db = CreateDb();
         var head = new User { Id = Guid.NewGuid(), Email = "head@reconcile.local", FullName = "Trưởng BM", Role = UserRole.DepartmentHead, IsActive = true };
@@ -192,9 +192,9 @@ public class Mf03ReconciliationTests
 
         var structureId = session.ExamStructureId!.Value;
         (await workflow.Handle(new(session.Id, head.Id, head.Role, PreparationAction.Assign,
-            Assignment: new(structureId, lecA.Id, Math.Max(1, requiredSetCount / 2), DateTime.UtcNow.AddDays(5))), default)).IsSuccess.Should().BeTrue();
+            Assignment: new(structureId, lecA.Id, authorCount ?? Math.Max(1, requiredSetCount / 2), DateTime.UtcNow.AddDays(5))), default)).IsSuccess.Should().BeTrue();
         (await workflow.Handle(new(session.Id, head.Id, head.Role, PreparationAction.Assign,
-            Assignment: new(structureId, lecB.Id, Math.Max(1, requiredSetCount / 2), DateTime.UtcNow.AddDays(5))), default)).IsSuccess.Should().BeTrue();
+            Assignment: new(structureId, lecB.Id, authorCount ?? Math.Max(1, requiredSetCount / 2), DateTime.UtcNow.AddDays(5))), default)).IsSuccess.Should().BeTrue();
 
         var assignmentAId = await db.ExamAuthoringAssignments.Where(x => x.LecturerId == lecA.Id).Select(x => x.Id).SingleAsync();
         var assignmentBId = await db.ExamAuthoringAssignments.Where(x => x.LecturerId == lecB.Id).Select(x => x.Id).SingleAsync();
@@ -325,7 +325,7 @@ public class Mf03ReconciliationTests
     public async Task YellowPendingWarning_IsAnonymous_AndBlocksOver70PercentSubmissionWhenMaxUsesGt1()
     {
         var (db, _, lecA, lecB, _, course, clo, session, structureId, assignmentAId, assignmentBId) =
-            await CreateAssignedPreparationAsync(requiredSetCount: 4, reusePercent: 50, totalQuestions: 10);
+            await CreateAssignedPreparationAsync(requiredSetCount: 4, reusePercent: 50, totalQuestions: 10, authorCount: 1);
         await using var _ = db;
 
         var bankQuestions = new List<ExamQuestion>();
@@ -380,7 +380,7 @@ public class Mf03ReconciliationTests
     public async Task Pr47PaperPrivateQuestion_BridgesIntoCourseBankCuration_AndPromotePreventsDuplicates()
     {
         var (db, head, lecA, _, _, course, clo, session, structureId, assignmentAId, _) =
-            await CreateAssignedPreparationAsync(requiredSetCount: 2, reusePercent: 30, totalQuestions: 1);
+            await CreateAssignedPreparationAsync(requiredSetCount: 2, reusePercent: 30, totalQuestions: 1, authorCount: 2);
         await using var _ = db;
 
         await SeedBankQuestionAsync(db, course.Id, clo.Id, head.Id, "Câu kho kiến trúc REST",
@@ -413,9 +413,8 @@ public class Mf03ReconciliationTests
         var set1 = (await createSet.Handle(new(structureId, course.Id, session.Id, "PRN-S1", [private1Id], lecA.Id, lecA.Role, assignmentAId), default)).Value;
         var set2 = (await createSet.Handle(new(structureId, course.Id, session.Id, "PRN-S2", [private2Id], lecA.Id, lecA.Role, assignmentAId), default)).Value;
 
-        var submit = new SubmitExamSetForReviewCommandHandler(db);
-        (await submit.Handle(new(set1.Id, lecA.Id, lecA.Role), default)).IsSuccess.Should().BeTrue();
-        (await submit.Handle(new(set2.Id, lecA.Id, lecA.Role), default)).IsSuccess.Should().BeTrue();
+        var batchSubmit = await new SubmitExamAssignmentCommandHandler(db).Handle(new(assignmentAId, [set1.Id, set2.Id], lecA.Id, lecA.Role), default);
+        batchSubmit.IsSuccess.Should().BeTrue(batchSubmit.Error);
 
         var approve = new ApproveExamSetCommandHandler(db);
         (await approve.Handle(new(set1.Id, "Đạt", head.Id, head.Role), default)).IsSuccess.Should().BeTrue();
@@ -505,7 +504,7 @@ public class Mf03ReconciliationTests
     public async Task OverlapEnricher_NeedsRevisionSet_ReportsRedApprovedAnonymouslyForLecturer()
     {
         var (db, head, lecA, lecB, _, course, clo, session, structureId, assignmentAId, assignmentBId) =
-            await CreateAssignedPreparationAsync(requiredSetCount: 4, reusePercent: 50, totalQuestions: 2);
+            await CreateAssignedPreparationAsync(requiredSetCount: 4, reusePercent: 50, totalQuestions: 2, authorCount: 1);
         await using var _ = db;
 
         var sharedQ = await SeedBankQuestionAsync(db, course.Id, clo.Id, lecA.Id, "Shared Q", "Nội dung câu hỏi dùng chung giữa 2 giảng viên.");
