@@ -854,20 +854,68 @@ export function StudentInClassExamPage() {
   const currentPage = Math.min(shiftPage, pageCount)
   const pageStart = (currentPage - 1) * pageSize
   const visibleShifts = filteredShifts.slice(pageStart, pageStart + pageSize)
-  const effectiveQuestionScores: number[] = []
-  const resultsByQuestion = new Map<string, StudentExamResult[]>()
-  results.forEach((item) => {
-    const key = item.questionId || item.submissionId
-    const bucket = resultsByQuestion.get(key) ?? []
-    bucket.push(item)
-    resultsByQuestion.set(key, bucket)
-  })
-  resultsByQuestion.forEach((group) => {
-    const rowScores = group
-      .map((item) => item.finalScore ?? item.aiScore)
+  const computeQuestionGroupScore = (group: StudentExamResult[]): number | null => {
+    const mainRows = group.filter((row) => !row.isFollowUp)
+    const followUpRows = group.filter((row) => row.isFollowUp)
+    const hasMultiItemRows = mainRows.some((row) => Boolean(row.questionItemId))
+
+    let baseScore: number | null = null
+    if (hasMultiItemRows) {
+      let weightedSum = 0
+      let totalWeight = 0
+      for (const row of mainRows) {
+        const score = row.finalScore ?? row.aiScore
+        if (score == null) continue
+        const weight =
+          typeof row.questionItemWeight === 'number' && row.questionItemWeight > 0
+            ? row.questionItemWeight
+            : 1
+        weightedSum += score * weight
+        totalWeight += weight
+      }
+      if (totalWeight > 0) {
+        baseScore = Math.round((weightedSum / totalWeight) * 100) / 100
+      }
+    } else {
+      const mainScores = mainRows
+        .map((row) => row.finalScore ?? row.aiScore)
+        .filter((score): score is number => score != null)
+      if (mainScores.length > 0) {
+        baseScore = Math.max(...mainScores)
+      }
+    }
+
+    const followUpScores = followUpRows
+      .map((row) => row.finalScore ?? row.aiScore)
       .filter((score): score is number => score != null)
-    if (rowScores.length > 0) {
-      effectiveQuestionScores.push(Math.max(...rowScores))
+    if (baseScore == null) {
+      return followUpScores.length > 0 ? Math.max(...followUpScores) : null
+    }
+    return followUpScores.length > 0 ? Math.max(baseScore, ...followUpScores) : baseScore
+  }
+
+  const effectiveQuestionScores: number[] = []
+  const questionGroups = new Map<string, StudentExamResult[]>()
+  for (const result of results) {
+    const key = result.questionId || result.submissionId
+    const group = questionGroups.get(key) ?? []
+    group.push(result)
+    questionGroups.set(key, group)
+  }
+  questionGroups.forEach((group, key) => {
+    const sorted = [...group].sort((left, right) => {
+      const leftIsFu = left.isFollowUp ? 1 : 0
+      const rightIsFu = right.isFollowUp ? 1 : 0
+      if (leftIsFu !== rightIsFu) return leftIsFu - rightIsFu
+      const leftItem = left.questionItemOrderIndex ?? 0
+      const rightItem = right.questionItemOrderIndex ?? 0
+      if (leftItem !== rightItem) return leftItem - rightItem
+      return (left.followUpIndex ?? 0) - (right.followUpIndex ?? 0)
+    })
+    questionGroups.set(key, sorted)
+    const groupScore = computeQuestionGroupScore(sorted)
+    if (groupScore != null) {
+      effectiveQuestionScores.push(groupScore)
     }
   })
   const examScore =
@@ -879,23 +927,6 @@ export function StudentInClassExamPage() {
             effectiveQuestionScores.reduce((sum, score) => sum + score, 0) /
             Math.max(resultsShift?.questionCount || 1, effectiveQuestionScores.length)
           )
-  const questionGroups = new Map<string, StudentExamResult[]>()
-  for (const result of results) {
-    const parent = result.isFollowUp
-      ? results.find((row) => !row.isFollowUp && (
-          result.parentSubmissionId
-            ? row.submissionId === result.parentSubmissionId
-            : result.mainOrderIndex != null
-              ? row.mainOrderIndex === result.mainOrderIndex
-              : row.questionId === result.questionId
-        ))
-      : result
-    const key = parent?.submissionId ?? result.parentSubmissionId ?? result.submissionId
-    const group = questionGroups.get(key) ?? []
-    if (result.isFollowUp) group.push(result)
-    else group.unshift(result)
-    questionGroups.set(key, group)
-  }
   const isResultFinalized = resultsShift?.status === 'FINALIZED' || resultsShift?.isLocked
   const examLecturerNote = [
     ...new Set(results.map((item) => item.lecturerNotes?.trim()).filter((note): note is string => Boolean(note))),
@@ -1378,16 +1409,14 @@ export function StudentInClassExamPage() {
               <ResultQuestions
                 items={Array.from(questionGroups)}
                 questionCount={resultsShift?.questionCount}
-                getScore={([, rows]) => {
-                  const scores = rows.map(row => row.finalScore ?? row.aiScore).filter((score): score is number => score != null)
-                  return scores.length ? Math.max(...scores) : null
-                }}
+                getScore={([, rows]) => computeQuestionGroupScore(rows)}
                 getKey={([key]) => key}
                 getSection={([, rows]) => rows[0]}
               >
                 {([, rows], index, first, points) => {
                   const main = rows[0]
                   const mainNo = main.mainOrderIndex ?? index + 1
+                  const hasSubItems = rows.some((row) => !row.isFollowUp && Boolean(row.questionItemId))
                   return (
                     <ResultQuestion first={first} summary={(
                       <>
@@ -1397,7 +1426,14 @@ export function StudentInClassExamPage() {
                         {points}
                       </>
                     )}>
-                      {rows.map((item) => (
+                      {hasSubItems && main.content?.trim() && (
+                        <div className="border-t border-[#CBD8E6] bg-[#F8FBFF] px-4 py-3">
+                          <p className="w-full text-base leading-relaxed font-semibold whitespace-pre-wrap wrap-anywhere text-[#0F2854]">
+                            <ExamPrompt text={main.content} />
+                          </p>
+                        </div>
+                      )}
+                      {rows.map((item, rowIdx) => (
                         <article key={item.submissionId} className="space-y-3 border-t border-[#CBD8E6] p-4">
                           {item.isFollowUp && (
                             <div className="flex items-center justify-between text-sm font-bold text-[#1C4D8D]">
@@ -1407,7 +1443,20 @@ export function StudentInClassExamPage() {
                               )}
                             </div>
                           )}
-                          {!item.isFollowUp && item.content?.trim() && (
+                          {!item.isFollowUp && hasSubItems && (
+                            <div className="flex items-center justify-between gap-2 text-sm font-bold text-[#1C4D8D]">
+                              <span>Ý #{item.questionItemOrderIndex ?? rowIdx + 1}</span>
+                              {(item.finalScore ?? item.aiScore) != null && (
+                                <span>{(item.finalScore ?? item.aiScore)?.toFixed(1)}/10</span>
+                              )}
+                            </div>
+                          )}
+                          {!item.isFollowUp && hasSubItems && item.questionItemPromptText?.trim() && (
+                            <p className="w-full text-base leading-relaxed font-semibold whitespace-pre-wrap wrap-anywhere text-[#0F2854]">
+                              <ExamPrompt text={item.questionItemPromptText} />
+                            </p>
+                          )}
+                          {!item.isFollowUp && !hasSubItems && item.content?.trim() && (
                             <p className="w-full text-base leading-relaxed font-semibold whitespace-pre-wrap wrap-anywhere text-[#0F2854]">
                               <ExamPrompt text={item.content} />
                             </p>
