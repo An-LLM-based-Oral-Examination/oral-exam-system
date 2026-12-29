@@ -123,7 +123,7 @@ public partial class ResumeAndClozeTests
         var inShiftFrozenDeadline = shift.EndTime.AddMinutes(-5);
         var legacyOverrunDeadline = shift.EndTime.AddMinutes(4);
         Assert.Equal(shift.EndTime, ExamShiftWindow.EndFor(new StudentExamTicket { ExamDeadlineUtc = inShiftFrozenDeadline, CompensatedSeconds = 600 }, shift));
-        Assert.Equal(legacyOverrunDeadline, ExamShiftWindow.EndFor(new StudentExamTicket { ExamDeadlineUtc = legacyOverrunDeadline, CompensatedSeconds = 240 }, shift));
+        Assert.Equal(shift.EndTime, ExamShiftWindow.EndFor(new StudentExamTicket { ExamDeadlineUtc = legacyOverrunDeadline, CompensatedSeconds = 240 }, shift));
         Assert.Equal(shift.EndTime, ExamShiftWindow.EndFor(new StudentExamTicket { ExamDeadlineUtc = legacyOverrunDeadline }, shift));
     }
 

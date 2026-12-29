@@ -17,11 +17,14 @@ namespace OralExamination.Application.Features.OfficialExams.Commands.AutoAlloca
 
 public sealed class AutoAllocateSessionStudentsCommandHandler(
     IApplicationDbContext context,
-    IOfficialExamRandomGenerator? randomGenerator = null)
+    IOfficialExamRandomGenerator? randomGenerator = null,
+    TimeProvider? clock = null)
     : IRequestHandler<AutoAllocateSessionStudentsCommand, Result<AutoAllocateSessionStudentsResponse>>
 {
     private readonly IOfficialExamRandomGenerator _randomGenerator =
         randomGenerator ?? CryptoOfficialExamRandomGenerator.Instance;
+
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public async Task<Result<AutoAllocateSessionStudentsResponse>> Handle(
         AutoAllocateSessionStudentsCommand request,
@@ -94,7 +97,8 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
             context,
             session.ResolvedSemesterId,
             session.CourseId,
-            cancellationToken);
+            cancellationToken,
+            _clock);
         if (semesterOpenError is not null)
         {
             return Result<AutoAllocateSessionStudentsResponse>.Failure(semesterOpenError);
@@ -106,14 +110,15 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
             .Select(c => new { c.Id, c.StudentId })
             .ToListAsync(cancellationToken);
         var candidateStudentIds = candidates.Select(c => c.StudentId).Distinct().ToList();
-        var activeStudentIdSet = candidateStudentIds.Count == 0
-            ? new HashSet<Guid>()
-            : (await context.Users
+        var activeUsers = candidateStudentIds.Count == 0
+            ? []
+            : await context.Users
                 .AsNoTracking()
                 .Where(u => candidateStudentIds.Contains(u.Id) && u.IsActive && u.Role == UserRole.Student)
-                .Select(u => u.Id)
-                .ToListAsync(cancellationToken))
-                .ToHashSet();
+                .Select(u => new { u.Id, StudentCode = u.StudentCode ?? string.Empty })
+                .ToListAsync(cancellationToken);
+        var activeStudentIdSet = activeUsers.Select(u => u.Id).ToHashSet();
+        var studentCodeById = activeUsers.ToDictionary(u => u.Id, u => u.StudentCode);
         var activeCandidates = candidates.Where(c => activeStudentIdSet.Contains(c.StudentId)).ToList();
         var candidateIdByStudentId = activeCandidates.ToDictionary(c => c.StudentId, c => c.Id);
         var eligibleStudentIds = activeCandidates.Select(c => c.StudentId).Distinct().ToList();
@@ -163,7 +168,7 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
                 "UNPROCESSABLE: Toàn bộ thí sinh trong danh sách dự thi đã được phân bổ phòng thi.");
         }
 
-        var allocationNowUtc = DateTime.UtcNow;
+        var allocationNowUtc = _clock.GetUtcNow().UtcDateTime;
         var targetShiftsResult = FilterTargetShifts(allActiveSessionShifts, request.ShiftIds, allocationNowUtc);
         if (!targetShiftsResult.IsSuccess)
         {
@@ -245,7 +250,39 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
         }
 
         OfficialExamSchedulingHelper.ShuffleInPlace(unallocatedStudents, _randomGenerator);
-        var groupPlans = OfficialExamSchedulingHelper.AllocateAcrossShiftGroups(roomSlots, unallocatedStudents.Count);
+
+        var candidateSlotsWithTime = roomSlots
+            .Where(slot => slot.AvailableCapacity > 0
+                && (slot.GroupStartTime ?? slot.StartTime) != default
+                && (slot.GroupEndTime ?? slot.EndTime) != default)
+            .ToList();
+        var busyByStudentId = new Dictionary<Guid, List<OfficialExamSchedulingHelper.StudentBusyExamWindow>>();
+        if (unallocatedStudents.Count > 0 && candidateSlotsWithTime.Count > 0)
+        {
+            var minWindowStartUtc = candidateSlotsWithTime.Min(s => OfficialExamSchedulingHelper.NormalizeUtc(s.GroupStartTime ?? s.StartTime));
+            var maxWindowEndUtc = candidateSlotsWithTime.Max(s => OfficialExamSchedulingHelper.NormalizeUtc(s.GroupEndTime ?? s.EndTime));
+            busyByStudentId = await OfficialExamSchedulingHelper.LoadStudentsBusyWindowsAsync(
+                context,
+                unallocatedStudents,
+                session.Id,
+                minWindowStartUtc,
+                maxWindowEndUtc,
+                excludeTicketId: null,
+                cancellationToken);
+        }
+
+        var (resolvedPlans, orderedStudents, conflictError) = OfficialExamSchedulingHelper.AllocateAcrossShiftGroupsWithBusyWindows(
+            roomSlots,
+            unallocatedStudents,
+            busyByStudentId,
+            studentCodeById);
+        if (conflictError is not null)
+        {
+            return Result<AutoAllocateSessionStudentsResponse>.Failure(conflictError);
+        }
+
+        var groupPlans = resolvedPlans!;
+        unallocatedStudents = orderedStudents!;
 
         if (request.AssignHandedOverExamSets)
         {
@@ -277,7 +314,7 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
 
         if (!request.DryRun)
         {
-            var nowUtc = DateTime.UtcNow;
+            var nowUtc = _clock.GetUtcNow().UtcDateTime;
             var newTickets = new List<StudentExamTicket>(unallocatedStudents.Count);
             var codeAllocations = new List<(StudentExamTicket Ticket, string Prefix)>(unallocatedStudents.Count);
             var shiftNameById = allActiveSessionShifts.ToDictionary(shift => shift.Id, shift => shift.ShiftName);
@@ -391,10 +428,7 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
         if (requestedShiftIds is null || requestedShiftIds.Count == 0)
         {
             var eligibleShifts = allActiveSessionShifts
-                .Where(shift =>
-                    string.Equals(shift.Status, "scheduled", StringComparison.OrdinalIgnoreCase)
-                    && !shift.IsExamPublished
-                    && (shift.EndTime == default || OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime) > nowUtc))
+                .Where(shift => OfficialExamSchedulingHelper.IsPreStartEditableShift(shift, nowUtc))
                 .ToList();
             return Result<List<RealExamSessionShift>>.Success(eligibleShifts);
         }
@@ -410,16 +444,13 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
                     $"NOT_FOUND: Ca thi '{shiftId}' không tồn tại hoặc không thuộc kỳ thi này.");
             }
 
-            if (!string.Equals(found.Status, "scheduled", StringComparison.OrdinalIgnoreCase) || found.IsExamPublished)
+            var lockError = OfficialExamSchedulingHelper.ValidatePreStartEditableShift(
+                found,
+                nowUtc,
+                $"Phòng thi '{found.RoomLab}'");
+            if (lockError is not null)
             {
-                return Result<List<RealExamSessionShift>>.Failure(
-                    $"CONFLICT: Phòng thi '{found.RoomLab}' đã mở đề hoặc không còn ở trạng thái Đã lên lịch nên không thể phân bổ tự động.");
-            }
-
-            if (found.EndTime != default && OfficialExamSchedulingHelper.NormalizeUtc(found.EndTime) <= nowUtc)
-            {
-                return Result<List<RealExamSessionShift>>.Failure(
-                    $"CONFLICT: Phòng thi '{found.RoomLab}' đã quá giờ kết thúc dự kiến nên không thể phân bổ tự động.");
+                return Result<List<RealExamSessionShift>>.Failure(lockError);
             }
         }
 

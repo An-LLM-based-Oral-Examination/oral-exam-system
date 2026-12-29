@@ -31,6 +31,7 @@ public sealed class SubmitOfficialExamCommandHandler(
     {
         var ticket = await context.StudentExamTickets
             .Include(x => x.Submissions)
+                .ThenInclude(s => s.RecordingTakes)
             .Include(x => x.SessionSet)
             .Include(x => x.SectionStates)
             .Include(x => x.SlotStates)
@@ -74,12 +75,18 @@ public sealed class SubmitOfficialExamCommandHandler(
 
         if (ticket.SubmittedAt.HasValue && ticket.Submissions.Count > 0)
         {
+            var replayRequiredAnswers = await OfficialExamReconciliation05AHelper.BuildManifestForTicketAsync(
+                context,
+                ticket,
+                preloadedIncidents: null,
+                cancellationToken);
             return Result<SubmitOfficialExamResponse>.Success(new SubmitOfficialExamResponse(
                 ticket.Id,
                 ticket.Status,
                 ticket.SubmittedAt.Value,
                 ticket.Submissions.Count,
-                IsKioskLocked: true));
+                IsKioskLocked: true,
+                RequiredAnswers: replayRequiredAnswers));
         }
 
         if (ticket.Status == ExamTicketStatus.Locked)
@@ -111,8 +118,7 @@ public sealed class SubmitOfficialExamCommandHandler(
         if (shift is not null)
         {
             var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(shift, now, ticket);
-            if (shiftWindowError is not null && !(request.FinalizePerTurn && ExamShiftWindow.IsOpenStatus(shift.Status)
-                && recoveries.Any(i => (i.Kind == "SYNC_TIMEOUT" || i.Kind == "UPLOAD_PENDING") && (i.Status == "LATE_ALLOWED" || i.ConsumedAt.HasValue))))
+            if (shiftWindowError is not null)
             {
                 return Result<SubmitOfficialExamResponse>.Failure(shiftWindowError);
             }
@@ -226,6 +232,7 @@ public sealed class SubmitOfficialExamCommandHandler(
 
             var existingSubmissionCount = ticket.Submissions.Count;
             var addedMissingCount = 0;
+            var addedSubmissions = new List<ExamQuestionSubmission>();
 
             foreach (var esq in examSetQuestions)
             {
@@ -268,6 +275,7 @@ public sealed class SubmitOfficialExamCommandHandler(
                         };
 
                         context.ExamQuestionSubmissions.Add(emptyItemSubmission);
+                        addedSubmissions.Add(emptyItemSubmission);
                         context.GradingJobs.Add(new GradingJob
                         {
                             Id = Guid.NewGuid(),
@@ -305,6 +313,7 @@ public sealed class SubmitOfficialExamCommandHandler(
                     };
 
                     context.ExamQuestionSubmissions.Add(emptySubmission);
+                    addedSubmissions.Add(emptySubmission);
                     context.GradingJobs.Add(new GradingJob
                     {
                         Id = Guid.NewGuid(),
@@ -364,6 +373,34 @@ public sealed class SubmitOfficialExamCommandHandler(
                 ticket.SlotStates,
                 now,
                 SlotCompletionReason.ExamSubmitted);
+
+            var perTurnRequiredAnswers = await OfficialExamReconciliation05AHelper.BuildManifestForTicketAsync(
+                context,
+                ticket,
+                recoveries,
+                cancellationToken,
+                addedSubmissions);
+            var perTurnHasMissingEvidence = perTurnRequiredAnswers?.Any(r =>
+                string.Equals(r.State, OfficialExamReconciliation05AHelper.StateMissingEvidence, StringComparison.Ordinal)) == true;
+            var perTurnHasTimeTruncated = (await OfficialExamReconciliation05AHelper
+                .GetTicketsWithTimeTruncationAsync(context, [ticket.Id], cancellationToken))
+                .Contains(ticket.Id);
+            if (perTurnHasMissingEvidence || perTurnHasTimeTruncated)
+            {
+                await OfficialExamReconciliation05AHelper.EnsureRequiredAuditAsync(
+                    context,
+                    ticket.Id,
+                    ticket.StudentId,
+                    perTurnHasMissingEvidence ? "MISSING_EVIDENCE_ON_SUBMIT" : "TIME_TRUNCATED_BY_SHIFT_END",
+                    new
+                    {
+                        missingCount = perTurnRequiredAnswers?.Count(r => r.State == OfficialExamReconciliation05AHelper.StateMissingEvidence) ?? 0,
+                        hasTimeTruncated = perTurnHasTimeTruncated
+                    },
+                    now,
+                    cancellationToken);
+            }
+
             await context.SaveChangesAsync(cancellationToken);
 
             return Result<SubmitOfficialExamResponse>.Success(new SubmitOfficialExamResponse(
@@ -371,10 +408,24 @@ public sealed class SubmitOfficialExamCommandHandler(
                 ticket.Status,
                 ticket.SubmittedAt.Value,
                 existingSubmissionCount + addedMissingCount,
-                IsKioskLocked: true));
+                IsKioskLocked: true,
+                RequiredAnswers: perTurnRequiredAnswers));
         }
 
         // Legacy / non-follow-up batch submission mode (master audio STT_MSSV.webm)
+        var isPreDeadlineVerifiedBatchAudio = shift is not null
+            && shift.EndTime != default
+            && ticket.AudioVerifiedAt.HasValue
+            && TicketSectionClockHelper.AsUtc(ticket.AudioVerifiedAt.Value) <= TicketSectionClockHelper.AsUtc(shift.EndTime)
+            && now <= TicketSectionClockHelper.AsUtc(shift.EndTime).AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
+        if (shift is not null
+            && shift.EndTime != default
+            && now > TicketSectionClockHelper.AsUtc(shift.EndTime)
+            && !isPreDeadlineVerifiedBatchAudio)
+        {
+            return Result<SubmitOfficialExamResponse>.Failure(OfficialExamErrors.SectionLocked);
+        }
+
         if (ticket.SectionStates.Count > 1)
         {
             return Result<SubmitOfficialExamResponse>.Failure(OfficialExamErrors.BatchSubmissionNotSupported);
@@ -386,33 +437,36 @@ public sealed class SubmitOfficialExamCommandHandler(
             return Result<SubmitOfficialExamResponse>.Failure(OfficialExamErrors.BatchSubmissionNotSupported);
         }
 
-        if (strictSlotStates.Count == 1)
+        if (!isPreDeadlineVerifiedBatchAudio)
         {
-            var singleSlotError = TicketSlotClockHelper.ValidateSlotAcceptsAnswer(strictSlotStates[0], now);
-            if (singleSlotError is not null)
+            if (strictSlotStates.Count == 1)
             {
-                return Result<SubmitOfficialExamResponse>.Failure(singleSlotError);
+                var singleSlotError = TicketSlotClockHelper.ValidateSlotAcceptsAnswer(strictSlotStates[0], now);
+                if (singleSlotError is not null)
+                {
+                    return Result<SubmitOfficialExamResponse>.Failure(singleSlotError);
+                }
             }
-        }
 
-        if (ticket.SectionStates.Count == 1)
-        {
-            var singleSectionError = TicketSectionClockHelper.ValidateSectionAcceptsAnswer(
-                ticket.SectionStates.First(),
-                now);
-            if (singleSectionError is not null)
+            if (ticket.SectionStates.Count == 1)
             {
-                return Result<SubmitOfficialExamResponse>.Failure(singleSectionError);
+                var singleSectionError = TicketSectionClockHelper.ValidateSectionAcceptsAnswer(
+                    ticket.SectionStates.First(),
+                    now);
+                if (singleSectionError is not null)
+                {
+                    return Result<SubmitOfficialExamResponse>.Failure(singleSectionError);
+                }
             }
-        }
 
-        if (ticket.ExamDeadlineUtc.HasValue)
-        {
-            var effectiveExamDeadline = TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, shift)
-                ?? TicketSectionClockHelper.AsUtc(ticket.ExamDeadlineUtc.Value);
-            if (now > effectiveExamDeadline.AddSeconds(OfficialExamRules.SectionSubmissionGraceSeconds))
+            if (ticket.ExamDeadlineUtc.HasValue)
             {
-                return Result<SubmitOfficialExamResponse>.Failure(OfficialExamErrors.SectionLocked);
+                var effectiveExamDeadline = TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, shift)
+                    ?? TicketSectionClockHelper.AsUtc(ticket.ExamDeadlineUtc.Value);
+                if (now > effectiveExamDeadline.AddSeconds(OfficialExamRules.SectionSubmissionGraceSeconds))
+                {
+                    return Result<SubmitOfficialExamResponse>.Failure(OfficialExamErrors.SectionLocked);
+                }
             }
         }
 
@@ -469,6 +523,7 @@ public sealed class SubmitOfficialExamCommandHandler(
             computedRatios.Add(editCheck.Value);
         }
 
+        var batchAddedSubmissions = new List<ExamQuestionSubmission>(answers.Count);
         for (var i = 0; i < answers.Count; i++)
         {
             var answer = answers[i];
@@ -504,6 +559,7 @@ public sealed class SubmitOfficialExamCommandHandler(
             };
 
             context.ExamQuestionSubmissions.Add(submission);
+            batchAddedSubmissions.Add(submission);
             context.GradingJobs.Add(new GradingJob
             {
                 Id = Guid.NewGuid(),
@@ -528,6 +584,33 @@ public sealed class SubmitOfficialExamCommandHandler(
             now,
             SlotCompletionReason.ExamSubmitted);
 
+        var batchRequiredAnswers = await OfficialExamReconciliation05AHelper.BuildManifestForTicketAsync(
+            context,
+            ticket,
+            recoveries,
+            cancellationToken,
+            batchAddedSubmissions);
+        var batchHasMissingEvidence = batchRequiredAnswers?.Any(r =>
+            string.Equals(r.State, OfficialExamReconciliation05AHelper.StateMissingEvidence, StringComparison.Ordinal)) == true;
+        var batchHasTimeTruncated = (await OfficialExamReconciliation05AHelper
+            .GetTicketsWithTimeTruncationAsync(context, [ticket.Id], cancellationToken))
+            .Contains(ticket.Id);
+        if (batchHasMissingEvidence || batchHasTimeTruncated)
+        {
+            await OfficialExamReconciliation05AHelper.EnsureRequiredAuditAsync(
+                context,
+                ticket.Id,
+                ticket.StudentId,
+                batchHasMissingEvidence ? "MISSING_EVIDENCE_ON_SUBMIT" : "TIME_TRUNCATED_BY_SHIFT_END",
+                new
+                {
+                    missingCount = batchRequiredAnswers?.Count(r => r.State == OfficialExamReconciliation05AHelper.StateMissingEvidence) ?? 0,
+                    hasTimeTruncated = batchHasTimeTruncated
+                },
+                now,
+                cancellationToken);
+        }
+
         // EF Core wraps this SaveChanges in one database transaction: submissions,
         // durable grading jobs and ticket state either all commit or all roll back.
         await context.SaveChangesAsync(cancellationToken);
@@ -537,6 +620,7 @@ public sealed class SubmitOfficialExamCommandHandler(
             ticket.Status,
             now,
             answers.Count,
-            IsKioskLocked: true));
+            IsKioskLocked: true,
+            RequiredAnswers: batchRequiredAnswers));
     }
 }

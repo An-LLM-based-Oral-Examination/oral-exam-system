@@ -17,10 +17,14 @@ namespace OralExamination.Application.Features.Practice.Commands.NextQuestion;
 public sealed class NextQuestionCommandHandler : IRequestHandler<NextQuestionCommand, Result<NextQuestionResponse>>
 {
     private readonly IApplicationDbContext _context;
+    private readonly IStorageService? _storageService;
 
-    public NextQuestionCommandHandler(IApplicationDbContext context)
+    public NextQuestionCommandHandler(
+        IApplicationDbContext context,
+        IServiceProvider? serviceProvider = null)
     {
         _context = context;
+        _storageService = serviceProvider?.GetService(typeof(IStorageService)) as IStorageService;
     }
 
     public Task<Result<NextQuestionResponse>> Handle(NextQuestionCommand request, CancellationToken cancellationToken)
@@ -109,12 +113,19 @@ public sealed class NextQuestionCommandHandler : IRequestHandler<NextQuestionCom
         }
 
         var selectedDiffSet = selectedDifficulties.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var selectedTypeSet = PracticeQuestionDtoHelper.ParseSelectedQuestionTypeIds(session.SelectedQuestionTypeIdsJson).ToHashSet();
 
-        // 5. Pha 1: Truy vấn danh sách (Id, Difficulty) nhẹ của môn học trên Index, không kéo toàn bộ Content/Rubric/Criteria lên RAM
+        // 5. Pha 1: Truy vấn danh sách (Id, Difficulty, QuestionTypeId, ArchetypeCode) nhẹ của môn học trên Index, không kéo toàn bộ Content/Rubric/Criteria lên RAM
         var allCourseQuestionMeta = await _context.PracticeQuestions
             .AsNoTracking()
             .Where(q => q.CourseId == session.CourseId && q.IsActive && !q.IsDeleted && q.ApprovalStatus == ApprovalStatus.Approved)
-            .Select(q => new { q.Id, q.Difficulty })
+            .Select(q => new
+            {
+                q.Id,
+                q.Difficulty,
+                q.QuestionTypeId,
+                ArchetypeCode = q.QuestionType != null ? q.QuestionType.ArchetypeCode : null
+            })
             .ToListAsync(cancellationToken);
 
         var questionDifficulties = allCourseQuestionMeta
@@ -123,6 +134,8 @@ public sealed class NextQuestionCommandHandler : IRequestHandler<NextQuestionCom
 
         var availableQuestions = allCourseQuestionMeta
             .Where(q => !excludedQuestionIds.Contains(q.Id) &&
+                        !PracticeQuestionDtoHelper.IsPart4Archetype(q.ArchetypeCode) &&
+                        (selectedTypeSet.Count == 0 || (q.QuestionTypeId.HasValue && selectedTypeSet.Contains(q.QuestionTypeId.Value))) &&
                         !string.IsNullOrWhiteSpace(q.Difficulty) &&
                         selectedDiffSet.Contains(q.Difficulty.Trim()))
             .ToList();
@@ -192,10 +205,13 @@ public sealed class NextQuestionCommandHandler : IRequestHandler<NextQuestionCom
         var diffPool = candidatePool.Where(q => q.Difficulty.Trim().ToLowerInvariant() == chosenDiff).ToList();
         var selectedQuestionId = diffPool[Random.Shared.Next(diffPool.Count)].Id;
 
-        // Pha 2: Chỉ tải đầy đủ nội dung câu hỏi và Rubric Criteria cho đúng 1 câu hỏi đã được chọn
+        // Pha 2: Chỉ tải đầy đủ nội dung câu hỏi, QuestionType, Items và Rubric Criteria cho đúng 1 câu hỏi đã được chọn
         var selectedQuestion = await _context.PracticeQuestions
             .AsNoTracking()
+            .Include(q => q.QuestionType)
+            .Include(q => q.Items)
             .Include(q => q.Rubric).ThenInclude(r => r.Criteria)
+            .AsSplitQuery()
             .FirstAsync(q => q.Id == selectedQuestionId, cancellationToken);
 
         // 8. Cập nhật danh sách câu hỏi đã bốc và LastActivityAt
@@ -208,22 +224,20 @@ public sealed class NextQuestionCommandHandler : IRequestHandler<NextQuestionCom
         session.LastActivityAt = DateTime.UtcNow;
         await _context.SaveChangesAsync(cancellationToken);
 
-        int questionOrder = Math.Max(answeredAnswers.Count, priorMainQuestionIds.Count) + 1;
+        int questionOrder = Math.Max(
+            answeredAnswers.Select(a => a.QuestionId).Where(id => id != Guid.Empty).Distinct().Count(),
+            priorMainQuestionIds.Count) + 1;
+        var nextDto = await PracticeQuestionDtoHelper.ToNextQuestionDtoAsync(
+            selectedQuestion,
+            questionOrder,
+            _storageService,
+            cancellationToken);
 
         return Result<NextQuestionResponse>.Success(new NextQuestionResponse
         {
             HasMoreQuestions = true,
             Message = null,
-            Question = new NextQuestionDto
-            {
-                Id = selectedQuestion.Id,
-                Content = selectedQuestion.Content,
-                Difficulty = selectedQuestion.Difficulty,
-                QuestionOrder = questionOrder,
-                RubricCriteria = selectedQuestion.Rubric?.Criteria.OrderBy(c => c.OrderIndex).Select(c => c.CriterionName ?? string.Empty).ToList() ?? new List<string>(),
-                ImageUrl = selectedQuestion.ImageUrl,
-                ImageDescription = selectedQuestion.ImageDescription
-            }
+            Question = nextDto
         });
     }
 }

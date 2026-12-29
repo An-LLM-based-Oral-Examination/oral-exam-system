@@ -17,5 +17,11 @@ public sealed class SubmitInClassShiftAnswerCommandValidator : AbstractValidator
 
         RuleFor(x => x.TranscriptText)
             .NotEmpty().WithMessage(InClassShiftErrors.EmptyTranscript);
+
+        RuleFor(x => x.InputModality)
+            .Must(m => string.IsNullOrWhiteSpace(m)
+                    || string.Equals(m.Trim(), "VOICE", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(m.Trim(), "TEXT", StringComparison.OrdinalIgnoreCase))
+            .WithMessage("VALIDATION: INVALID_INPUT_MODALITY: Phương thức trả lời (inputModality) chỉ chấp nhận 'VOICE' hoặc 'TEXT'.");
     }
 }

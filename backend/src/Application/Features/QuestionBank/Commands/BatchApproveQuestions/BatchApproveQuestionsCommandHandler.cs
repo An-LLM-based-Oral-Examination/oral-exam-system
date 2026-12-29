@@ -107,12 +107,15 @@ public sealed class BatchApproveQuestionsCommandHandler
             .Where(qt => qt.CourseId == request.CourseId && qt.IsActive)
             .OrderBy(qt => qt.DisplayOrder)
             .ThenBy(qt => qt.CreatedAt)
-            .Select(qt => new { qt.Id, qt.ArchetypeCode })
             .ToListAsync(cancellationToken);
-        var validQuestionTypeIds = activeQuestionTypes.Select(qt => qt.Id).ToHashSet();
+        var questionTypesById = activeQuestionTypes.ToDictionary(qt => qt.Id);
+        var validQuestionTypeIds = questionTypesById.Keys.ToHashSet();
         var defaultQuestionTypeId = activeQuestionTypes
             .FirstOrDefault(qt => string.Equals(qt.ArchetypeCode, QuestionArchetype.OralStandard, StringComparison.Ordinal))?.Id
             ?? (activeQuestionTypes.Count > 0 ? activeQuestionTypes[0].Id : (Guid?)null);
+        var defaultPracticeQuestionTypeId = activeQuestionTypes
+            .FirstOrDefault(qt => string.Equals(qt.ArchetypeCode, QuestionArchetype.OralStandard, StringComparison.Ordinal))?.Id
+            ?? activeQuestionTypes.FirstOrDefault(qt => !PracticeQuestionAuthoringHelper.IsPart4Archetype(qt.ArchetypeCode))?.Id;
         var resolvedQuestionTypeIds = new Guid?[request.Questions.Count];
         var resolvedCloIds = new Guid?[request.Questions.Count];
 
@@ -124,6 +127,9 @@ public sealed class BatchApproveQuestionsCommandHandler
         var canonicalCriterionBlooms = new string?[request.Questions.Count][];
         var canonicalAudioKeys = new string?[request.Questions.Count];
         var canonicalAuthoringConfigs = new string?[request.Questions.Count];
+        var canonicalSampleAnswers = new string?[request.Questions.Count];
+        var builtPracticeItemsByIndex = new List<PracticeQuestionItem>[request.Questions.Count];
+        var generatedQuestionIds = new Guid[request.Questions.Count];
 
         var canonicalBands = new string?[request.Questions.Count][];
         var errors = new List<string>();
@@ -173,9 +179,15 @@ public sealed class BatchApproveQuestionsCommandHandler
                 }
             }
 
+            var normalizedItemScope = (item.UsageScope ?? "exam").Trim().ToLowerInvariant();
+            if (normalizedItemScope is not ("practice" or "exam" or "official_exam"))
+            {
+                errors.Add($"Câu hỏi '{trimmedTitle}' có phạm vi sử dụng '{item.UsageScope}' không hợp lệ. Chỉ chấp nhận 'practice' hoặc 'exam' tách biệt.");
+            }
+
             if (!item.CloId.HasValue || item.CloId.Value == Guid.Empty)
             {
-                if (!isEnglishCourse)
+                if (!isEnglishCourse && (normalizedItemScope != "practice" || ((!item.QuestionTypeId.HasValue || item.QuestionTypeId.Value == Guid.Empty) && !defaultPracticeQuestionTypeId.HasValue)))
                 {
                     errors.Add($"Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') bắt buộc phải gắn với một CLO đang hoạt động của môn học.");
                 }
@@ -201,12 +213,6 @@ public sealed class BatchApproveQuestionsCommandHandler
                 errors.Add($"Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') tham chiếu cấu trúc đề (StructureId) không tồn tại, đã ngừng hoạt động hoặc không thuộc môn học này.");
             }
 
-            var normalizedItemScope = (item.UsageScope ?? "exam").Trim().ToLowerInvariant();
-            if (normalizedItemScope is not ("practice" or "exam" or "official_exam"))
-            {
-                errors.Add($"Câu hỏi '{trimmedTitle}' có phạm vi sử dụng '{item.UsageScope}' không hợp lệ. Chỉ chấp nhận 'practice' hoặc 'exam' tách biệt.");
-            }
-
             if (normalizedItemScope is "exam" or "official_exam")
             {
                 if (item.QuestionTypeId.HasValue && item.QuestionTypeId.Value != Guid.Empty)
@@ -225,6 +231,37 @@ public sealed class BatchApproveQuestionsCommandHandler
                 else
                 {
                     errors.Add($"QUESTION_TYPE_REQUIRED: Câu hỏi thi thật tại vị trí index [{i}] ('{trimmedTitle}') yêu cầu môn học phải có ít nhất một Loại câu hỏi đang hoạt động.");
+                }
+            }
+            else if (normalizedItemScope == "practice")
+            {
+                if (item.QuestionTypeId == Guid.Empty)
+                {
+                    errors.Add($"index [{i}]: INVALID_QUESTION_TYPE: QuestionTypeId không được là Guid.Empty.");
+                }
+                else if (item.QuestionTypeId.HasValue)
+                {
+                    if (!questionTypesById.TryGetValue(item.QuestionTypeId.Value, out var practiceType))
+                    {
+                        errors.Add($"index [{i}]: INVALID_QUESTION_TYPE: Loại câu hỏi không tồn tại, đã ngừng hoạt động hoặc không thuộc môn học này.");
+                    }
+                    else if (PracticeQuestionAuthoringHelper.IsPart4Archetype(practiceType.ArchetypeCode))
+                    {
+                        return Result<BatchApproveQuestionsResponseDto>.Failure(
+                            "UNPROCESSABLE: PART4_ARCHETYPE_NOT_ALLOWED_IN_PRACTICE_BANK: Các dạng câu hỏi Part 4 (ORAL_REPRODUCTION, AI_ROLEPLAY, AUDIO_PROMPT_ORAL) không được phép sử dụng trong Kho Luyện tập.");
+                    }
+                    else
+                    {
+                        resolvedQuestionTypeIds[i] = practiceType.Id;
+                    }
+                }
+                else if (isEnglishCourse)
+                {
+                    errors.Add($"index [{i}]: QUESTION_TYPE_REQUIRED: Môn Tiếng Anh bắt buộc chọn Loại câu hỏi (Part 1–2–3) cho câu hỏi luyện tập.");
+                }
+                else if (defaultPracticeQuestionTypeId.HasValue)
+                {
+                    resolvedQuestionTypeIds[i] = defaultPracticeQuestionTypeId.Value;
                 }
             }
 
@@ -259,6 +296,10 @@ public sealed class BatchApproveQuestionsCommandHandler
             {
                 errors.Add($"Câu hỏi index [{i}], Model Answer phải có ít nhất 50 ký tự.");
             }
+
+            var questionIdForItem = Guid.NewGuid();
+            generatedQuestionIds[i] = questionIdForItem;
+            canonicalSampleAnswers[i] = item.ModelAnswer?.Trim();
 
             var rubricCriteria = item.Rubric?.Criteria;
             if (rubricCriteria is not { Count: >= 2 })
@@ -344,6 +385,38 @@ public sealed class BatchApproveQuestionsCommandHandler
                 canonicalAudioKeys[i] = audioKey;
                 canonicalAuthoringConfigs[i] = configJson;
             }
+            else if (normalizedItemScope == "practice")
+            {
+                var practiceType = resolvedQuestionTypeIds[i].HasValue && questionTypesById.TryGetValue(resolvedQuestionTypeIds[i]!.Value, out var pt)
+                    ? pt
+                    : null;
+
+                var (practiceAudioKey, practiceConfigJson, practiceAudioErr) = PracticeQuestionAuthoringHelper.ValidateAudioAndConfig(
+                    practiceType,
+                    request.CourseId,
+                    item.AudioObjectKey,
+                    item.AuthoringConfigJson);
+                if (practiceAudioErr is not null)
+                {
+                    errors.Add($"index [{i}]: {practiceAudioErr}");
+                }
+
+                var (practiceItems, _, practiceItemsErr) = PracticeQuestionAuthoringHelper.ValidateAndBuildPracticeItems(
+                    generatedQuestionIds[i],
+                    practiceType,
+                    item.ModelAnswer,
+                    item.HasFollowUp,
+                    item.Items,
+                    requireCompleteSampleAnswer: true);
+                if (practiceItemsErr is not null)
+                {
+                    errors.Add($"index [{i}]: {practiceItemsErr}");
+                }
+
+                canonicalAudioKeys[i] = practiceAudioKey;
+                canonicalAuthoringConfigs[i] = practiceConfigJson;
+                builtPracticeItemsByIndex[i] = practiceItems;
+            }
 
             canonicalTitles[i] = trimmedTitle;
             canonicalContents[i] = trimmedContent;
@@ -408,7 +481,7 @@ public sealed class BatchApproveQuestionsCommandHandler
             var normalizedSource = canonicalSources[i];
             var imageUrl = string.IsNullOrWhiteSpace(item.ImageUrl) ? null : item.ImageUrl.Trim();
             var imageDescription = string.IsNullOrWhiteSpace(item.ImageDescription) ? null : item.ImageDescription.Trim();
-            var questionId = Guid.NewGuid();
+            var questionId = generatedQuestionIds[i] != Guid.Empty ? generatedQuestionIds[i] : Guid.NewGuid();
             Guid primaryQuestionId = questionId;
             var savedQuestionIds = new List<Guid>();
             bool shouldSaveToPractice = normalizedScope == "practice";
@@ -459,6 +532,7 @@ public sealed class BatchApproveQuestionsCommandHandler
                     Id = questionId,
                     CourseId = request.CourseId,
                     CloId = resolvedCloIds[i],
+                    QuestionTypeId = resolvedQuestionTypeIds[i],
                     RubricId = rubric.Id,
                     Rubric = rubric,
                     Title = canonicalTitles[i],
@@ -471,6 +545,9 @@ public sealed class BatchApproveQuestionsCommandHandler
                     FollowUpPrompt = item.FollowUpPrompt,
                     ImageUrl = imageUrl,
                     ImageDescription = imageDescription,
+                    AudioObjectKey = canonicalAudioKeys[i],
+                    AuthoringConfigJson = canonicalAuthoringConfigs[i],
+                    Items = builtPracticeItemsByIndex[i] ?? [],
                     Source = normalizedSource,
                     ApprovalStatus = ApprovalStatus.Approved,
                     ApprovedBy = request.ApproverUserId,

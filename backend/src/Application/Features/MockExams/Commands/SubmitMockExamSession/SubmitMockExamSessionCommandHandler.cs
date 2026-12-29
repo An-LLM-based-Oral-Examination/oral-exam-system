@@ -6,12 +6,14 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common;
 using OralExamination.Application.Common.Helpers;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.MockExams.Common;
 using OralExamination.Application.Features.MockExams.DTOs;
 using OralExamination.Domain.Entities;
+using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.MockExams.Commands.SubmitMockExamSession;
 
@@ -22,12 +24,14 @@ namespace OralExamination.Application.Features.MockExams.Commands.SubmitMockExam
 /// </summary>
 public sealed class SubmitMockExamSessionCommandHandler(
     IApplicationDbContext context,
-    IAiGradingService aiGradingService
+    IAiGradingService aiGradingService,
+    IStorageService? storageService = null
 ) : IRequestHandler<SubmitMockExamSessionCommand, Result<MockExamScorecardDto>>
 {
     private static readonly TimeSpan StaleGradingClaimTimeout = TimeSpan.FromMinutes(2);
     private readonly IApplicationDbContext _context = context;
     private readonly IAiGradingService _aiGradingService = aiGradingService;
+    private readonly IStorageService? _storageService = storageService;
 
     private sealed record ClaimedGradingSession(
         MockExamSession Session,
@@ -44,6 +48,13 @@ public sealed class SubmitMockExamSessionCommandHandler(
         {
             var claimedSession = await _context.MockExamSessions
                 .Include(s => s.Course)
+                    .ThenInclude(c => c.AcademicProgram)
+                .Include(s => s.Answers)
+                    .ThenInclude(a => a.Question)
+                        .ThenInclude(pq => pq.QuestionType)
+                .Include(s => s.Answers)
+                    .ThenInclude(a => a.Question)
+                        .ThenInclude(pq => pq.Items)
                 .Include(s => s.Answers)
                     .ThenInclude(a => a.Question)
                         .ThenInclude(pq => pq.Rubric)
@@ -51,6 +62,8 @@ public sealed class SubmitMockExamSessionCommandHandler(
                 .Include(s => s.Answers)
                     .ThenInclude(a => a.Question)
                         .ThenInclude(pq => pq.Clo)
+                .Include(s => s.Answers)
+                    .ThenInclude(a => a.QuestionItem)
                 .Include(s => s.Answers)
                     .ThenInclude(a => a.AiEvaluations)
                         .ThenInclude(e => e.Details)
@@ -194,6 +207,12 @@ public sealed class SubmitMockExamSessionCommandHandler(
 
         // Giữ đúng thứ tự đề thi; follow-up đi sau câu chính cùng OrderIndex.
         var sessionAnswers = MockExamAnswerOrdering.OrderAnswers(session.Answers);
+        var resolvedStructure = await MockExamTwoTierHelper.ResolveSessionMockStructureAsync(
+            _context,
+            session,
+            cancellationToken);
+        var isTwoTierSession = resolvedStructure is not null
+            && MockExamTwoTierHelper.IsTwoTierBlueprint(session.Course, resolvedStructure);
         var newEvaluationsByAnswerId = new Dictionary<Guid, AiEvaluation>();
         var syncLock = new object();
 
@@ -218,10 +237,15 @@ public sealed class SubmitMockExamSessionCommandHandler(
             var q = a.Question;
             int orderIndex = a.OrderIndex > 0 ? a.OrderIndex : index + 1;
             bool isAnswered = !string.IsNullOrWhiteSpace(a.AnswerText) && (a.Status == "answered" || a.Status == "graded");
-            var displayTitle = a.IsFollowUp ? $"Câu hỏi phụ · {q.Title}" : q.Title;
+            var archetype = q.QuestionType?.ArchetypeCode ?? QuestionArchetype.OralStandard;
+            var questionItem = a.QuestionItem
+                ?? (a.QuestionItemId.HasValue ? q.Items?.FirstOrDefault(i => i.Id == a.QuestionItemId.Value) : null);
+            var displayTitle = a.IsFollowUp
+                ? $"Câu hỏi phụ · {q.Title}"
+                : (questionItem is not null ? $"{q.Title} · Câu {questionItem.OrderIndex}" : q.Title);
             var displayContent = a.IsFollowUp
                 ? (!string.IsNullOrWhiteSpace(a.PromptText) ? a.PromptText! : q.Content)
-                : q.Content;
+                : (questionItem is not null ? questionItem.PromptText : q.Content);
 
             if (!isAnswered)
             {
@@ -263,7 +287,13 @@ public sealed class SubmitMockExamSessionCommandHandler(
                     a.IsFollowUp,
                     a.Id,
                     a.ParentAnswerId,
-                    q.Clo?.CloCode
+                    q.Clo?.CloCode,
+                    a.QuestionItemId,
+                    a.InputModality,
+                    q.QuestionTypeId,
+                    q.QuestionType?.Code,
+                    q.QuestionType?.Name,
+                    q.QuestionType?.ArchetypeCode
                 );
 
                 return (a, emptyQuestionScore, (AiEvaluation?)null);
@@ -337,7 +367,13 @@ public sealed class SubmitMockExamSessionCommandHandler(
                     a.IsFollowUp,
                     a.Id,
                     a.ParentAnswerId,
-                    q.Clo?.CloCode
+                    q.Clo?.CloCode,
+                    a.QuestionItemId,
+                    a.InputModality,
+                    q.QuestionTypeId,
+                    q.QuestionType?.Code,
+                    q.QuestionType?.Name,
+                    q.QuestionType?.ArchetypeCode
                 );
 
                 return (a, cachedQuestionScoreDto, (AiEvaluation?)existingEval);
@@ -429,24 +465,84 @@ public sealed class SubmitMockExamSessionCommandHandler(
                 Weight = c.Weight
             }).ToList();
 
-            var gradingReq = new AiGradingRequest
+            AiGradingResult gradingResult;
+            if (string.Equals(archetype, QuestionArchetype.OralClozeReadAloud, StringComparison.OrdinalIgnoreCase))
             {
-                Transcript = a.AnswerText!,
-                QuestionContent = q.Content,
-                SampleAnswer = q.SampleAnswer ?? string.Empty,
-                CourseCode = session.Course?.Code,
-                QuestionImageUrl = q.ImageUrl,
-                QuestionImageDescription = q.ImageDescription,
-                IsFollowUp = a.IsFollowUp,
-                FollowUpPrompt = a.IsFollowUp ? a.PromptText : null,
-                FollowUpIndex = followUpOrdinal,
-                OriginalAnswerTranscript = a.IsFollowUp ? parentMainAnswer?.AnswerText : null,
-                PreviousFollowUpPrompts = previousFollowUpPrompts,
-                Criteria = criteriaList,
-                ThrowOnTransientFailure = true
-            };
+                var clozeOutcome = ClozeAnswerGradingHelper.Evaluate(
+                    q,
+                    questionItem,
+                    a.AnswerText,
+                    a.InputModality);
+                gradingResult = new AiGradingResult
+                {
+                    Score = clozeOutcome.Score,
+                    ConfidenceScore = 1.0m,
+                    IsSuspicious = false,
+                    CotTrace = clozeOutcome.CotTrace,
+                    Feedback = clozeOutcome.Feedback,
+                    FollowUpPrompt = null,
+                    Details = new List<GradingDetailDto>()
+                };
+            }
+            else
+            {
+                var questionContentForAi = q.Content;
+                var sampleAnswerForAi = q.SampleAnswer ?? string.Empty;
+                string? requestGradingMode = null;
+                string? slotScoringRuleNotes = null;
 
-            var gradingResult = await _aiGradingService.GradeAnswerAsync(gradingReq, cancellationToken);
+                if (string.Equals(archetype, QuestionArchetype.StimulusMultiOral, StringComparison.OrdinalIgnoreCase)
+                    && questionItem is not null)
+                {
+                    questionContentForAi =
+                        $"[NGỮ LIỆU CÂU HỎI GỐC]\n{q.Content}\n\n" +
+                        $"[CÂU HỎI CON #{questionItem.OrderIndex}]\n{questionItem.PromptText}";
+
+                    var sampleSegments = new List<string>();
+                    if (!string.IsNullOrWhiteSpace(questionItem.ExpectedAnswer))
+                    {
+                        sampleSegments.Add($"[ĐÁP ÁN CHUẨN CÂU HỎI CON #{questionItem.OrderIndex}]\n{questionItem.ExpectedAnswer.Trim()}");
+                    }
+                    if (!string.IsNullOrWhiteSpace(questionItem.ScoringNotes))
+                    {
+                        sampleSegments.Add($"[HƯỚNG DẪN CHẤM BỔ SUNG CÂU HỎI CON #{questionItem.OrderIndex}]\n{questionItem.ScoringNotes.Trim()}");
+                    }
+                    if (!string.IsNullOrWhiteSpace(q.SampleAnswer))
+                    {
+                        sampleSegments.Add($"[NGỮ LIỆU / TRANSCRIPT THAM KHẢO NGỮ LIỆU GỐC]\n{q.SampleAnswer.Trim()}");
+                    }
+
+                    sampleAnswerForAi = string.Join("\n\n", sampleSegments);
+                    requestGradingMode = SlotGradingMode.TranscriptRubric;
+                }
+                else if (string.Equals(archetype, QuestionArchetype.TextWriting, StringComparison.OrdinalIgnoreCase))
+                {
+                    requestGradingMode = SlotGradingMode.TextRubric;
+                    slotScoringRuleNotes = "Đánh giá bài viết Tiếng Anh theo đúng 4 tiêu chí Writing Rubric (Task Achievement / Coherence & Cohesion / Lexical Resource / Grammatical Range & Accuracy). Đây là bài viết văn bản (TEXT), không chấm phát âm hay giọng nói.";
+                }
+
+                var gradingReq = new AiGradingRequest
+                {
+                    Transcript = a.AnswerText!,
+                    QuestionContent = questionContentForAi,
+                    SampleAnswer = sampleAnswerForAi,
+                    CourseCode = session.Course?.Code,
+                    QuestionImageUrl = q.ImageUrl,
+                    QuestionImageDescription = q.ImageDescription,
+                    IsFollowUp = a.IsFollowUp,
+                    FollowUpPrompt = a.IsFollowUp ? a.PromptText : null,
+                    FollowUpIndex = followUpOrdinal,
+                    OriginalAnswerTranscript = a.IsFollowUp ? parentMainAnswer?.AnswerText : null,
+                    PreviousFollowUpPrompts = previousFollowUpPrompts,
+                    Criteria = criteriaList,
+                    QuestionArchetype = q.QuestionType is not null ? archetype : null,
+                    GradingMode = requestGradingMode,
+                    SlotScoringRuleNotes = slotScoringRuleNotes,
+                    ThrowOnTransientFailure = true
+                };
+
+                gradingResult = await _aiGradingService.GradeAnswerAsync(gradingReq, cancellationToken);
+            }
 
             var criterionScores = new List<MockExamCriterionScoreDto>();
             var evalDetails = new List<AiEvaluationDetail>();
@@ -610,7 +706,13 @@ public sealed class SubmitMockExamSessionCommandHandler(
                 a.IsFollowUp,
                 a.Id,
                 a.ParentAnswerId,
-                q.Clo?.CloCode
+                q.Clo?.CloCode,
+                a.QuestionItemId,
+                a.InputModality,
+                q.QuestionTypeId,
+                q.QuestionType?.Code,
+                q.QuestionType?.Name,
+                q.QuestionType?.ArchetypeCode
             );
 
             var aiEvaluation = new AiEvaluation
@@ -967,15 +1069,22 @@ public sealed class SubmitMockExamSessionCommandHandler(
             );
         }
 
-        // 4. Điểm tổng = trung bình các câu chính (đã bao gồm điểm tích lũy từ câu hỏi phụ)
+        // 4. Điểm tổng: nếu là 2 tầng thì quy đổi từng Slot theo MaxPoints về thang 10.00, ngược lại trung bình cộng các câu chính
         var mainResults = results.Where(r => !r.a.IsFollowUp).ToList();
         int totalQuestions = mainResults.Count;
         int answeredQuestions = mainResults.Count(r =>
             !string.IsNullOrWhiteSpace(r.a.AnswerText) &&
             (r.a.Status == "answered" || r.a.Status == "graded"));
 
+        List<MockExamSectionScorecardDto>? sectionBreakdowns = null;
         decimal totalScore = 0.0m;
-        if (totalQuestions > 0)
+        if (isTwoTierSession)
+        {
+            (sectionBreakdowns, totalScore) = MockExamTwoTierHelper.BuildSectionBreakdowns(
+                resolvedStructure!,
+                mainResults.Select(r => (r.a, r.score)).ToList());
+        }
+        else if (totalQuestions > 0)
         {
             var sumScores = mainResults.Sum(r => r.score.Score);
             totalScore = Math.Round(sumScores / totalQuestions, 2, MidpointRounding.AwayFromZero);
@@ -1163,6 +1272,22 @@ public sealed class SubmitMockExamSessionCommandHandler(
                     .Where(c => !string.IsNullOrWhiteSpace(c))
                     .Distinct(StringComparer.OrdinalIgnoreCase));
 
+            var phase1QuestionsById = sessionAnswers
+                .Where(a => a.Question is not null)
+                .Select(a => a.Question!)
+                .DistinctBy(q => q.Id)
+                .ToDictionary(q => q.Id);
+            var orderedCommittedAnswers = MockExamAnswerOrdering.OrderAnswers(trackedSession.Answers);
+            var sectionDtos = isTwoTierSession
+                ? await MockExamTwoTierHelper.BuildSectionsDtoAsync(
+                    resolvedStructure!,
+                    orderedCommittedAnswers,
+                    _storageService,
+                    trackedSession.CourseId,
+                    lockCt,
+                    phase1QuestionsById)
+                : null;
+
             var scorecard = new MockExamScorecardDto(
                 SessionId: trackedSession.Id,
                 CourseId: trackedSession.CourseId,
@@ -1180,7 +1305,9 @@ public sealed class SubmitMockExamSessionCommandHandler(
                 CloCode: string.IsNullOrWhiteSpace(summaryCloCode) ? null : summaryCloCode,
                 TranscriptBufferSeconds: transcriptBufferSeconds,
                 MaxFollowUps: maxFollowUps,
-                ExamInputMode: CourseLearningPolicyHelper.NormalizeExamInputMode(trackedSession.Course?.ExamInputMode)
+                ExamInputMode: CourseLearningPolicyHelper.NormalizeExamInputMode(trackedSession.Course?.ExamInputMode),
+                SectionBreakdowns: sectionBreakdowns,
+                Sections: sectionDtos
             );
 
             return Result<MockExamScorecardDto>.Success(scorecard);

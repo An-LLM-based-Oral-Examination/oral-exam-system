@@ -124,15 +124,44 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                         return Result<ExamTicketResponse>.Failure(OfficialExamErrors.ShiftClosed);
                     }
 
-                    var isRecoveryCheckIn = string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.OrdinalIgnoreCase)
-                        && (!string.IsNullOrWhiteSpace(ticket.DeviceId)
-                            || ticket.DeviceUnlockCount > 0
-                            || ticket.ExamStartedAt.HasValue);
-                    var inWindow = ExamShiftWindow.ContainsPreShiftCheckInWindow(ticket.Shift, request.AtUtc)
-                        || (isRecoveryCheckIn && ExamShiftWindow.CanReconnect(ticket, request.AtUtc));
-                    if (!inWindow)
+                    var nowAtUtc = TicketSectionClockHelper.AsUtc(request.AtUtc);
+                    if (string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase))
                     {
-                        return Result<ExamTicketResponse>.Failure(OfficialExamErrors.ShiftNotOpen);
+                        if (ticket.Shift.StartTime != default)
+                        {
+                            if (nowAtUtc < ExamShiftWindow.AttendanceOpensAtUtc(ticket.Shift))
+                            {
+                                return Result<ExamTicketResponse>.Failure(OfficialExamErrors.AttendanceWindowNotOpen);
+                            }
+
+                            if (nowAtUtc > ExamShiftWindow.AttendanceClosesAtUtc(ticket.Shift))
+                            {
+                                return Result<ExamTicketResponse>.Failure(OfficialExamErrors.AttendanceWindowClosed);
+                            }
+                        }
+
+                        if (ticket.Shift.EndTime != default && nowAtUtc >= TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime))
+                        {
+                            return Result<ExamTicketResponse>.Failure(OfficialExamErrors.ShiftClosed);
+                        }
+                    }
+                    else
+                    {
+                        var isRecoveryCheckIn = string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.OrdinalIgnoreCase)
+                            && (!string.IsNullOrWhiteSpace(ticket.DeviceId)
+                                || ticket.DeviceUnlockCount > 0
+                                || ticket.ExamStartedAt.HasValue);
+                        var inWindow = ExamShiftWindow.ContainsPreShiftCheckInWindow(ticket.Shift, request.AtUtc)
+                            || (isRecoveryCheckIn && ExamShiftWindow.CanReconnect(ticket, request.AtUtc));
+                        if (!inWindow)
+                        {
+                            if (ticket.Shift.StartTime != default && nowAtUtc < ExamShiftWindow.AttendanceOpensAtUtc(ticket.Shift))
+                            {
+                                return Result<ExamTicketResponse>.Failure(OfficialExamErrors.AttendanceWindowNotOpen);
+                            }
+
+                            return Result<ExamTicketResponse>.Failure(OfficialExamErrors.ShiftNotOpen);
+                        }
                     }
 
                     if (normalizedDeviceId is null)
@@ -172,15 +201,12 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                                     _context,
                                     ticket.Shift,
                                     ct);
-                                if (resolvedSet is null)
+                                if (resolvedSet is not null)
                                 {
-                                    return Result<ExamTicketResponse>.Failure(
-                                        $"CONFLICT: {OfficialExamErrors.NoAvailableExamSet}");
+                                    ticket.SessionSetId = resolvedSet.Id;
+                                    resolvedExamSetId = resolvedSet.ExamSetId;
+                                    resolvedExamSetCode = resolvedSet.ExamSet?.SetCode;
                                 }
-
-                                ticket.SessionSetId = resolvedSet.Id;
-                                resolvedExamSetId = resolvedSet.ExamSetId;
-                                resolvedExamSetCode = resolvedSet.ExamSet?.SetCode;
                             }
 
                             if (hasNormalizedRemoteIp)
@@ -259,15 +285,12 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                                 _context,
                                 ticket.Shift,
                                 ct);
-                            if (resolvedSet is null)
+                            if (resolvedSet is not null)
                             {
-                                return Result<ExamTicketResponse>.Failure(
-                                    $"CONFLICT: {OfficialExamErrors.NoAvailableExamSet}");
+                                ticket.SessionSetId = resolvedSet.Id;
+                                resolvedExamSetId = resolvedSet.ExamSetId;
+                                resolvedExamSetCode = resolvedSet.ExamSet?.SetCode;
                             }
-
-                            ticket.SessionSetId = resolvedSet.Id;
-                            resolvedExamSetId = resolvedSet.ExamSetId;
-                            resolvedExamSetCode = resolvedSet.ExamSet?.SetCode;
                         }
 
                         if (hasNormalizedRemoteIp)
@@ -376,15 +399,12 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                             _context,
                             ticket.Shift,
                             ct);
-                        if (resolvedSet is null)
+                        if (resolvedSet is not null)
                         {
-                            return Result<ExamTicketResponse>.Failure(
-                                $"CONFLICT: {OfficialExamErrors.NoAvailableExamSet}");
+                            ticket.SessionSetId = resolvedSet.Id;
+                            resolvedExamSetId = resolvedSet.ExamSetId;
+                            resolvedExamSetCode = resolvedSet.ExamSet?.SetCode;
                         }
-
-                        ticket.SessionSetId = resolvedSet.Id;
-                        resolvedExamSetId = resolvedSet.ExamSetId;
-                        resolvedExamSetCode = resolvedSet.ExamSet?.SetCode;
                     }
 
                     if (hasNormalizedRemoteIp)
@@ -446,9 +466,11 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
             && string.Equals(ticket.DirectCheckInVerificationStatus, DirectCheckInVerificationStatus.Confirmed, StringComparison.Ordinal));
 
     private static bool CanExposeMediaForShift(StudentExamTicket ticket, TicketSectionClockOutcome sync, DateTime nowUtc) =>
-        ticket.Shift.IsExamPublished
+        ticket.ExamStartedAt.HasValue
+        && ticket.Shift.IsExamPublished
         && string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
         && (ticket.Shift.StartTime == default || nowUtc >= TicketSectionClockHelper.AsUtc(ticket.Shift.StartTime))
+        && (ticket.Shift.EndTime == default || nowUtc < TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime))
         && !ticket.IsLocked
         && !sync.AutoSubmittedOnTimeout
         && string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal);

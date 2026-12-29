@@ -38,7 +38,8 @@ public sealed record SubmitOfficialExamResponse(
     string Status,
     DateTime SubmittedAt,
     int SubmissionCount,
-    bool IsKioskLocked = true);
+    bool IsKioskLocked = true,
+    IReadOnlyList<RequiredAnswerReceipt>? RequiredAnswers = null);
 
 public sealed record OfflineSeal(string Key, long ElapsedMs, string Signature);
 

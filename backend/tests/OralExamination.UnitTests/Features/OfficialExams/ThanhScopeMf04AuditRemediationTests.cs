@@ -270,7 +270,7 @@ public sealed class ThanhScopeMf04AuditRemediationTests
         var session = new OfficialExamSession { Id = Guid.NewGuid(), SemesterId = semester.Id, CourseId = course.Id, ExamStructureId = structure.Id, Title = "FE", ExamDate = new DateOnly(2026, 12, 23), CreatedBy = officer.Id };
         var sessionSet = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = session.Id, SemesterId = semester.Id, CourseId = course.Id, ExamSetId = examSet.Id, StructureId = structure.Id, HandedOverBy = officer.Id };
         var candidate = new OfficialExamCandidate { Id = Guid.NewGuid(), SessionId = session.Id, StudentId = student.Id, ImportedBy = officer.Id };
-        var shift = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca 1", RoomLab = "R1", StartTime = now.AddMinutes(-35), EndTime = now.AddMinutes(-5), Status = "in_progress", IsExamPublished = true };
+        var shift = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca 1", RoomLab = "R1", StartTime = now.AddMinutes(-35), EndTime = now.AddMinutes(-1), Status = "in_progress", IsExamPublished = true };
         var ticket = new StudentExamTicket
         {
             Id = Guid.NewGuid(),
@@ -1150,36 +1150,35 @@ public sealed class ThanhScopeMf04AuditRemediationTests
         resumedTicket.CompensatedSeconds.Should().Be(600);
         resumedTicket.ExamDeadlineUtc.Should().Be(ca1Start.AddMinutes(55)); // 08:55 <= ca1End (09:00), không bị cắt bởi ca kế hay vượt Shift.EndTime
 
-        // Bảo toàn kiểm chứng tương thích dữ liệu bù giờ cũ trong DB (09:05 deadline + 2m grace + 15m turnaround = 09:22):
+        // Gói 2: Bù giờ không vượt trần Shift.EndTime nên tổng thời gian chiếm dụng tối đa là ca1End + 2m grace + 15m turnaround = 09:17!
         var trackedLegacyCompTicket = await db.StudentExamTickets.SingleAsync(t => t.Id == ticket.Id);
         trackedLegacyCompTicket.CompensatedSeconds = 300;
         trackedLegacyCompTicket.ExamDeadlineUtc = ca1End.AddMinutes(5);
         await db.SaveChangesAsync();
 
-        // 09:05 deadline + 2 minutes for submission + 15 minutes turnaround = 09:22.
         var openHandler = new OpenExamShiftCommandHandler(db, new OpenExamShiftCommandValidator());
         var overlapCompensated = await openHandler.Handle(new OpenExamShiftCommand(
-            officer.Id, session.Id, "Ca 2 De Gio Bu", "Lab 101",
-            ca1End.AddMinutes(4), ca1End.AddMinutes(64),
+            officer.Id, session.Id, "Ca 2 De Gio Ca 1", "Lab 101",
+            ca1End.AddMinutes(-10), ca1End.AddMinutes(50),
             p3.Id, sharedExaminer.Id, 24), CancellationToken.None);
         overlapCompensated.IsSuccess.Should().BeFalse();
         overlapCompensated.Error.Should().Contain("CONFLICT");
 
         var turnaroundBlocked = await openHandler.Handle(new OpenExamShiftCommand(
             officer.Id, session.Id, "Ca 2 Thieu Dem 15p", "Lab 101",
-            ca1End.AddMinutes(21), ca1End.AddMinutes(81),
+            ca1End.AddMinutes(10), ca1End.AddMinutes(70),
             p3.Id, sharedExaminer.Id, 24), CancellationToken.None);
         turnaroundBlocked.IsSuccess.Should().BeFalse();
         turnaroundBlocked.Error.Should().Contain("CONFLICT");
         turnaroundBlocked.Error.Should().Contain("15 phút");
 
-        var afterCompensatedOk = await openHandler.Handle(new OpenExamShiftCommand(
-            officer.Id, session.Id, "Ca 2 Sau Gio Bu + 15p", "Lab 101",
-            ca1End.AddMinutes(22), ca1End.AddMinutes(82),
+        var afterShiftEndOk = await openHandler.Handle(new OpenExamShiftCommand(
+            officer.Id, session.Id, "Ca 2 Sau Ca 1 + 17p", "Lab 101",
+            ca1End.AddMinutes(17), ca1End.AddMinutes(77),
             p3.Id, sharedExaminer.Id, 24), CancellationToken.None);
-        afterCompensatedOk.IsSuccess.Should().BeTrue(afterCompensatedOk.Error);
+        afterShiftEndOk.IsSuccess.Should().BeTrue(afterShiftEndOk.Error);
 
-        // The proctor starting at 09:15 cannot meet the 15-minute turnaround from 09:07.
+        // Proctor vẫn phải cách 15 phút từ ca1End (+2m grace = 09:02) -> 09:15 không đạt!
         var p3ConflictShift = new RealExamSessionShift
         {
             Id = Guid.NewGuid(),
@@ -1196,10 +1195,10 @@ public sealed class ThanhScopeMf04AuditRemediationTests
         db.RealExamSessionShifts.Add(p3ConflictShift);
         await db.SaveChangesAsync();
 
-        var reassignBlockedByCompensated = await new ReassignExamShiftStaffCommandHandler(db, new FakeTimeProvider(ca1Start.AddMinutes(50)))
-            .Handle(new ReassignExamShiftStaffCommand(officer.Id, UserRole.ExaminationOfficer, lab101ShiftId, p3.Id, sharedExaminer.Id, "Đổi GT test bù giờ"), CancellationToken.None);
-        reassignBlockedByCompensated.IsSuccess.Should().BeFalse();
-        reassignBlockedByCompensated.Error.Should().StartWith("CONFLICT:");
+        var reassignBlockedByTurnaround = await new ReassignExamShiftStaffCommandHandler(db, new FakeTimeProvider(ca1Start.AddMinutes(50)))
+            .Handle(new ReassignExamShiftStaffCommand(officer.Id, UserRole.ExaminationOfficer, lab101ShiftId, p3.Id, sharedExaminer.Id, "Đổi GT test turnaround"), CancellationToken.None);
+        reassignBlockedByTurnaround.IsSuccess.Should().BeFalse();
+        reassignBlockedByTurnaround.Error.Should().StartWith("CONFLICT:");
 
         // 3c. P0-1 (Red-Team): Recovery on a shift with ProctorUserId == null must NOT throw InvalidOperationException
         var nullProctorShift = new RealExamSessionShift
@@ -1258,12 +1257,12 @@ public sealed class ThanhScopeMf04AuditRemediationTests
         nullProctorResume.IsSuccess.Should().BeTrue(nullProctorResume.Error);
         nullProctorTicket.CompensatedSeconds.Should().Be(0, "approval without system evidence grants no time");
 
-        // 4. P1-3: GetOfficialExamBusySchedules includes completed shifts AND compensated EndTime (+2m grace)
+        // 4. P1-3: GetOfficialExamBusySchedules includes completed shifts AND Shift.EndTime (Gói 2: clamped at Shift.EndTime)
         var busyRes = await new GetOfficialExamBusySchedulesQueryHandler(db)
             .Handle(new GetOfficialExamBusySchedulesQuery(officer.Id, UserRole.ExaminationOfficer, semester.Id), CancellationToken.None);
         busyRes.IsSuccess.Should().BeTrue(busyRes.Error);
         busyRes.Value.Should().Contain(b => b.ShiftId == completedNextShift.Id);
-        busyRes.Value.Single(b => b.ShiftId == lab101ShiftId).EndTime.Should().Be(ca1End.AddMinutes(7));
+        busyRes.Value.Single(b => b.ShiftId == lab101ShiftId).EndTime.Should().Be(ca1End);
 
         // 5. P1-4: Cancelling a shift via UpdateExamShiftStatus requires a non-empty reason
         var statusHandler = new UpdateExamShiftStatusCommandHandler(db);

@@ -17,11 +17,13 @@ namespace OralExamination.Application.Features.OfficialExams.Commands.UpdateOffi
 
 public sealed class UpdateOfficialExamSessionCommandHandler(
     IApplicationDbContext context,
-    IValidator<UpdateOfficialExamSessionCommand>? validator = null)
+    IValidator<UpdateOfficialExamSessionCommand>? validator = null,
+    TimeProvider? clock = null)
     : IRequestHandler<UpdateOfficialExamSessionCommand, Result<OfficialExamSessionResponse>>
 {
     private readonly IValidator<UpdateOfficialExamSessionCommand> _validator =
         validator ?? new UpdateOfficialExamSessionCommandValidator();
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public async Task<Result<OfficialExamSessionResponse>> Handle(
         UpdateOfficialExamSessionCommand request,
@@ -117,7 +119,8 @@ public sealed class UpdateOfficialExamSessionCommandHandler(
                 context,
                 effectiveSemesterId,
                 session.CourseId,
-                cancellationToken);
+                cancellationToken,
+                _clock);
             if (semesterOpenError is not null)
             {
                 return Result<OfficialExamSessionResponse>.Failure(semesterOpenError);
@@ -136,6 +139,31 @@ public sealed class UpdateOfficialExamSessionCommandHandler(
             {
                 return Result<OfficialExamSessionResponse>.Failure(
                     $"UNPROCESSABLE: Ngày thi ({request.ExamDate:dd/MM/yyyy}) phải nằm trong khoảng thời gian học kỳ {semester.Code} ({semester.StartDate:dd/MM/yyyy} – {semester.EndDate:dd/MM/yyyy}).");
+            }
+        }
+
+        if (request.ExamDate != session.ExamDate)
+        {
+            var nowUtc = _clock.GetUtcNow().UtcDateTime;
+            var startedOrPastShiftStartTimes = await context.RealExamSessionShifts
+                .AsNoTracking()
+                .Where(sh => sh.SessionId == session.Id
+                    && sh.Status.ToLower() != ExamShiftWindow.Cancelled
+                    && sh.StartTime != default
+                    && sh.StartTime <= nowUtc)
+                .Select(sh => sh.StartTime)
+                .ToListAsync(cancellationToken);
+
+            if (startedOrPastShiftStartTimes.Count > 0)
+            {
+                var earliestShiftDateVn = startedOrPastShiftStartTimes
+                    .Select(st => DateOnly.FromDateTime(OfficialExamSchedulingHelper.NormalizeUtc(st) + OfficialExamSchedulingHelper.VietnamUtcOffset))
+                    .Min();
+                if (request.ExamDate > earliestShiftDateVn)
+                {
+                    return Result<OfficialExamSessionResponse>.Failure(
+                        $"CONFLICT: EXAM_DATE_CONFLICTS_WITH_SHIFTS: Ngày bắt đầu đợt thi mới ({request.ExamDate:dd/MM/yyyy}) không được muộn hơn ca thi đã tới giờ bắt đầu trong đợt ({earliestShiftDateVn:dd/MM/yyyy}). Vui lòng dời lịch ca thi sang tương lai trước.");
+                }
             }
         }
 

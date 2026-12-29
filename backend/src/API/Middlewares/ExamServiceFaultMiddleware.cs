@@ -120,12 +120,7 @@ public sealed class ExamServiceFaultMiddleware(
             DateTime? windowCeiling = null;
             if (shiftEndTime.HasValue && shiftEndTime.Value != default)
             {
-                var shiftEndUtc = TicketSectionClockHelper.AsUtc(shiftEndTime.Value);
-                windowCeiling = ticket.CompensatedSeconds > 0
-                    && ticket.ExamDeadlineUtc.HasValue
-                    && TicketSectionClockHelper.AsUtc(ticket.ExamDeadlineUtc.Value) > shiftEndUtc
-                    ? TicketSectionClockHelper.AsUtc(ticket.ExamDeadlineUtc.Value)
-                    : shiftEndUtc;
+                windowCeiling = TicketSectionClockHelper.AsUtc(shiftEndTime.Value);
             }
             else if (ticket.ExamDeadlineUtc.HasValue)
             {

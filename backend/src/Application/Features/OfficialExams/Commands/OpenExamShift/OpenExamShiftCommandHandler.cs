@@ -18,13 +18,16 @@ public sealed class OpenExamShiftCommandHandler : IRequestHandler<OpenExamShiftC
 {
     private readonly IApplicationDbContext _context;
     private readonly IValidator<OpenExamShiftCommand> _validator;
+    private readonly TimeProvider _clock;
 
     public OpenExamShiftCommandHandler(
         IApplicationDbContext context,
-        IValidator<OpenExamShiftCommand> validator)
+        IValidator<OpenExamShiftCommand> validator,
+        TimeProvider? clock = null)
     {
         _context = context;
         _validator = validator;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public async Task<Result<ExamShiftResponse>> Handle(OpenExamShiftCommand request, CancellationToken cancellationToken)
@@ -41,11 +44,17 @@ public sealed class OpenExamShiftCommandHandler : IRequestHandler<OpenExamShiftC
             return Result<ExamShiftResponse>.Failure(OfficialExamErrors.Forbidden);
         }
 
+        var nowUtc = _clock.GetUtcNow().UtcDateTime;
         var startTimeUtc = OfficialExamSchedulingHelper.NormalizeUtc(request.StartTime);
         var endTimeUtc = OfficialExamSchedulingHelper.NormalizeUtc(request.EndTime);
-        if (endTimeUtc <= DateTime.UtcNow)
+        if (endTimeUtc <= nowUtc)
         {
             return Result<ExamShiftResponse>.Failure("BAD_REQUEST: Giờ kết thúc ca thi phải ở trong tương lai.");
+        }
+
+        if (startTimeUtc <= nowUtc)
+        {
+            return Result<ExamShiftResponse>.Failure("BAD_REQUEST: SHIFT_START_IN_PAST: Giờ bắt đầu ca thi mới phải ở trong tương lai.");
         }
 
         return await _context.ExecuteOfficialShiftScheduleBatchAsync(
@@ -74,7 +83,8 @@ public sealed class OpenExamShiftCommandHandler : IRequestHandler<OpenExamShiftC
                     _context,
                     session.SemesterId,
                     session.CourseId,
-                    ct);
+                    ct,
+                    _clock);
                 if (semesterOpenError is not null)
                 {
                     return Result<ExamShiftResponse>.Failure(semesterOpenError);
@@ -187,11 +197,13 @@ public sealed class OpenExamShiftCommandHandler : IRequestHandler<OpenExamShiftC
                         : (candidateCount > 0 ? Math.Max(demand.Minimum, demand.Suggested) : demand.Minimum);
                     if (requiredForNewShift > requested)
                     {
+                        var isEditableSessionStage = string.Equals(session.Status, "scheduled", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(session.Status, "in_progress", StringComparison.OrdinalIgnoreCase);
                         if (session.ExamDistributionMode == ExamDistributionModes.SharedPerShift
-                            && string.Equals(session.Status, "scheduled", StringComparison.OrdinalIgnoreCase)
-                            && !hasPublishedShift)
+                            && isEditableSessionStage)
                         {
                             var hasActiveHandover = session.HandedOverAt.HasValue
+                                || hasPublishedShift
                                 || await _context.OfficialExamSessionSets.AsNoTracking()
                                     .AnyAsync(ss => ss.SessionId == session.Id && ss.RevokedAt == null, ct);
                             if (!hasActiveHandover)
@@ -241,10 +253,18 @@ public sealed class OpenExamShiftCommandHandler : IRequestHandler<OpenExamShiftC
                         }
                         else
                         {
-                            var message = session.ExamDistributionMode == ExamDistributionModes.SharedPerShift
-                                ? $"CONFLICT: Cần ít nhất {demand.Minimum} bộ đề cho {demand.Minimum} ca thi. Số bộ đề đã yêu cầu là {requested}."
-                                : $"CONFLICT: Cần ít nhất {requiredForNewShift} bộ đề cho chế độ phát đề riêng từng sinh viên (UNIQUE_PER_STUDENT) với lịch thi mới. Số bộ đề đã yêu cầu là {requested}.";
-                            return Result<ExamShiftResponse>.Failure(message);
+                            var hasSystemFaultCancelledHistory = isEditableSessionStage
+                                && await _context.AuditLogs.AsNoTracking()
+                                    .AnyAsync(a => a.EntityName == "official_exam_sessions"
+                                        && a.EntityId == session.Id
+                                        && a.Action == UpdateExamShiftStatus.UpdateExamShiftStatusCommandHandler.ExposedExamSetAuditAction, ct);
+                            if (!hasSystemFaultCancelledHistory)
+                            {
+                                var message = session.ExamDistributionMode == ExamDistributionModes.SharedPerShift
+                                    ? $"CONFLICT: Cần ít nhất {demand.Minimum} bộ đề cho {demand.Minimum} ca thi. Số bộ đề đã yêu cầu là {requested}."
+                                    : $"CONFLICT: Cần ít nhất {requiredForNewShift} bộ đề cho chế độ phát đề riêng từng sinh viên (UNIQUE_PER_STUDENT) với lịch thi mới. Số bộ đề đã yêu cầu là {requested}.";
+                                return Result<ExamShiftResponse>.Failure(message);
+                            }
                         }
                     }
                 }

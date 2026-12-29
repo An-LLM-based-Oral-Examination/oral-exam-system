@@ -8,6 +8,7 @@ using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.InClassShifts.Commands.EnterInClassShift;
 using OralExamination.Domain.Entities;
+using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.InClassShifts;
 
@@ -33,26 +34,24 @@ public static class InClassShiftAutoSubmit
     {
         var closedGraceCutoff = DateTime.UtcNow - InClassShiftLifecycle.ClosedAnswerGrace;
 
-        var candidateKeys = await context.InClassShiftParticipants
+        var candidates = await context.InClassShiftParticipants
             .AsNoTracking()
             .Where(participant => !ImmutableStatuses.Contains(participant.Status))
-            .Where(participant => participant.Status != "SUBMITTED" ||
-                context.InClassExamSubmissions.Count(submission =>
-                    submission.ShiftId == participant.ShiftId &&
-                    submission.StudentId == participant.StudentId &&
-                    !submission.IsFollowUp) <
-                context.InClassExamShifts
-                    .Where(shift => shift.Id == participant.ShiftId)
-                    .Select(shift => shift.TotalQuestionsPerStudent)
-                    .First())
             .Where(participant => context.InClassExamShifts.Any(shift =>
                 shift.Id == participant.ShiftId &&
                 shift.Status == "CLOSED" &&
                 !shift.IsLocked &&
                 (shiftId == null || shift.Id == shiftId) &&
                 (!respectClosedGrace || (shift.UpdatedAt ?? shift.EndTime) <= closedGraceCutoff)))
-            .Select(participant => new ParticipantKey(participant.ShiftId, participant.StudentId))
+            .Select(participant => new CandidateParticipantProjection(
+                participant.ShiftId,
+                participant.StudentId,
+                participant.Status,
+                participant.AssignedQuestionId,
+                participant.AssignedQuestionIdsJson))
             .ToListAsync(cancellationToken);
+
+        var candidateKeys = await FilterCandidatesMissingRequiredSlotsAsync(context, candidates, cancellationToken);
 
         return await FinalizeParticipantKeysAsync(context, gradingQueue, candidateKeys, cancellationToken);
     }
@@ -94,26 +93,25 @@ public static class InClassShiftAutoSubmit
         var participantsQuery = context.InClassShiftParticipants
             .AsNoTracking()
             .Where(participant => openShiftIds.Contains(participant.ShiftId))
-            .Where(participant => !ImmutableStatuses.Contains(participant.Status))
-            .Where(participant => participant.Status != "SUBMITTED" ||
-                context.InClassExamSubmissions.Count(submission =>
-                    submission.ShiftId == participant.ShiftId &&
-                    submission.StudentId == participant.StudentId &&
-                    !submission.IsFollowUp) <
-                context.InClassExamShifts
-                    .Where(shift => shift.Id == participant.ShiftId)
-                    .Select(shift => shift.TotalQuestionsPerStudent)
-                    .First());
+            .Where(participant => !ImmutableStatuses.Contains(participant.Status));
         if (studentId.HasValue)
         {
             participantsQuery = participantsQuery.Where(participant => participant.StudentId == studentId.Value);
         }
 
         var participants = await participantsQuery
-            .Select(participant => new { participant.ShiftId, participant.StudentId, participant.JoinedAt })
+            .Select(participant => new
+            {
+                participant.ShiftId,
+                participant.StudentId,
+                participant.Status,
+                participant.JoinedAt,
+                participant.AssignedQuestionId,
+                participant.AssignedQuestionIdsJson
+            })
             .ToListAsync(cancellationToken);
 
-        var expiredKeys = participants
+        var expiredCandidates = participants
             .Where(participant =>
             {
                 if (!shiftTimingById.TryGetValue(participant.ShiftId, out var timing))
@@ -128,8 +126,15 @@ public static class InClassShiftAutoSubmit
                 var cutoff = respectGrace ? endsAt.Add(InClassShiftLifecycle.ClosedAnswerGrace) : endsAt;
                 return utcNow >= cutoff;
             })
-            .Select(participant => new ParticipantKey(participant.ShiftId, participant.StudentId))
+            .Select(participant => new CandidateParticipantProjection(
+                participant.ShiftId,
+                participant.StudentId,
+                participant.Status,
+                participant.AssignedQuestionId,
+                participant.AssignedQuestionIdsJson))
             .ToList();
+
+        var expiredKeys = await FilterCandidatesMissingRequiredSlotsAsync(context, expiredCandidates, cancellationToken);
 
         return await FinalizeParticipantKeysAsync(context, gradingQueue, expiredKeys, cancellationToken);
     }
@@ -224,16 +229,16 @@ public static class InClassShiftAutoSubmit
             return created;
         }
 
-        var existingQuestionIds = await context.InClassExamSubmissions
+        var existingMainSlots = await context.InClassExamSubmissions
             .AsNoTracking()
             .Where(submission =>
                 submission.ShiftId == participant.ShiftId &&
                 submission.StudentId == participant.StudentId &&
                 !submission.IsFollowUp)
-            .Select(submission => submission.QuestionId)
+            .Select(submission => new InClassRequiredSlot(submission.QuestionId, submission.QuestionItemId))
             .ToListAsync(cancellationToken);
 
-        var answered = existingQuestionIds.ToHashSet();
+        var answeredSlots = existingMainSlots.ToHashSet();
         var utcNow = DateTime.UtcNow;
 
         var assigned = EnterInClassShiftCommandHandler.ParseGuidList(participant.AssignedQuestionIdsJson);
@@ -242,12 +247,61 @@ public static class InClassShiftAutoSubmit
             assigned.Add(participant.AssignedQuestionId.Value);
         }
 
+        var questionsById = assigned.Count == 0
+            ? new Dictionary<Guid, PracticeQuestion>()
+            : await context.PracticeQuestions
+                .AsNoTracking()
+                .Include(q => q.QuestionType)
+                .Include(q => q.Items)
+                .AsSplitQuery()
+                .Where(q => assigned.Contains(q.Id))
+                .ToDictionaryAsync(q => q.Id, cancellationToken);
+
         foreach (var questionId in assigned)
         {
-            if (!answered.Add(questionId))
+            questionsById.TryGetValue(questionId, out var question);
+            var archetype = question?.QuestionType?.ArchetypeCode ?? QuestionArchetype.OralStandard;
+
+            if (question is not null &&
+                string.Equals(archetype, QuestionArchetype.StimulusMultiOral, StringComparison.OrdinalIgnoreCase) &&
+                question.Items is { Count: > 0 })
+            {
+                foreach (var item in question.Items.OrderBy(i => i.OrderIndex))
+                {
+                    if (!answeredSlots.Add(new InClassRequiredSlot(questionId, item.Id)))
+                    {
+                        continue;
+                    }
+
+                    var itemSubmission = new InClassExamSubmission
+                    {
+                        Id = Guid.NewGuid(),
+                        ShiftId = participant.ShiftId,
+                        StudentId = participant.StudentId,
+                        QuestionId = questionId,
+                        QuestionItemId = item.Id,
+                        InputModality = "VOICE",
+                        IsFollowUp = false,
+                        FollowUpIndex = 0,
+                        Transcript = string.Empty,
+                        Status = "SUBMITTED",
+                        SubmittedAt = utcNow
+                    };
+                    context.InClassExamSubmissions.Add(itemSubmission);
+                    created.Add(itemSubmission);
+                }
+
+                continue;
+            }
+
+            if (!answeredSlots.Add(new InClassRequiredSlot(questionId, null)))
             {
                 continue;
             }
+
+            var defaultModality = string.Equals(archetype, QuestionArchetype.TextWriting, StringComparison.OrdinalIgnoreCase)
+                ? "TEXT"
+                : "VOICE";
 
             var submission = new InClassExamSubmission
             {
@@ -255,6 +309,8 @@ public static class InClassShiftAutoSubmit
                 ShiftId = participant.ShiftId,
                 StudentId = participant.StudentId,
                 QuestionId = questionId,
+                QuestionItemId = null,
+                InputModality = defaultModality,
                 IsFollowUp = false,
                 FollowUpIndex = 0,
                 Transcript = string.Empty,
@@ -293,7 +349,9 @@ public static class InClassShiftAutoSubmit
                 AnswerText = submission.Transcript,
                 IsFollowUp = false,
                 TaskType = "InClass",
-                InClassSubmissionId = submission.Id
+                InClassSubmissionId = submission.Id,
+                QuestionItemId = submission.QuestionItemId,
+                InputModality = submission.InputModality
             }, cancellationToken);
         }
     }
@@ -361,7 +419,105 @@ public static class InClassShiftAutoSubmit
         return totalCreated;
     }
 
+    private static async Task<List<ParticipantKey>> FilterCandidatesMissingRequiredSlotsAsync(
+        IApplicationDbContext context,
+        IReadOnlyList<CandidateParticipantProjection> candidates,
+        CancellationToken cancellationToken)
+    {
+        if (candidates.Count == 0)
+        {
+            return [];
+        }
+
+        var nonSubmittedKeys = new List<ParticipantKey>();
+        var submittedCandidates = new List<(CandidateParticipantProjection Candidate, List<Guid> AssignedIds)>();
+
+        foreach (var candidate in candidates)
+        {
+            if (!string.Equals(candidate.Status, "SUBMITTED", StringComparison.OrdinalIgnoreCase))
+            {
+                nonSubmittedKeys.Add(new ParticipantKey(candidate.ShiftId, candidate.StudentId));
+                continue;
+            }
+
+            var assignedIds = EnterInClassShiftCommandHandler.ParseGuidList(candidate.AssignedQuestionIdsJson);
+            if (assignedIds.Count == 0 && candidate.AssignedQuestionId.HasValue)
+            {
+                assignedIds.Add(candidate.AssignedQuestionId.Value);
+            }
+
+            submittedCandidates.Add((candidate, assignedIds));
+        }
+
+        if (submittedCandidates.Count == 0)
+        {
+            return nonSubmittedKeys;
+        }
+
+        var allAssignedQuestionIds = submittedCandidates
+            .SelectMany(x => x.AssignedIds)
+            .Distinct()
+            .ToList();
+
+        var multiItemIdsByQuestion = await InClassScoreAggregator.LoadMultiItemIdsByQuestionAsync(
+            context,
+            allAssignedQuestionIds,
+            cancellationToken);
+
+        var submittedShiftIds = submittedCandidates.Select(x => x.Candidate.ShiftId).Distinct().ToList();
+        var submittedStudentIds = submittedCandidates.Select(x => x.Candidate.StudentId).Distinct().ToList();
+
+        var existingMainSubs = await context.InClassExamSubmissions
+            .AsNoTracking()
+            .Where(s =>
+                submittedShiftIds.Contains(s.ShiftId) &&
+                submittedStudentIds.Contains(s.StudentId) &&
+                !s.IsFollowUp)
+            .Select(s => new { s.ShiftId, s.StudentId, s.QuestionId, s.QuestionItemId })
+            .ToListAsync(cancellationToken);
+
+        var submittedSlotsByKey = existingMainSubs
+            .GroupBy(s => new ParticipantKey(s.ShiftId, s.StudentId))
+            .ToDictionary(
+                g => g.Key,
+                g => g.Select(x => new InClassRequiredSlot(x.QuestionId, x.QuestionItemId)).ToHashSet());
+
+        var result = new List<ParticipantKey>(nonSubmittedKeys.Count + submittedCandidates.Count);
+        result.AddRange(nonSubmittedKeys);
+
+        foreach (var (candidate, assignedIds) in submittedCandidates)
+        {
+            var key = new ParticipantKey(candidate.ShiftId, candidate.StudentId);
+            submittedSlotsByKey.TryGetValue(key, out var submittedSlots);
+
+            if (assignedIds.Count == 0)
+            {
+                if (submittedSlots is null || submittedSlots.Count == 0)
+                {
+                    result.Add(key);
+                }
+
+                continue;
+            }
+
+            var requiredSlots = InClassScoreAggregator.BuildRequiredMainSlots(assignedIds, multiItemIdsByQuestion);
+            if (submittedSlots is null || requiredSlots.Any(slot => !submittedSlots.Contains(slot)))
+            {
+                result.Add(key);
+            }
+        }
+
+        return result;
+    }
+
     private readonly record struct ParticipantKey(Guid ShiftId, Guid StudentId);
+
+    private sealed record CandidateParticipantProjection(
+        Guid ShiftId,
+        Guid StudentId,
+        string Status,
+        Guid? AssignedQuestionId,
+        string AssignedQuestionIdsJson);
 
     private static bool IsImmutableStatus(string? status) =>
         !string.IsNullOrWhiteSpace(status) &&

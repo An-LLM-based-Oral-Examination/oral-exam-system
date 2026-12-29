@@ -7,6 +7,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.Proctor.DTOs;
 using OralExamination.Domain.Enums;
@@ -20,10 +21,12 @@ public sealed class GetShiftAttendanceQueryHandler
     : IRequestHandler<GetShiftAttendanceQuery, Result<ShiftAttendanceMonitorResponseDto>>
 {
     private readonly IApplicationDbContext _context;
+    private readonly TimeProvider _clock;
 
-    public GetShiftAttendanceQueryHandler(IApplicationDbContext context)
+    public GetShiftAttendanceQueryHandler(IApplicationDbContext context, TimeProvider? clock = null)
     {
         _context = context;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public async Task<Result<ShiftAttendanceMonitorResponseDto>> Handle(
@@ -83,8 +86,11 @@ public sealed class GetShiftAttendanceQueryHandler
             if (ticketBySeat.TryGetValue(seatNumber, out var ticket))
             {
                 var isSuspended = OfficialExamTicketScoreHelper.IsSuspended(ticket);
+                var isAbsent = OfficialExamTicketScoreHelper.IsAbsent(ticket);
                 var resolvedSuspReason = isSuspended ? ticket.LecturerAudit?.OverrideReason : null;
-                var isCheckedIn = !string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase);
+                var isCheckedIn = !isAbsent
+                    && !string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase)
+                    && ticket.CheckedInAt != default;
 
                 if (isCheckedIn)
                 {
@@ -101,7 +107,8 @@ public sealed class GetShiftAttendanceQueryHandler
                     waitingToStartCount++;
                 }
 
-                if (ticket.Status is ExamTicketStatus.Submitted or ExamTicketStatus.AiGraded or ExamTicketStatus.Audited or ExamTicketStatus.Published or ExamTicketStatus.Locked)
+                if (!isAbsent
+                    && ticket.Status is ExamTicketStatus.Submitted or ExamTicketStatus.AiGraded or ExamTicketStatus.Audited or ExamTicketStatus.Published or ExamTicketStatus.Locked)
                 {
                     submittedCount++;
                 }
@@ -160,6 +167,15 @@ public sealed class GetShiftAttendanceQueryHandler
             }
         }
 
+        var nowUtc = _clock.GetUtcNow().UtcDateTime;
+        var attendanceOpensAtUtc = ExamShiftWindow.AttendanceOpensAtUtc(shift);
+        var attendanceClosesAtUtc = ExamShiftWindow.AttendanceClosesAtUtc(shift);
+        var isAttendanceWindowOpen = shift.StartTime == default
+            ? ExamShiftWindow.IsOpenStatus(shift.Status)
+            : ExamShiftWindow.IsWithinAttendanceWindow(shift, nowUtc);
+        var isAttendanceLocked = !ExamShiftWindow.IsOpenStatus(shift.Status)
+            || (shift.StartTime != default && nowUtc > attendanceClosesAtUtc);
+
         return Result<ShiftAttendanceMonitorResponseDto>.Success(new ShiftAttendanceMonitorResponseDto
         {
             ShiftId = shift.Id,
@@ -168,6 +184,10 @@ public sealed class GetShiftAttendanceQueryHandler
             ShiftStatus = shift.Status,
             StartTime = shift.StartTime,
             EndTime = shift.EndTime,
+            AttendanceOpensAtUtc = attendanceOpensAtUtc,
+            AttendanceClosesAtUtc = attendanceClosesAtUtc,
+            IsAttendanceWindowOpen = isAttendanceWindowOpen,
+            IsAttendanceLocked = isAttendanceLocked,
             TotalSeats = shift.MaxSeats,
             AssignedTicketsCount = tickets.Count,
             CheckedInCount = checkedInCount,

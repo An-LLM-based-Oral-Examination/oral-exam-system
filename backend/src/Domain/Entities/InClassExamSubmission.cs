@@ -10,6 +10,9 @@ public partial class InClassExamSubmission
     public Guid StudentId { get; set; }
     public Guid QuestionId { get; set; }
     public PracticeQuestion? Question { get; set; }
+    public Guid? QuestionItemId { get; set; }
+    public PracticeQuestionItem? QuestionItem { get; set; }
+    public string InputModality { get; set; } = "VOICE";
     public bool IsFollowUp { get; set; } = false;
     public Guid? ParentSubmissionId { get; set; }
     public InClassExamSubmission? ParentSubmission { get; set; }

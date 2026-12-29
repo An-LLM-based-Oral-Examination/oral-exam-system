@@ -170,6 +170,7 @@ public static partial class DevelopmentDataSeeder
             cancellationToken: cancellationToken);
         await EnsureCoursesAsync(context, cancellationToken);
         await EnsureExamStructuresAndSetsAsync(context, cancellationToken);
+        await EnsureEnglishPracticeBankAndMockBlueprintsAsync(context, cancellationToken);
         await EnsureExamQuestionsAsync(context, cancellationToken);
         await EnsureClassesAndEnrollmentsAsync(context, classJoinPasswordProtector, cancellationToken);
         await SeedAdditionalThreeCoursesAndClosAsync(context, classJoinPasswordProtector, cancellationToken);

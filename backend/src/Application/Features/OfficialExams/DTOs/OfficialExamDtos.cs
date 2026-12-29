@@ -642,17 +642,8 @@ public sealed record UnpublishExamShiftResponse(
     bool IsExamPublished,
     string Message);
 
-public sealed record RescheduleTicketForMakeupRequest(
-    Guid TargetShiftId,
-    string Reason,
-    int? SeatNumber = null);
-
-public sealed record RescheduleTicketForMakeupResponse(
-    ExamTicketResponse Ticket,
-    Guid PreviousShiftId,
-    Guid? PreviousExamSetId,
-    int QueuedRecordingDeletionCount,
-    Guid AuditLogId);
+public sealed record CancelShiftSystemFaultRequest(
+    string Reason);
 
 public sealed record RetakeCandidateFromFeDto(
     Guid StudentId,
@@ -666,7 +657,9 @@ public sealed record RetakeCandidatesFromFeResponse(
     Guid ReSessionId,
     Guid? FeSessionId,
     string? FeSessionTitle,
-    IReadOnlyList<RetakeCandidateFromFeDto> Candidates);
+    IReadOnlyList<RetakeCandidateFromFeDto> Candidates,
+    int UnpublishedFeTicketCount = 0,
+    string? WarningMessage = null);
 
 public sealed record KioskQuestionItemDto(
     Guid Id,
@@ -920,6 +913,7 @@ public sealed class UnlockExamTicketDeviceRequest
     public bool ReconciliationConfirmed { get; set; }
     public string? ReconciliationNote { get; set; }
     public bool? RequireDeviceChange { get; set; }
+    public bool ForceDeadDeviceReplacement { get; set; }
 }
 
 public sealed record UnlockExamTicketDeviceResponse(
@@ -931,7 +925,11 @@ public sealed record UnlockExamTicketDeviceResponse(
     int DeviceUnlockCount,
     Guid UnlockedBy,
     DateTime UnlockedAt,
-    string Reason);
+    string Reason,
+    bool DeadDeviceReplaced = false,
+    bool FreezeApplied = false,
+    bool Reconciliation05ARequired = false,
+    Guid? RecoveryIncidentId = null);
 
 public sealed record WorkstationFollowUpItemDto(
     Guid SubmissionId,
@@ -1125,6 +1123,66 @@ public sealed record DirectCheckInVerificationResponse(
     DateTime? ConfirmedAtUtc,
     string? Note);
 
+public sealed record SaveMockStructureSlotInput(
+    int SlotOrderInSection,
+    Guid QuestionTypeId,
+    Guid? CloId = null,
+    string Difficulty = OralExamination.Domain.Enums.QuestionDifficulty.Medium,
+    string? BloomLevel = null,
+    decimal MaxPoints = 1.00m,
+    string? InputMode = null,
+    int? TranscriptBufferSeconds = null,
+    bool HasFollowUp = false,
+    int MaxFollowUpQuestions = 0,
+    int MinSubItems = 0,
+    int MaxSubItems = 0,
+    int? MaxAudioPlays = null,
+    bool AllowNotepad = false,
+    bool KeepStimulusVisible = true,
+    string? GradingMode = null,
+    IReadOnlyList<OralExamination.Application.Features.OfficialExams.Common.ItemGroupRule>? ItemGroups = null);
+
+public sealed record SaveMockStructureSectionInput(
+    int OrderIndex,
+    string Title,
+    string? Description = null,
+    int DurationMinutes = 10,
+    List<SaveMockStructureSlotInput>? Slots = null);
+
+public sealed record MockStructureSlotDto(
+    Guid Id,
+    Guid SectionId,
+    int SlotOrderInSection,
+    int GlobalOrderIndex,
+    Guid QuestionTypeId,
+    string? QuestionTypeCode,
+    string QuestionTypeName,
+    string ArchetypeCode,
+    Guid? CloId,
+    string? CloCode,
+    string Difficulty,
+    string? BloomLevel,
+    decimal MaxPoints,
+    string InputMode,
+    int? TranscriptBufferSeconds,
+    bool HasFollowUp,
+    int MaxFollowUpQuestions,
+    int MinSubItems,
+    int MaxSubItems,
+    int? MaxAudioPlays,
+    bool AllowNotepad,
+    bool KeepStimulusVisible,
+    string GradingMode,
+    IReadOnlyList<OralExamination.Application.Features.OfficialExams.Common.ItemGroupRule>? ItemGroups = null);
+
+public sealed record MockStructureSectionDto(
+    Guid Id,
+    int OrderIndex,
+    string Title,
+    string? Description,
+    int DurationMinutes,
+    List<MockStructureSlotDto> Slots);
+
 public sealed record ExamStructureDto(
     Guid Id,
     Guid CourseId,
@@ -1145,6 +1203,7 @@ public sealed record ExamStructureDto(
     public IReadOnlyList<Guid> CloIds { get; init; } = [];
     public string StructureKind { get; init; } = OralExamination.Domain.Enums.ExamStructureKind.Mock;
     public int Version { get; init; } = 1;
+    public IReadOnlyList<MockStructureSectionDto> Sections { get; init; } = [];
 }
 
 public sealed record CreateExamStructureRequest(
@@ -1155,7 +1214,8 @@ public sealed record CreateExamStructureRequest(
     string? BloomDistribution = "{}",
     bool IsActive = true,
     int RequiredSetCount = 1,
-    string? SlotDefinitions = null);
+    string? SlotDefinitions = null,
+    List<SaveMockStructureSectionInput>? Sections = null);
 
 public sealed record UpdateExamStructureRequest(
     string Name,
@@ -1164,7 +1224,8 @@ public sealed record UpdateExamStructureRequest(
     string? BloomDistribution = "{}",
     bool IsActive = true,
     int RequiredSetCount = 1,
-    string? SlotDefinitions = null);
+    string? SlotDefinitions = null,
+    List<SaveMockStructureSectionInput>? Sections = null);
 
 public sealed record OfficialExamShiftStaffMemberDto(
     Guid UserId,

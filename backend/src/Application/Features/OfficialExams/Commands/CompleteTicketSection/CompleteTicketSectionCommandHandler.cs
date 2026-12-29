@@ -149,18 +149,8 @@ public sealed class CompleteTicketSectionCommandHandler(
             if (effectiveEndUtc != default
                 && nowUtc > TicketSectionClockHelper.AsUtc(effectiveEndUtc).Add(ExamShiftWindow.SubmissionGracePeriod))
             {
-                var hasLateApproval = await context.OperationalIncidents()
-                    .AsNoTracking()
-                    .AnyAsync(
-                        i => i.TicketId == ticket.Id
-                            && (i.Kind == "SYNC_TIMEOUT" || i.Kind == "UPLOAD_PENDING")
-                            && (i.Status == "LATE_ALLOWED" || i.ConsumedAt != null),
-                        cancellationToken);
-                if (!hasLateApproval)
-                {
-                    return Result<CompleteTicketSectionResponse>.Failure(
-                        "CONFLICT: Đã hết thời gian làm bài của ca thi (bao gồm 2 phút ân hạn).");
-                }
+                return Result<CompleteTicketSectionResponse>.Failure(
+                    "CONFLICT: Đã hết thời gian làm bài của ca thi (bao gồm 2 phút ân hạn).");
             }
         }
         else

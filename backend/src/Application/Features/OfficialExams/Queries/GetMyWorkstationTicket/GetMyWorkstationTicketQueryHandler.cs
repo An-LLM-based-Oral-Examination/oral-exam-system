@@ -139,10 +139,13 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
         var nowUtc = TicketSectionClockHelper.AsUtc(request.AtUtc);
         var hasReachedShiftStart = ticket.Shift.StartTime == default
             || nowUtc >= TicketSectionClockHelper.AsUtc(ticket.Shift.StartTime);
+        var isBeforeShiftEnd = ticket.Shift.EndTime == default
+            || nowUtc < TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime);
         var canExposeQuestions =
             sessionTokenSatisfied && ticket.ResumeState is not ("HOLD" or "RESUME_READY" or "BLOCKED" or "SYNC_ONLY" or "SEALED_SYNC")
             && !ticket.IsLocked
             && hasReachedShiftStart
+            && isBeforeShiftEnd
             && string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
             && ticket.Shift.IsExamPublished
             && string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal);
@@ -272,10 +275,12 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
         {
             examSetCode = ticket.SessionSet.ExamSet?.SetCode;
 
-            var mediaBundle = await TicketMediaPreCacheHelper.BuildFromExamSetQuestionsAsync(
-                _storageService,
-                examSetQuestions,
-                cancellationToken);
+            var mediaBundle = hasStartedExam
+                ? await TicketMediaPreCacheHelper.BuildFromExamSetQuestionsAsync(
+                    _storageService,
+                    examSetQuestions,
+                    cancellationToken)
+                : TicketMediaPreCacheBundle.Empty;
             mediaPreCache = mediaBundle.MediaPreCache;
 
             var savedWritingDrafts = await _context.ExamQuestionSubmissions
@@ -512,7 +517,7 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
         var activeSlot = TicketSlotClockHelper.GetActiveTimedSlot(rawSlotStates);
         var activeSlotRemainingSeconds = TicketSectionClockHelper.ComputeRemainingSeconds(activeSlot?.DeadlineUtc, nowUtc);
 
-        var followUps = canExposeQuestions
+        var followUps = canExposeQuestions && hasStartedExam
             ? await _context.ExamQuestionSubmissions
                 .AsNoTracking()
                 .Where(s => s.TicketId == ticket.Id && (s.IsFollowUp || s.GeneratedFollowUpPrompt != null || (s.AudioVerifiedAt != null && (s.RecordingFinalized || s.SelectedTakeNumber == null))))
@@ -532,7 +537,7 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
                 .ToListAsync(cancellationToken)
             : new List<WorkstationFollowUpItemDto>();
 
-        var submittedQuestionItemIds = canExposeQuestions
+        var submittedQuestionItemIds = canExposeQuestions && hasStartedExam
             ? await _context.ExamQuestionSubmissions
                 .AsNoTracking()
                 .Where(s => s.TicketId == ticket.Id

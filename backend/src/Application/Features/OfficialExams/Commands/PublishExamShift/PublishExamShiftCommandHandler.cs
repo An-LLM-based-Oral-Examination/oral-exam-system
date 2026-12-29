@@ -12,9 +12,12 @@ using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Commands.PublishExamShift;
 
-public sealed class PublishExamShiftCommandHandler(IApplicationDbContext context)
+public sealed class PublishExamShiftCommandHandler(
+    IApplicationDbContext context,
+    TimeProvider? clock = null)
     : IRequestHandler<PublishExamShiftCommand, Result>
 {
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     public Task<Result> Handle(PublishExamShiftCommand request, CancellationToken cancellationToken) =>
         context.ExecuteShiftMutationAsync(request.ShiftId, true,
             ct => HandleLockedAsync(request, ct), cancellationToken);
@@ -65,14 +68,16 @@ public sealed class PublishExamShiftCommandHandler(IApplicationDbContext context
                 context,
                 sessionMeta.SemesterId,
                 sessionMeta.CourseId,
-                cancellationToken);
+                cancellationToken,
+                _clock);
             if (semesterOpenError is not null)
             {
                 return Result.Failure(semesterOpenError);
             }
         }
 
-        if (shift.EndTime != default && DateTime.UtcNow >= OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime))
+        var nowUtc = _clock.GetUtcNow().UtcDateTime;
+        if (shift.EndTime != default && nowUtc >= OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime))
         {
             return Result.Failure(
                 "CONFLICT: Ca thi đã quá giờ kết thúc dự kiến nên không thể mở đề thi. Vui lòng cập nhật lại khung giờ ca thi ở Bước 2 hoặc hủy ca.");
@@ -96,6 +101,8 @@ public sealed class PublishExamShiftCommandHandler(IApplicationDbContext context
         }
 
         var plan = await ExamSetAllocationPlan.LoadAsync(context, shift.SessionId, cancellationToken);
+        if (plan.HasExposedAssignment(shift.Id))
+            return Result.Failure(ExamSetAllocationPlan.ExposedPaperAssigned);
         if (!plan.IsValid)
             return Result.Failure(ExamSetAllocationPlan.InvalidDistribution);
 
@@ -142,7 +149,7 @@ public sealed class PublishExamShiftCommandHandler(IApplicationDbContext context
         }
 
         shift.IsExamPublished = true;
-        shift.PublishedAt = DateTime.UtcNow;
+        shift.PublishedAt = nowUtc;
 
         await context.SaveChangesAsync(cancellationToken);
         return Result.Success();

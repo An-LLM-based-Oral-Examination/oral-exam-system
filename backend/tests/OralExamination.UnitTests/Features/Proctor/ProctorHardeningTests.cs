@@ -40,7 +40,7 @@ public class ProctorHardeningTests
             SessionId = Guid.NewGuid(),
             ShiftName = "Ca 1 - Phòng 501",
             RoomLab = "Lab 501",
-            StartTime = DateTime.UtcNow.AddMinutes(-10),
+            StartTime = DateTime.UtcNow.AddMinutes(-5),
             EndTime = DateTime.UtcNow.AddMinutes(50),
             ProctorUserId = proctorId,
             IsExamPublished = true,
@@ -332,8 +332,9 @@ public class ProctorHardeningTests
         cancelledRes.IsSuccess.Should().BeFalse();
         cancelledRes.Error.Should().StartWith("CONFLICT:");
 
-        // 2. Ca in_progress nhưng vé đã IN_PROGRESS -> chặn đổi SeatNumber sang ghế khác, vẫn cho phép giữ nguyên SeatNumber cũ
+        // 2. Ca in_progress (trong cửa sổ điểm danh [-15p, +10p]) nhưng vé đã IN_PROGRESS -> chặn đổi SeatNumber sang ghế khác, vẫn cho phép giữ nguyên SeatNumber cũ
         shift.Status = ExamShiftWindow.InProgress;
+        shift.StartTime = DateTime.UtcNow.AddMinutes(-5);
         shift.EndTime = DateTime.UtcNow.AddHours(1);
         ticket.Status = ExamTicketStatus.InProgress;
         await context.SaveChangesAsync();

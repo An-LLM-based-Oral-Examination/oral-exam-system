@@ -10,9 +10,10 @@ using Microsoft.EntityFrameworkCore;
 using Moq;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Features.OfficialExams;
+using OralExamination.Application.Features.OfficialExams.Commands.AutoAllocateSessionStudents;
 using OralExamination.Application.Features.OfficialExams.Commands.CreateQuestionAudioUploadAuthorization;
 using OralExamination.Application.Features.OfficialExams.Commands.DeleteExamTicket;
-using OralExamination.Application.Features.OfficialExams.Commands.RescheduleTicketForMakeup;
+using OralExamination.Application.Features.OfficialExams.Commands.PublishExamShift;
 using OralExamination.Application.Features.OfficialExams.Commands.UnpublishExamShift;
 using OralExamination.Application.Features.OfficialExams.Commands.UpdateExamShiftStatus;
 using OralExamination.Application.Features.OfficialExams.Commands.UpdateExamTicket;
@@ -47,10 +48,10 @@ public sealed class MakeupTicketIsolationAndShiftCloseGateTests
             .Options);
 
     [Fact]
-    public async Task A7_RescheduleTicketForMakeup_RotatesStorageNamespace_IsolatesAllHistoricalAttemptState_AndPreservesAudit()
+    public async Task A7_CancelShiftDueToSystemFault_IssuesFreshTicketAndStorageNamespace_IsolatesAllHistoricalState_AndPreservesAudit()
     {
         await using var db = CreateDb();
-        var t0 = new DateTime(2026, 12, 29, 8, 0, 0, DateTimeKind.Utc);
+        var t0 = DateTime.UtcNow.AddHours(-2).AddMinutes(-5);
         var clock = new MutableClock(t0);
 
         var officer = new User { Id = Guid.NewGuid(), Email = "eo.a7@fpt.edu.vn", FullName = "EO A7", Role = UserRole.ExaminationOfficer, IsActive = true };
@@ -226,8 +227,8 @@ public sealed class MakeupTicketIsolationAndShiftCloseGateTests
             ExaminerUserId = examiner.Id,
             MaxSeats = 24,
             Status = ExamShiftWindow.Scheduled,
-            IsExamPublished = true,
-            PublishedAt = t0,
+            IsExamPublished = false,
+            PublishedAt = null,
             CheckInPhotoPolicy = CheckInPhotoPolicy.Disabled
         };
 
@@ -372,55 +373,44 @@ public sealed class MakeupTicketIsolationAndShiftCloseGateTests
 
         await db.SaveChangesAsync();
 
-        // Act 1: EO reschedules ticket for makeup to Shift 2
-        var rescheduleHandler = new RescheduleTicketForMakeupCommandHandler(db, clock);
-        var makeupRes = await rescheduleHandler.Handle(
-            new RescheduleTicketForMakeupCommand(
+        // Act 1: EO cancels Shift 1 due to whole-room system fault and allocates waiting candidates into Shift 2 with fresh paper
+        var cancelShift1Res = await new UpdateExamShiftStatusCommandHandler(db, clock).Handle(
+            new UpdateExamShiftStatusCommand(
                 officer.Id,
                 UserRole.ExaminationOfficer,
-                ticket.Id,
-                shift2.Id,
-                "Hủy kết quả ca 1 do hỏng thiết bị âm thanh giữa chừng, xếp thi bù ca 2"),
+                shift1.Id,
+                ExamShiftWindow.Cancelled,
+                "Hủy kết quả ca 1 do sự cố mất điện toàn phòng BE-301, mở ca 2 thi lại đề mới",
+                CancelDueToSystemFault: true),
             CancellationToken.None);
+        cancelShift1Res.IsSuccess.Should().BeTrue(cancelShift1Res.Error);
 
-        makeupRes.IsSuccess.Should().BeTrue(makeupRes.Error);
-        var shift2Namespace = makeupRes.Value.Ticket.StorageNamespace;
-        shift2Namespace.Should().Be($"{ticket.Id:D}_{shift2.Id:D}");
+        var allocRes = await new AutoAllocateSessionStudentsCommandHandler(db, clock: clock).Handle(
+            new AutoAllocateSessionStudentsCommand(officer.Id, session.Id, [shift2.Id], AssignHandedOverExamSets: true),
+            CancellationToken.None);
+        allocRes.IsSuccess.Should().BeTrue(allocRes.Error);
+
+        var newTicket = await db.StudentExamTickets.SingleAsync(t => t.ShiftId == shift2.Id && t.StudentId == student.Id);
+        newTicket.Id.Should().NotBe(ticket.Id);
+        newTicket.SessionSetId.Should().Be(ssB.Id);
+
+        var shift2Namespace = TicketConfiguration.StorageNamespace(newTicket);
+        shift2Namespace.Should().Be($"{newTicket.Id:D}_{shift2.Id:D}");
         shift2Namespace.Should().NotBe(shift1Namespace);
-        KioskArchiveKeyRegex.IsMatch(shift2Namespace!).Should().BeTrue();
+        KioskArchiveKeyRegex.IsMatch(shift2Namespace).Should().BeTrue();
 
-        // Verify all 4 historical incidents are marked VOIDED_MAKEUP while AuditLogs keep VoidedSnapshot + per-incident history
-        var allIncidents = await db.ExamRecoveryIncidents.AsNoTracking().Where(i => i.TicketId == ticket.Id).ToListAsync();
-        allIncidents.Should().HaveCount(4);
-        allIncidents.Should().OnlyContain(i => i.Status == RecoveryGate.VoidedMakeupStatus);
-        (await db.OperationalIncidents().Where(i => i.TicketId == ticket.Id).CountAsync()).Should().Be(0);
+        // Shift 1 tickets & incidents are cleaned from operational tables while full snapshot is preserved in AuditLogs
+        (await db.ExamRecoveryIncidents.AsNoTracking().Where(i => i.TicketId == ticket.Id).CountAsync()).Should().Be(0);
+        (await db.OperationalIncidents().Where(i => i.TicketId == newTicket.Id).CountAsync()).Should().Be(0);
 
         var voidAudit = await db.AuditLogs.AsNoTracking()
-            .SingleAsync(a => a.Action == "OFFICIAL_TICKET_VOIDED_FOR_MAKEUP" && a.EntityId == ticket.Id);
+            .SingleAsync(a => a.Action == UpdateExamShiftStatusCommandHandler.SystemFaultCancelledAuditAction && a.EntityId == shift1.Id);
         voidAudit.NewValues.Should().Contain("\"CompensationSeconds\":180");
         voidAudit.NewValues.Should().Contain("\"Status\":\"RESUMED\"");
         voidAudit.NewValues.Should().Contain("\"Status\":\"LATE_ALLOWED\"");
         voidAudit.NewValues.Should().Contain("\"Status\":\"UPLOAD_REJECTED\"");
 
-        var archiveInbox = await new RecoveryHandler(db, clock).Handle(
-            new IncidentInbox(officer.Id, History: true),
-            CancellationToken.None);
-        archiveInbox.IsSuccess.Should().BeTrue(archiveInbox.Error);
-        using (var archiveDoc = JsonDocument.Parse(JsonSerializer.Serialize(archiveInbox.Value)))
-        {
-            var rows = archiveDoc.RootElement.EnumerateArray().ToList();
-            rows.Should().HaveCount(4);
-            foreach (var row in rows)
-            {
-                row.GetProperty("Status").GetString().Should().Be(RecoveryGate.VoidedMakeupStatus);
-                row.GetProperty("ShiftId").GetGuid().Should().Be(shift1.Id);
-                row.GetProperty("RoomLab").GetString().Should().Be("BE-301");
-                row.GetProperty("ShiftName").GetString().Should().Be("Ca 1");
-                row.GetProperty("SeatNumber").GetInt32().Should().Be(1);
-            }
-        }
-
-        // Active inboxes (non-archive, summary, and Shift 2 room monitor) must return empty for Shift 2
+        // Active inboxes (non-archive, summary, and Shift 2 room monitor) return empty
         var activeOfficerInbox = await new RecoveryHandler(db, clock).Handle(
             new IncidentInbox(officer.Id, History: false),
             CancellationToken.None);
@@ -439,57 +429,41 @@ public sealed class MakeupTicketIsolationAndShiftCloseGateTests
         shift2RoomInbox.IsSuccess.Should().BeTrue(shift2RoomInbox.Error);
         JsonSerializer.Serialize(shift2RoomInbox.Value).Should().Be("[]");
 
-        // Pre-open coordination on Shift 2 (KT-03 Unpublish + seat update) must NOT be poisoned by Shift 1's voided incidents/attendance,
-        // while physical ticket deletion / shift cancellation that would destroy Shift 1's audit records MUST be blocked!
-        var unpublishShift2 = await new UnpublishExamShiftCommandHandler(db, clock).Handle(
-            new UnpublishExamShiftCommand(shift2.Id, officer.Id, UserRole.ExaminationOfficer),
-            CancellationToken.None);
-        unpublishShift2.IsSuccess.Should().BeTrue(unpublishShift2.Error);
-
+        // Pre-open coordination on Shift 2 works cleanly on the fresh ticket
         var seatChangeRes = await new UpdateExamTicketCommandHandler(db, clock).Handle(
-            new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, ticket.Id, shift2.Id, SeatNumber: 5, Reason: "Xếp lại ghế ở ca thi bù"),
+            new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, newTicket.Id, shift2.Id, SeatNumber: 5, Reason: "Xếp lại ghế ở ca thi lại"),
             CancellationToken.None);
         seatChangeRes.IsSuccess.Should().BeTrue(seatChangeRes.Error);
         seatChangeRes.Value.SeatNumber.Should().Be(5);
         seatChangeRes.Value.StorageNamespace.Should().Be(shift2Namespace);
 
-        var hardDeleteBlocked = await new DeleteExamTicketCommandHandler(db).Handle(
-            new DeleteExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, ticket.Id),
-            CancellationToken.None);
-        hardDeleteBlocked.IsSuccess.Should().BeFalse();
-        hardDeleteBlocked.Error.Should().Contain("MAKEUP_AUDIT_HISTORY_PROTECTED");
-
-        var cancelShift2Blocked = await new UpdateExamShiftStatusCommandHandler(db, clock).Handle(
-            new UpdateExamShiftStatusCommand(officer.Id, UserRole.ExaminationOfficer, shift2.Id, ExamShiftWindow.Cancelled, "Thử hủy phòng chứa vé thi bù"),
-            CancellationToken.None);
-        cancelShift2Blocked.IsSuccess.Should().BeFalse();
-        cancelShift2Blocked.Error.Should().Contain("MAKEUP_AUDIT_HISTORY_PROTECTED");
-
-        // Restore seat 1 & published state on Shift 2 before running live Shift 2 exam assertions
-        var restoreSeat = await db.StudentExamTickets.SingleAsync(t => t.Id == ticket.Id);
+        var restoreSeat = await db.StudentExamTickets.SingleAsync(t => t.Id == newTicket.Id);
         restoreSeat.SeatNumber = 1;
-        shift2.IsExamPublished = true;
-        shift2.PublishedAt = t0;
         await db.SaveChangesAsync();
+
+        var pubShift2 = await new PublishExamShiftCommandHandler(db).Handle(
+            new PublishExamShiftCommand(shift2.Id, officer.Id, UserRole.ExaminationOfficer),
+            CancellationToken.None);
+        pubShift2.IsSuccess.Should().BeTrue(pubShift2.Error);
 
         // Act 2: Advance clock into Shift 2 and verify clean isolation across every Kiosk & Backend gate
         var shift2Now = t0.AddHours(2).AddMinutes(5);
         clock.Set(shift2Now);
-        shift1.Status = ExamShiftWindow.Completed;
         shift2.Status = ExamShiftWindow.InProgress;
 
-        var trackedTicket = await db.StudentExamTickets.SingleAsync(t => t.Id == ticket.Id);
+        var trackedTicket = await db.StudentExamTickets.SingleAsync(t => t.Id == newTicket.Id);
         var rawTokenShift2 = OfficialExamDeviceGuard.GenerateSessionToken();
         trackedTicket.Status = ExamTicketStatus.InProgress;
+        trackedTicket.ResumeState = "ACTIVE";
         trackedTicket.DeviceId = sameLaptopDeviceId;
         trackedTicket.DeviceSessionTokenHash = OfficialExamDeviceGuard.HashSessionToken(rawTokenShift2);
         trackedTicket.ExamStartedAt = shift2Now.AddMinutes(-2);
         trackedTicket.ExamDeadlineUtc = shift2Now.AddMinutes(28);
         await db.SaveChangesAsync();
 
-        // 2a. Old LATE_ALLOWED & UPLOAD_REJECTED permits/locks do not leak into Shift 2 (verified via Approval + public UploadAuthorization gate)
-        (await RecoveryGate.Approval(db, ticket.Id, q1.Id, null, oldHash, CancellationToken.None)).Should().BeNull();
-        (await RecoveryGate.BlocksTransfer(db, ticket.Id, CancellationToken.None)).Should().BeFalse();
+        // 2a. Old LATE_ALLOWED & UPLOAD_REJECTED permits/locks do not leak into Shift 2
+        (await RecoveryGate.Approval(db, newTicket.Id, q1.Id, null, oldHash, CancellationToken.None)).Should().BeNull();
+        (await RecoveryGate.BlocksTransfer(db, newTicket.Id, CancellationToken.None)).Should().BeFalse();
 
         var storageMock = new Mock<IStorageService>();
         storageMock
@@ -500,7 +474,7 @@ public sealed class MakeupTicketIsolationAndShiftCloseGateTests
         var uploadAuthRes = await new CreateQuestionAudioUploadAuthorizationCommandHandler(db, storageMock.Object, clock: clock).Handle(
             new CreateQuestionAudioUploadAuthorizationCommand(
                 student.Id,
-                ticket.Id,
+                newTicket.Id,
                 q2.Id,
                 FollowUpIndex: 0,
                 ExpectedSha256Base64: newAnswerShaBase64,
@@ -521,18 +495,18 @@ public sealed class MakeupTicketIsolationAndShiftCloseGateTests
         wsRes.Value.FrozenRemainingSeconds.Should().BeNull();
 
         var stateRes = await new GetOfficialExamTicketStateQueryHandler(db, clock: clock).Handle(
-            new GetOfficialExamTicketStateQuery(student.Id, ticket.Id, sameLaptopDeviceId, rawTokenShift2, KioskSecurityOptions.DefaultMinimumSupportedVersion),
+            new GetOfficialExamTicketStateQuery(student.Id, newTicket.Id, sameLaptopDeviceId, rawTokenShift2, KioskSecurityOptions.DefaultMinimumSupportedVersion),
             CancellationToken.None);
         stateRes.IsSuccess.Should().BeTrue(stateRes.Error);
         stateRes.Value.StorageNamespace.Should().Be(shift2Namespace);
         stateRes.Value.RecoveryMode.Should().BeNull();
 
-        // 2d. Recovery sync endpoint returns storageNamespace, 0 operational incidents, and accepts new seal anchor despite Shift 1's 32 anchors
+        // 2d. Recovery sync endpoint returns storageNamespace, 0 operational incidents, and accepts new seal anchor
         var shift2SealKey = new string('K', 124);
         var syncRes = await new RecoveryHandler(db, clock).Handle(
             new RecoveryRequest(
                 student.Id,
-                ticket.Id,
+                newTicket.Id,
                 Report: new SyncReport(0, SealKey: shift2SealKey),
                 DeviceId: sameLaptopDeviceId,
                 SessionToken: rawTokenShift2),
@@ -543,10 +517,10 @@ public sealed class MakeupTicketIsolationAndShiftCloseGateTests
         syncJson.Should().Contain("\"recoveryMode\":\"NONE\"");
         syncJson.Should().Contain("\"incidents\":[]");
         (await db.AuditLogs.CountAsync(a =>
-            a.EntityId == ticket.Id && a.Action == "KIOSK_SEAL_ANCHOR" && a.CreatedAt >= trackedTicket.ExamStartedAt.Value))
+            a.EntityId == newTicket.Id && a.Action == "KIOSK_SEAL_ANCHOR" && a.CreatedAt >= trackedTicket.ExamStartedAt.Value))
             .Should().Be(1);
 
-        // 2e. Device unlock in Shift 2 (even on same clock tick as voidAudit) with shiftId = shift2.Id is isolated by shiftId, not shadowed by Shift 1's count=2 log
+        // 2e. Device unlock in Shift 2 on newTicket is completely independent of Shift 1's old ticket logs
         trackedTicket.DeviceId = null;
         trackedTicket.DeviceSessionTokenHash = null;
         trackedTicket.DeviceUnlockCount = 1;
@@ -554,7 +528,7 @@ public sealed class MakeupTicketIsolationAndShiftCloseGateTests
         {
             Id = Guid.NewGuid(),
             EntityName = "student_exam_tickets",
-            EntityId = ticket.Id,
+            EntityId = newTicket.Id,
             UserId = officer.Id,
             Action = "OFFICIAL_TICKET_DEVICE_UNLOCKED",
             NewValues = JsonSerializer.Serialize(new
@@ -576,17 +550,17 @@ public sealed class MakeupTicketIsolationAndShiftCloseGateTests
             CancellationToken.None);
         revokedInShift2.Should().BeFalse();
 
-        // 2f. After submitting Shift 2 answer, submission-status issues RequiredAnswers manifest (not blocked by Shift 1's voided UPLOAD_REJECTED)
+        // 2f. After submitting Shift 2 answer, submission-status issues RequiredAnswers manifest
         trackedTicket.Status = ExamTicketStatus.Submitted;
         trackedTicket.SubmittedAt = shift2Now.AddMinutes(10);
         db.ExamQuestionSubmissions.Add(new ExamQuestionSubmission
         {
             Id = Guid.NewGuid(),
-            TicketId = ticket.Id,
+            TicketId = newTicket.Id,
             ExamQuestionId = q2.Id,
             FollowUpIndex = 0,
             IsFollowUp = false,
-            AudioObjectKey = $"official-exams/{shift2.Id:D}/{ticket.Id:D}/01_SE189901_Q01_F0.webm",
+            AudioObjectKey = $"official-exams/{shift2.Id:D}/{newTicket.Id:D}/01_SE189901_Q01_F0.webm",
             AudioHashSha256 = new string('d', 64),
             AudioVerifiedAt = shift2Now.AddMinutes(9),
             RecordingCount = 1,
@@ -597,7 +571,7 @@ public sealed class MakeupTicketIsolationAndShiftCloseGateTests
         await db.SaveChangesAsync();
 
         var statusRes = await new GetOfficialExamSubmissionStatusQueryHandler(db).Handle(
-            new GetOfficialExamSubmissionStatusQuery(student.Id, ticket.Id),
+            new GetOfficialExamSubmissionStatusQuery(student.Id, newTicket.Id),
             CancellationToken.None);
         statusRes.IsSuccess.Should().BeTrue(statusRes.Error);
         statusRes.Value.StorageNamespace.Should().Be(shift2Namespace);
@@ -674,22 +648,19 @@ public sealed class MakeupTicketIsolationAndShiftCloseGateTests
         db.AddRange(officer, proctor, examiner, student, semester, course, session, shift, ticket);
         await db.SaveChangesAsync();
 
-        // 1. While inside compensated deadline + 120s grace (LastSyncAt == null), BlocksClose must return true
-        var duringCompensatedWindow = shiftEnd.AddMinutes(1);
-        (await RecoveryGate.BlocksClose(db, shift.Id, CancellationToken.None, duringCompensatedWindow)).Should().BeTrue();
+        // 1. Gói 2+3: Thời hạn không vượt trần Shift.EndTime (kể cả khi CompensatedSeconds = 120), nên trong [EndTime, EndTime + 120s] BlocksClose == true
+        var duringShiftGrace = shiftEnd.AddMinutes(1);
+        (await RecoveryGate.BlocksClose(db, shift.Id, CancellationToken.None, duringShiftGrace)).Should().BeTrue();
 
-        var duringGraceWindow = ticket.ExamDeadlineUtc!.Value.AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds - 5);
-        (await RecoveryGate.BlocksClose(db, shift.Id, CancellationToken.None, duringGraceWindow)).Should().BeTrue();
-
-        // Manual shift close at clock=10:01 (inside ExamDeadlineUtc 10:01 + 120s grace = 10:03) must also be rejected with CONFLICT
+        // Manual shift close at clock=10:01 (trong Shift.EndTime 10:00 + 120s = 10:02) bị chặn CONFLICT
         var manualCloseBlocked = await new UpdateExamShiftStatusCommandHandler(db, clock).Handle(
             new UpdateExamShiftStatusCommand(officer.Id, UserRole.ExaminationOfficer, shift.Id, ExamShiftWindow.Completed),
             CancellationToken.None);
         manualCloseBlocked.IsSuccess.Should().BeFalse();
         manualCloseBlocked.Error.Should().StartWith("CONFLICT:");
 
-        // 2. Once past ExamDeadlineUtc + 120s grace, both BlocksClose and manual shift close unblock cleanly
-        var afterGraceWindow = ticket.ExamDeadlineUtc.Value.AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds + 1);
+        // 2. Sau Shift.EndTime + 120s (10:02:01) -> cả BlocksClose và manual shift close đều mở khóa sạch sẽ
+        var afterGraceWindow = shiftEnd.AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds + 1);
         clock.Set(afterGraceWindow);
         (await RecoveryGate.BlocksClose(db, shift.Id, CancellationToken.None, afterGraceWindow)).Should().BeFalse();
         var manualCloseAllowed = await new UpdateExamShiftStatusCommandHandler(db, clock).Handle(

@@ -128,53 +128,6 @@ public sealed partial class RecoveryHandler : IRequestHandler<IncidentInbox, Res
             proctorId=t.Shift.ProctorUserId,proctorName=t.Shift.ProctorUser==null?null:t.Shift.ProctorUser.FullName,
             t.IsLocked,t.Status,t.ResumeState,t.GradesPublishedAt, risk=risks.Contains(t.Id),discipline=requests.Contains(t.Id)
         }).ToDictionaryAsync(t=>t.Id,ct);
-        var voidedOriginByIncidentId = new Dictionary<Guid, (Guid ShiftId, string? RoomLab, int? SeatNumber)>();
-        var voidedShiftMetaById = new Dictionary<Guid, (string ShiftName, string RoomLab, DateTime StartTime, DateTime EndTime, string ShiftStatus, Guid? ProctorId, string? ProctorName)>();
-        if (archive && entries.Any(e => e.Status == RecoveryGate.VoidedMakeupStatus))
-        {
-            var voidLogs = await db.AuditLogs.AsNoTracking()
-                .Where(a => a.EntityName == "student_exam_tickets"
-                    && a.Action == "OFFICIAL_TICKET_VOIDED_FOR_MAKEUP"
-                    && a.EntityId.HasValue
-                    && ticketIds.Contains(a.EntityId.Value))
-                .OrderBy(a => a.CreatedAt)
-                .Select(a => a.NewValues)
-                .ToListAsync(ct);
-
-            foreach (var rawNewValues in voidLogs)
-            {
-                TryCollectVoidedIncidentOrigins(rawNewValues, voidedOriginByIncidentId);
-            }
-
-            if (voidedOriginByIncidentId.Count > 0)
-            {
-                var historicalShiftIds = voidedOriginByIncidentId.Values
-                    .Select(v => v.ShiftId)
-                    .Where(id => id != Guid.Empty)
-                    .Distinct()
-                    .ToArray();
-                if (historicalShiftIds.Length > 0)
-                {
-                    voidedShiftMetaById = await db.RealExamSessionShifts.AsNoTracking()
-                        .Where(s => historicalShiftIds.Contains(s.Id))
-                        .Select(s => new
-                        {
-                            s.Id,
-                            s.ShiftName,
-                            s.RoomLab,
-                            s.StartTime,
-                            s.EndTime,
-                            s.Status,
-                            s.ProctorUserId,
-                            ProctorName = s.ProctorUser == null ? null : s.ProctorUser.FullName
-                        })
-                        .ToDictionaryAsync(
-                            s => s.Id,
-                            s => (s.ShiftName, s.RoomLab, s.StartTime, s.EndTime, s.Status, s.ProctorUserId, s.ProctorName),
-                            ct);
-                }
-            }
-        }
         var rows = new List<object>();
         foreach (var entry in entries.OrderBy(i=>events[i.Id].FirstOrDefault(a=>a.Action is "FORWARD" or DisciplineReview.Requested)?.CreatedAt ?? i.At))
         {
@@ -203,55 +156,19 @@ public sealed partial class RecoveryHandler : IRequestHandler<IncidentInbox, Res
             var resolvedCause = entry.Kind == "SESSION_INTERRUPTED"
                 ? trail.LastOrDefault(a => a.EntityName == CauseEvidence)?.Action ?? "UNKNOWN"
                 : null;
-            var displayShiftId = t.ShiftId;
-            var displayShiftName = t.ShiftName;
-            var displayRoomLab = t.RoomLab;
-            var displaySeatNumber = t.SeatNumber;
-            var displayStartTime = t.StartTime;
-            var displayEndTime = t.EndTime;
-            var displayShiftStatus = t.shiftStatus;
-            var displayProctorId = t.proctorId;
-            var displayProctorName = t.proctorName;
-            if (archive
-                && current.Status == RecoveryGate.VoidedMakeupStatus
-                && voidedOriginByIncidentId.TryGetValue(entry.Id, out var origin))
-            {
-                if (origin.ShiftId != Guid.Empty)
-                {
-                    displayShiftId = origin.ShiftId;
-                    if (voidedShiftMetaById.TryGetValue(origin.ShiftId, out var shiftMeta))
-                    {
-                        displayShiftName = shiftMeta.ShiftName;
-                        displayRoomLab = shiftMeta.RoomLab;
-                        displayStartTime = shiftMeta.StartTime;
-                        displayEndTime = shiftMeta.EndTime;
-                        displayShiftStatus = shiftMeta.ShiftStatus;
-                        displayProctorId = shiftMeta.ProctorId;
-                        displayProctorName = shiftMeta.ProctorName;
-                    }
-                }
-                if (!string.IsNullOrWhiteSpace(origin.RoomLab))
-                {
-                    displayRoomLab = origin.RoomLab;
-                }
-                if (origin.SeatNumber is > 0)
-                {
-                    displaySeatNumber = origin.SeatNumber.Value;
-                }
-            }
             rows.Add(new {
                 entry.Id,entry.TicketId,entry.Kind,current.Status,affectedCount=grouped[entry],bucket,
-                ShiftId = displayShiftId,
-                ShiftName = displayShiftName,
-                RoomLab = displayRoomLab,
+                t.ShiftId,
+                t.ShiftName,
+                t.RoomLab,
                 t.SessionId,t.sessionTitle,
                 t.courseCode,t.FullName,t.studentCode,
-                SeatNumber = displaySeatNumber,
-                StartTime = displayStartTime,
-                EndTime = displayEndTime,
-                shiftStatus = displayShiftStatus,
-                proctorId = displayProctorId,
-                proctorName = displayProctorName,
+                t.SeatNumber,
+                t.StartTime,
+                t.EndTime,
+                t.shiftStatus,
+                t.proctorId,
+                t.proctorName,
                 queuedAt=forwarded?.CreatedAt ?? entry.At, seenAt=trail.FirstOrDefault(a=>a.Action==Viewed)?.CreatedAt,
                 groupId, batchEligible=exclusion==null,exclusion,
                 cause = resolvedCause,
@@ -263,63 +180,6 @@ public sealed partial class RecoveryHandler : IRequestHandler<IncidentInbox, Res
             });
         }
         return Result<object>.Success(rows);
-    }
-
-    private static void TryCollectVoidedIncidentOrigins(
-        string? rawNewValues,
-        Dictionary<Guid, (Guid ShiftId, string? RoomLab, int? SeatNumber)> target)
-    {
-        if (string.IsNullOrWhiteSpace(rawNewValues))
-        {
-            return;
-        }
-
-        try
-        {
-            using var doc = JsonDocument.Parse(rawNewValues);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object
-                || !doc.RootElement.TryGetProperty("VoidedSnapshot", out var snapshot)
-                || snapshot.ValueKind != JsonValueKind.Object)
-            {
-                return;
-            }
-
-            var shiftId = snapshot.TryGetProperty("ShiftId", out var shiftProp)
-                && shiftProp.ValueKind == JsonValueKind.String
-                && Guid.TryParse(shiftProp.GetString(), out var parsedShiftId)
-                ? parsedShiftId
-                : Guid.Empty;
-            var roomLab = snapshot.TryGetProperty("RoomLab", out var roomProp)
-                && roomProp.ValueKind == JsonValueKind.String
-                ? roomProp.GetString()
-                : null;
-            int? seatNumber = snapshot.TryGetProperty("SeatNumber", out var seatProp)
-                && seatProp.ValueKind == JsonValueKind.Number
-                && seatProp.TryGetInt32(out var parsedSeat)
-                ? parsedSeat
-                : null;
-
-            if (!snapshot.TryGetProperty("RecoveryIncidents", out var incidents)
-                || incidents.ValueKind != JsonValueKind.Array)
-            {
-                return;
-            }
-
-            foreach (var item in incidents.EnumerateArray())
-            {
-                if (item.ValueKind == JsonValueKind.Object
-                    && item.TryGetProperty("Id", out var idProp)
-                    && idProp.ValueKind == JsonValueKind.String
-                    && Guid.TryParse(idProp.GetString(), out var incidentId))
-                {
-                    target.TryAdd(incidentId, (shiftId, roomLab, seatNumber));
-                }
-            }
-        }
-        catch (JsonException)
-        {
-            // Ignore malformed legacy audit JSON payloads without breaking inbox queries.
-        }
     }
 
     private void RecordReview(Guid id, Guid actor, string action, Guid? group, DateTime now) =>

@@ -162,7 +162,10 @@ public sealed record QuestionSummaryDto(
     string? QuestionTypeName = null,
     string ArchetypeCode = QuestionArchetype.OralStandard,
     bool HasAudio = false,
-    int ItemCount = 0
+    int ItemCount = 0,
+    string? QuestionTypeCode = null,
+    string? AudioObjectKey = null,
+    string? AuthoringConfigJson = null
 );
 
 public sealed record QuestionDetailDto(
@@ -201,7 +204,9 @@ public sealed record QuestionDetailDto(
     string? AuthoringConfigJson = null,
     int ItemCount = 0,
     List<ExamQuestionItemDto>? Items = null,
-    string? AcademicProgramCode = null
+    string? AcademicProgramCode = null,
+    string? QuestionTypeCode = null,
+    string? AudioPreviewUrl = null
 );
 
 public sealed record RubricDetailDto(

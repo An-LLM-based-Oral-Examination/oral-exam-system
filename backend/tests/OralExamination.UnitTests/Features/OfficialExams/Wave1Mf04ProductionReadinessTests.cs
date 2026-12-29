@@ -510,7 +510,7 @@ public sealed class Wave1Mf04ProductionReadinessTests
             default);
         earlyAllowedRes.IsSuccess.Should().BeTrue(earlyAllowedRes.Error);
 
-        // 4. Outside 15-minute early pre-shift window (16m before StartTime) -> rejected with SHIFT_NOT_OPEN
+        // 4. Outside 15-minute early pre-shift window (16m before StartTime) -> rejected with ATTENDANCE_WINDOW_NOT_OPEN
         s.Shift.StartTime = now.AddMinutes(16);
         await db.SaveChangesAsync();
         using var earlyStream = new MemoryStream(ValidJpegBytes);
@@ -518,7 +518,7 @@ public sealed class Wave1Mf04ProductionReadinessTests
             new UploadTicketCheckInPhotoCommand(s.Student.Id, s.Ticket.Id, earlyStream, ValidJpegBytes.Length, "BYOD-PRECHECK-UNPUB-01"),
             default);
         earlyRes.IsSuccess.Should().BeFalse();
-        earlyRes.Error.Should().Contain("SHIFT_NOT_OPEN");
+        earlyRes.Error.Should().Contain("ATTENDANCE_WINDOW_NOT_OPEN");
     }
 
     // -------------------------------------------------------------------------
@@ -960,8 +960,19 @@ public sealed class Wave1Mf04ProductionReadinessTests
         unpubRes.IsSuccess.Should().BeFalse();
         unpubRes.Error.Should().Be(OfficialExamErrors.ShiftNotOpen);
 
-        // 4. IN_PROGRESS ticket + published in_progress shift within window -> SUCCEEDS
+        // 4. IN_PROGRESS ticket at Lobby (ExamStartedAt == null) -> returns empty MediaPreCache (no pre-start leak)
         s.Shift.IsExamPublished = true;
+        await db.SaveChangesAsync();
+        var preStartLobbyRes = await handler.Handle(
+            new RefreshTicketMediaUrlsCommand(s.Student.Id, s.Ticket.Id, s.DeviceId, s.SessionToken),
+            default);
+        preStartLobbyRes.IsSuccess.Should().BeTrue(preStartLobbyRes.Error);
+        preStartLobbyRes.Value.MediaPreCache.Should().BeEmpty();
+
+        // 5. Once started (ExamStartedAt != null) + published in_progress shift within window -> SUCCEEDS with presigned URLs
+        s.Ticket.ExamStartedAt = now;
+        s.Ticket.ExamDeadlineUtc = now.AddMinutes(30);
+        s.Ticket.ResumeState = "ACTIVE";
         await db.SaveChangesAsync();
         var activeRes = await handler.Handle(
             new RefreshTicketMediaUrlsCommand(s.Student.Id, s.Ticket.Id, s.DeviceId, s.SessionToken),
@@ -1229,15 +1240,15 @@ public sealed class Wave1Mf04ProductionReadinessTests
                 TicketId = s.Ticket.Id, SectionId = s.Section2.Id, SectionOrderIndex = 2,
                 AllocatedSeconds = 600, Status = TicketSectionStatus.NotStarted
             });
-        // At +150s WITHOUT LATE_ALLOWED -> sealed offline replay is blocked
-        var clock = new FixedTimeProvider(new DateTimeOffset(end.AddSeconds(150), TimeSpan.Zero));
-        var blockedWithoutLateRes = await new CompleteTicketSectionCommandHandler(db, clock).Handle(
+        // At +150s past Shift.EndTime, Gói 3 (04-A) hard cutoff rejects even with LATE_ALLOWED;
+        // whereas mid-shift (before Shift.EndTime + 120s), LATE_ALLOWED permits sealed offline section replay.
+        var atShiftGraceCutoff = new FixedTimeProvider(new DateTimeOffset(end.AddSeconds(150), TimeSpan.Zero));
+        var blockedWithoutLateRes = await new CompleteTicketSectionCommandHandler(db, atShiftGraceCutoff).Handle(
             new CompleteTicketSectionCommand(s.Student.Id, s.Ticket.Id, s.Section1.Id, "MANUAL_NEXT", true, s.DeviceId, s.SessionToken, start.AddMinutes(5)),
             default);
         blockedWithoutLateRes.IsSuccess.Should().BeFalse();
         blockedWithoutLateRes.Error.Should().Contain("2 phút ân hạn");
 
-        // Now add SYNC_TIMEOUT LATE_ALLOWED -> sealed offline replay succeeds at +150s!
         db.ExamRecoveryIncidents.Add(new ExamRecoveryIncident
         {
             Id = Guid.NewGuid(), TicketId = s.Ticket.Id, Kind = "SYNC_TIMEOUT",
@@ -1245,7 +1256,14 @@ public sealed class Wave1Mf04ProductionReadinessTests
         });
         await db.SaveChangesAsync();
 
-        var replayRes = await new CompleteTicketSectionCommandHandler(db, clock).Handle(
+        var blockedPastCutoffEvenWithLate = await new CompleteTicketSectionCommandHandler(db, atShiftGraceCutoff).Handle(
+            new CompleteTicketSectionCommand(s.Student.Id, s.Ticket.Id, s.Section1.Id, "MANUAL_NEXT", true, s.DeviceId, s.SessionToken, start.AddMinutes(5)),
+            default);
+        blockedPastCutoffEvenWithLate.IsSuccess.Should().BeFalse();
+        blockedPastCutoffEvenWithLate.Error.Should().Contain("2 phút ân hạn");
+
+        var midShiftClock = new FixedTimeProvider(new DateTimeOffset(start.AddMinutes(15), TimeSpan.Zero));
+        var replayRes = await new CompleteTicketSectionCommandHandler(db, midShiftClock).Handle(
             new CompleteTicketSectionCommand(s.Student.Id, s.Ticket.Id, s.Section1.Id, "MANUAL_NEXT", true, s.DeviceId, s.SessionToken, start.AddMinutes(5)),
             default);
         replayRes.IsSuccess.Should().BeTrue(replayRes.Error);

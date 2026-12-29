@@ -6,8 +6,10 @@ using Microsoft.Extensions.Logging;
 using OralExamination.API.Hubs;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.InClassShifts;
 using OralExamination.Application.Features.Practice.DTOs;
 using OralExamination.Domain.Entities;
+using OralExamination.Domain.Enums;
 using OralExamination.Domain.Exceptions;
 using Polly;
 using Polly.Retry;
@@ -441,15 +443,35 @@ public class GradingQueueWorker : BackgroundService
 
         var question = await dbContext.PracticeQuestions
             .Include(q => q.Course)
+            .Include(q => q.QuestionType)
+            .Include(q => q.Items)
             .Include(q => q.Rubric)
-            .ThenInclude(r => r.Criteria)
-            .AsSingleQuery()
+                .ThenInclude(r => r.Criteria)
+            .AsSplitQuery()
             .FirstOrDefaultAsync(q => q.Id == gradingTask.QuestionId, cancellationToken);
 
         if (question == null || question.Rubric == null || !question.Rubric.Criteria.Any())
         {
             throw new PermanentGradingConfigurationException("Không tìm thấy câu hỏi hoặc barem rubric.");
         }
+
+        var currentAnswerMeta = gradingTask.AnswerId != Guid.Empty
+            ? await dbContext.PracticeAnswers
+                .AsNoTracking()
+                .Where(a => a.Id == gradingTask.AnswerId)
+                .Select(a => new { a.PromptText, a.QuestionItemId, a.InputModality })
+                .FirstOrDefaultAsync(cancellationToken)
+            : null;
+        var effectiveQuestionItemId = gradingTask.QuestionItemId ?? currentAnswerMeta?.QuestionItemId;
+        var effectiveInputModality = !string.IsNullOrWhiteSpace(gradingTask.InputModality)
+            ? gradingTask.InputModality.Trim().ToUpperInvariant()
+            : (!string.IsNullOrWhiteSpace(currentAnswerMeta?.InputModality)
+                ? currentAnswerMeta.InputModality.Trim().ToUpperInvariant()
+                : "VOICE");
+        var questionItem = effectiveQuestionItemId.HasValue
+            ? question.Items?.FirstOrDefault(i => i.Id == effectiveQuestionItemId.Value)
+            : null;
+        var archetype = question.QuestionType?.ArchetypeCode ?? QuestionArchetype.OralStandard;
 
         // Tải lịch sử các câu trả lời trước đó của cùng câu hỏi này trong phiên luyện tập
         var priorQuestionAnswers = await dbContext.PracticeAnswers
@@ -488,15 +510,9 @@ public class GradingQueueWorker : BackgroundService
         string? answeredFollowUpPrompt = null;
         if (gradingTask.IsFollowUp)
         {
-            var currentAnswerPrompt = await dbContext.PracticeAnswers
-                .AsNoTracking()
-                .Where(a => a.Id == gradingTask.AnswerId)
-                .Select(a => a.PromptText)
-                .FirstOrDefaultAsync(cancellationToken);
-
-            if (!string.IsNullOrWhiteSpace(currentAnswerPrompt))
+            if (!string.IsNullOrWhiteSpace(currentAnswerMeta?.PromptText))
             {
-                answeredFollowUpPrompt = currentAnswerPrompt.Trim();
+                answeredFollowUpPrompt = currentAnswerMeta.PromptText.Trim();
             }
             else if (gradingTask.ParentAnswerId.HasValue)
             {
@@ -583,24 +599,84 @@ public class GradingQueueWorker : BackgroundService
             Weight = c.Weight
         }).ToList();
 
-        var request = new AiGradingRequest
+        AiGradingResult gradingResult;
+        if (string.Equals(archetype, QuestionArchetype.OralClozeReadAloud, StringComparison.OrdinalIgnoreCase))
         {
-            QuestionContent = question.Content,
-            SampleAnswer = question.SampleAnswer ?? string.Empty,
-            CourseCode = question.Course?.Code,
-            Transcript = gradingTask.AnswerText,
-            Criteria = criteriaContext,
-            QuestionImageUrl = question.ImageUrl,
-            QuestionImageDescription = question.ImageDescription,
-            IsFollowUp = gradingTask.IsFollowUp,
-            FollowUpPrompt = answeredFollowUpPrompt,
-            FollowUpIndex = existingFollowUpsCount,
-            OriginalAnswerTranscript = originalAnswerTranscript,
-            PreviousFollowUpPrompts = previousFollowUpPrompts,
-            ThrowOnTransientFailure = true
-        };
+            var clozeOutcome = OralExamination.Application.Common.ClozeAnswerGradingHelper.Evaluate(
+                question,
+                questionItem,
+                gradingTask.AnswerText,
+                effectiveInputModality);
+            gradingResult = new AiGradingResult
+            {
+                Score = clozeOutcome.Score,
+                ConfidenceScore = 1.0m,
+                IsSuspicious = false,
+                CotTrace = clozeOutcome.CotTrace,
+                Feedback = clozeOutcome.Feedback,
+                FollowUpPrompt = null,
+                Details = new System.Collections.Generic.List<GradingDetailDto>()
+            };
+        }
+        else
+        {
+            var questionContentForAi = question.Content;
+            var sampleAnswerForAi = question.SampleAnswer ?? string.Empty;
+            string? requestGradingMode = null;
+            string? slotScoringRuleNotes = null;
 
-        var gradingResult = await aiGradingService.GradeAnswerAsync(request, cancellationToken);
+            if (string.Equals(archetype, QuestionArchetype.StimulusMultiOral, StringComparison.OrdinalIgnoreCase)
+                && questionItem is not null)
+            {
+                questionContentForAi =
+                    $"[NGỮ LIỆU CÂU HỎI GỐC]\n{question.Content}\n\n" +
+                    $"[CÂU HỎI CON #{questionItem.OrderIndex}]\n{questionItem.PromptText}";
+
+                var sampleSegments = new System.Collections.Generic.List<string>();
+                if (!string.IsNullOrWhiteSpace(questionItem.ExpectedAnswer))
+                {
+                    sampleSegments.Add($"[ĐÁP ÁN CHUẨN CÂU HỎI CON #{questionItem.OrderIndex}]\n{questionItem.ExpectedAnswer.Trim()}");
+                }
+                if (!string.IsNullOrWhiteSpace(questionItem.ScoringNotes))
+                {
+                    sampleSegments.Add($"[HƯỚNG DẪN CHẤM BỔ SUNG CÂU HỎI CON #{questionItem.OrderIndex}]\n{questionItem.ScoringNotes.Trim()}");
+                }
+                if (!string.IsNullOrWhiteSpace(question.SampleAnswer))
+                {
+                    sampleSegments.Add($"[NGỮ LIỆU / TRANSCRIPT THAM KHẢO NGỮ LIỆU GỐC]\n{question.SampleAnswer.Trim()}");
+                }
+
+                sampleAnswerForAi = string.Join("\n\n", sampleSegments);
+                requestGradingMode = SlotGradingMode.TranscriptRubric;
+            }
+            else if (string.Equals(archetype, QuestionArchetype.TextWriting, StringComparison.OrdinalIgnoreCase))
+            {
+                requestGradingMode = SlotGradingMode.TextRubric;
+                slotScoringRuleNotes = "Đánh giá bài viết Tiếng Anh theo đúng 4 tiêu chí Writing Rubric (Task Achievement / Coherence & Cohesion / Lexical Resource / Grammatical Range & Accuracy). Đây là bài viết văn bản (TEXT), không chấm phát âm hay giọng nói.";
+            }
+
+            var request = new AiGradingRequest
+            {
+                QuestionContent = questionContentForAi,
+                SampleAnswer = sampleAnswerForAi,
+                CourseCode = question.Course?.Code,
+                Transcript = gradingTask.AnswerText,
+                Criteria = criteriaContext,
+                QuestionImageUrl = question.ImageUrl,
+                QuestionImageDescription = question.ImageDescription,
+                IsFollowUp = gradingTask.IsFollowUp,
+                FollowUpPrompt = answeredFollowUpPrompt,
+                FollowUpIndex = existingFollowUpsCount,
+                OriginalAnswerTranscript = originalAnswerTranscript,
+                PreviousFollowUpPrompts = previousFollowUpPrompts,
+                QuestionArchetype = question.QuestionType is not null ? archetype : null,
+                GradingMode = requestGradingMode,
+                SlotScoringRuleNotes = slotScoringRuleNotes,
+                ThrowOnTransientFailure = true
+            };
+
+            gradingResult = await aiGradingService.GradeAnswerAsync(request, cancellationToken);
+        }
 
         var evalDetails = new System.Collections.Generic.List<AiEvaluationDetail>();
         var criteriaScoreDtos = new System.Collections.Generic.List<PracticeEvaluationDetailDto>();
@@ -744,11 +820,15 @@ public class GradingQueueWorker : BackgroundService
             : clampedOverallScore;
 
         // KÍCH HOẠT FOLLOW-UP ENGINE MF-01: Điểm ranh giới 4.0 <= Score <= 8.0 ở chế độ Per-Question
+        // Chặn tuyệt đối follow-up cho câu hỏi con (QuestionItemId != null), StimulusMultiOral và các archetype cấm follow-up (Cloze, Writing)
         bool isBorderlineScore = finalTotalScore >= 4.0m && finalTotalScore <= 8.0m;
+        bool allowFollowUp = !effectiveQuestionItemId.HasValue
+            && !QuestionArchetype.ForbidsFollowUp(archetype)
+            && !string.Equals(archetype, QuestionArchetype.StimulusMultiOral, StringComparison.OrdinalIgnoreCase);
         bool needsFollowUp = false;
         string? resolvedFollowUpPrompt = null;
 
-        if (!gradingTask.IsFullSession && isBorderlineScore)
+        if (!gradingTask.IsFullSession && isBorderlineScore && allowFollowUp)
         {
             // Đọc cấu hình số câu hỏi phụ tối đa từ bảng system_configs (1-5 câu, mặc định 2 câu)
             var maxFollowUpConfig = await dbContext.SystemConfigs
@@ -947,6 +1027,8 @@ public class GradingQueueWorker : BackgroundService
 
             var sessionEntity = await persistDb.PracticeSessions
                 .Include(s => s.Answers)
+                    .ThenInclude(a => a.QuestionItem)
+                .Include(s => s.Answers)
                     .ThenInclude(a => a.AiEvaluations)
                         .ThenInclude(e => e.Details)
                             .ThenInclude(d => d.Criterion)
@@ -954,8 +1036,22 @@ public class GradingQueueWorker : BackgroundService
                 .FirstOrDefaultAsync(s => s.Id == gradingTask.SessionId, ct);
             if (sessionEntity != null)
             {
+                var sessionQIds = sessionEntity.SelectedQuestionIds
+                    .Concat(sessionEntity.Answers.Select(a => a.QuestionId))
+                    .Where(id => id != Guid.Empty)
+                    .Distinct()
+                    .ToList();
+                var sessionQuestionsById = sessionQIds.Count > 0
+                    ? await persistDb.PracticeQuestions
+                        .AsNoTracking()
+                        .Include(q => q.QuestionType)
+                        .Include(q => q.Items)
+                        .AsSplitQuery()
+                        .Where(q => sessionQIds.Contains(q.Id))
+                        .ToDictionaryAsync(q => q.Id, ct)
+                    : null;
                 sessionEntity.TotalScore = OralExamination.Application.Features.Practice.Common.PracticeSessionTimeoutHelper
-                    .ComputeSessionTotalScore(sessionEntity, sessionEntity.Answers);
+                    .ComputeSessionTotalScore(sessionEntity, sessionEntity.Answers, sessionQuestionsById);
             }
 
             var nowForDlq = DateTime.UtcNow;
@@ -1021,6 +1117,8 @@ public class GradingQueueWorker : BackgroundService
 
                 var reconcileSession = await reconcileDb.PracticeSessions
                     .Include(s => s.Answers)
+                        .ThenInclude(a => a.QuestionItem)
+                    .Include(s => s.Answers)
                         .ThenInclude(a => a.AiEvaluations)
                             .ThenInclude(e => e.Details)
                                 .ThenInclude(d => d.Criterion)
@@ -1028,8 +1126,22 @@ public class GradingQueueWorker : BackgroundService
                     .FirstOrDefaultAsync(s => s.Id == gradingTask.SessionId, cancellationToken);
                 if (reconcileSession != null)
                 {
+                    var reconcileQIds = reconcileSession.SelectedQuestionIds
+                        .Concat(reconcileSession.Answers.Select(a => a.QuestionId))
+                        .Where(id => id != Guid.Empty)
+                        .Distinct()
+                        .ToList();
+                    var reconcileQuestionsById = reconcileQIds.Count > 0
+                        ? await reconcileDb.PracticeQuestions
+                            .AsNoTracking()
+                            .Include(q => q.QuestionType)
+                            .Include(q => q.Items)
+                            .AsSplitQuery()
+                            .Where(q => reconcileQIds.Contains(q.Id))
+                            .ToDictionaryAsync(q => q.Id, cancellationToken)
+                        : null;
                     reconcileSession.TotalScore = OralExamination.Application.Features.Practice.Common.PracticeSessionTimeoutHelper
-                        .ComputeSessionTotalScore(reconcileSession, reconcileSession.Answers);
+                        .ComputeSessionTotalScore(reconcileSession, reconcileSession.Answers, reconcileQuestionsById);
                 }
 
                 await reconcileDb.SaveChangesAsync(cancellationToken);
@@ -1056,6 +1168,8 @@ public class GradingQueueWorker : BackgroundService
         {
             AnswerId = gradingTask.AnswerId,
             QuestionId = gradingTask.QuestionId,
+            QuestionItemId = effectiveQuestionItemId,
+            InputModality = effectiveInputModality,
             AnswerText = gradingTask.AnswerText,
             IsFollowUp = gradingTask.IsFollowUp,
             ParentAnswerId = gradingTask.ParentAnswerId,
@@ -1245,6 +1359,12 @@ public class GradingQueueWorker : BackgroundService
         var shiftId = submission.ShiftId;
         var studentId = submission.StudentId;
         var questionId = submission.QuestionId;
+        var effectiveQuestionItemId = submission.QuestionItemId ?? gradingTask.QuestionItemId;
+        var effectiveInputModality = !string.IsNullOrWhiteSpace(submission.InputModality)
+            ? submission.InputModality.Trim().ToUpperInvariant()
+            : (!string.IsNullOrWhiteSpace(gradingTask.InputModality)
+                ? gradingTask.InputModality.Trim().ToUpperInvariant()
+                : "VOICE");
         var isFollowUp = submission.IsFollowUp;
         var parentSubmissionId = submission.ParentSubmissionId;
         var followUpIndex = submission.FollowUpIndex;
@@ -1255,8 +1375,11 @@ public class GradingQueueWorker : BackgroundService
         // 1. Tải câu hỏi và barem Rubric chuẩn 10.0đ từ kho PracticeQuestions (Cô lập R8)
         var practiceQ = await dbContext.PracticeQuestions
             .Include(q => q.Course)
+            .Include(q => q.QuestionType)
+            .Include(q => q.Items)
             .Include(q => q.Rubric)
                 .ThenInclude(r => r.Criteria)
+            .AsSplitQuery()
             .AsNoTracking()
             .FirstOrDefaultAsync(q => q.Id == questionId, cancellationToken);
 
@@ -1264,6 +1387,11 @@ public class GradingQueueWorker : BackgroundService
         {
             throw new PermanentGradingConfigurationException($"Không tìm thấy câu hỏi luyện tập hoặc barem rubric hợp lệ cho InClassExamSubmission {submissionId} (QuestionId={questionId}).");
         }
+
+        var questionItem = effectiveQuestionItemId.HasValue
+            ? practiceQ.Items?.FirstOrDefault(i => i.Id == effectiveQuestionItemId.Value)
+            : null;
+        var archetype = practiceQ.QuestionType?.ArchetypeCode ?? QuestionArchetype.OralStandard;
 
         string questionContent = practiceQ.Content;
         string sampleAnswer = practiceQ.SampleAnswer ?? string.Empty;
@@ -1316,25 +1444,85 @@ public class GradingQueueWorker : BackgroundService
                 : previousFollowUpPrompts.LastOrDefault();
         }
 
-        var gradingRequest = new AiGradingRequest
+        AiGradingResult gradingResult;
+        if (string.Equals(archetype, QuestionArchetype.OralClozeReadAloud, StringComparison.OrdinalIgnoreCase))
         {
-            QuestionContent = questionContent,
-            SampleAnswer = sampleAnswer,
-            CourseCode = courseCode,
-            Transcript = originalTranscript,
-            Criteria = criteriaContext,
-            QuestionImageUrl = practiceQ.ImageUrl,
-            QuestionImageDescription = practiceQ.ImageDescription,
-            IsFollowUp = isFollowUp,
-            FollowUpPrompt = answeredFollowUpPrompt,
-            FollowUpIndex = followUpIndex,
-            OriginalAnswerTranscript = originalAnswerTranscript,
-            PreviousFollowUpPrompts = previousFollowUpPrompts,
-            ThrowOnTransientFailure = true
-        };
+            var clozeOutcome = OralExamination.Application.Common.ClozeAnswerGradingHelper.Evaluate(
+                practiceQ,
+                questionItem,
+                originalTranscript,
+                effectiveInputModality);
+            gradingResult = new AiGradingResult
+            {
+                Score = clozeOutcome.Score,
+                ConfidenceScore = 1.0m,
+                IsSuspicious = false,
+                CotTrace = clozeOutcome.CotTrace,
+                Feedback = clozeOutcome.Feedback,
+                FollowUpPrompt = null,
+                Details = new System.Collections.Generic.List<GradingDetailDto>()
+            };
+        }
+        else
+        {
+            var questionContentForAi = questionContent;
+            var sampleAnswerForAi = sampleAnswer;
+            string? requestGradingMode = null;
+            string? slotScoringRuleNotes = null;
 
-        // Gọi LLM hoàn toàn NGOÀI lock DB để không giam transaction PostgreSQL
-        var gradingResult = await aiGradingService.GradeAnswerAsync(gradingRequest, cancellationToken);
+            if (string.Equals(archetype, QuestionArchetype.StimulusMultiOral, StringComparison.OrdinalIgnoreCase)
+                && questionItem is not null)
+            {
+                questionContentForAi =
+                    $"[NGỮ LIỆU CÂU HỎI GỐC]\n{questionContent}\n\n" +
+                    $"[CÂU HỎI CON #{questionItem.OrderIndex}]\n{questionItem.PromptText}";
+
+                var sampleSegments = new System.Collections.Generic.List<string>();
+                if (!string.IsNullOrWhiteSpace(questionItem.ExpectedAnswer))
+                {
+                    sampleSegments.Add($"[ĐÁP ÁN CHUẨN CÂU HỎI CON #{questionItem.OrderIndex}]\n{questionItem.ExpectedAnswer.Trim()}");
+                }
+                if (!string.IsNullOrWhiteSpace(questionItem.ScoringNotes))
+                {
+                    sampleSegments.Add($"[HƯỚNG DẪN CHẤM BỔ SUNG CÂU HỎI CON #{questionItem.OrderIndex}]\n{questionItem.ScoringNotes.Trim()}");
+                }
+                if (!string.IsNullOrWhiteSpace(sampleAnswer))
+                {
+                    sampleSegments.Add($"[NGỮ LIỆU / TRANSCRIPT THAM KHẢO NGỮ LIỆU GỐC]\n{sampleAnswer.Trim()}");
+                }
+
+                sampleAnswerForAi = string.Join("\n\n", sampleSegments);
+                requestGradingMode = SlotGradingMode.TranscriptRubric;
+            }
+            else if (string.Equals(archetype, QuestionArchetype.TextWriting, StringComparison.OrdinalIgnoreCase))
+            {
+                requestGradingMode = SlotGradingMode.TextRubric;
+                slotScoringRuleNotes = "Đánh giá bài viết Tiếng Anh theo đúng 4 tiêu chí Writing Rubric (Task Achievement / Coherence & Cohesion / Lexical Resource / Grammatical Range & Accuracy). Đây là bài viết văn bản (TEXT), không chấm phát âm hay giọng nói.";
+            }
+
+            var gradingRequest = new AiGradingRequest
+            {
+                QuestionContent = questionContentForAi,
+                SampleAnswer = sampleAnswerForAi,
+                CourseCode = courseCode,
+                Transcript = originalTranscript,
+                Criteria = criteriaContext,
+                QuestionImageUrl = practiceQ.ImageUrl,
+                QuestionImageDescription = practiceQ.ImageDescription,
+                IsFollowUp = isFollowUp,
+                FollowUpPrompt = answeredFollowUpPrompt,
+                FollowUpIndex = followUpIndex,
+                OriginalAnswerTranscript = originalAnswerTranscript,
+                PreviousFollowUpPrompts = previousFollowUpPrompts,
+                QuestionArchetype = practiceQ.QuestionType is not null ? archetype : null,
+                GradingMode = requestGradingMode,
+                SlotScoringRuleNotes = slotScoringRuleNotes,
+                ThrowOnTransientFailure = true
+            };
+
+            // Gọi LLM hoàn toàn NGOÀI lock DB để không giam transaction PostgreSQL
+            gradingResult = await aiGradingService.GradeAnswerAsync(gradingRequest, cancellationToken);
+        }
 
         decimal score = Math.Clamp(Math.Round(gradingResult.Score, 2, MidpointRounding.AwayFromZero), 0.0m, 10.0m);
 
@@ -1444,7 +1632,10 @@ public class GradingQueueWorker : BackgroundService
         }
 
         string? candidateFollowUp = null;
-        if (shiftHasFollowUp &&
+        var allowInClassFollowUp = !effectiveQuestionItemId.HasValue
+            && !InClassScoreAggregator.DoesArchetypeForbidFollowUp(archetype);
+        if (allowInClassFollowUp &&
+            shiftHasFollowUp &&
             followUpIndex < shiftMaxFollowUp &&
             !gradingResult.IsSuspicious &&
             !string.IsNullOrWhiteSpace(gradingResult.FollowUpPrompt))
@@ -1567,7 +1758,8 @@ public class GradingQueueWorker : BackgroundService
                 trackedSubmission.GradedAt = evaluatedAtUtc;
 
                 bool hasMoreFollowUp = false;
-                if (trackedSubmission.Shift != null &&
+                if (allowInClassFollowUp &&
+                    trackedSubmission.Shift != null &&
                     trackedSubmission.Shift.HasFollowUp &&
                     trackedSubmission.FollowUpIndex < trackedSubmission.Shift.MaxFollowUpQuestions)
                 {
@@ -1600,75 +1792,23 @@ public class GradingQueueWorker : BackgroundService
                         .ToListAsync(ct);
 
                     var allSubs = otherSubs.Append(trackedSubmission).ToList();
-                    var questionGroups = allSubs.GroupBy(s => s.QuestionId).ToList();
+                    var itemWeightsById = await InClassScoreAggregator.LoadItemWeightsByIdAsync(
+                        dbContext,
+                        allSubs.Select(s => s.QuestionItemId),
+                        ct);
 
-                    var effectiveAiScores = new List<decimal>();
-                    var effectiveFinalScores = new List<decimal>();
+                    var (totalAi, totalFinal) = InClassScoreAggregator.ComputeParticipantTotals(
+                        allSubs,
+                        itemWeightsById);
 
-                    foreach (var group in questionGroups)
+                    if (totalAi.HasValue)
                     {
-                        var mainSub = group.FirstOrDefault(s => !s.IsFollowUp) ?? group.First();
-                        var followUps = group.Where(s => s.IsFollowUp && s.Id != mainSub.Id).ToList();
-
-                        // Điểm AI: Nếu trả lời câu phụ tốt hơn thì kéo điểm cao hơn; nếu câu phụ thấp hơn thì bảo toàn điểm câu chính
-                        if (mainSub.AiScore.HasValue)
-                        {
-                            decimal bestAi = mainSub.AiScore.Value;
-                            foreach (var fu in followUps)
-                            {
-                                if (fu.AiScore.HasValue && fu.AiScore.Value > bestAi)
-                                {
-                                    bestAi = fu.AiScore.Value;
-                                }
-                            }
-                            effectiveAiScores.Add(bestAi);
-                        }
-                        else
-                        {
-                            var anyFuAi = followUps.Where(f => f.AiScore.HasValue).Select(f => f.AiScore!.Value).ToList();
-                            if (anyFuAi.Count > 0)
-                            {
-                                effectiveAiScores.Add(anyFuAi.Max());
-                            }
-                        }
-
-                        // Điểm cuối (Giảng viên chấm lại hoặc điểm AI)
-                        decimal? mainFinal = mainSub.FinalScore ?? mainSub.AiScore;
-                        if (mainFinal.HasValue)
-                        {
-                            decimal bestFinal = mainFinal.Value;
-                            foreach (var fu in followUps)
-                            {
-                                var fuFinal = fu.FinalScore ?? fu.AiScore;
-                                if (fuFinal.HasValue && fuFinal.Value > bestFinal)
-                                {
-                                    bestFinal = fuFinal.Value;
-                                }
-                            }
-                            effectiveFinalScores.Add(bestFinal);
-                        }
-                        else
-                        {
-                            var anyFuFinal = followUps
-                                .Select(f => f.FinalScore ?? f.AiScore)
-                                .Where(sc => sc.HasValue)
-                                .Select(sc => sc!.Value)
-                                .ToList();
-                            if (anyFuFinal.Count > 0)
-                            {
-                                effectiveFinalScores.Add(anyFuFinal.Max());
-                            }
-                        }
+                        participant.TotalAiScore = totalAi.Value;
                     }
 
-                    if (effectiveAiScores.Count > 0)
+                    if (totalFinal.HasValue)
                     {
-                        participant.TotalAiScore = Math.Round(effectiveAiScores.Average(), 2, MidpointRounding.AwayFromZero);
-                    }
-
-                    if (effectiveFinalScores.Count > 0)
-                    {
-                        participant.TotalFinalScore = Math.Round(effectiveFinalScores.Average(), 2, MidpointRounding.AwayFromZero);
+                        participant.TotalFinalScore = totalFinal.Value;
                     }
 
                     var canPromoteToGraded =
@@ -1688,11 +1828,19 @@ public class GradingQueueWorker : BackgroundService
                             assignedIds.Add(participant.AssignedQuestionId.Value);
                         }
 
-                        var mainSubmittedIds = allSubs
+                        var multiItemIdsByQuestion = await InClassScoreAggregator.LoadMultiItemIdsByQuestionAsync(
+                            dbContext,
+                            assignedIds,
+                            ct);
+                        var requiredSlots = InClassScoreAggregator.BuildRequiredMainSlots(
+                            assignedIds,
+                            multiItemIdsByQuestion);
+
+                        var mainSubmittedSlots = allSubs
                             .Where(s => !s.IsFollowUp)
-                            .Select(s => s.QuestionId)
+                            .Select(s => new InClassRequiredSlot(s.QuestionId, s.QuestionItemId))
                             .ToHashSet();
-                        var allMainSubmitted = assignedIds.Count == 0 || assignedIds.All(mainSubmittedIds.Contains);
+                        var allMainSubmitted = requiredSlots.Count == 0 || requiredSlots.All(mainSubmittedSlots.Contains);
                         var allGraded = allSubs.Count > 0 && allSubs.All(s =>
                             !string.Equals(s.Status, "SUBMITTED", StringComparison.OrdinalIgnoreCase) &&
                             (s.FinalScore.HasValue || s.AiScore.HasValue));
@@ -1705,8 +1853,26 @@ public class GradingQueueWorker : BackgroundService
                             trackedSubmission.Shift.MaxFollowUpQuestions > 0)
                         {
                             var maxFollowUps = trackedSubmission.Shift.MaxFollowUpQuestions;
+                            var questionGroups = allSubs.GroupBy(s => s.QuestionId);
+                            var effectiveQids = assignedIds.Count > 0 ? assignedIds : allSubs.Select(s => s.QuestionId).Distinct().ToList();
+                            var archetypesByQid = await dbContext.PracticeQuestions
+                                .AsNoTracking()
+                                .Include(q => q.QuestionType)
+                                .Where(q => effectiveQids.Contains(q.Id))
+                                .ToDictionaryAsync(
+                                    q => q.Id,
+                                    q => q.QuestionType != null ? q.QuestionType.ArchetypeCode : QuestionArchetype.OralStandard,
+                                    ct);
+
                             foreach (var group in questionGroups)
                             {
+                                var qArch = archetypesByQid.GetValueOrDefault(group.Key, QuestionArchetype.OralStandard);
+                                if (InClassScoreAggregator.DoesArchetypeForbidFollowUp(qArch) ||
+                                    multiItemIdsByQuestion.ContainsKey(group.Key))
+                                {
+                                    continue;
+                                }
+
                                 var latest = group.OrderByDescending(s => s.FollowUpIndex).First();
                                 if (latest.FollowUpIndex < maxFollowUps &&
                                     !string.IsNullOrWhiteSpace(latest.FollowUpPrompt))
@@ -1764,6 +1930,8 @@ public class GradingQueueWorker : BackgroundService
                 submissionId,
                 studentId,
                 questionId,
+                questionItemId = effectiveQuestionItemId,
+                inputModality = effectiveInputModality,
                 aiScore = score,
                 aiFeedback = gradingResult.Feedback,
                 status = "AI_GRADED",
@@ -1794,6 +1962,8 @@ public class GradingQueueWorker : BackgroundService
                         shiftId,
                         submissionId,
                         questionId,
+                        questionItemId = effectiveQuestionItemId,
+                        inputModality = effectiveInputModality,
                         status = "AI_GRADED",
                         isFollowUp,
                         parentSubmissionId,

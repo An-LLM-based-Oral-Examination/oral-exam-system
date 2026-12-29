@@ -57,11 +57,6 @@ public static class TicketSectionClockHelper
     {
         if (ticket.ExamDeadlineUtc.HasValue)
         {
-            if (ticket.CompensatedSeconds > 0)
-            {
-                return AsUtc(ticket.ExamDeadlineUtc.Value);
-            }
-
             if (shift is not null && shift.EndTime != default)
             {
                 return MinUtc(ticket.ExamDeadlineUtc.Value, shift.EndTime);
@@ -391,6 +386,9 @@ public static class TicketSectionClockHelper
 
         var effectiveExamDeadline = MinUtc(ticket.ExamDeadlineUtc.Value, shiftEndUtc);
         var effectiveExamDeadlineWithGrace = effectiveExamDeadline.AddSeconds(OfficialExamRules.SectionSubmissionGraceSeconds);
+        var isFrozenInGrace = ticket.ResumeState is "HOLD" or "RESUME_READY"
+            && (shift.EndTime == default
+                || utc <= AsUtc(shift.EndTime).AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds));
 
         var states = await db.TicketSectionStates
             .Where(s => s.TicketId == ticket.Id)
@@ -407,7 +405,8 @@ public static class TicketSectionClockHelper
         {
             isNewlyInitialized = true;
             dirty = true;
-            var alreadyExpiredPastGrace = string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal)
+            var alreadyExpiredPastGrace = !isFrozenInGrace
+                && string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal)
                 && utc > effectiveExamDeadlineWithGrace;
 
             for (var i = 0; i < orderedSections.Count; i++)
@@ -494,7 +493,8 @@ public static class TicketSectionClockHelper
 
         if (states.Count == 0)
         {
-            if (string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal)
+            if (!isFrozenInGrace
+                && string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal)
                 && utc > effectiveExamDeadlineWithGrace)
             {
                 // Recovery-aware clients finalize explicitly after delivery, never extend the answering window.
@@ -515,9 +515,9 @@ public static class TicketSectionClockHelper
             return new TicketSectionClockOutcome(states, null, AutoSubmittedOnTimeout: false, slotStates, null);
         }
 
-        // Fast-forward 2 tầng (Section → Slot) các Phần/Slot đã quá hạn (sau cửa sổ ân hạn 5s) nếu vé đang IN_PROGRESS
+        // Fast-forward 2 tầng (Section → Slot) các Phần/Slot đã quá hạn (sau cửa sổ ân hạn 5s) nếu vé đang IN_PROGRESS (trừ vé đang đóng băng HOLD/RESUME_READY trong hạn +120s)
         var fastForwardedAny = false;
-        if (!isNewlyInitialized && string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
+        if (!isNewlyInitialized && !isFrozenInGrace && string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
         {
             var active = GetActiveSection(states);
             if (active is not null

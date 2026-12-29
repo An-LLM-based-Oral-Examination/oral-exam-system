@@ -879,7 +879,18 @@ public sealed class Wave1StabilizationRegressionTests
 
             var checkInHandler = new CheckInExamTicketCommandHandler(dbMedia, new CheckInExamTicketCommandValidator(), storageMock.Object);
 
-            // Active ticket after shift StartTime with ResumeState == "ACTIVE" -> MUST include MediaPreCache
+            // Pre-start Lobby (ExamStartedAt == null) -> MediaPreCache MUST be empty (Gói 1 P0-1 anti-leak)
+            var preStartLobbyCheckIn = await checkInHandler.Handle(
+                new CheckInExamTicketCommand(s.Student.Id, s.Ticket.Id, "10.0.0.1", start.AddMinutes(1), LaptopA),
+                CancellationToken.None);
+            preStartLobbyCheckIn.IsSuccess.Should().BeTrue(preStartLobbyCheckIn.Error);
+            preStartLobbyCheckIn.Value.MediaPreCache.Should().BeEmpty();
+
+            // Started ticket (ExamStartedAt != null, non-recovery ResumeState == null) after shift StartTime -> includes MediaPreCache
+            s.Ticket.ExamStartedAt = start;
+            s.Ticket.ExamDeadlineUtc = end;
+            s.Ticket.ResumeState = null;
+            await dbMedia.SaveChangesAsync();
             var activeCheckIn = await checkInHandler.Handle(
                 new CheckInExamTicketCommand(s.Student.Id, s.Ticket.Id, "10.0.0.1", start.AddMinutes(2), LaptopA),
                 CancellationToken.None);

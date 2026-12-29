@@ -16,7 +16,8 @@ namespace OralExamination.Application.Features.InClassShifts.Queries.GetInClassS
 
 public sealed class GetInClassShiftByIdQueryHandler(
     IApplicationDbContext context,
-    IInClassShiftSecurityMonitor? securityMonitor = null)
+    IInClassShiftSecurityMonitor? securityMonitor = null,
+    IStorageService? storageService = null)
     : IRequestHandler<GetInClassShiftByIdQuery, Result<InClassShiftDetailResponse>>
 {
     public async Task<Result<InClassShiftDetailResponse>> Handle(
@@ -124,29 +125,58 @@ public sealed class GetInClassShiftByIdQueryHandler(
             .Distinct()
             .ToList();
 
-        var questionMap = new Dictionary<Guid, InClassAssignedQuestionDto>();
-        if (questionIds.Count > 0)
-        {
-            var practiceQs = await context.PracticeQuestions
-                .AsNoTracking()
-                .Where(q => questionIds.Contains(q.Id))
-                .Select(q => new InClassAssignedQuestionDto(
-                    q.Id,
-                    q.Title,
-                    q.Content,
-                    q.Difficulty.ToString().ToLowerInvariant(),
-                    q.BloomLevel.ToString().ToLowerInvariant(),
-                    q.ImageUrl,
-                    q.ImageDescription))
-                .ToListAsync(cancellationToken);
+        var questionMap = await InClassQuestionDtoLoader.LoadMapAsync(
+            context,
+            storageService,
+            questionIds,
+            cancellationToken);
 
-            foreach (var pq in practiceQs)
+        var itemInfoMap = questionMap.Values
+            .SelectMany(q => q.Items ?? [])
+            .ToDictionary(i => i.Id, i => (i.OrderIndex, i.PromptText));
+
+        var missingSubItemIds = visibleSubmissions
+            .Where(s => s.QuestionItemId.HasValue && !itemInfoMap.ContainsKey(s.QuestionItemId.Value))
+            .Select(s => s.QuestionItemId!.Value)
+            .Distinct()
+            .ToList();
+        if (missingSubItemIds.Count > 0)
+        {
+            var extraItems = await context.PracticeQuestionItems
+                .AsNoTracking()
+                .Where(i => missingSubItemIds.Contains(i.Id))
+                .Select(i => new { i.Id, i.OrderIndex, i.PromptText })
+                .ToListAsync(cancellationToken);
+            foreach (var item in extraItems)
             {
-                questionMap[pq.QuestionId] = pq;
+                itemInfoMap[item.Id] = (item.OrderIndex, item.PromptText);
             }
         }
 
-        var selectedPoolIds = EnterInClassShiftCommandHandler.ParseGuidList(shift.SelectedQuestionIdsJson);
+        var typeAllocations = await context.InClassShiftTypeAllocations
+            .AsNoTracking()
+            .Include(a => a.QuestionType)
+            .Where(a => a.ShiftId == shift.Id)
+            .OrderBy(a => a.QuestionType.DisplayOrder)
+            .ThenBy(a => a.QuestionType.Name)
+            .ThenBy(a => a.QuestionTypeId)
+            .Select(a => new InClassShiftTypeAllocationDto(
+                a.QuestionTypeId,
+                a.QuestionType.Code,
+                a.QuestionType.Name,
+                a.QuestionType.ArchetypeCode,
+                a.QuestionCount))
+            .ToListAsync(cancellationToken);
+
+        var selectedQuestionRows = await context.InClassShiftSelectedQuestions
+            .AsNoTracking()
+            .Where(sq => sq.ShiftId == shift.Id)
+            .Select(sq => sq.PracticeQuestionId)
+            .ToListAsync(cancellationToken);
+
+        var selectedPoolIds = selectedQuestionRows.Count > 0
+            ? selectedQuestionRows.Distinct().ToList()
+            : EnterInClassShiftCommandHandler.ParseGuidList(shift.SelectedQuestionIdsJson);
         var selectedDifficulties = InClassShiftPoolConfig.ParseStoredDifficulties(shift.SelectedDifficultiesJson);
         var selectedCloIds = InClassShiftPoolConfig.ParseGuidList(shift.SelectedCloIdsJson);
         var selectedCloCodes = new List<string>();
@@ -250,6 +280,9 @@ public sealed class GetInClassShiftByIdQueryHandler(
             .Select(s =>
             {
                 questionMap.TryGetValue(s.QuestionId, out var qDto);
+                (int OrderIndex, string PromptText)? itemInfo = s.QuestionItemId.HasValue && itemInfoMap.TryGetValue(s.QuestionItemId.Value, out var foundItem)
+                    ? foundItem
+                    : null;
                 return new InClassExamSubmissionResponse(
                     s.Id,
                     s.ShiftId,
@@ -272,7 +305,15 @@ public sealed class GetInClassShiftByIdQueryHandler(
                     s.FollowUpIndex,
                     s.FollowUpPrompt,
                     canStudentViewScores ? s.AiConfidenceScore : null,
-                    s.Student?.StudentCode
+                    s.Student?.StudentCode,
+                    s.QuestionItemId,
+                    itemInfo?.OrderIndex,
+                    itemInfo?.PromptText,
+                    s.InputModality,
+                    qDto?.QuestionTypeId,
+                    qDto?.QuestionTypeCode,
+                    qDto?.QuestionTypeName,
+                    qDto?.ArchetypeCode
                 )
                 {
                     Section = sections.GetValueOrDefault(s.StudentId)?.GetValueOrDefault(s.QuestionId),
@@ -315,7 +356,8 @@ public sealed class GetInClassShiftByIdQueryHandler(
             shift.Class.Course?.Code,
             shift.Class.Course?.Name,
             SpeechCourseLanguage.UsesEnglishStt(shift.Class.Course?.AcademicProgram?.Code, shift.Class.Course?.Code),
-            securityAlerts
+            securityAlerts,
+            typeAllocations.Count > 0 ? typeAllocations : null
         );
         return Result<InClassShiftDetailResponse>.Success(detail);
     }

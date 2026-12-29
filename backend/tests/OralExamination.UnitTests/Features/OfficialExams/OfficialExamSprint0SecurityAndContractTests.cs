@@ -287,12 +287,12 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
             ShiftName = "Ca Sprint 0",
             RoomLab = "Lab 501",
             MaxSeats = 24,
-            StartTime = now.AddMinutes(-20),
+            StartTime = now.AddMinutes(-5),
             EndTime = now.AddMinutes(40),
             ProctorUserId = _assignedProctor.Id,
             ExaminerUserId = _assignedExaminer.Id,
             IsExamPublished = true,
-            PublishedAt = now.AddMinutes(-20),
+            PublishedAt = now.AddMinutes(-5),
             Status = "in_progress"
         };
 

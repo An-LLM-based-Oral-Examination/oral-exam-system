@@ -606,10 +606,11 @@ public sealed class Ct6FreezeWithinShiftRecoveryTests
             resumePersonal.IsSuccess.Should().BeTrue(resumePersonal.Error);
 
             var personalJson = JsonSerializer.SerializeToElement(resumePersonal.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
-            personalJson.GetProperty("recoveryMode").GetString().Should().Be("REALTIME");
-            personalJson.GetProperty("compensationSeconds").GetInt32().Should().Be(0);
-            s2.Ticket.CompensatedSeconds.Should().Be(0);
-            s2.SectionState1.DeadlineUtc.Should().Be(shiftStart.AddMinutes(25)); // Không đóng băng, đồng hồ vẫn trôi thực!
+            personalJson.GetProperty("recoveryMode").GetString().Should().Be("FREEZE");
+            personalJson.GetProperty("compensationSeconds").GetInt32().Should().Be(300);
+            s2.Ticket.CompensatedSeconds.Should().Be(300);
+            s2.SectionState1.DeadlineUtc.Should().Be(shiftStart.AddMinutes(30)); // Gói 2: Universal FREEZE kẹp theo Shift.EndTime
+            (await db2.AuditLogs.SingleAsync(a => a.EntityName == "ExamRecoveryCause" && a.EntityId == inc2Id)).Action.Should().Be("PERSONAL");
         }
     }
 
@@ -760,7 +761,7 @@ public sealed class Ct6FreezeWithinShiftRecoveryTests
             res.IsSuccess.Should().BeTrue(res.Error);
 
             (await db.AuditLogs.SingleAsync(a => a.EntityName == "ExamRecoveryCause" && a.EntityId == incId)).Action.Should().Be("PERSONAL");
-            s.Ticket.CompensatedSeconds.Should().Be(0);
+            s.Ticket.CompensatedSeconds.Should().Be(190); // Gói 2: Universal FREEZE (05:30 -> 08:40 = 190s) trong khi Cause vẫn là PERSONAL
         }
 
         // Nhánh B: SV đã nộp bài câu 1 lúc 08:25 (dù LastSyncAt vẫn ở 08:00), rớt Wi-Fi phòng lúc 08:28 nhưng client sửa payload lùi DetectedAt = 08:00:05 -> bị gắn INVALID_CAPTURE_TIME và kẹp về mốc FORWARD (08:29), không chiếm khống 28 phút!
@@ -1008,8 +1009,8 @@ public sealed class Ct6FreezeWithinShiftRecoveryTests
             resumeRes.IsSuccess.Should().BeTrue(resumeRes.Error);
 
             var resumeJson = JsonSerializer.SerializeToElement(resumeRes.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
-            resumeJson.GetProperty("recoveryMode").GetString().Should().Be("REALTIME");
-            resumeJson.GetProperty("compensationSeconds").GetInt32().Should().Be(0);
+            resumeJson.GetProperty("recoveryMode").GetString().Should().Be("FREEZE");
+            resumeJson.GetProperty("compensationSeconds").GetInt32().Should().Be(200);
         }
 
         // Nhánh B: Nếu CauseEvidence đã là ROOM_INFRASTRUCTURE trên sự cố FORWARDED, báo cáo EMERGENCY_EXIT đến muộn vẫn giữ nguyên ROOM_INFRASTRUCTURE bất biến.
@@ -1175,7 +1176,7 @@ public sealed class Ct6FreezeWithinShiftRecoveryTests
         reportRes.IsSuccess.Should().BeTrue(reportRes.Error);
 
         var reportJson = JsonSerializer.SerializeToElement(reportRes.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
-        reportJson.GetProperty("recoveryMode").GetString().Should().Be("REALTIME");
+        reportJson.GetProperty("recoveryMode").GetString().Should().Be("FREEZE");
         reportJson.GetProperty("compensationSeconds").GetInt32().Should().Be(0);
 
         (await db.AuditLogs.AsNoTracking()
@@ -1185,7 +1186,7 @@ public sealed class Ct6FreezeWithinShiftRecoveryTests
             .SingleAsync(a => a.EntityName == "ExamRecoveryCause" && a.EntityId == incId))
             .Action.Should().Be("PERSONAL");
 
-        // 3. Khảo thí duyệt và thí sinh resume -> PHẢI là REALTIME với 0s đóng băng, không được hưởng FREEZE
+        // 3. Khảo thí duyệt và thí sinh resume -> Gói 2: Cause vẫn là PERSONAL nhưng mọi ca HOLD đều dùng Universal FREEZE
         clock.Advance(TimeSpan.FromMinutes(3));
         (await handler.Handle(
             new RecoveryRequest(s.Officer.Id, incId, Decision: new("APPROVE_RESUME", "Cho vào thi tiếp theo giờ thực")),
@@ -1194,9 +1195,9 @@ public sealed class Ct6FreezeWithinShiftRecoveryTests
         resumeRes.IsSuccess.Should().BeTrue(resumeRes.Error);
 
         var resumeJson = JsonSerializer.SerializeToElement(resumeRes.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
-        resumeJson.GetProperty("recoveryMode").GetString().Should().Be("REALTIME");
-        resumeJson.GetProperty("compensationSeconds").GetInt32().Should().Be(0);
-        s.Ticket.CompensatedSeconds.Should().Be(0);
-        s.SectionState1.DeadlineUtc.Should().Be(shiftStart.AddMinutes(20));
+        resumeJson.GetProperty("recoveryMode").GetString().Should().Be("FREEZE");
+        resumeJson.GetProperty("compensationSeconds").GetInt32().Should().Be(200);
+        s.Ticket.CompensatedSeconds.Should().Be(200);
+        s.SectionState1.DeadlineUtc.Should().Be(shiftStart.AddMinutes(20).AddSeconds(200));
     }
 }

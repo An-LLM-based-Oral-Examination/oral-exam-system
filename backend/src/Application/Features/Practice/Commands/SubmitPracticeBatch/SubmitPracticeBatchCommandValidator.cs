@@ -23,6 +23,12 @@ public sealed class SubmitPracticeBatchCommandValidator : AbstractValidator<Subm
             {
                 answer.RuleFor(a => a.QuestionId)
                     .NotEmpty().WithMessage("QuestionId không được để trống.");
+
+                answer.RuleFor(a => a.InputModality)
+                    .Must(m => string.IsNullOrWhiteSpace(m)
+                        || string.Equals(m.Trim(), "VOICE", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(m.Trim(), "TEXT", StringComparison.OrdinalIgnoreCase))
+                    .WithMessage("VALIDATION: INVALID_INPUT_MODALITY: Phương thức trả lời (inputModality) chỉ chấp nhận 'VOICE' hoặc 'TEXT'.");
             })
             .When(v => v.Answers != null);
     }

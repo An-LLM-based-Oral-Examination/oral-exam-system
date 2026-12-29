@@ -982,8 +982,8 @@ public sealed class Ct9OperationalAndAuditWorkflowsTests
         });
         await db.SaveChangesAsync();
 
-        // Target window: 09:20–10:20 UTC (16:20–17:20 Vietnam time):
-        // Raw EndTime was 16:00 (gap 20m >= 15m), but EffectiveOccupiedEndUtc is 16:12 (gap 8m < 15m => turnaround conflict!)
+        // Gói 2: Bù giờ không vượt trần Shift.EndTime => EffectiveOccupiedEndUtc của adjacentShift giữ nguyên 09:00 UTC (16:00 VN):
+        // Target window 09:10–10:10 UTC (16:10–17:10 VN) có khoảng đệm 10m < 15m => hiển thị đúng khung giờ gốc 15:00–16:00 (không còn 16:12).
         var handler = new ReorganizeSessionShiftsCommandHandler(db, clock: Clock());
         var dryRunRes = await handler.Handle(
             new ReorganizeSessionShiftsCommand(
@@ -994,18 +994,18 @@ public sealed class Ct9OperationalAndAuditWorkflowsTests
                 DryRun: true,
                 SourceShiftIds: [sourceShift.Id],
                 TargetShiftGroupName: "Ca Đích",
-                TargetStartTime: new DateTime(2026, 11, 20, 9, 20, 0, DateTimeKind.Utc),
-                TargetEndTime: new DateTime(2026, 11, 20, 10, 20, 0, DateTimeKind.Utc)),
+                TargetStartTime: new DateTime(2026, 11, 20, 9, 10, 0, DateTimeKind.Utc),
+                TargetEndTime: new DateTime(2026, 11, 20, 10, 10, 0, DateTimeKind.Utc)),
             CancellationToken.None);
 
         dryRunRes.IsSuccess.Should().BeTrue(dryRunRes.Error);
         var roomConflict = dryRunRes.Value.Conflicts.Single(c => c.Field == "roomLab");
         var proctorConflict = dryRunRes.Value.Conflicts.Single(c => c.Field == "proctorUserId");
 
-        roomConflict.Message.Should().Contain("15:00–16:12");
-        roomConflict.Message.Should().NotContain("15:00–16:00");
-        proctorConflict.Message.Should().Contain("15:00–16:12");
-        proctorConflict.Message.Should().NotContain("15:00–16:00");
+        roomConflict.Message.Should().Contain("15:00–16:00");
+        roomConflict.Message.Should().NotContain("15:00–16:12");
+        proctorConflict.Message.Should().Contain("15:00–16:00");
+        proctorConflict.Message.Should().NotContain("15:00–16:12");
     }
 
     [Fact(DisplayName = "CT-9 / P0-1 (M2 T2): Hậu kiểm toàn vé kèm AcceptedPronunciationIds khi bài nộp phát âm có AiScore == null && ContentScore == null -> thành công nếu có ExplicitAuditedScore và trả UNPROCESSABLE nếu thiếu")]

@@ -39,6 +39,8 @@ public sealed class GetNextInClassFollowUpQueryHandler(
             .Include(s => s.Shift)
                 .ThenInclude(sh => sh.Class)
                     .ThenInclude(cl => cl.CourseOffering)
+            .Include(s => s.Question)
+                .ThenInclude(q => q!.QuestionType)
             .Include(s => s.ParentSubmission)
             .FirstOrDefaultAsync(
                 s => s.Id == request.SubmissionId && s.ShiftId == request.ShiftId && s.StudentId == request.StudentUserId,
@@ -55,7 +57,12 @@ public sealed class GetNextInClassFollowUpQueryHandler(
             return Result<InClassNextFollowUpResponse>.Failure(InClassShiftErrors.ClassNotFound);
         }
 
-        if (!shift.HasFollowUp || shift.MaxFollowUpQuestions <= 0 || submission.FollowUpIndex >= shift.MaxFollowUpQuestions)
+        var questionArchetype = submission.Question?.QuestionType?.ArchetypeCode;
+        if (!shift.HasFollowUp ||
+            shift.MaxFollowUpQuestions <= 0 ||
+            submission.FollowUpIndex >= shift.MaxFollowUpQuestions ||
+            submission.QuestionItemId.HasValue ||
+            InClassScoreAggregator.DoesArchetypeForbidFollowUp(questionArchetype))
         {
             return Result<InClassNextFollowUpResponse>.Success(new InClassNextFollowUpResponse(
                 HasMoreFollowUp: false,

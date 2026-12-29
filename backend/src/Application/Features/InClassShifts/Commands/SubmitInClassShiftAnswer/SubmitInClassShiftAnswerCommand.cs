@@ -12,5 +12,7 @@ public sealed record SubmitInClassShiftAnswerCommand(
     string TranscriptText,
     bool IsFollowUp = false,
     Guid? ParentSubmissionId = null,
-    int FollowUpIndex = 0
+    int FollowUpIndex = 0,
+    Guid? QuestionItemId = null,
+    string? InputModality = null
 ) : IRequest<Result<SubmitInClassAnswerResponse>>;

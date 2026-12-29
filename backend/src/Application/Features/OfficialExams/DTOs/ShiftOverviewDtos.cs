@@ -61,7 +61,8 @@ public sealed record ShiftOverviewSummaryDto(
     decimal? LowestScore = null,
     decimal? AverageScore = null,
     int ZeroScoreCount = 0,
-    int OverriddenCount = 0);
+    int OverriddenCount = 0,
+    int Pending05AReconciliationCount = 0);
 
 public sealed record ShiftOverviewStudentDto(
     Guid TicketId,
@@ -92,7 +93,8 @@ public sealed record ShiftOverviewStudentDto(
     bool HasCheckInPhoto = false,
     DateTime? CheckInPhotoCapturedAtUtc = null,
     bool HasNoAnswers = false,
-    int AnsweredSubmissionCount = 0);
+    int AnsweredSubmissionCount = 0,
+    bool HasPending05AReconciliation = false);
 
 public sealed record ShiftAuditLogItemDto(
     Guid Id,

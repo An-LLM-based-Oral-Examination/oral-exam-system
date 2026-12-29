@@ -224,7 +224,7 @@ public sealed class M3OfficialExamReadinessRegressionTests
             Session = sessionFe,
             ShiftName = "Ca FE",
             RoomLab = "Lab 101",
-            StartTime = DateTime.UtcNow.AddMinutes(-10),
+            StartTime = DateTime.UtcNow.AddMinutes(30),
             EndTime = DateTime.UtcNow.AddHours(2),
             Status = ExamShiftWindow.Scheduled,
             MaxSeats = 24
@@ -367,6 +367,7 @@ public sealed class M3OfficialExamReadinessRegressionTests
         db.ExamSets.Add(sharedSet);
         db.OfficialExamSessionSets.Add(sharedSessionSet);
         db.StudentExamTickets.Add(unSetTicket);
+        shiftFe.StartTime = DateTime.UtcNow.AddMinutes(-5);
         shiftFe.Status = ExamShiftWindow.InProgress;
         shiftFe.IsExamPublished = true;
         await db.SaveChangesAsync();

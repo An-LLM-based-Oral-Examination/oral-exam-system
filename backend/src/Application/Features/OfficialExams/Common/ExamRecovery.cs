@@ -21,8 +21,6 @@ public sealed record RecoveryRequest(Guid ActorId, Guid TargetId, SyncReport? Re
 
 public static partial class RecoveryGate
 {
-    public const string VoidedMakeupStatus = "VOIDED_MAKEUP";
-
     // The server must already possess exactly this text. No client timestamp extends the editing window.
     public static bool CanFinalizeSavedDraft(StudentExamTicket ticket, ExamQuestionSubmission? saved,
         string? text, int? version, TicketSectionState? section, TicketSlotState? slot, DateTime now)
@@ -30,16 +28,24 @@ public static partial class RecoveryGate
         var utcNow = TicketSectionClockHelper.AsUtc(now);
         if (saved == null || saved.GradingStatus != "draft" || ticket.LastSyncAt == null ||
             text == null || text != saved.WrittenAnswerText || !version.HasValue || version < saved.DraftVersion ||
+            ticket.Shift == null ||
             !ExamShiftWindow.IsOpenStatus(ticket.Shift.Status) || utcNow < TicketSectionClockHelper.AsUtc(ticket.Shift.StartTime) ||
             section?.Status is TicketSectionStatus.Completed or TicketSectionStatus.NotStarted ||
             slot?.Status is TicketSlotStatus.Completed or TicketSlotStatus.NotStarted) return false;
-        var deadline = new DateTime?[] { ExamShiftWindow.EndFor(ticket), ticket.ExamDeadlineUtc, section?.DeadlineUtc, slot?.DeadlineUtc }
+        var shiftEndUtc = ticket.Shift.EndTime != default
+            ? TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime)
+            : (DateTime?)null;
+        var retryCutoffUtc = shiftEndUtc?.AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
+        if (retryCutoffUtc.HasValue && utcNow > retryCutoffUtc.Value) return false;
+        var candidates = new DateTime?[] { shiftEndUtc, ticket.ExamDeadlineUtc, section?.DeadlineUtc, slot?.DeadlineUtc }
             .Where(d => d.HasValue)
             .Select(d => TicketSectionClockHelper.AsUtc(d!.Value))
-            .Min();
+            .ToList();
+        if (candidates.Count == 0) return false;
+        var deadline = candidates.Min();
         var submittedAt = TicketSectionClockHelper.AsUtc(saved.SubmittedAt);
-        return submittedAt <= deadline && utcNow >= deadline &&
-            utcNow <= deadline.AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
+        var effectiveCutoff = retryCutoffUtc ?? deadline.AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
+        return submittedAt <= deadline && utcNow >= deadline && utcNow <= effectiveCutoff;
     }
 
     public static string WritingHash(string text) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
@@ -71,6 +77,21 @@ public static partial class RecoveryGate
 
     public static async Task<bool> BlocksClose(IApplicationDbContext db, Guid shiftId, CancellationToken ct, DateTime? utcNow = null)
     {
+        var effectiveNow = TicketSectionClockHelper.AsUtc(utcNow ?? DateTime.UtcNow);
+        var shift = await db.RealExamSessionShifts.AsNoTracking()
+            .Where(s => s.Id == shiftId)
+            .Select(s => new { s.EndTime })
+            .FirstOrDefaultAsync(ct);
+        if (shift is not null && shift.EndTime != default)
+        {
+            var retryCutoffUtc = TicketSectionClockHelper.AsUtc(shift.EndTime)
+                .AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
+            if (effectiveNow > retryCutoffUtc)
+            {
+                return false;
+            }
+        }
+
         var incidents = db.OperationalIncidents();
         var hasActiveIncidentOrHold = await db.StudentExamTickets.AnyAsync(t => t.ShiftId == shiftId
             && t.Status == ExamTicketStatus.InProgress
@@ -83,21 +104,16 @@ public static partial class RecoveryGate
             .Where(t => t.ShiftId == shiftId
                 && t.Status == ExamTicketStatus.InProgress
                 && (t.PendingAnswerCount > 0 || t.LastSyncAt != null || t.CompensatedSeconds > 0 || t.ResumeState == "SYNC_ONLY" || t.ResumeState == "SEALED_SYNC"))
-            .Select(t => new { t.CompensatedSeconds, t.ExamDeadlineUtc, ShiftEndTime = t.Shift.EndTime })
+            .Select(t => new { t.ExamDeadlineUtc, ShiftEndTime = t.Shift.EndTime })
             .ToListAsync(ct);
         if (syncingTickets.Count == 0) return false;
 
-        var effectiveNow = TicketSectionClockHelper.AsUtc(utcNow ?? DateTime.UtcNow);
         foreach (var ticket in syncingTickets)
         {
             if (ticket.ShiftEndTime == default && !ticket.ExamDeadlineUtc.HasValue) return true;
             var shiftEnd = ticket.ShiftEndTime != default ? TicketSectionClockHelper.AsUtc(ticket.ShiftEndTime) : DateTime.MinValue;
             var ticketDeadline = ticket.ExamDeadlineUtc.HasValue ? TicketSectionClockHelper.AsUtc(ticket.ExamDeadlineUtc.Value) : (DateTime?)null;
-            var effectiveEnd = ticket.CompensatedSeconds > 0
-                && ticketDeadline.HasValue
-                && (ticket.ShiftEndTime == default || ticketDeadline.Value > shiftEnd)
-                ? ticketDeadline.Value
-                : (ticket.ShiftEndTime != default ? shiftEnd : ticketDeadline!.Value);
+            var effectiveEnd = ticket.ShiftEndTime != default ? shiftEnd : ticketDeadline!.Value;
             if (effectiveNow <= effectiveEnd.AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds))
                 return true;
         }
@@ -110,12 +126,11 @@ public static partial class RecoveryGate
             ((i.Kind == "SESSION_INTERRUPTED" && (i.Status == "OPEN" || i.Status == "FORWARDED")) ||
              ((i.Kind == "SYNC_TIMEOUT" || i.Kind == "UPLOAD_PENDING" || i.Kind == "NO_VALID_RECORDING") && (i.Status == "OPEN" || i.Status == "UPLOAD_REJECTED" || i.Status == "FORWARDED" || i.Status == "LATE_ALLOWED"))), ct);
 
-    // Legacy recording requests and voided makeup incidents are retained only for audit.
+    // Legacy recording requests are retained only for audit.
     public static IQueryable<ExamRecoveryIncident> OperationalIncidents(this IApplicationDbContext db) =>
         db.ExamRecoveryIncidents.Where(i =>
             i.Kind != "RECORDING_INTERRUPTED"
-            && i.Kind != "RECORDING_REFUND"
-            && i.Status != VoidedMakeupStatus);
+            && i.Kind != "RECORDING_REFUND");
 }
 
 public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvider? clock = null)

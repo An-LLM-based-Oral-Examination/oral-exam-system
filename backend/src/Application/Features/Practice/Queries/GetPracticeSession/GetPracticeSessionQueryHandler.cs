@@ -18,16 +18,20 @@ namespace OralExamination.Application.Features.Practice.Queries.GetPracticeSessi
 public sealed class GetPracticeSessionQueryHandler(
     IApplicationDbContext context,
     ILogger<GetPracticeSessionQueryHandler>? logger = null,
-    TimeProvider? clock = null)
+    TimeProvider? clock = null,
+    IServiceProvider? serviceProvider = null)
     : IRequestHandler<GetPracticeSessionQuery, Result<PracticeSessionDetailDto>>
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private readonly IStorageService? _storageService = serviceProvider?.GetService(typeof(IStorageService)) as IStorageService;
 
     public async Task<Result<PracticeSessionDetailDto>> Handle(GetPracticeSessionQuery request, CancellationToken cancellationToken)
     {
         var session = await context.PracticeSessions
             .Include(s => s.Course)
             .Include(s => s.Student)
+            .Include(s => s.Answers)
+                .ThenInclude(a => a.QuestionItem)
             .Include(s => s.Answers)
                 .ThenInclude(a => a.AiEvaluations)
                     .ThenInclude(e => e.Details)
@@ -84,16 +88,22 @@ public sealed class GetPracticeSessionQueryHandler(
         var courseQuestions = orderedQuestionIds.Count > 0
             ? await context.PracticeQuestions
                 .AsNoTracking()
+                .Include(q => q.QuestionType)
+                .Include(q => q.Items)
                 .Include(q => q.Rubric)
                     .ThenInclude(r => r.Criteria)
+                .AsSplitQuery()
                 .Where(q => orderedQuestionIds.Contains(q.Id))
                 .ToListAsync(cancellationToken)
             : isLiveVoice
                 ? new List<Domain.Entities.PracticeQuestion>()
                 : await context.PracticeQuestions
                     .AsNoTracking()
+                    .Include(q => q.QuestionType)
+                    .Include(q => q.Items)
                     .Include(q => q.Rubric)
                         .ThenInclude(r => r.Criteria)
+                    .AsSplitQuery()
                     .Where(q => q.CourseId == session.CourseId && q.IsActive && !q.IsDeleted && q.ApprovalStatus == ApprovalStatus.Approved)
                     .ToListAsync(cancellationToken);
 
@@ -102,22 +112,14 @@ public sealed class GetPracticeSessionQueryHandler(
         List<PracticeQuestionDto> questions;
         if (orderedQuestionIds.Count > 0)
         {
-            questions = orderedQuestionIds
-                .Where(id => questionById.ContainsKey(id))
-                .Select(id =>
+            questions = new List<PracticeQuestionDto>(orderedQuestionIds.Count);
+            foreach (var id in orderedQuestionIds)
+            {
+                if (questionById.TryGetValue(id, out var q))
                 {
-                    var q = questionById[id];
-                    return new PracticeQuestionDto(
-                        q.Id,
-                        q.Content,
-                        q.Rubric != null
-                            ? q.Rubric.Criteria.OrderBy(c => c.OrderIndex).Select(c => c.CriterionName ?? string.Empty).ToList()
-                            : new List<string>(),
-                        q.ImageUrl,
-                        q.ImageDescription
-                    );
-                })
-                .ToList();
+                    questions.Add(await PracticeQuestionDtoHelper.ToPracticeQuestionDtoAsync(q, _storageService, cancellationToken));
+                }
+            }
         }
         else if (isLiveVoice)
         {
@@ -125,7 +127,18 @@ public sealed class GetPracticeSessionQueryHandler(
         }
         else
         {
-            IEnumerable<Domain.Entities.PracticeQuestion> filteredQuestions = courseQuestions ?? new List<Domain.Entities.PracticeQuestion>();
+            IEnumerable<Domain.Entities.PracticeQuestion> filteredQuestions = (courseQuestions ?? new List<Domain.Entities.PracticeQuestion>())
+                .Where(q => !PracticeQuestionDtoHelper.IsPart4Archetype(q.QuestionType?.ArchetypeCode));
+
+            var selectedTypeIds = PracticeQuestionDtoHelper.ParseSelectedQuestionTypeIds(session.SelectedQuestionTypeIdsJson);
+            if (selectedTypeIds.Count > 0)
+            {
+                var selectedTypeSet = selectedTypeIds.ToHashSet();
+                filteredQuestions = filteredQuestions.Where(q =>
+                    q.QuestionTypeId.HasValue &&
+                    selectedTypeSet.Contains(q.QuestionTypeId.Value));
+            }
+
             var selectedDiffs = (session.DifficultiesList ?? Enumerable.Empty<string>())
                 .Where(d => !string.IsNullOrWhiteSpace(d))
                 .Select(d => d.Trim().ToLowerInvariant())
@@ -143,17 +156,11 @@ public sealed class GetPracticeSessionQueryHandler(
                 filteredQuestions = filteredQuestions.Take(1);
             }
 
-            questions = filteredQuestions
-                .Select(q => new PracticeQuestionDto(
-                    q.Id,
-                    q.Content,
-                    q.Rubric != null
-                        ? q.Rubric.Criteria.OrderBy(c => c.OrderIndex).Select(c => c.CriterionName ?? string.Empty).ToList()
-                        : new List<string>(),
-                    q.ImageUrl,
-                    q.ImageDescription
-                ))
-                .ToList();
+            questions = new List<PracticeQuestionDto>();
+            foreach (var q in filteredQuestions)
+            {
+                questions.Add(await PracticeQuestionDtoHelper.ToPracticeQuestionDtoAsync(q, _storageService, cancellationToken));
+            }
         }
 
         var maxFollowUpConfig = await context.SystemConfigs
@@ -173,9 +180,16 @@ public sealed class GetPracticeSessionQueryHandler(
                     .OrderByDescending(e => e.EvaluatedAt)
                     .FirstOrDefault();
                 var isInProgress = string.Equals(session.Status, "in_progress", StringComparison.OrdinalIgnoreCase);
+                var qArchetype = questionById.TryGetValue(a.QuestionId, out var qForArchetype)
+                    ? qForArchetype.QuestionType?.ArchetypeCode
+                    : null;
+                var followUpAllowed = !a.QuestionItemId.HasValue
+                    && !QuestionArchetype.ForbidsFollowUp(qArchetype)
+                    && !string.Equals(qArchetype, QuestionArchetype.StimulusMultiOral, StringComparison.OrdinalIgnoreCase);
                 bool isBorderline = isInProgress &&
                                     !isFullSession &&
                                     !isLiveVoice &&
+                                    followUpAllowed &&
                                     evaluation != null &&
                                     evaluation.TotalScore >= 4.0m &&
                                     evaluation.TotalScore <= 8.0m;
@@ -260,6 +274,8 @@ public sealed class GetPracticeSessionQueryHandler(
                 {
                     AnswerId = a.Id,
                     QuestionId = a.QuestionId,
+                    QuestionItemId = a.QuestionItemId,
+                    InputModality = string.IsNullOrWhiteSpace(a.InputModality) ? "VOICE" : a.InputModality,
                     AnswerText = a.AnswerText,
                     IsFollowUp = a.IsFollowUp,
                     ParentAnswerId = a.ParentAnswerId,
@@ -333,7 +349,7 @@ public sealed class GetPracticeSessionQueryHandler(
             StudentName = session.Student != null ? session.Student.FullName : string.Empty,
             PracticeMode = session.PracticeMode,
             Status = session.Status,
-            TotalScore = PracticeSessionTimeoutHelper.ResolveSessionTotalScore(session, sessionAnswers),
+            TotalScore = PracticeSessionTimeoutHelper.ResolveSessionTotalScore(session, sessionAnswers, questionById),
             TranscriptBufferSeconds = bufferSeconds,
             ExamInputMode = examInputMode,
             StartedAt = session.StartedAt,

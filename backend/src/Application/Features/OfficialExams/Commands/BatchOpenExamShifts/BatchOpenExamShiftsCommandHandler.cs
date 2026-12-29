@@ -17,9 +17,12 @@ using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Commands.BatchOpenExamShifts;
 
-public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext context)
+public sealed class BatchOpenExamShiftsCommandHandler(
+    IApplicationDbContext context,
+    TimeProvider? clock = null)
     : IRequestHandler<BatchOpenExamShiftsCommand, Result<BatchOpenExamShiftsResponse>>
 {
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     public async Task<Result<BatchOpenExamShiftsResponse>> Handle(
         BatchOpenExamShiftsCommand request,
         CancellationToken cancellationToken)
@@ -44,6 +47,7 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
             return Result<BatchOpenExamShiftsResponse>.Failure("BAD_REQUEST: Thời gian bắt đầu và kết thúc ca thi là bắt buộc.");
         }
 
+        var nowUtc = _clock.GetUtcNow().UtcDateTime;
         var startTimeUtc = OfficialExamSchedulingHelper.NormalizeUtc(request.StartTime);
         var endTimeUtc = OfficialExamSchedulingHelper.NormalizeUtc(request.EndTime);
 
@@ -52,9 +56,14 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
             return Result<BatchOpenExamShiftsResponse>.Failure("BAD_REQUEST: Giờ kết thúc ca thi phải lớn hơn giờ bắt đầu.");
         }
 
-        if (endTimeUtc <= DateTime.UtcNow)
+        if (endTimeUtc <= nowUtc)
         {
             return Result<BatchOpenExamShiftsResponse>.Failure("BAD_REQUEST: Giờ kết thúc ca thi phải ở trong tương lai.");
+        }
+
+        if (startTimeUtc <= nowUtc)
+        {
+            return Result<BatchOpenExamShiftsResponse>.Failure("BAD_REQUEST: SHIFT_START_IN_PAST: Giờ bắt đầu ca thi mới phải ở trong tương lai.");
         }
 
         if (request.Rooms is null || request.Rooms.Count == 0)
@@ -165,7 +174,8 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
             context,
             session.SemesterId,
             session.CourseId,
-            cancellationToken);
+            cancellationToken,
+            _clock);
         if (semesterOpenError is not null)
         {
             return Result<BatchOpenExamShiftsResponse>.Failure(semesterOpenError);
@@ -332,7 +342,7 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
             }
         }
 
-        var nowUtc = DateTime.UtcNow;
+        var nowUtc = _clock.GetUtcNow().UtcDateTime;
         if (session.RequiredSetCount is int requested
             && session.ExamDistributionMode is ExamDistributionModes.SharedPerShift or ExamDistributionModes.UniquePerStudent)
         {
@@ -360,11 +370,13 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
                 : (candidateCount > 0 ? Math.Max(demand.Minimum, demand.Suggested) : demand.Minimum);
             if (requiredForNewShifts > requested)
             {
+                var isEditableSessionStage = string.Equals(session.Status, "scheduled", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(session.Status, "in_progress", StringComparison.OrdinalIgnoreCase);
                 if (session.ExamDistributionMode == ExamDistributionModes.SharedPerShift
-                    && string.Equals(session.Status, "scheduled", StringComparison.OrdinalIgnoreCase)
-                    && !hasPublishedShift)
+                    && isEditableSessionStage)
                 {
                     var hasActiveHandover = session.HandedOverAt.HasValue
+                        || hasPublishedShift
                         || await context.OfficialExamSessionSets.AsNoTracking()
                             .AnyAsync(ss => ss.SessionId == session.Id && ss.RevokedAt == null, cancellationToken);
                     if (!hasActiveHandover)
@@ -414,10 +426,18 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
                 }
                 else
                 {
-                    var message = session.ExamDistributionMode == ExamDistributionModes.SharedPerShift
-                        ? $"CONFLICT: Cần ít nhất {demand.Minimum} bộ đề cho {demand.Minimum} ca thi. Số bộ đề đã yêu cầu là {requested}."
-                        : $"CONFLICT: Cần ít nhất {requiredForNewShifts} bộ đề cho chế độ phát đề riêng từng sinh viên (UNIQUE_PER_STUDENT) với lịch thi mới. Số bộ đề đã yêu cầu là {requested}.";
-                    return Result<BatchOpenExamShiftsResponse>.Failure(message);
+                    var hasSystemFaultCancelledHistory = isEditableSessionStage
+                        && await context.AuditLogs.AsNoTracking()
+                            .AnyAsync(a => a.EntityName == "official_exam_sessions"
+                                && a.EntityId == session.Id
+                                && a.Action == UpdateExamShiftStatus.UpdateExamShiftStatusCommandHandler.ExposedExamSetAuditAction, cancellationToken);
+                    if (!hasSystemFaultCancelledHistory)
+                    {
+                        var message = session.ExamDistributionMode == ExamDistributionModes.SharedPerShift
+                            ? $"CONFLICT: Cần ít nhất {demand.Minimum} bộ đề cho {demand.Minimum} ca thi. Số bộ đề đã yêu cầu là {requested}."
+                            : $"CONFLICT: Cần ít nhất {requiredForNewShifts} bộ đề cho chế độ phát đề riêng từng sinh viên (UNIQUE_PER_STUDENT) với lịch thi mới. Số bộ đề đã yêu cầu là {requested}.";
+                        return Result<BatchOpenExamShiftsResponse>.Failure(message);
+                    }
                 }
             }
         }

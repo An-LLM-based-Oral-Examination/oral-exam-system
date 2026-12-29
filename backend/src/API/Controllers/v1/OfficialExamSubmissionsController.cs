@@ -290,6 +290,7 @@ public sealed class OfficialExamSubmissionsController(
     }
 
     [HttpGet("submission")]
+    [HttpGet("submission-status")]
     public async Task<IActionResult> GetSubmissionStatus(Guid ticketId, CancellationToken cancellationToken = default)
     {
         var actorId = GetActorId();

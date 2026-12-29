@@ -18,7 +18,8 @@ namespace OralExamination.Application.Features.MockExams.Queries.ResumeMockExamS
 /// Handler khôi phục đề + đáp án đã nộp của ca thi thử in_progress.
 /// </summary>
 public sealed class ResumeMockExamSessionQueryHandler(
-    IApplicationDbContext context
+    IApplicationDbContext context,
+    IStorageService? storageService = null
 ) : IRequestHandler<ResumeMockExamSessionQuery, Result<ResumeMockExamResponse>>
 {
     public async Task<Result<ResumeMockExamResponse>> Handle(
@@ -35,8 +36,16 @@ public sealed class ResumeMockExamSessionQueryHandler(
                         .ThenInclude(q => q.Clo)
                 .Include(s => s.Answers)
                     .ThenInclude(a => a.Question!)
+                        .ThenInclude(q => q.QuestionType)
+                .Include(s => s.Answers)
+                    .ThenInclude(a => a.Question!)
+                        .ThenInclude(q => q.Items)
+                .Include(s => s.Answers)
+                    .ThenInclude(a => a.Question!)
                         .ThenInclude(q => q.Rubric!)
                             .ThenInclude(r => r.Criteria)
+                .Include(s => s.Answers)
+                    .ThenInclude(a => a.QuestionItem)
                 .AsSplitQuery()
                 .FirstOrDefaultAsync(s => s.Id == request.SessionId, lockCt);
 
@@ -128,34 +137,27 @@ public sealed class ResumeMockExamSessionQueryHandler(
 
         var mainAnswers = orderedAnswers.Where(a => !a.IsFollowUp).ToList();
 
-        var questionDtos = new List<MockExamQuestionDto>();
-        for (var i = 0; i < mainAnswers.Count; i++)
-        {
-            var answer = mainAnswers[i];
-            var question = answer.Question;
-            if (question is null) continue;
+        var resolvedStructure = await MockExamTwoTierHelper.ResolveSessionMockStructureAsync(
+            context,
+            session,
+            cancellationToken);
+        var isTwoTier = resolvedStructure is not null
+            && MockExamTwoTierHelper.IsTwoTierBlueprint(session.Course, resolvedStructure);
 
-            var orderIndex = answer.OrderIndex > 0 ? answer.OrderIndex : i + 1;
-            var criteriaDtos = question.Rubric?.Criteria != null
-                ? question.Rubric.Criteria
-                    .OrderBy(c => c.OrderIndex)
-                    .Select(c => new MockExamRubricCriterionDto(c.CriterionName, c.MaxScore))
-                    .ToList()
-                : new List<MockExamRubricCriterionDto>();
+        var questionDtos = await MockExamTwoTierHelper.BuildQuestionDtosAsync(
+            mainAnswers,
+            storageService,
+            session.CourseId,
+            cancellationToken);
 
-            questionDtos.Add(new MockExamQuestionDto(
-                Id: question.Id,
-                OrderIndex: orderIndex,
-                Title: question.Title,
-                Content: question.Content,
-                BloomLevel: question.BloomLevel,
-                Difficulty: question.Difficulty,
-                RubricCriteria: criteriaDtos,
-                ImageUrl: question.ImageUrl,
-                ImageDescription: question.ImageDescription,
-                CloCode: question.Clo?.CloCode
-            ));
-        }
+        var sectionDtos = isTwoTier
+            ? await MockExamTwoTierHelper.BuildSectionsDtoAsync(
+                resolvedStructure!,
+                orderedAnswers,
+                storageService,
+                session.CourseId,
+                cancellationToken)
+            : null;
 
         var answeredDtos = orderedAnswers
             .Where(a =>
@@ -170,7 +172,9 @@ public sealed class ResumeMockExamSessionQueryHandler(
                 AnsweredAt: a.AnsweredAt,
                 IsFollowUp: a.IsFollowUp,
                 ParentAnswerId: a.ParentAnswerId,
-                PromptText: a.PromptText
+                PromptText: a.PromptText,
+                QuestionItemId: a.QuestionItemId,
+                InputModality: a.InputModality
             ))
             .ToList();
 
@@ -310,7 +314,8 @@ public sealed class ResumeMockExamSessionQueryHandler(
             ServerNowUtc: serverNowUtc,
             RemainingSeconds: remainingSeconds,
             EnglishStt: SpeechCourseLanguage.UsesEnglishStt(course?.AcademicProgram?.Code, course?.Code),
-            ExamInputMode: CourseLearningPolicyHelper.NormalizeExamInputMode(course?.ExamInputMode)
+            ExamInputMode: CourseLearningPolicyHelper.NormalizeExamInputMode(course?.ExamInputMode),
+            Sections: sectionDtos
         );
 
         return Result<ResumeMockExamResponse>.Success(response);

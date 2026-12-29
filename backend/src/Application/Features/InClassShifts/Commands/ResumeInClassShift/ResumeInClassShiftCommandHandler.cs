@@ -16,7 +16,8 @@ namespace OralExamination.Application.Features.InClassShifts.Commands.ResumeInCl
 public sealed class ResumeInClassShiftCommandHandler(
     IApplicationDbContext context,
     IGradingQueueChannel gradingQueue,
-    IInClassShiftSecurityMonitor? securityMonitor = null)
+    IInClassShiftSecurityMonitor? securityMonitor = null,
+    IStorageService? storageService = null)
     : IRequestHandler<ResumeInClassShiftCommand, Result<JoinInClassShiftResponse>>
 {
     public async Task<Result<JoinInClassShiftResponse>> Handle(
@@ -219,38 +220,8 @@ public sealed class ResumeInClassShiftCommandHandler(
             HoldReason: holdReason));
     }
 
-    private async Task<List<InClassAssignedQuestionDto>> LoadQuestionDtosAsync(
+    private Task<List<InClassAssignedQuestionDto>> LoadQuestionDtosAsync(
         IReadOnlyList<Guid> questionIds,
-        CancellationToken cancellationToken)
-    {
-        if (questionIds.Count == 0)
-        {
-            return new List<InClassAssignedQuestionDto>();
-        }
-
-        var rawQuestions = await context.PracticeQuestions
-            .AsNoTracking()
-            .Where(q => questionIds.Contains(q.Id))
-            .Select(q => new InClassAssignedQuestionDto(
-                q.Id,
-                q.Title,
-                q.Content,
-                q.Difficulty.ToString().ToLowerInvariant(),
-                q.BloomLevel.ToString().ToLowerInvariant(),
-                q.ImageUrl,
-                q.ImageDescription))
-            .ToListAsync(cancellationToken);
-
-        var dict = rawQuestions.ToDictionary(q => q.QuestionId);
-        var ordered = new List<InClassAssignedQuestionDto>(questionIds.Count);
-        foreach (var id in questionIds)
-        {
-            if (dict.TryGetValue(id, out var dto))
-            {
-                ordered.Add(dto);
-            }
-        }
-
-        return ordered;
-    }
+        CancellationToken cancellationToken) =>
+        InClassQuestionDtoLoader.LoadOrderedAsync(context, storageService, questionIds, cancellationToken);
 }

@@ -11,6 +11,7 @@ using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Common.Security;
 using OralExamination.Application.Features.InClassShifts.DTOs;
+using OralExamination.Application.Features.Practice.Common;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
@@ -65,12 +66,14 @@ public sealed class CreateInClassShiftCommandHandler(
             ? InClassShiftPoolConfig.AllCourseBank
             : request.QuestionPoolMode.Trim().ToUpperInvariant();
 
-        if (normalizedPoolMode is not (InClassShiftPoolConfig.AllCourseBank or InClassShiftPoolConfig.SelectedClos))
+        if (!InClassShiftPoolConfig.IsCanonicalPoolMode(normalizedPoolMode))
         {
             return Result<InClassExamShiftResponse>.Failure(InClassShiftErrors.InvalidPoolMode);
         }
 
-        if (request.SelectedQuestionIds is not null && request.SelectedQuestionIds.Any(id => id != Guid.Empty))
+        if (normalizedPoolMode != InClassShiftPoolConfig.QuestionTypes &&
+            request.SelectedQuestionIds is not null &&
+            request.SelectedQuestionIds.Any(id => id != Guid.Empty))
         {
             return Result<InClassExamShiftResponse>.Failure(InClassShiftErrors.LegacySelectedQuestionIdsForbidden);
         }
@@ -111,6 +114,7 @@ public sealed class CreateInClassShiftCommandHandler(
 
         var rawApprovedQuestions = await context.PracticeQuestions
             .AsNoTracking()
+            .Include(q => q.QuestionType)
             .Where(q =>
                 q.CourseId == classEntity.CourseId &&
                 q.ApprovalStatus == ApprovalStatus.Approved &&
@@ -120,23 +124,49 @@ public sealed class CreateInClassShiftCommandHandler(
             {
                 q.Id,
                 q.CloId,
-                q.Difficulty
+                q.QuestionTypeId,
+                q.Difficulty,
+                ArchetypeCode = q.QuestionType != null ? q.QuestionType.ArchetypeCode : null
             })
             .ToListAsync(cancellationToken);
 
         var normalizedApprovedQuestions = new List<PoolCandidateQuestion>(rawApprovedQuestions.Count);
         foreach (var q in rawApprovedQuestions)
         {
+            if (PracticeQuestionDtoHelper.IsPart4Archetype(q.ArchetypeCode))
+            {
+                continue;
+            }
+
             if (InClassShiftPoolConfig.TryNormalizeDifficulty(q.Difficulty, out var normDiff))
             {
-                normalizedApprovedQuestions.Add(new PoolCandidateQuestion(q.Id, q.CloId, normDiff));
+                normalizedApprovedQuestions.Add(new PoolCandidateQuestion(q.Id, q.CloId, normDiff, q.QuestionTypeId));
             }
         }
 
         var orderedCloIds = new List<Guid>();
         var orderedCloCodes = new List<string>();
+        ValidatedQuestionTypesPlan? questionTypesPlan = null;
 
-        if (normalizedPoolMode == InClassShiftPoolConfig.AllCourseBank)
+        if (normalizedPoolMode == InClassShiftPoolConfig.QuestionTypes)
+        {
+            var planResult = await InClassTypeAllocationValidator.ValidateAndBuildPlanAsync(
+                context,
+                classEntity.CourseId,
+                request.TotalQuestionsPerStudent,
+                selectedDifficulties,
+                request.TypeAllocations,
+                request.SelectedQuestionIds,
+                cancellationToken);
+
+            if (!planResult.IsSuccess)
+            {
+                return Result<InClassExamShiftResponse>.Failure(planResult.Error!);
+            }
+
+            questionTypesPlan = planResult.Value;
+        }
+        else if (normalizedPoolMode == InClassShiftPoolConfig.AllCourseBank)
         {
             var countByDiff = InClassShiftPoolConfig.CanonicalDifficulties
                 .ToDictionary(
@@ -251,8 +281,16 @@ public sealed class CreateInClassShiftCommandHandler(
             }
         }
 
-        if (!ResultSection.TryCreate(request.Sections, request.TotalQuestionsPerStudent, out var layout))
+        var effectiveSections = request.Sections is { Count: > 0 }
+            ? request.Sections
+            : questionTypesPlan?.ToResultSectionInputs();
+
+        if (!ResultSection.TryCreate(effectiveSections, request.TotalQuestionsPerStudent, out var layout))
             return Result<InClassExamShiftResponse>.Failure("UNPROCESSABLE: " + ResultSection.Invalid);
+
+        var effectiveHasFollowUp = questionTypesPlan is { ForbidsFollowUp: true } ? false : request.HasFollowUp;
+        var effectiveMaxFollowUp = effectiveHasFollowUp ? maxFollowUp : 0;
+        var storedSelectedQuestionIds = questionTypesPlan?.DistinctSelectedQuestionIds ?? Array.Empty<Guid>();
 
         var shift = new InClassExamShift
         {
@@ -263,12 +301,12 @@ public sealed class CreateInClassShiftCommandHandler(
             ShiftName = request.ShiftName.Trim(),
             Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim(),
             QuestionPoolMode = normalizedPoolMode,
-            SelectedQuestionIdsJson = "[]",
+            SelectedQuestionIdsJson = InClassShiftPoolConfig.SerializeGuidList(storedSelectedQuestionIds),
             SelectedDifficultiesJson = InClassShiftPoolConfig.SerializeDifficulties(selectedDifficulties),
             SelectedCloIdsJson = InClassShiftPoolConfig.SerializeGuidList(orderedCloIds),
             TotalQuestionsPerStudent = request.TotalQuestionsPerStudent,
-            HasFollowUp = request.HasFollowUp,
-            MaxFollowUpQuestions = maxFollowUp,
+            HasFollowUp = effectiveHasFollowUp,
+            MaxFollowUpQuestions = effectiveMaxFollowUp,
             IsAutoPublishGrades = request.IsAutoPublishGrades,
             StartTime = startUtc,
             EndTime = endUtc,
@@ -280,7 +318,33 @@ public sealed class CreateInClassShiftCommandHandler(
         };
 
         context.InClassExamShifts.Add(shift);
+
+        if (questionTypesPlan is not null)
+        {
+            foreach (var alloc in questionTypesPlan.OrderedAllocations)
+            {
+                context.InClassShiftTypeAllocations.Add(new InClassShiftTypeAllocation
+                {
+                    Id = Guid.NewGuid(),
+                    ShiftId = shift.Id,
+                    QuestionTypeId = alloc.QuestionType.Id,
+                    QuestionCount = alloc.QuestionCount
+                });
+            }
+
+            foreach (var qid in questionTypesPlan.DistinctSelectedQuestionIds)
+            {
+                context.InClassShiftSelectedQuestions.Add(new InClassShiftSelectedQuestion
+                {
+                    ShiftId = shift.Id,
+                    PracticeQuestionId = qid
+                });
+            }
+        }
+
         await context.SaveChangesAsync(cancellationToken);
+
+        var typeAllocationDtos = questionTypesPlan?.ToDtos();
 
         var response = new InClassExamShiftResponse(
             shift.Id,
@@ -300,7 +364,7 @@ public sealed class CreateInClassShiftCommandHandler(
             SubmissionsCount: 0,
             shift.Description,
             shift.QuestionPoolMode,
-            Array.Empty<Guid>(),
+            storedSelectedQuestionIds,
             shift.TotalQuestionsPerStudent,
             shift.HasFollowUp,
             shift.MaxFollowUpQuestions,
@@ -310,7 +374,8 @@ public sealed class CreateInClassShiftCommandHandler(
             SelectedCloIds: orderedCloIds,
             SelectedCloCodes: orderedCloCodes,
             CourseCode: classEntity.Course.Code,
-            CourseName: classEntity.Course.Name
+            CourseName: classEntity.Course.Name,
+            TypeAllocations: typeAllocationDtos
         );
 
         return Result<InClassExamShiftResponse>.Success(response);

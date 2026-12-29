@@ -13,6 +13,7 @@ using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Common.Security;
 using OralExamination.Application.Features.InClassShifts.DTOs;
+using OralExamination.Application.Features.Practice.Common;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
@@ -23,7 +24,8 @@ public sealed class EnterInClassShiftCommandHandler(
     IValidator<EnterInClassShiftCommand> validator,
     IGradingQueueChannel gradingQueue,
     IPasswordHasher? passwordHasher = null,
-    IInClassShiftSecurityMonitor? securityMonitor = null)
+    IInClassShiftSecurityMonitor? securityMonitor = null,
+    IStorageService? storageService = null)
     : IRequestHandler<EnterInClassShiftCommand, Result<JoinInClassShiftResponse>>
 {
     private const int GracePeriodSeconds = TotpPasswordHelper.DefaultGracePeriodSeconds;
@@ -380,8 +382,57 @@ public sealed class EnterInClassShiftCommandHandler(
 
         var mode = (shift.QuestionPoolMode ?? InClassShiftPoolConfig.AllCourseBank).Trim().ToUpperInvariant();
         var selectedCloIds = new List<Guid>();
+        var orderedTypeAllocations = new List<(Guid QuestionTypeId, int QuestionCount)>();
 
-        if (mode == InClassShiftPoolConfig.SelectedPoolLegacy)
+        if (mode == InClassShiftPoolConfig.QuestionTypes)
+        {
+            var allocations = await context.InClassShiftTypeAllocations
+                .AsNoTracking()
+                .Include(a => a.QuestionType)
+                .Where(a => a.ShiftId == shift.Id)
+                .OrderBy(a => a.QuestionType.DisplayOrder)
+                .ThenBy(a => a.QuestionType.Name)
+                .ThenBy(a => a.QuestionTypeId)
+                .Select(a => new
+                {
+                    a.QuestionTypeId,
+                    a.QuestionCount,
+                    IsActive = a.QuestionType.IsActive,
+                    ArchetypeCode = a.QuestionType.ArchetypeCode
+                })
+                .ToListAsync(cancellationToken);
+
+            if (allocations.Count == 0 ||
+                allocations.Any(a => !a.IsActive || PracticeQuestionDtoHelper.IsPart4Archetype(a.ArchetypeCode)))
+            {
+                return new List<Guid>();
+            }
+
+            orderedTypeAllocations = allocations
+                .Select(a => (a.QuestionTypeId, a.QuestionCount))
+                .ToList();
+
+            var allocatedTypeIds = orderedTypeAllocations.Select(a => a.QuestionTypeId).ToList();
+            baseQuery = baseQuery.Where(q =>
+                q.QuestionTypeId.HasValue && allocatedTypeIds.Contains(q.QuestionTypeId.Value));
+
+            var selectedBasketIds = await context.InClassShiftSelectedQuestions
+                .AsNoTracking()
+                .Where(sq => sq.ShiftId == shift.Id)
+                .Select(sq => sq.PracticeQuestionId)
+                .ToListAsync(cancellationToken);
+
+            if (selectedBasketIds.Count == 0)
+            {
+                selectedBasketIds = ParseGuidList(shift.SelectedQuestionIdsJson);
+            }
+
+            if (selectedBasketIds.Count > 0)
+            {
+                baseQuery = baseQuery.Where(q => selectedBasketIds.Contains(q.Id));
+            }
+        }
+        else if (mode == InClassShiftPoolConfig.SelectedPoolLegacy)
         {
             var poolIds = ParseGuidList(shift.SelectedQuestionIdsJson);
             if (poolIds.Count == 0)
@@ -417,11 +468,14 @@ public sealed class EnterInClassShiftCommandHandler(
         }
 
         var rawQuestions = await baseQuery
+            .Include(q => q.QuestionType)
             .Select(q => new
             {
                 q.Id,
                 q.CloId,
-                q.Difficulty
+                q.QuestionTypeId,
+                q.Difficulty,
+                ArchetypeCode = q.QuestionType != null ? q.QuestionType.ArchetypeCode : null
             })
             .ToListAsync(cancellationToken);
 
@@ -433,10 +487,15 @@ public sealed class EnterInClassShiftCommandHandler(
         var candidates = new List<PoolCandidateQuestion>(rawQuestions.Count);
         foreach (var q in rawQuestions)
         {
+            if (PracticeQuestionDtoHelper.IsPart4Archetype(q.ArchetypeCode))
+            {
+                continue;
+            }
+
             if (InClassShiftPoolConfig.TryNormalizeDifficulty(q.Difficulty, out var canonicalDiff) &&
                 allowedDiffs.Contains(canonicalDiff))
             {
-                candidates.Add(new PoolCandidateQuestion(q.Id, q.CloId, canonicalDiff));
+                candidates.Add(new PoolCandidateQuestion(q.Id, q.CloId, canonicalDiff, q.QuestionTypeId));
             }
         }
 
@@ -470,6 +529,14 @@ public sealed class EnterInClassShiftCommandHandler(
             }
         }
 
+        if (mode == InClassShiftPoolConfig.QuestionTypes)
+        {
+            return InClassShiftPoolConfig.AllocateQuestionsByType(
+                candidates,
+                orderedTypeAllocations,
+                usageCounts);
+        }
+
         return InClassShiftPoolConfig.AllocateBalancedQuestions(
             candidates,
             mode,
@@ -478,40 +545,10 @@ public sealed class EnterInClassShiftCommandHandler(
             usageCounts);
     }
 
-    private async Task<List<InClassAssignedQuestionDto>> LoadQuestionDtosAsync(
+    private Task<List<InClassAssignedQuestionDto>> LoadQuestionDtosAsync(
         IReadOnlyList<Guid> questionIds,
-        CancellationToken cancellationToken)
-    {
-        if (questionIds.Count == 0)
-        {
-            return new List<InClassAssignedQuestionDto>();
-        }
-
-        var rawQuestions = await context.PracticeQuestions
-            .AsNoTracking()
-            .Where(q => questionIds.Contains(q.Id))
-            .Select(q => new InClassAssignedQuestionDto(
-                q.Id,
-                q.Title,
-                q.Content,
-                q.Difficulty.ToString().ToLowerInvariant(),
-                q.BloomLevel.ToString().ToLowerInvariant(),
-                q.ImageUrl,
-                q.ImageDescription))
-            .ToListAsync(cancellationToken);
-
-        var dict = rawQuestions.ToDictionary(q => q.QuestionId);
-        var ordered = new List<InClassAssignedQuestionDto>(questionIds.Count);
-        foreach (var id in questionIds)
-        {
-            if (dict.TryGetValue(id, out var dto))
-            {
-                ordered.Add(dto);
-            }
-        }
-
-        return ordered;
-    }
+        CancellationToken cancellationToken) =>
+        InClassQuestionDtoLoader.LoadOrderedAsync(context, storageService, questionIds, cancellationToken);
 
     internal static List<Guid> ParseGuidList(string? json)
     {

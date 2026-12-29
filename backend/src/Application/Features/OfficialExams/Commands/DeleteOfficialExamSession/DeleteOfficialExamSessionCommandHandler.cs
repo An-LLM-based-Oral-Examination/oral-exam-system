@@ -150,12 +150,6 @@ public sealed class DeleteOfficialExamSessionCommandHandler(IApplicationDbContex
                 "CONFLICT: Kỳ thi đã có thí sinh điểm danh, gắn thiết bị hoặc phát sinh bằng chứng thi trên vé, không thể xóa.");
         }
 
-        if (sessionShiftIds.Count > 0
-            && await ShiftMutationGuard.HasMakeupAuditHistoryAsync(context, sessionTicketsQuery, cancellationToken))
-        {
-            return Result.Failure(ShiftMutationGuard.MakeupAuditDeleteBlockedError);
-        }
-
         if (!request.ForceCleanDraftSession)
         {
             if (sessionShiftIds.Count > 0

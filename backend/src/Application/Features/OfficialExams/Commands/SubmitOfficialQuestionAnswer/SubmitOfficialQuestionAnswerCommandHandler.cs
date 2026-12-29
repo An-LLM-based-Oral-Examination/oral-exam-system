@@ -284,6 +284,17 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
             return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.AudioObjectKeyMismatch);
         }
 
+        var preShiftEndUtc = preTicket.Shift.EndTime != default
+            ? TicketSectionClockHelper.AsUtc(preTicket.Shift.EndTime)
+            : (DateTime?)null;
+        var preRetryCutoffUtc = preShiftEndUtc?.AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
+        var preHasValidPreShiftLease = recordingLeaseIsValid
+            && lease is not null
+            && preNowUtc <= TicketSectionClockHelper.AsUtc(lease.ExpiresAtUtc)
+            && (!preShiftEndUtc.HasValue
+                || (TicketSectionClockHelper.AsUtc(lease.IssuedAtUtc) <= preShiftEndUtc.Value
+                    && preNowUtc <= preRetryCutoffUtc!.Value));
+
         // Idempotency fast-path trước khi gọi R2 I/O
         var preExisting = await context.ExamQuestionSubmissions
             .AsNoTracking()
@@ -298,7 +309,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
             string.Equals(preExisting.AudioObjectKey ?? preExisting.AudioR2Url, expectedObjectKey, StringComparison.Ordinal) &&
             string.Equals(preExisting.AudioHashSha256, normalizedSha256, StringComparison.OrdinalIgnoreCase);
         // An expired lease can retrieve its own verified receipt, never authorize a new write.
-        if (lease != null && preNowUtc > lease.ExpiresAtUtc && approval == null &&
+        if (lease != null && !preHasValidPreShiftLease && approval == null &&
             (!sameReceipt || preExisting?.AudioVerifiedAt == null))
             return Result<SubmitOfficialQuestionAnswerResponse>.Failure(
                 "CONFLICT: RECORDING_LEASE_INVALID_OR_EXPIRED - Quyền truyền bản ghi đã hết hạn hoặc không khớp câu hỏi/thiết bị.");
@@ -363,9 +374,11 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
             return Result<SubmitOfficialQuestionAnswerResponse>.Failure("CONFLICT: SESSION_SYNC_ONLY");
         if (preTicket.ResumeState == "SEALED_SYNC" && approval == null)
             return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SectionLocked);
-        if (preClockError is not null && !recordingLeaseIsValid && approval == null)
+        if ((preClockError is not null || (preShiftEndUtc.HasValue && preNowUtc > preShiftEndUtc.Value))
+            && !preHasValidPreShiftLease
+            && approval == null)
         {
-            return Result<SubmitOfficialQuestionAnswerResponse>.Failure(preClockError);
+            return Result<SubmitOfficialQuestionAnswerResponse>.Failure(preClockError ?? OfficialExamErrors.SectionLocked);
         }
 
         var isFollowUp = request.FollowUpIndex > 0;
@@ -489,12 +502,22 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
 
                 var nowUtc = _clock.GetUtcNow().UtcDateTime;
                 var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc, ticket);
+                var shiftEndUtc = ticket.Shift.EndTime != default
+                    ? TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime)
+                    : (DateTime?)null;
+                var retryCutoffUtc = shiftEndUtc?.AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
+                var hasValidPreShiftLease = recordingLeaseIsValid
+                    && lease is not null
+                    && nowUtc <= TicketSectionClockHelper.AsUtc(lease.ExpiresAtUtc)
+                    && (!shiftEndUtc.HasValue
+                        || (TicketSectionClockHelper.AsUtc(lease.IssuedAtUtc) <= shiftEndUtc.Value
+                            && nowUtc <= retryCutoffUtc!.Value));
                 if (await RecoveryGate.BlocksUpload(context, ticket.Id, request.QuestionId, request.QuestionItemId, request.FollowUpIndex, normalizedSha256, ct))
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure("CONFLICT: DELIVERY_LOCKED");
                 var allowed = await OfflineDelivery.Check(context, ticket, request.QuestionId, request.QuestionItemId,
                     normalizedSha256, request.FollowUpIndex == 0 ? request.Seal : null, nowUtc, ct, request.FollowUpIndex);
                 if (shiftWindowError is not null && (!ExamShiftWindow.IsOpenStatus(ticket.Shift.Status) ||
-                    (allowed == null && (!recordingLeaseIsValid || nowUtc > lease!.ExpiresAtUtc))))
+                    (allowed == null && !hasValidPreShiftLease)))
                 {
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure(shiftWindowError);
                 }
@@ -581,9 +604,11 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     slotConfig.StructureSlotId,
                     nowUtc,
                     ct);
-                if (lockedClockError is not null && allowed == null && (!recordingLeaseIsValid || nowUtc > lease!.ExpiresAtUtc))
+                if ((lockedClockError is not null || (shiftEndUtc.HasValue && nowUtc > shiftEndUtc.Value))
+                    && allowed == null
+                    && !hasValidPreShiftLease)
                 {
-                    return Result<SubmitOfficialQuestionAnswerResponse>.Failure(lockedClockError);
+                    return Result<SubmitOfficialQuestionAnswerResponse>.Failure(lockedClockError ?? OfficialExamErrors.SectionLocked);
                 }
 
                 var part = lockedSectionStates.FirstOrDefault(state => state.SectionId == slotConfig.SectionId);
@@ -867,6 +892,11 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
 
                 if (existing is not null && !string.Equals(existing.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
                 {
+                    if (shiftWindowError is not null && allowed == null && !ExamShiftWindow.IsOpenStatus(ticket.Shift.Status))
+                    {
+                        return Result<SubmitOfficialQuestionAnswerResponse>.Failure(shiftWindowError);
+                    }
+
                     // Idempotent replay cho bài viết đã nộp chính thức — kiểm tra TRƯỚC đồng hồ khóa 2 tầng (khớp nhánh Oral)
                     var existingText = existing.WrittenAnswerText ?? string.Empty;
                     // Sau khi đã chốt, nội dung là khóa idempotency có ý nghĩa. Một client có thể mất
@@ -891,13 +921,20 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SubmissionAlreadyExists);
                 }
 
+                var shiftEndUtc = ticket.Shift.EndTime != default
+                    ? TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime)
+                    : (DateTime?)null;
+                var pastShiftEndError = shiftEndUtc.HasValue && nowUtc > shiftEndUtc.Value
+                    ? OfficialExamErrors.SectionLocked
+                    : null;
+
                 var (clockError, writingSections, writingSlots) = await ValidateSectionAndSlotOpenForAnswerAsync(
                     context, ticket,
                     slotConfig.SectionId,
                     slotConfig.StructureSlotId,
                     nowUtc,
                     ct);
-                var deliveryError = shiftWindowError ?? clockError ??
+                var deliveryError = shiftWindowError ?? pastShiftEndError ?? clockError ??
                     (ticket.ResumeState == "SYNC_ONLY"
                         ? "CONFLICT: SESSION_SYNC_ONLY"
                         : ticket.ResumeState == "SEALED_SYNC"

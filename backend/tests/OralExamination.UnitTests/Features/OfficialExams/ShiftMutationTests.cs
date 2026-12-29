@@ -278,7 +278,7 @@ public class ShiftMutationTests
     }
 
     [Fact]
-    public async Task Update_UnopenedPastStartShift_AllowsKeepingExistingStartTime_ButBlocksMovingToDifferentPastTime()
+    public async Task Update_UnopenedPastStartShift_BlocksEditsKeepingPastStart_AndAllowsReschedulingToFuture()
     {
         await using var context = Context();
         var (actor, shift) = await Seed(context);
@@ -291,7 +291,7 @@ public class ShiftMutationTests
 
         var handler = new UpdateExamShiftCommandHandler(context);
 
-        // Giữ nguyên giờ bắt đầu (kể cả khi HTML datetime-local cắt giây về :00) để sửa tên ca / sức chứa trên ca chưa mở -> được phép & giữ nguyên giây gốc
+        // Phòng chưa mở đề nhưng đã qua StartTime -> bị khóa sửa tên ca / sức chứa nếu vẫn giữ giờ bắt đầu ở quá khứ
         var keepTruncatedResult = await handler.Handle(
             new UpdateExamShiftCommand(
                 actor.Id,
@@ -305,10 +305,8 @@ public class ShiftMutationTests
                 shift.ExaminerUserId!.Value,
                 15),
             default);
-        keepTruncatedResult.IsSuccess.Should().BeTrue(keepTruncatedResult.Error);
-        shift.ShiftName.Should().Be("Ca 2 (Đã cập nhật)");
-        shift.MaxSeats.Should().Be(15);
-        shift.StartTime.Should().Be(pastStart);
+        keepTruncatedResult.IsSuccess.Should().BeFalse();
+        keepTruncatedResult.Error.Should().Contain("SHIFT_LOCKED_AFTER_START_OR_PUBLISH");
 
         // Chủ động đổi sang một giờ bắt đầu mới nằm trong quá khứ (khác phút) -> vẫn bị chặn
         var movePastResult = await handler.Handle(
@@ -325,8 +323,25 @@ public class ShiftMutationTests
                 15),
             default);
         movePastResult.IsSuccess.Should().BeFalse();
-        shift.ShiftName.Should().Be("Ca 2 (Đã cập nhật)");
-        shift.StartTime.Should().Be(pastStart);
+
+        // Dời StartTime sang khung giờ tương lai -> thành công và mở lại ca thi
+        var futureStart = DateTime.UtcNow.AddHours(2);
+        var rescheduleFutureResult = await handler.Handle(
+            new UpdateExamShiftCommand(
+                actor.Id,
+                UserRole.ExaminationOfficer,
+                shift.Id,
+                "Ca 2 (Dời Sang Tương Lai)",
+                "Phòng 102",
+                futureStart,
+                futureStart.AddMinutes(90),
+                shift.ProctorUserId!.Value,
+                shift.ExaminerUserId!.Value,
+                15),
+            default);
+        rescheduleFutureResult.IsSuccess.Should().BeTrue(rescheduleFutureResult.Error);
+        shift.ShiftName.Should().Be("Ca 2 (Dời Sang Tương Lai)");
+        shift.MaxSeats.Should().Be(15);
     }
 
     [Fact]

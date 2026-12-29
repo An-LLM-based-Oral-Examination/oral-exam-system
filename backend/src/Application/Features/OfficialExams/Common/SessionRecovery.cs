@@ -18,8 +18,7 @@ public sealed partial class RecoveryHandler
     private const string DeviceReportReceipt = "ExamDeviceReportReceipt";
     private const string CauseEvidence = "ExamRecoveryCause";
 
-    internal static string ResolveRecoveryMode(string? cause) =>
-        cause is "SYSTEM" or "ROOM_INFRASTRUCTURE" ? "FREEZE" : "REALTIME";
+    internal static string ResolveRecoveryMode(string? cause) => "FREEZE";
 
     internal static int ComputeClampedFrozenRemainingSeconds(
         DateTime? targetDeadlineUtc,
@@ -490,7 +489,10 @@ public sealed partial class RecoveryHandler
                 var shiftEndUtc = ticket.Shift.EndTime != default
                     ? TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime)
                     : (DateTime?)null;
-                if (deadlineUtc <= TicketSectionClockHelper.AsUtc(item.DetectedAt)
+                var detectedAtUtc = TicketSectionClockHelper.AsUtc(item.DetectedAt);
+                var hadRemainingBeforeShiftEnd = deadlineUtc > detectedAtUtc
+                    && (!shiftEndUtc.HasValue || shiftEndUtc.Value > detectedAtUtc);
+                if (deadlineUtc <= detectedAtUtc
                     || (shiftEndUtc.HasValue && shiftEndUtc.Value <= now))
                 {
                     item.Status = "RESOLVED";
@@ -499,6 +501,42 @@ public sealed partial class RecoveryHandler
                     item.ResolvedBy = actor;
                     item.ConsumedAt = now;
                     item.Reason = string.IsNullOrWhiteSpace(action.Reason) ? null : action.Reason.Trim();
+                    if (hadRemainingBeforeShiftEnd && shiftEndUtc.HasValue && shiftEndUtc.Value <= now)
+                    {
+                        var lostSeconds = Math.Max(
+                            1,
+                            (int)Math.Round((TicketSectionClockHelper.MinUtc(deadlineUtc, shiftEndUtc.Value) - detectedAtUtc).TotalSeconds));
+                        db.AuditLogs.Add(new AuditLog
+                        {
+                            EntityName = "student_exam_tickets",
+                            EntityId = ticket.Id,
+                            UserId = actor,
+                            Action = "TIME_TRUNCATED_BY_SHIFT_END",
+                            NewValues = JsonSerializer.Serialize(new
+                            {
+                                incidentId = item.Id,
+                                shiftId = ticket.ShiftId,
+                                truncatedSeconds = lostSeconds,
+                                clampedDeadlineUtc = shiftEndUtc.Value,
+                                shiftEndTimeUtc = shiftEndUtc.Value
+                            }),
+                            CreatedAt = now
+                        });
+                        await OfficialExamReconciliation05AHelper.EnsureRequiredAuditAsync(
+                            db,
+                            ticket.Id,
+                            actor,
+                            "TIME_TRUNCATED_BY_SHIFT_END",
+                            new
+                            {
+                                incidentId = item.Id,
+                                shiftId = ticket.ShiftId,
+                                truncatedSeconds = lostSeconds,
+                                shiftEndTimeUtc = shiftEndUtc.Value
+                            },
+                            now,
+                            ct);
+                    }
                     break;
                 }
                 item.Status = "APPROVED";
@@ -556,6 +594,10 @@ public sealed partial class RecoveryHandler
         var isFreezeEligible = ResolveRecoveryMode(cause) == "FREEZE";
         DateTime newTicketDeadline;
         int appliedFreezeSeconds;
+        DateTime? unclampedTicketDeadlineUtc = null;
+        DateTime? unclampedSectionDeadlineUtc = null;
+        DateTime? unclampedSlotDeadlineUtc = null;
+        var truncatedSeconds = 0;
 
         if (isFreezeEligible && now > detectedAt)
         {
@@ -564,6 +606,14 @@ public sealed partial class RecoveryHandler
                 : detectedAt;
             var frozenRemainingExamSeconds = Math.Max(0, (int)Math.Round((oldTicketDeadline - examEffectiveDetected).TotalSeconds));
             var unclampedTicketDeadline = now.AddSeconds(frozenRemainingExamSeconds);
+            unclampedTicketDeadlineUtc = unclampedTicketDeadline;
+            if (shiftCeilingUtc.HasValue && unclampedTicketDeadline > shiftCeilingUtc.Value)
+            {
+                truncatedSeconds = Math.Max(
+                    truncatedSeconds,
+                    Math.Max(1, (int)Math.Round((unclampedTicketDeadline - shiftCeilingUtc.Value).TotalSeconds)));
+            }
+
             newTicketDeadline = shiftCeilingUtc.HasValue
                 ? TicketSectionClockHelper.MinUtc(unclampedTicketDeadline, shiftCeilingUtc.Value)
                 : unclampedTicketDeadline;
@@ -586,8 +636,21 @@ public sealed partial class RecoveryHandler
                 var frozenRemainingSectionSeconds = section.AllocatedSeconds > 0
                     ? Math.Min(section.AllocatedSeconds + Math.Max(0, section.CarryOverSeconds), rawFrozenSectionSeconds)
                     : rawFrozenSectionSeconds;
+                var unclampedSectionDeadline = now.AddSeconds(frozenRemainingSectionSeconds);
+                if (!unclampedSectionDeadlineUtc.HasValue || unclampedSectionDeadline > unclampedSectionDeadlineUtc.Value)
+                {
+                    unclampedSectionDeadlineUtc = unclampedSectionDeadline;
+                }
+
+                if (shiftCeilingUtc.HasValue && unclampedSectionDeadline > shiftCeilingUtc.Value)
+                {
+                    truncatedSeconds = Math.Max(
+                        truncatedSeconds,
+                        Math.Max(1, (int)Math.Round((unclampedSectionDeadline - shiftCeilingUtc.Value).TotalSeconds)));
+                }
+
                 section.DeadlineUtc = TicketSectionClockHelper.MinUtc(
-                    now.AddSeconds(frozenRemainingSectionSeconds),
+                    unclampedSectionDeadline,
                     newTicketDeadline);
             }
 
@@ -610,8 +673,21 @@ public sealed partial class RecoveryHandler
                 var frozenRemainingSlotSeconds = slot.AllocatedSeconds is > 0
                     ? Math.Min(slot.AllocatedSeconds.Value + Math.Max(0, slot.CarryOverSeconds), rawFrozenSlotSeconds)
                     : rawFrozenSlotSeconds;
+                var unclampedSlotDeadline = now.AddSeconds(frozenRemainingSlotSeconds);
+                if (!unclampedSlotDeadlineUtc.HasValue || unclampedSlotDeadline > unclampedSlotDeadlineUtc.Value)
+                {
+                    unclampedSlotDeadlineUtc = unclampedSlotDeadline;
+                }
+
+                if (shiftCeilingUtc.HasValue && unclampedSlotDeadline > shiftCeilingUtc.Value)
+                {
+                    truncatedSeconds = Math.Max(
+                        truncatedSeconds,
+                        Math.Max(1, (int)Math.Round((unclampedSlotDeadline - shiftCeilingUtc.Value).TotalSeconds)));
+                }
+
                 slot.DeadlineUtc = TicketSectionClockHelper.MinUtc(
-                    now.AddSeconds(frozenRemainingSlotSeconds),
+                    unclampedSlotDeadline,
                     slotCeiling);
             }
         }
@@ -620,6 +696,47 @@ public sealed partial class RecoveryHandler
             newTicketDeadline = oldTicketDeadline;
             ticket.ExamDeadlineUtc = newTicketDeadline;
             appliedFreezeSeconds = 0;
+        }
+
+        if (truncatedSeconds > 0 && shiftCeilingUtc.HasValue)
+        {
+            db.AuditLogs.Add(new AuditLog
+            {
+                EntityName = "student_exam_tickets",
+                EntityId = ticket.Id,
+                UserId = ticket.StudentId,
+                Action = "TIME_TRUNCATED_BY_SHIFT_END",
+                OldValues = JsonSerializer.Serialize(new
+                {
+                    unclampedTicketDeadlineUtc,
+                    unclampedSectionDeadlineUtc,
+                    unclampedSlotDeadlineUtc
+                }),
+                NewValues = JsonSerializer.Serialize(new
+                {
+                    incidentId = item.Id,
+                    shiftId = ticket.ShiftId,
+                    truncatedSeconds,
+                    clampedDeadlineUtc = newTicketDeadline,
+                    shiftEndTimeUtc = shiftCeilingUtc.Value
+                }),
+                CreatedAt = now
+            });
+            await OfficialExamReconciliation05AHelper.EnsureRequiredAuditAsync(
+                db,
+                ticket.Id,
+                ticket.StudentId,
+                "TIME_TRUNCATED_BY_SHIFT_END",
+                new
+                {
+                    incidentId = item.Id,
+                    shiftId = ticket.ShiftId,
+                    truncatedSeconds,
+                    clampedDeadlineUtc = newTicketDeadline,
+                    shiftEndTimeUtc = shiftCeilingUtc.Value
+                },
+                now,
+                ct);
         }
 
         item.CompensationSeconds = appliedFreezeSeconds;

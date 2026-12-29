@@ -7,9 +7,12 @@ using OralExamination.Application.Features.OfficialExams.DTOs;
 
 namespace OralExamination.Application.Features.OfficialExams.Commands.ImportSessionCandidates;
 
-public sealed class PreviewSessionCandidateImportQueryHandler(IApplicationDbContext context)
+public sealed class PreviewSessionCandidateImportQueryHandler(
+    IApplicationDbContext context,
+    System.TimeProvider? clock = null)
     : IRequestHandler<PreviewSessionCandidateImportQuery, Result<CandidateRosterImportPreviewResponse>>
 {
+    private readonly System.TimeProvider _clock = clock ?? System.TimeProvider.System;
     public async Task<Result<CandidateRosterImportPreviewResponse>> Handle(
         PreviewSessionCandidateImportQuery request,
         CancellationToken cancellationToken)
@@ -24,7 +27,8 @@ public sealed class PreviewSessionCandidateImportQueryHandler(IApplicationDbCont
             request.SessionId,
             request.Mode,
             request.Rows,
-            cancellationToken);
+            cancellationToken,
+            _clock);
 
         return evaluation.IsSuccess
             ? Result<CandidateRosterImportPreviewResponse>.Success(evaluation.Value.Preview)

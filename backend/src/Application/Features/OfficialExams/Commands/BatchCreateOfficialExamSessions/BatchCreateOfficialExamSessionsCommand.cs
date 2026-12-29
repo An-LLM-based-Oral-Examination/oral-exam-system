@@ -10,9 +10,9 @@ public sealed record BatchCreateOfficialExamSessionsCommand(
     Guid ActorUserId,
     Guid SemesterId,
     DateOnly ExamDate,
-    string? ExamInputMode,
-    int TranscriptBufferSeconds,
-    bool SkipExisting,
-    IReadOnlyList<BatchCreateOfficialExamSessionCourseItemDto>? Courses,
+    string? ExamInputMode = null,
+    int TranscriptBufferSeconds = 60,
+    bool SkipExisting = false,
+    IReadOnlyList<BatchCreateOfficialExamSessionCourseItemDto>? Courses = null,
     string? ExamAttemptType = null)
     : IRequest<Result<BatchCreateOfficialExamSessionsResponse>>;

@@ -15,5 +15,12 @@ public record PracticeQuestionDto(
     string Content,
     List<string> RubricCriteria,
     string? ImageUrl = null,
-    string? ImageDescription = null
+    string? ImageDescription = null,
+    Guid? QuestionTypeId = null,
+    string? QuestionTypeCode = null,
+    string? QuestionTypeName = null,
+    string? ArchetypeCode = null,
+    string? AudioPreviewUrl = null,
+    string? AuthoringConfigJson = null,
+    List<PracticeStudentQuestionItemDto>? Items = null
 );

@@ -28,13 +28,14 @@ public sealed class Mf04V4SchemaAndResiliencePostgresTests(PostgresFixture fixtu
         await using var database = await fixture.CreateDatabaseAsync();
         await using var context = database.CreateContext();
 
-        // 1. Fail-closed PostgresSchemaReconciler PASS trên lược đồ 57 bảng v4.1
+        // 1. Fail-closed PostgresSchemaReconciler PASS trên lược đồ 60 bảng v4.1 + CT-1
         await PostgresSchemaReconciler.VerifyOfficialExamSchemaInvariantsAsync(context);
+        await PostgresSchemaReconciler.VerifyEnglishPracticeBankSchemaInvariantsAsync(context);
 
         var conn = context.Database.GetDbConnection();
         await conn.OpenAsync();
 
-        // 2. Đếm chính xác 57 bảng người dùng trong schema public
+        // 2. Đếm chính xác 60 bảng người dùng trong schema public
         await using (var cmd = conn.CreateCommand())
         {
             cmd.CommandText = """
@@ -45,7 +46,7 @@ public sealed class Mf04V4SchemaAndResiliencePostgresTests(PostgresFixture fixtu
                   AND table_name <> '__EFMigrationsHistory';
                 """;
             var tableCount = Convert.ToInt32(await cmd.ExecuteScalarAsync());
-            tableCount.Should().Be(57);
+            tableCount.Should().Be(60);
         }
 
         // 3. Kiểm chứng đủ 12 Composite Foreign Keys đã validated (conkey >= 2 cột)

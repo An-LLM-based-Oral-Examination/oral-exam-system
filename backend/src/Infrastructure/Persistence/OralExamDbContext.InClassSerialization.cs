@@ -49,21 +49,22 @@ public partial class OralExamDbContext
         """;
 
     private const string LoadExistingSubmissionSql = """
-        SELECT id, status, submitted_at, is_follow_up, parent_submission_id, follow_up_index, transcript
+        SELECT id, status, submitted_at, is_follow_up, parent_submission_id, follow_up_index, transcript, question_item_id, input_modality
         FROM in_class_exam_submissions
         WHERE shift_id = @shift_id
           AND student_id = @student_id
           AND question_id = @question_id
+          AND question_item_id IS NOT DISTINCT FROM @question_item_id
           AND follow_up_index = @follow_up_index
         LIMIT 1;
         """;
 
     private const string InsertSubmissionGuardedSql = """
         INSERT INTO in_class_exam_submissions (
-            id, shift_id, student_id, question_id, is_follow_up,
+            id, shift_id, student_id, question_id, question_item_id, input_modality, is_follow_up,
             parent_submission_id, follow_up_index, transcript, status, submitted_at
         )
-        SELECT @id, @shift_id, @student_id, @question_id, @is_follow_up,
+        SELECT @id, @shift_id, @student_id, @question_id, @question_item_id, @input_modality, @is_follow_up,
                @parent_submission_id, @follow_up_index, @transcript, @status, @submitted_at
         FROM in_class_exam_shifts s
         INNER JOIN in_class_shift_participants p ON p.shift_id = s.id
@@ -89,11 +90,20 @@ public partial class OralExamDbContext
           AND s.status <> 'FINALIZED';
         """;
 
+    public Task<InClassSubmissionSnapshot?> LoadInClassSubmissionSnapshotAsync(
+        Guid shiftId,
+        Guid studentId,
+        Guid questionId,
+        int followUpIndex,
+        CancellationToken cancellationToken = default) =>
+        LoadInClassSubmissionSnapshotAsync(shiftId, studentId, questionId, followUpIndex, null, cancellationToken);
+
     public async Task<InClassSubmissionSnapshot?> LoadInClassSubmissionSnapshotAsync(
         Guid shiftId,
         Guid studentId,
         Guid questionId,
         int followUpIndex,
+        Guid? questionItemId,
         CancellationToken cancellationToken = default)
     {
         if (Database.IsRelational() && Database.GetDbConnection() is NpgsqlConnection npgsqlConnection)
@@ -123,6 +133,10 @@ public partial class OralExamDbContext
                 subCmd.Parameters.Add(new NpgsqlParameter<Guid>("shift_id", NpgsqlDbType.Uuid) { TypedValue = shiftId });
                 subCmd.Parameters.Add(new NpgsqlParameter<Guid>("student_id", NpgsqlDbType.Uuid) { TypedValue = studentId });
                 subCmd.Parameters.Add(new NpgsqlParameter<Guid>("question_id", NpgsqlDbType.Uuid) { TypedValue = questionId });
+                subCmd.Parameters.Add(new NpgsqlParameter("question_item_id", NpgsqlDbType.Uuid)
+                {
+                    Value = questionItemId.HasValue ? questionItemId.Value : DBNull.Value
+                });
                 subCmd.Parameters.Add(new NpgsqlParameter<int>("follow_up_index", NpgsqlDbType.Integer) { TypedValue = followUpIndex });
                 batch.BatchCommands.Add(subCmd);
 
@@ -173,7 +187,9 @@ public partial class OralExamDbContext
                         IsFollowUp = reader.GetBoolean(3),
                         ParentSubmissionId = reader.IsDBNull(4) ? null : reader.GetGuid(4),
                         FollowUpIndex = reader.GetInt32(5),
-                        Transcript = reader.GetString(6)
+                        Transcript = reader.GetString(6),
+                        QuestionItemId = reader.IsDBNull(7) ? null : reader.GetGuid(7),
+                        InputModality = reader.IsDBNull(8) ? "VOICE" : reader.GetString(8)
                     };
                 }
 
@@ -226,6 +242,7 @@ public partial class OralExamDbContext
                     .Where(sub => sub.ShiftId == s.Id
                         && sub.StudentId == studentId
                         && sub.QuestionId == questionId
+                        && sub.QuestionItemId == questionItemId
                         && sub.FollowUpIndex == followUpIndex)
                     .Select(sub => new InClassExistingSubmissionSnapshot
                     {
@@ -233,6 +250,8 @@ public partial class OralExamDbContext
                         ShiftId = sub.ShiftId,
                         StudentId = sub.StudentId,
                         QuestionId = sub.QuestionId,
+                        QuestionItemId = sub.QuestionItemId,
+                        InputModality = sub.InputModality,
                         Status = sub.Status,
                         SubmittedAt = sub.SubmittedAt,
                         IsFollowUp = sub.IsFollowUp,
@@ -268,6 +287,14 @@ public partial class OralExamDbContext
             insertCmd.Parameters.Add(new NpgsqlParameter<Guid>("shift_id", NpgsqlDbType.Uuid) { TypedValue = submission.ShiftId });
             insertCmd.Parameters.Add(new NpgsqlParameter<Guid>("student_id", NpgsqlDbType.Uuid) { TypedValue = submission.StudentId });
             insertCmd.Parameters.Add(new NpgsqlParameter<Guid>("question_id", NpgsqlDbType.Uuid) { TypedValue = submission.QuestionId });
+            insertCmd.Parameters.Add(new NpgsqlParameter("question_item_id", NpgsqlDbType.Uuid)
+            {
+                Value = submission.QuestionItemId.HasValue ? submission.QuestionItemId.Value : DBNull.Value
+            });
+            insertCmd.Parameters.Add(new NpgsqlParameter<string>("input_modality", NpgsqlDbType.Varchar)
+            {
+                TypedValue = string.IsNullOrWhiteSpace(submission.InputModality) ? "VOICE" : submission.InputModality
+            });
             insertCmd.Parameters.Add(new NpgsqlParameter<bool>("is_follow_up", NpgsqlDbType.Boolean) { TypedValue = submission.IsFollowUp });
             insertCmd.Parameters.Add(new NpgsqlParameter("parent_submission_id", NpgsqlDbType.Uuid)
             {

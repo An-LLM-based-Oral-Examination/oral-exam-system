@@ -65,6 +65,12 @@ public static class OfficialExamErrors
     public const string QuestionItemRequired = "UNPROCESSABLE: QUESTION_ITEM_REQUIRED — Câu hỏi có danh sách câu hỏi con, bắt buộc chọn mã câu hỏi con hợp lệ.";
     public const string QuestionItemInvalid = "UNPROCESSABLE: QUESTION_ITEM_INVALID — Câu hỏi con được chọn không thuộc câu hỏi này.";
     public const string InvalidDraftVersion = "BAD_REQUEST: INVALID_DRAFT_VERSION — Số phiên bản bản nháp phải lớn hơn hoặc bằng 1.";
+    public const string AttendanceWindowNotOpen = "CONFLICT: ATTENDANCE_WINDOW_NOT_OPEN — Chưa đến thời gian mở điểm danh (mở trước giờ bắt đầu 15 phút).";
+    public const string AttendanceWindowClosed = "CONFLICT: ATTENDANCE_WINDOW_CLOSED — Đã quá hạn điểm danh 10 phút sau giờ bắt đầu ca thi, sổ điểm danh đã khóa hai chiều.";
+    public const string CannotRevokeAttendanceAfterExamStart = "CONFLICT: CANNOT_REVOKE_ATTENDANCE_AFTER_EXAM_START — Thí sinh đã bắt đầu làm bài, không thể hủy điểm danh.";
+    public const string ShiftAlreadyEndedForDeviceSwitch = "CONFLICT: SHIFT_ALREADY_ENDED_FOR_DEVICE_SWITCH — Ca thi đã chạm hoặc quá giờ kết thúc, không thể mở khóa đổi thiết bị.";
+    public const string Unresolved05AReconciliation = "CONFLICT: UNRESOLVED_05A_RECONCILIATION — Ca thi còn hồ sơ bất thường 05-A chưa được đối soát xử lý, không thể khóa hoặc công bố điểm.";
+    public const string NoPending05AReconciliation = "CONFLICT: NO_PENDING_05A_RECONCILIATION — Vé thi này không có hồ sơ bất thường 05-A nào đang chờ đối soát.";
 
     public static string BuildStaleDraftVersionError(int requestedVersion, int currentDraftVersion) =>
         $"CONFLICT: STALE_DRAFT_VERSION [currentDraftVersion={currentDraftVersion}]: Phiên bản bản nháp ({requestedVersion}) cũ hơn phiên bản hiện tại ({currentDraftVersion}) trên máy chủ.";

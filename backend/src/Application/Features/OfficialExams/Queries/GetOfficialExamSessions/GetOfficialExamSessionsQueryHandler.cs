@@ -248,9 +248,7 @@ public sealed class GetOfficialExamSessionsQueryHandler(
                     t.ShiftId,
                     t.StudentId,
                     t.Status,
-                    t.GradesPublishedAt,
-                    t.CompensatedSeconds,
-                    t.ExamDeadlineUtc
+                    t.GradesPublishedAt
                 })
                 .ToListAsync(cancellationToken);
 
@@ -350,13 +348,7 @@ public sealed class GetOfficialExamSessionsQueryHandler(
                     var assignedCount = shTickets?.Count ?? 0;
                     var isGradesPublished = shTickets is { Count: > 0 }
                         && shTickets.Any(t => t.Status == ExamTicketStatus.Published || t.GradesPublishedAt.HasValue);
-                    DateTime? maxCompensated = shTickets?
-                        .Where(t => t.CompensatedSeconds > 0 && t.ExamDeadlineUtc.HasValue)
-                        .Select(t => t.ExamDeadlineUtc)
-                        .Max();
-                    DateTime? extendedEnd = maxCompensated.HasValue && maxCompensated.Value > sh.EndTime
-                        ? maxCompensated.Value
-                        : sh.EndTime;
+                    DateTime? extendedEnd = sh.EndTime;
 
                     return new OfficialExamOperationalStageHelper.SessionShiftStageItem(
                         sh.Status,

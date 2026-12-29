@@ -632,6 +632,7 @@ public class QuestionsController : ControllerBase
 
             if (result.Error.StartsWith("INVARIANT:", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.StartsWith("VALIDATION:", StringComparison.OrdinalIgnoreCase) ||
+                result.Error.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("không thể phê duyệt", StringComparison.OrdinalIgnoreCase))
             {
                 return QuestionProblem(422, result.Error);

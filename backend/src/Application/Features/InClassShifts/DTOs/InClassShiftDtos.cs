@@ -1,8 +1,30 @@
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.Practice.DTOs;
 using System;
 using System.Collections.Generic;
 
 namespace OralExamination.Application.Features.InClassShifts.DTOs;
+
+public sealed record InClassShiftTypeAllocationInput(
+    Guid QuestionTypeId,
+    int QuestionCount
+);
+
+public sealed record InClassShiftTypeAllocationDto(
+    Guid QuestionTypeId,
+    string? QuestionTypeCode,
+    string QuestionTypeName,
+    string ArchetypeCode,
+    int QuestionCount
+);
+
+public sealed record InClassPoolQuestionTypeStatsDto(
+    Guid QuestionTypeId,
+    string? Code,
+    string Name,
+    string ArchetypeCode,
+    InClassDifficultyCountsDto Counts
+);
 
 public sealed record InClassExamShiftResponse(
     Guid Id,
@@ -37,7 +59,8 @@ public sealed record InClassExamShiftResponse(
     IReadOnlyList<string>? SelectedCloCodes = null,
     string? CourseCode = null,
     string? CourseName = null,
-    decimal? MyFinalScore = null
+    decimal? MyFinalScore = null,
+    IReadOnlyList<InClassShiftTypeAllocationDto>? TypeAllocations = null
 );
 
 public sealed record InClassShiftDetailResponse(
@@ -70,7 +93,8 @@ public sealed record InClassShiftDetailResponse(
     string? CourseCode = null,
     string? CourseName = null,
     bool EnglishStt = false,
-    IReadOnlyList<InClassSecurityAlertDto>? SecurityAlerts = null
+    IReadOnlyList<InClassSecurityAlertDto>? SecurityAlerts = null,
+    IReadOnlyList<InClassShiftTypeAllocationDto>? TypeAllocations = null
 );
 
 public sealed record InClassDifficultyCountsDto(
@@ -96,7 +120,9 @@ public sealed record InClassShiftPoolStatsResponse(
     string CourseCode,
     string CourseName,
     InClassDifficultyCountsDto CourseBankCounts,
-    IReadOnlyList<InClassCloPoolStatDto> Clos
+    IReadOnlyList<InClassCloPoolStatDto> Clos,
+    bool IsEnglishCourse = false,
+    IReadOnlyList<InClassPoolQuestionTypeStatsDto>? QuestionTypes = null
 );
 
 public sealed record InClassAssignedQuestionDto(
@@ -106,7 +132,14 @@ public sealed record InClassAssignedQuestionDto(
     string Difficulty,
     string BloomLevel,
     string? ImageUrl = null,
-    string? ImageDescription = null
+    string? ImageDescription = null,
+    Guid? QuestionTypeId = null,
+    string? QuestionTypeCode = null,
+    string? QuestionTypeName = null,
+    string? ArchetypeCode = null,
+    string? AudioPreviewUrl = null,
+    string? AuthoringConfigJson = null,
+    IReadOnlyList<PracticeStudentQuestionItemDto>? Items = null
 );
 
 public sealed record InClassShiftParticipantResponse(
@@ -158,7 +191,15 @@ public sealed record InClassExamSubmissionResponse(
     int FollowUpIndex = 0,
     string? FollowUpPrompt = null,
     decimal? AiConfidenceScore = null,
-    string? StudentCode = null
+    string? StudentCode = null,
+    Guid? QuestionItemId = null,
+    int? QuestionItemOrderIndex = null,
+    string? QuestionItemPromptText = null,
+    string InputModality = "VOICE",
+    Guid? QuestionTypeId = null,
+    string? QuestionTypeCode = null,
+    string? QuestionTypeName = null,
+    string? ArchetypeCode = null
 )
 {
     [System.Text.Json.Serialization.JsonIgnore]
@@ -207,7 +248,9 @@ public sealed record SubmitInClassAnswerResponse(
     DateTime SubmittedAt,
     bool IsFollowUp = false,
     Guid? ParentSubmissionId = null,
-    int FollowUpIndex = 0
+    int FollowUpIndex = 0,
+    Guid? QuestionItemId = null,
+    string InputModality = "VOICE"
 );
 
 public sealed record FinalizeInClassGradesResponse(

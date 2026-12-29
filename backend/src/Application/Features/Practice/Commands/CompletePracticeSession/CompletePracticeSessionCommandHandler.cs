@@ -31,6 +31,8 @@ public sealed class CompletePracticeSessionCommandHandler : IRequestHandler<Comp
     {
         var session = await _context.PracticeSessions
             .Include(s => s.Answers)
+                .ThenInclude(a => a.QuestionItem)
+            .Include(s => s.Answers)
                 .ThenInclude(a => a.AiEvaluations)
                     .ThenInclude(e => e.Details)
                         .ThenInclude(d => d.Criterion)
@@ -72,86 +74,31 @@ public sealed class CompletePracticeSessionCommandHandler : IRequestHandler<Comp
             return Result.Failure("CONFLICT: Phiên luyện tập đã bị hủy hoặc hết thời gian hoạt động, không thể hoàn tất.");
         }
 
-        var hasAddedSkippedAnswers = false;
-        if (string.Equals(session.PracticeMode, "full_session", StringComparison.OrdinalIgnoreCase)
-            && session.SelectedQuestionIds.Count > 0)
-        {
-            var answeredQuestionIds = session.Answers
-                .Select(a => a.QuestionId)
-                .ToHashSet();
+        var hasAddedSkippedAnswers = await PracticeSessionTimeoutHelper.PopulateMissingFullSessionAnswersAsync(
+            _context,
+            session,
+            DateTime.UtcNow,
+            "[SKIPPED_QUESTION] Sinh viên kết thúc phiên sớm mà không trả lời câu hỏi này.",
+            cancellationToken);
 
-            var missingQuestionIds = session.SelectedQuestionIds
-                .Where(qid => qid != Guid.Empty && !answeredQuestionIds.Contains(qid))
-                .Distinct()
-                .ToList();
-
-            if (missingQuestionIds.Count > 0)
-            {
-                var skippedQuestionsWithRubrics = await _context.PracticeQuestions
-                    .AsNoTracking()
-                    .Include(q => q.Rubric)
-                        .ThenInclude(r => r.Criteria)
-                    .Where(q => missingQuestionIds.Contains(q.Id))
-                    .ToDictionaryAsync(q => q.Id, cancellationToken);
-
-                var now = DateTime.UtcNow;
-                foreach (var missingQid in missingQuestionIds)
-                {
-                    var selectedIdx = session.SelectedQuestionIds.IndexOf(missingQid);
-                    var orderIndex = selectedIdx >= 0 ? selectedIdx + 1 : session.Answers.Count + 1;
-
-                    var skippedAnswer = new PracticeAnswer
-                    {
-                        SessionId = session.Id,
-                        QuestionId = missingQid,
-                        StudentId = session.StudentId,
-                        OrderIndex = orderIndex,
-                        AnswerText = string.Empty,
-                        IsFollowUp = false,
-                        ParentAnswerId = null,
-                        Status = "graded",
-                        SubmittedAt = now
-                    };
-
-                    var eval = new AiEvaluation
-                    {
-                        AnswerType = "practice",
-                        StudentId = session.StudentId,
-                        PracticeAnswerId = skippedAnswer.Id,
-                        TotalScore = 0.0m,
-                        ConfidenceScore = 1.0m,
-                        Feedback = "Sinh viên bỏ qua câu hỏi này (0.0/10đ).",
-                        CotTrace = "[SKIPPED_QUESTION] Sinh viên kết thúc phiên sớm mà không trả lời câu hỏi này.",
-                        EvaluatedAt = now
-                    };
-
-                    if (skippedQuestionsWithRubrics.TryGetValue(missingQid, out var skippedQ) && skippedQ.Rubric?.Criteria != null)
-                    {
-                        foreach (var crit in skippedQ.Rubric.Criteria.OrderBy(c => c.OrderIndex))
-                        {
-                            eval.Details.Add(new AiEvaluationDetail
-                            {
-                                EvaluationId = eval.Id,
-                                CriterionId = crit.Id,
-                                Score = 0.0m,
-                                Comment = "Chưa trả lời tiêu chí này (0 điểm)."
-                            });
-                        }
-                    }
-
-                    skippedAnswer.AiEvaluations.Add(eval);
-                    session.Answers.Add(skippedAnswer);
-                    _context.PracticeAnswers.Add(skippedAnswer);
-                    _context.AiEvaluations.Add(eval);
-                }
-
-                hasAddedSkippedAnswers = true;
-            }
-        }
+        var relevantQIds = session.SelectedQuestionIds
+            .Concat(session.Answers.Select(a => a.QuestionId))
+            .Where(id => id != Guid.Empty)
+            .Distinct()
+            .ToList();
+        var questionsById = relevantQIds.Count > 0
+            ? await _context.PracticeQuestions
+                .AsNoTracking()
+                .Include(q => q.QuestionType)
+                .Include(q => q.Items)
+                .AsSplitQuery()
+                .Where(q => relevantQIds.Contains(q.Id))
+                .ToDictionaryAsync(q => q.Id, cancellationToken)
+            : null;
 
         if (session.Status == "completed")
         {
-            var computed = PracticeSessionTimeoutHelper.ComputeSessionTotalScore(session, session.Answers);
+            var computed = PracticeSessionTimeoutHelper.ComputeSessionTotalScore(session, session.Answers, questionsById);
             if (hasAddedSkippedAnswers || session.TotalScore != computed)
             {
                 session.TotalScore = computed;
@@ -165,7 +112,7 @@ public sealed class CompletePracticeSessionCommandHandler : IRequestHandler<Comp
         session.Status = "completed";
         session.CompletedAt = completedAt;
         session.LastActivityAt = completedAt;
-        session.TotalScore = PracticeSessionTimeoutHelper.ComputeSessionTotalScore(session, session.Answers);
+        session.TotalScore = PracticeSessionTimeoutHelper.ComputeSessionTotalScore(session, session.Answers, questionsById);
 
         await _context.SaveChangesAsync(cancellationToken);
 

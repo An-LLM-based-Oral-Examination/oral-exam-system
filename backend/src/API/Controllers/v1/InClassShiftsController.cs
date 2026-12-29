@@ -73,7 +73,8 @@ public class InClassShiftsController(
             request.StartTime, request.EndTime, request.Description, request.QuestionPoolMode,
             request.SelectedQuestionIds, request.TotalQuestionsPerStudent, request.HasFollowUp,
             request.MaxFollowUpQuestions, request.IsAutoPublishGrades, request.ExamDurationMinutes,
-            request.SelectedDifficulties, request.SelectedCloIds, request.Sections), cancellationToken);
+            request.SelectedDifficulties, request.SelectedCloIds, request.Sections,
+            request.TypeAllocations), cancellationToken);
         return result.IsSuccess ? NoContent() : ShiftMutationProblem.Create(result.Error);
     }
 
@@ -351,7 +352,9 @@ public class InClassShiftsController(
             request.IsAutoPublishGrades ?? false,
             request.ExamDurationMinutes ?? 20,
             request.SelectedDifficulties,
-            request.SelectedCloIds, request.Sections
+            request.SelectedCloIds,
+            request.Sections,
+            request.TypeAllocations
         );
 
         var result = await sender.Send(command, cancellationToken);
@@ -1189,7 +1192,9 @@ public class InClassShiftsController(
             effectiveTranscript,
             request.IsFollowUp ?? false,
             request.ParentSubmissionId,
-            request.FollowUpIndex ?? 0
+            request.FollowUpIndex ?? 0,
+            request.QuestionItemId,
+            request.InputModality
         );
 
         var result = await sender.Send(command, cancellationToken);
@@ -1245,6 +1250,7 @@ public class InClassShiftsController(
         [FromRoute] Guid id,
         [FromQuery] Guid? questionId = null,
         [FromQuery] int? followUpIndex = null,
+        [FromQuery] Guid? questionItemId = null,
         CancellationToken cancellationToken = default)
     {
         var studentId = GetAuthenticatedUserId();
@@ -1253,7 +1259,7 @@ public class InClassShiftsController(
             return Unauthorized();
         }
 
-        var query = new GetStudentInClassSubmissionQuery(studentId, id, questionId, followUpIndex);
+        var query = new GetStudentInClassSubmissionQuery(studentId, id, questionId, followUpIndex, questionItemId);
         var result = await sender.Send(query, cancellationToken);
 
         if (!result.IsSuccess)
@@ -1304,9 +1310,10 @@ public class InClassShiftsController(
 
         var orderedSubmissions = shiftDetailResult.Value.Submissions
             .OrderBy(s => assignedOrder.TryGetValue(s.QuestionId, out var qIdx) ? qIdx : int.MaxValue)
-            .ThenBy(s => s.SubmittedAt)
+            .ThenBy(s => s.QuestionItemOrderIndex ?? 0)
             .ThenBy(s => s.IsFollowUp ? 1 : 0)
             .ThenBy(s => s.FollowUpIndex)
+            .ThenBy(s => s.SubmittedAt)
             .ToList();
 
         return Ok(orderedSubmissions);
@@ -1328,7 +1335,8 @@ public sealed record CreateInClassShiftRequest(
     int? ExamDurationMinutes = 20,
     IReadOnlyList<string>? SelectedDifficulties = null,
     IReadOnlyList<Guid>? SelectedCloIds = null,
-    IReadOnlyList<ResultSectionInput>? Sections = null
+    IReadOnlyList<ResultSectionInput>? Sections = null,
+    IReadOnlyList<InClassShiftTypeAllocationInput>? TypeAllocations = null
 );
 
 public sealed record EnterInClassShiftRequest(string OtpCode, string? DeviceId = null);
@@ -1350,7 +1358,8 @@ public sealed record UpdateInClassShiftRequest(
     int TotalQuestionsPerStudent = 1, bool HasFollowUp = false, int MaxFollowUpQuestions = 2,
     bool IsAutoPublishGrades = false, int ExamDurationMinutes = 20,
     IReadOnlyList<string>? SelectedDifficulties = null, IReadOnlyList<Guid>? SelectedCloIds = null,
-    IReadOnlyList<ResultSectionInput>? Sections = null);
+    IReadOnlyList<ResultSectionInput>? Sections = null,
+    IReadOnlyList<InClassShiftTypeAllocationInput>? TypeAllocations = null);
 
 public sealed record SubmitInClassAnswerRequest(
     Guid QuestionId,
@@ -1358,7 +1367,9 @@ public sealed record SubmitInClassAnswerRequest(
     bool? IsFollowUp = false,
     Guid? ParentSubmissionId = null,
     int? FollowUpIndex = 0,
-    string? Transcript = null
+    string? Transcript = null,
+    Guid? QuestionItemId = null,
+    string? InputModality = null
 );
 
 public sealed record AdjustSubmissionScoreRequest(

@@ -1459,4 +1459,69 @@ public class DevelopmentDataSeederTests
         var reloadedCustomSlot = await context.ExamStructureSlots.AsNoTracking().SingleAsync(sl => sl.Id == customSlotId);
         reloadedCustomSlot.DurationSeconds.Should().Be(180);
     }
+
+    [Fact(DisplayName = "CT-1: SeedAsync nạp đủ Kho Luyện tập Tiếng Anh (Part 1 Cloze, Part 2.1 Reading, Part 2.2 Listening, Part 3 Writing), 0 Part 4, và 2-tier MOCK 10.00 điểm")]
+    public async Task SeedAsync_Should_Seed_EnglishPracticeBank_Parts1To3_And_TwoTierMockBlueprints()
+    {
+        await using var context = CreateInMemoryContext();
+        await DevelopmentDataSeeder.SeedAsync(context);
+
+        var entCodes = new[] { "ENT001", "ENT104", "ENT203", "ENT303", "ENT403", "ENT503" };
+        var entCourses = await context.Courses.AsNoTracking()
+            .Where(c => entCodes.Contains(c.Code))
+            .ToListAsync();
+        entCourses.Should().HaveCount(6);
+
+        var forbiddenPart4Archetypes = new[]
+        {
+            QuestionArchetype.OralReproduction,
+            QuestionArchetype.AiRoleplay,
+            QuestionArchetype.AudioPromptOral
+        };
+
+        foreach (var course in entCourses)
+        {
+            var practiceQs = await context.PracticeQuestions.AsNoTracking()
+                .Include(q => q.QuestionType)
+                .Include(q => q.Items)
+                .Where(q => q.CourseId == course.Id && q.IsActive && !q.IsDeleted)
+                .ToListAsync();
+
+            practiceQs.Should().OnlyContain(q => q.QuestionTypeId != null && q.QuestionType != null);
+            practiceQs.Should().NotContain(q => forbiddenPart4Archetypes.Contains(q.QuestionType!.ArchetypeCode));
+
+            var clozeQs = practiceQs.Where(q => q.QuestionType!.Code == "READ_ALOUD_CLOZE").ToList();
+            clozeQs.Should().HaveCountGreaterThanOrEqualTo(2);
+            clozeQs.Should().OnlyContain(q => q.Items.Count == 5 && !q.HasFollowUp);
+
+            var readingQs = practiceQs.Where(q => q.QuestionType!.Code == "READING_MULTI_ORAL").ToList();
+            readingQs.Should().NotBeEmpty();
+            readingQs.Should().OnlyContain(q => q.Items.Count == 3 && !q.HasFollowUp);
+
+            var listeningQs = practiceQs.Where(q => q.QuestionType!.Code == "LISTENING_SPEAKING").ToList();
+            listeningQs.Should().NotBeEmpty();
+            listeningQs.Should().OnlyContain(q =>
+                q.Items.Count == 5
+                && !q.HasFollowUp
+                && !string.IsNullOrWhiteSpace(q.AudioObjectKey)
+                && !q.AudioObjectKey!.StartsWith("http", StringComparison.OrdinalIgnoreCase));
+
+            var writingQs = practiceQs.Where(q => q.QuestionType!.Code == "ENGLISH_WRITING").ToList();
+            writingQs.Should().NotBeEmpty();
+            writingQs.Should().OnlyContain(q => !q.HasFollowUp && !string.IsNullOrWhiteSpace(q.AuthoringConfigJson));
+
+            var mockStruct = await context.ExamStructures.AsNoTracking()
+                .Include(s => s.Sections.OrderBy(sec => sec.OrderIndex))
+                    .ThenInclude(sec => sec.Slots.OrderBy(sl => sl.GlobalOrderIndex))
+                        .ThenInclude(sl => sl.QuestionType)
+                .AsSplitQuery()
+                .SingleAsync(s => s.CourseId == course.Id && s.StructureKind == ExamStructureKind.Mock && s.IsActive);
+
+            mockStruct.Sections.Should().HaveCount(3);
+            var slots = mockStruct.Sections.SelectMany(sec => sec.Slots).ToList();
+            slots.Should().HaveCount(5);
+            slots.Sum(sl => sl.MaxPoints).Should().Be(10.00m);
+            slots.Should().NotContain(sl => forbiddenPart4Archetypes.Contains(sl.QuestionType.ArchetypeCode));
+        }
+    }
 }

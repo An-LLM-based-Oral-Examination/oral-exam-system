@@ -9,5 +9,6 @@ public sealed record GetStudentInClassSubmissionQuery(
     Guid StudentId,
     Guid ShiftId,
     Guid? QuestionId = null,
-    int? FollowUpIndex = null
+    int? FollowUpIndex = null,
+    Guid? QuestionItemId = null
 ) : IRequest<Result<InClassExamSubmissionResponse>>;

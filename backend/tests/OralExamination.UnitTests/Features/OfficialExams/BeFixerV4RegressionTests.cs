@@ -423,12 +423,15 @@ public sealed class BeFixerV4RegressionTests
         lateFirstCheckIn.IsSuccess.Should().BeFalse();
         lateFirstCheckIn.Error.Should().Be(OfficialExamErrors.ShiftNotOpen);
 
-        // 4. EO đóng ca in_progress -> completed: KHÔNG nộp trắng vé chưa gắn thiết bị/chưa chạy đồng hồ
+        // 4. EO đóng ca in_progress -> completed: Gói 5 Case 2 chốt 0đ UNSTARTED_AFTER_CHECKIN (bảo toàn CheckedInAt & không tạo submission giả)
         var closeRes = await new UpdateExamShiftStatusCommandHandler(db).Handle(
             new UpdateExamShiftStatusCommand(officer.Id, officer.Role, shift.Id, ExamShiftWindow.Completed),
             CancellationToken.None);
         closeRes.IsSuccess.Should().BeTrue(closeRes.Error);
-        ticket.SubmittedAt.Should().BeNull();
+        ticket.Status.Should().Be(ExamTicketStatus.Audited);
+        ticket.SubmittedAt.Should().NotBeNull();
+        (await db.AuditLogs.AnyAsync(a => a.Action == "SHIFT_CLOSE_FORCED_ZERO_UNSTARTED" && a.EntityId == ticket.Id))
+            .Should().BeTrue();
         (await db.ExamQuestionSubmissions.CountAsync(s => s.TicketId == ticket.Id)).Should().Be(0);
     }
 

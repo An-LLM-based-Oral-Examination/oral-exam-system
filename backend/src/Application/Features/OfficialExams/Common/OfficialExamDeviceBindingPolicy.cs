@@ -46,14 +46,6 @@ public static class OfficialExamDeviceBindingPolicy
             return false;
         }
 
-        var latestMakeupVoidAt = await context.AuditLogs
-            .AsNoTracking()
-            .Where(a => a.Action == "OFFICIAL_TICKET_VOIDED_FOR_MAKEUP"
-                && a.EntityName == "student_exam_tickets"
-                && a.EntityId == ticket.Id)
-            .Select(a => (DateTime?)a.CreatedAt)
-            .MaxAsync(cancellationToken);
-
         var rawUnlockLogs = await context.AuditLogs
             .AsNoTracking()
             .Where(a => a.Action == "OFFICIAL_TICKET_DEVICE_UNLOCKED"
@@ -63,7 +55,7 @@ public static class OfficialExamDeviceBindingPolicy
             .ToListAsync(cancellationToken);
 
         var unlockLogs = rawUnlockLogs
-            .Where(l => MatchesCurrentShiftOrAttempt(l.NewValues, l.CreatedAt, ticket.ShiftId, latestMakeupVoidAt))
+            .Where(l => MatchesCurrentShiftOrAttempt(l.NewValues, ticket.ShiftId))
             .ToList();
 
         if (unlockLogs.Count == 0)
@@ -131,9 +123,7 @@ public static class OfficialExamDeviceBindingPolicy
 
     private static bool MatchesCurrentShiftOrAttempt(
         string? json,
-        DateTime createdAtUtc,
-        Guid currentShiftId,
-        DateTime? latestMakeupVoidAtUtc)
+        Guid currentShiftId)
     {
         if (!string.IsNullOrWhiteSpace(json))
         {
@@ -151,11 +141,11 @@ public static class OfficialExamDeviceBindingPolicy
             }
             catch (JsonException)
             {
-                // Fall back to timestamp isolation below for malformed or legacy entries.
+                // Fall back below for legacy entries without shiftId.
             }
         }
 
-        return !latestMakeupVoidAtUtc.HasValue || createdAtUtc >= latestMakeupVoidAtUtc.Value;
+        return true;
     }
 
     private static int TryReadDeviceUnlockCount(string? json)
