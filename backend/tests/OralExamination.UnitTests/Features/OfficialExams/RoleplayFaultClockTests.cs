@@ -10,6 +10,25 @@ namespace OralExamination.UnitTests.Features.OfficialExams;
 
 public sealed class RoleplayFaultClockTests
 {
+    [Theory]
+    [InlineData(true, 0, false)]
+    [InlineData(true, -1, false)]
+    [InlineData(true, 1, true)]
+    [InlineData(false, 14, false)]
+    [InlineData(false, 15, true)]
+    public void FollowUp_UsesEarlierTicketLimitEvenWhenSectionRemainsOpen(
+        bool conversation, int remaining, bool allowed)
+    {
+        var now = new DateTime(2026, 12, 30, 10, 0, 0, DateTimeKind.Utc);
+        var part = new TicketSectionState
+        {
+            SectionId = Guid.NewGuid(), DeadlineUtc = now.AddMinutes(1),
+            StartedAt = now.AddMinutes(-10), Status = TicketSectionStatus.InProgress
+        };
+        Assert.Equal(allowed, TicketSectionClockHelper.IsFollowUpAllowedBySectionClock(
+            [part], part.SectionId, now, now.AddSeconds(remaining), conversation));
+    }
+
     [Fact]
     public async Task BlocksClose_UsesShiftGraceEvenWhenOldTicketDeadlineExceedsShift()
     {
@@ -36,6 +55,8 @@ public sealed class RoleplayFaultClockTests
     }
 
     [Theory]
+    [InlineData("m3-overlap", 30)]
+    [InlineData("m3-ceiling", 12)]
     [InlineData("only", 120)]
     [InlineData("other", 120)]
     [InlineData("shared", 120)]
@@ -47,6 +68,7 @@ public sealed class RoleplayFaultClockTests
     [InlineData("submitted", 0)]
     [InlineData("expired", 0)]
     [InlineData("legacy", 0)]
+    [InlineData("superseded", 0)]
     public async Task CreditsOnlyVerifiedUncoveredSecondsWithinTheActiveScope(string situation, int expected)
     {
         using var db = new OralExamDbContext(new DbContextOptionsBuilder<OralExamDbContext>()
@@ -56,7 +78,7 @@ public sealed class RoleplayFaultClockTests
         var shift = new RealExamSessionShift
         {
             ShiftName = "PEN401", RoomLab = "LAB1", Status = ExamShiftWindow.InProgress,
-            IsExamPublished = true, StartTime = start.AddMinutes(-30), EndTime = deadline.AddSeconds(situation switch { "clamped" => 10, "full" => 0, _ => 600 })
+            IsExamPublished = true, StartTime = start.AddMinutes(-30), EndTime = deadline.AddSeconds(situation switch { "m3-ceiling" => 12, "clamped" => 10, "full" => 0, _ => 600 })
         };
         var ticket = new StudentExamTicket
         {
@@ -64,11 +86,13 @@ public sealed class RoleplayFaultClockTests
             SessionSet = new OfficialExamSessionSet { ExamSetId = Guid.NewGuid() },
             Status = situation == "submitted" ? ExamTicketStatus.Submitted : ExamTicketStatus.InProgress
         };
+        var correlation = Guid.NewGuid();
         var turn = new ExamQuestionSubmission
         {
             Ticket = ticket, ExamQuestionId = Guid.NewGuid(), SubmittedAt = start,
             RoleplayResponseMode = situation == "legacy" ? null : "AUDIO_ONLY",
             FollowUpGenerationStatus = OfficialExamRules.FollowUpStatusProcessing,
+            FollowUpCorrelationId = situation == "superseded" ? Guid.NewGuid() : correlation,
             FollowUpGenerationStartedAt = start
         };
         var part = new TicketSectionState
@@ -93,7 +117,7 @@ public sealed class RoleplayFaultClockTests
             });
         }
         else db.TicketSlotStates.Add(slot);
-        if (situation is "shared" or "overlap")
+        if (situation is "shared" or "overlap" or "m3-overlap" or "m3-ceiling")
         {
             var used = situation == "shared" ? 240 : 10;
             var detected = situation == "shared" ? start.AddMinutes(-5) : start.AddSeconds(5);
@@ -108,7 +132,7 @@ public sealed class RoleplayFaultClockTests
         var from = situation == "expired" ? deadline : start;
         for (var i = 0; i < 2; i++)
             await ExamSystemFault.RecordRoleplayFaultAsync(db, ticket.Id, turn.Id, part.SectionId, slot.SlotId,
-                from, start.AddSeconds(situation == "long" ? 360 : 120), default);
+                from, start.AddSeconds(situation == "long" ? 360 : situation.StartsWith("m3-", StringComparison.Ordinal) ? 40 : 120), correlation, default);
 
         Assert.Equal(expected, turn.FollowUpCompensatedSeconds);
         Assert.Equal(deadline.AddSeconds(expected), ticket.ExamDeadlineUtc);

@@ -2,7 +2,11 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
+using OralExamination.API.Workers;
+using OralExamination.Infrastructure.Channels;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Application.Features.OfficialExams.Commands.RoleplayAudio;
@@ -34,7 +38,7 @@ public sealed class RoleplayRecoveryPostgresTests(PostgresFixture fixture)
         await migrator.MigrateAsync(develop);
         (await db.Database.GetAppliedMigrationsAsync()).Last().Should().Be(develop);
         await migrator.MigrateAsync();
-        (await db.Database.GetAppliedMigrationsAsync()).Last().Should().Be("20261230120000_TimeBasedRoleplay");
+        (await db.Database.GetAppliedMigrationsAsync()).Last().Should().Be("20261230153000_RoleplayRetry");
 
         var restored = await db.ExamQuestionSubmissions.OrderBy(x => x.FollowUpIndex).ToListAsync();
         restored.Select(x => x.Id).Should().Equal(turns.Select(x => x.Id));
@@ -64,6 +68,12 @@ public sealed class RoleplayRecoveryPostgresTests(PostgresFixture fixture)
             data.Ticket.ExamDeadlineUtc = DateTime.UtcNow.AddMinutes(20);
             turns = BuildDialogue(data, 20, "AUDIO_AND_TEXT");
             turns[6].FollowUpCompensatedSeconds = 301;
+            foreach (var turn in turns)
+            {
+                turn.GradingStatus = "transcribed";
+                turn.AudioVerifiedAt = DateTime.UtcNow;
+                turn.RecordingFinalized = true;
+            }
             seed.ExamQuestionSubmissions.AddRange(turns);
             await seed.SaveChangesAsync();
         }
@@ -91,12 +101,25 @@ public sealed class RoleplayRecoveryPostgresTests(PostgresFixture fixture)
         }
 
         await ActAsync(RoleplayAction.Completed, "COMPLETED");
-        await ActAsync(RoleplayAction.Finish, "FINISHED");
-        await ActAsync(RoleplayAction.Finish, "FINISHED");
+        await Task.WhenAll(ActAsync(RoleplayAction.Finish, "FINISHED"), ActAsync(RoleplayAction.Finish, "FINISHED"));
+
+        var services = new ServiceCollection();
+        services.AddScoped(_ => database.CreateContext());
+        await using var provider = services.BuildServiceProvider();
+        var queue = new BoundedOfficialExamGradingQueue();
+        var dispatcher = new OfficialExamGradingDispatcher(provider.GetRequiredService<IServiceScopeFactory>(),
+            queue, NullLogger<OfficialExamGradingDispatcher>.Instance);
+        await Task.WhenAll(dispatcher.DispatchBatchAsync(default), dispatcher.DispatchBatchAsync(default));
+        queue.Count.Should().Be(1);
 
         await using var verify = database.CreateContext();
         var ticket = await verify.StudentExamTickets.SingleAsync(t => t.Id == data.Ticket.Id);
         ticket.FinishedRoleplayQuestionIds.Should().Equal(data.Question.Id);
+        ticket.SubmittedAt.Should().BeNull();
+        var job = await verify.GradingJobs.SingleAsync();
+        job.SubmissionId.Should().Be(turns[0].Id);
+        job.AttemptCount.Should().Be(1);
+        job.Status.Should().Be("processing");
         var last = await verify.ExamQuestionSubmissions.SingleAsync(x => x.Id == turns[19].Id);
         last.RoleplayPlaybackState.Should().Be("COMPLETED");
         (await verify.ExamQuestionSubmissions.CountAsync()).Should().Be(20);

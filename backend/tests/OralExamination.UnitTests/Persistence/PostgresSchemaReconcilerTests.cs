@@ -215,7 +215,8 @@ public class PostgresSchemaReconcilerTests
             "20261226110000_RemovePracticeSections",
             "20261228100000_AppealAnswerScores",
             "20261229114254_AddEnglishPracticeBankAndMockBlueprints",
-            "20261230120000_TimeBasedRoleplay");
+            "20261230120000_TimeBasedRoleplay",
+            "20261230153000_RoleplayRetry");
         postSql.Should().Contain("INSERT INTO question_review_request_items");
         postSql.Should().Contain("ON CONFLICT DO NOTHING;");
         postSql.Should().NotContain("__EFMigrationsHistory");

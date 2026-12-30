@@ -29,7 +29,9 @@ public partial class ResumeAndClozeTests
     [InlineData(30, 180, true)] // Gói 3 (03-B): mid-shift sealed retry allowed whenever now <= Shift.EndTime + 120s
     [InlineData(30, 3661, false)] // Gói 3 (04-A): Shift.EndTime (start+1h) + 121s exceeds hard cutoff
     [InlineData(30, 30, false, true)]
-    public async Task OfflineDelivery_RequiresBoundHashAndClock(int captureSeconds, int delay, bool accepted, bool changed = false)
+    [InlineData(19, -30, true, false, true)]
+    [InlineData(21, -30, false, false, true)]
+    public async Task OfflineDelivery_RequiresBoundHashAndClock(int captureSeconds, int delay, bool accepted, bool changed = false, bool early = false)
     {
         await using var db = CreateDb();
         var start = DateTime.UtcNow.AddMinutes(-5);
@@ -37,7 +39,7 @@ public partial class ResumeAndClozeTests
         var deadline = start.AddSeconds(60);
         db.TicketSectionStates.Add(new TicketSectionState { TicketId = seed.Ticket.Id,
             SectionId = (await db.ExamStructureSections.SingleAsync()).Id,
-            Status = TicketSectionStatus.TimedOut, StartedAt = start, DeadlineUtc = deadline });
+            Status = early ? TicketSectionStatus.InProgress : TicketSectionStatus.TimedOut, StartedAt = start, DeadlineUtc = deadline });
         await db.SaveChangesAsync();
         using var signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var key = Convert.ToBase64String(signer.ExportSubjectPublicKeyInfo());
@@ -47,11 +49,22 @@ public partial class ResumeAndClozeTests
         registered.IsSuccess.Should().BeTrue();
         var data = $"{seed.Ticket.Id}|{seed.Question.Id}|{seed.Item.Id}|{new string('0', 64)}|{captureSeconds * 1000}";
         var signature = signer.SignData(Encoding.UTF8.GetBytes(data), HashAlgorithmName.SHA256);
+        var token = seed.Token;
+        if (early)
+        {
+            seed.Ticket.PendingAnswerCount = 1;
+            await db.SaveChangesAsync();
+            var retry = await new CheckInExamTicketCommandHandler(db, new CheckInExamTicketCommandValidator())
+                .Handle(new CheckInExamTicketCommand(seed.Student.Id, seed.Ticket.Id, "127.0.0.1",
+                    start.AddSeconds(20), seed.DeviceId, "4.1.0", SealedRetry: true, FinalDelivery: true), CancellationToken.None);
+            retry.IsSuccess.Should().BeTrue(retry.Error);
+            token = retry.Value.ActiveSessionToken!;
+        }
         var now = deadline.AddSeconds(delay);
         var hash = new byte[32];
         if (changed) hash[0] = 1;
         var req = new CreateQuestionAudioUploadAuthorizationCommand(seed.Student.Id, seed.Ticket.Id, seed.Question.Id,
-            0, Convert.ToBase64String(hash), seed.DeviceId, seed.Token, now, seed.Item.Id,
+            0, Convert.ToBase64String(hash), seed.DeviceId, token, now, seed.Item.Id,
             Seal: new OfflineSeal(key, captureSeconds * 1000, Convert.ToBase64String(signature)));
         var storage = new Mock<IStorageService>();
         storage.Setup(s => s.CreatePresignedUploadUrlAsync(It.IsAny<string>(), "audio/webm", It.IsAny<TimeSpan>(),
@@ -67,6 +80,34 @@ public partial class ResumeAndClozeTests
                 : OfficialExamErrors.SectionLocked;
             result.Error.Should().Be(expectedError);
         }
+    }
+
+    [Theory]
+    [InlineData("ACTIVE", true, "SEALED_SYNC")]
+    [InlineData("ACTIVE", false, "HOLD")]
+    [InlineData("HOLD", true, "HOLD")]
+    public async Task EarlyFinalOnlyRestrictsBoundActiveSession(string initial, bool final, string expected)
+    {
+        await using var db = CreateDb();
+        var now = DateTime.UtcNow;
+        var seed = await SeedSessionTicketAsync(db, now.AddMinutes(-10), now.AddMinutes(40), now.AddMinutes(30), resumeState: initial);
+        seed.Ticket.PendingAnswerCount = 1;
+        await db.SaveChangesAsync();
+        var handler = new CheckInExamTicketCommandHandler(db, new CheckInExamTicketCommandValidator());
+        var command = new CheckInExamTicketCommand(seed.Student.Id, seed.Ticket.Id, "127.0.0.1", now,
+            seed.DeviceId, "4.1.0", SealedRetry: true, FinalDelivery: final);
+        (await handler.Handle(command with { DeviceId = "BYOD-RESUME-TEST-0002" }, CancellationToken.None))
+            .Error.Should().Be(OfficialExamErrors.DeviceMismatch);
+        var result = await handler.Handle(command, CancellationToken.None);
+        result.IsSuccess.Should().BeTrue(result.Error);
+        db.StudentExamTickets.Single(t => t.Id == seed.Ticket.Id).ResumeState.Should().Be(expected);
+        db.AuditLogs.Count(x => x.Action == "KIOSK_FINAL_HANDOFF").Should().Be(expected == "SEALED_SYNC" ? 1 : 0);
+        if (expected != "SEALED_SYNC") return;
+        var snapshot = await new GetMyWorkstationTicketQueryHandler(db, new GetMyWorkstationTicketQueryValidator())
+            .Handle(new GetMyWorkstationTicketQuery(seed.Student.Id, "127.0.0.1", now, seed.DeviceId,
+                result.Value.ActiveSessionToken!), CancellationToken.None);
+        snapshot.IsSuccess.Should().BeTrue(snapshot.Error);
+        snapshot.Value.Questions!.Single().Content.Should().NotBe(seed.Question.Content);
     }
 
     [Fact]
