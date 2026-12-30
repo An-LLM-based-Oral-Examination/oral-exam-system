@@ -750,18 +750,18 @@ public sealed partial class RecoveryHandler
         return null;
     }
 
-    internal static async Task<int> SecondsBeforeNextShiftAsync(IApplicationDbContext db,
+    internal static Task<int> SecondsBeforeNextShiftAsync(IApplicationDbContext db,
         StudentExamTicket ticket, DateTime deadline, CancellationToken ct)
     {
         _ = db;
         _ = ct;
         if (ticket.Shift.EndTime == default)
         {
-            return int.MaxValue;
+            return Task.FromResult(int.MaxValue);
         }
 
         var shiftEndUtc = TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime);
         var deadlineUtc = TicketSectionClockHelper.AsUtc(deadline);
-        return Math.Max(0, (int)Math.Floor((shiftEndUtc - deadlineUtc).TotalSeconds));
+        return Task.FromResult(Math.Max(0, (int)Math.Floor((shiftEndUtc - deadlineUtc).TotalSeconds)));
     }
 }
