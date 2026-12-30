@@ -478,7 +478,12 @@ internal static class OfficialExamShiftCloseHelper
                 incident.Status = "RESOLVED";
                 incident.ResolvedBy ??= actorUserId;
                 incident.ResolvedAt ??= closedAtUtc;
-                incident.ConsumedAt ??= closedAtUtc;
+                // Archiving a pending upload is not a receipt. Keep its content
+                // identity outstanding until delivery or an explicit 05-A decision.
+                if (incident.Kind is not ("SYNC_TIMEOUT" or "UPLOAD_PENDING"))
+                {
+                    incident.ConsumedAt ??= closedAtUtc;
+                }
                 if (string.IsNullOrWhiteSpace(incident.Reason))
                 {
                     incident.Reason = "Đóng tự động khi kết thúc ca thi (chuyển hậu kiểm / đối soát 05-A).";
@@ -515,9 +520,9 @@ internal static class OfficialExamShiftCloseHelper
                     || string.Equals(s.GradingStatus, "audited", StringComparison.OrdinalIgnoreCase))
                 && OfficialExamTicketScoreHelper.IsValidScore(s.FinalScore ?? s.AiScore))
             && string.IsNullOrWhiteSpace(s.WrittenAnswerText)
+            && !OfficialExamReconciliation05AHelper.HasVerifiedAudio(s)
             && (string.Equals(s.GradingStatus, "failed", StringComparison.OrdinalIgnoreCase)
-                || ((!string.IsNullOrWhiteSpace(s.AudioObjectKey) || !string.IsNullOrWhiteSpace(s.AudioR2Url) || !string.IsNullOrWhiteSpace(s.AudioHashSha256))
-                    && !(s.AudioVerifiedAt.HasValue && s.AudioHashSha256 is { Length: 64 }))));
+                || !string.IsNullOrWhiteSpace(s.AudioObjectKey) || !string.IsNullOrWhiteSpace(s.AudioR2Url) || !string.IsNullOrWhiteSpace(s.AudioHashSha256)));
         if (hasBrokenSubmissionEvidence)
         {
             return true;
@@ -552,7 +557,7 @@ internal static class OfficialExamShiftCloseHelper
                 && OfficialExamTicketScoreHelper.IsValidScore(s.FinalScore ?? s.AiScore))
             && string.IsNullOrWhiteSpace(s.WrittenAnswerText)
             && (s.RecordingCount > 0 || !string.IsNullOrWhiteSpace(s.AudioObjectKey) || !string.IsNullOrWhiteSpace(s.AudioR2Url) || !string.IsNullOrWhiteSpace(s.AudioHashSha256))
-            && !(s.AudioVerifiedAt.HasValue && s.AudioHashSha256 is { Length: 64 }))
+            && !OfficialExamReconciliation05AHelper.HasVerifiedAudio(s))
             || ticketIncidents.Any(i => i.Kind is "SYNC_TIMEOUT" or "UPLOAD_PENDING" or "NO_VALID_RECORDING"
                 && (i.Status is "OPEN" or "FORWARDED" or "UPLOAD_REJECTED" or "LATE_ALLOWED"
                     || (i.Status == "RESOLVED" && !i.ConsumedAt.HasValue)));

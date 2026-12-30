@@ -1795,7 +1795,8 @@ public class OfficialExamsController : ControllerBase
             remoteIp,
             DateTime.UtcNow,
             deviceId,
-            kioskVersion, SealedRetry: Request.Headers["X-Kiosk-Sealed"].ToString() == "1"), cancellationToken);
+            kioskVersion, SealedRetry: Request.Headers["X-Kiosk-Sealed"].ToString() == "1",
+            FinalDelivery: Request.Headers["X-Kiosk-Final"].ToString() == "1"), cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
     }

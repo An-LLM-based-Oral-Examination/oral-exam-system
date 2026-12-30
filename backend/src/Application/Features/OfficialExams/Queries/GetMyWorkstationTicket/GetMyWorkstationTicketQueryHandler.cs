@@ -544,7 +544,9 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
                     s.RoleplayResponseMode == null ? s.TranscriptWhisper : null,
                     s.AudioObjectKey ?? s.AudioR2Url,
                     s.AudioHashSha256,
-                    s.QuestionItemId, s.RoleplayResponseMode, s.FollowUpGenerationStatus, s.RoleplayPlaybackState))
+                    s.QuestionItemId, s.RoleplayResponseMode, s.FollowUpGenerationStatus, s.RoleplayPlaybackState,
+                    s.RoleplayResponseMode == null ? null : s.SubmittedAt,
+                    ticket.FinishedRoleplayQuestionIds.Contains(s.ExamQuestionId), s.RoleplayRetryAttempts))
                 .ToListAsync(cancellationToken)
             : new List<WorkstationFollowUpItemDto>();
 
@@ -700,6 +702,7 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
             FrozenRemainingSeconds: workstationFrozenRemainingSeconds,
             FrozenRemainingSlotSeconds: workstationFrozenRemainingSlotSeconds,
             ShiftEndTimeUtc: workstationShiftEndTimeUtc,
-            StorageNamespace: TicketConfiguration.StorageNamespace(ticket)));
+            StorageNamespace: TicketConfiguration.StorageNamespace(ticket),
+            CheckedInAt: TicketConfiguration.AttendanceTime(ticket)));
     }
 }

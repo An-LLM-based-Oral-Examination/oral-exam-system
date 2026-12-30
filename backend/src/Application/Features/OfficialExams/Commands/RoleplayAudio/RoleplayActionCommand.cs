@@ -22,41 +22,65 @@ public sealed class RoleplayActionHandler(IApplicationDbContext db, IStorageServ
     public async Task<Result<RoleplayActionResponse>> Handle(RoleplayActionCommand request, CancellationToken ct)
     {
         // Reserve TTS under the ticket lock. Provider and storage I/O always run outside the transaction.
-        var claim = await DecideAsync(request, null, false, ct);
+        ResolvedSlotRuntimeConfig? reservedSlot = null;
+        var claim = await DecideAsync(request, null, false, ct, slot => reservedSlot = slot);
         if (!claim.IsSuccess || request.Action != RoleplayAction.Audio) return claim;
         var row = await db.ExamQuestionSubmissions.AsNoTracking()
             .SingleOrDefaultAsync(x => x.TicketId == request.TicketId && x.Id == request.TargetId, ct);
         if (row is null) return Result<RoleplayActionResponse>.Failure(Unavailable);
         var key = row.GeneratedFollowUpAudioObjectKey;
+        if (key is null)
+        {
+            if (reservedSlot is null || tts is null || row.RoleplayResponseMode != "AUDIO_AND_TEXT" ||
+                string.IsNullOrWhiteSpace(row.GeneratedFollowUpPrompt))
+                return Result<RoleplayActionResponse>.Failure(Unavailable);
+            var timer = clock ?? TimeProvider.System;
+            var startedAt = timer.GetUtcNow().UtcDateTime;
+            DateTime? failedUntil = null;
+            try
+            {
+                key = await RoleplaySpeech.SynthesizeAsync(tts, storage, request.TicketId, row.Id,
+                    row.GeneratedFollowUpPrompt, row.RoleplaySpeakSlowly, ct,
+                    () => failedUntil = timer.GetUtcNow().UtcDateTime);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested && MediaFailure(ex))
+            {
+                await ExamSystemFault.RecordDualSpeechFaultAsync(db, request.TicketId, row.Id, reservedSlot,
+                    startedAt, timer.GetUtcNow().UtcDateTime, fallback: true, CancellationToken.None);
+                return Result<RoleplayActionResponse>.Failure(Unavailable);
+            }
+            if (failedUntil.HasValue && !ct.IsCancellationRequested)
+                await ExamSystemFault.RecordDualSpeechFaultAsync(db, request.TicketId, row.Id, reservedSlot,
+                    startedAt, failedUntil.Value, fallback: false, CancellationToken.None);
+
+            // Retain the synthesized object even if the first download fails. Subsequent requests
+            // read the same key without a second reservation or another call to the provider.
+            var publish = await DecideAsync(request, key, true, ct);
+            if (!publish.IsSuccess)
+            {
+                await RoleplaySpeech.QueueUnusedAsync(db, request.TicketId, row.Id, key, timer.GetUtcNow().UtcDateTime, ct);
+                return publish;
+            }
+        }
         try
         {
-            if (key is null)
-            {
-                if (tts is null || row.RoleplayResponseMode != "AUDIO_AND_TEXT" ||
-                    string.IsNullOrWhiteSpace(row.GeneratedFollowUpPrompt))
-                    return Result<RoleplayActionResponse>.Failure(Unavailable);
-                key = await RoleplaySpeech.SynthesizeAsync(tts, storage, request.TicketId, row.Id,
-                    row.GeneratedFollowUpPrompt, row.RoleplaySpeakSlowly, ct);
-            }
             var audio = await RoleplaySpeech.ReadAsync(storage, request.TicketId, row.Id, key, ct);
             var release = await DecideAsync(request, key, true, ct);
-            if (!release.IsSuccess)
-                await RoleplaySpeech.QueueUnusedAsync(db, request.TicketId, row.Id, key, DateTime.UtcNow, ct);
             return release.IsSuccess
                 ? Result<RoleplayActionResponse>.Success(new("NOT_PLAYED", audio.AudioBase64, audio.ContentType))
                 : release;
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested &&
-            ex is IOException or InvalidDataException or OperationCanceledException or HttpRequestException
-                or TimeoutException or InvalidOperationException)
+        catch (Exception ex) when (!ct.IsCancellationRequested && MediaFailure(ex))
         {
-            await RoleplaySpeech.QueueUnusedAsync(db, request.TicketId, row.Id, key, DateTime.UtcNow, ct);
             return Result<RoleplayActionResponse>.Failure(Unavailable);
         }
     }
 
+    private static bool MediaFailure(Exception ex) => ex is IOException or InvalidDataException
+        or OperationCanceledException or HttpRequestException or TimeoutException or InvalidOperationException;
+
     private Task<Result<RoleplayActionResponse>> DecideAsync(RoleplayActionCommand request, string? key,
-        bool releasing, CancellationToken token) =>
+        bool releasing, CancellationToken token, Action<ResolvedSlotRuntimeConfig>? reserved = null) =>
         db.ExecuteTicketDecisionAsync(request.TicketId, async ct =>
         {
             static Result<RoleplayActionResponse> Fail(string error) => Result<RoleplayActionResponse>.Failure(error);
@@ -89,13 +113,20 @@ public sealed class RoleplayActionHandler(IApplicationDbContext db, IStorageServ
             if (finish)
             {
                 // A sealed offline close may arrive after section timeout. It grants no new exam access.
-                ticket.FinishedRoleplayQuestionIds = [.. ticket.FinishedRoleplayQuestionIds, questionId];
+                // A lost COMPLETED acknowledgement must not prevent a sealed close.
+                // The finish marker takes precedence over any late playback callback.
+                var closedAt = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+                if (!await RoleplayGrading.FinishAsync(db, ticket, questionId, closedAt, ct))
+                    return Fail("CONFLICT: ROLEPLAY_RECEIPTS_PENDING");
                 await db.SaveChangesAsync(ct);
                 return Ok("FINISHED");
             }
 
             var now = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
-            if (ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, now, ticket) is not null ||
+            if (ticket.ResumeState is not (null or "ACTIVE") ||
+                RecoveryGate.AnswerDeadlineError(ticket, ticket.SectionStates.FirstOrDefault(s => s.SectionId == slot.SectionId),
+                    ticket.SlotStates.FirstOrDefault(s => s.SlotId == slot.StructureSlotId), now) != null ||
+                ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, now, ticket) is not null ||
                 !TicketSectionClockHelper.IsFollowUpAllowedBySectionClock(ticket.SectionStates, slot.SectionId, now,
                     effectiveExamDeadlineUtc: TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, ticket.Shift),
                     timeBasedRoleplay: true) ||
@@ -115,6 +146,7 @@ public sealed class RoleplayActionHandler(IApplicationDbContext db, IStorageServ
                         if (row.RoleplayResponseMode != "AUDIO_AND_TEXT" || tts is null ||
                             row.RoleplayAudioAttemptedAt.HasValue) return Fail(Unavailable);
                         row.RoleplayAudioAttemptedAt = now;
+                        reserved?.Invoke(slot);
                     }
                     break;
                 case RoleplayAction.Playing when row.RoleplayPlaybackState is "NOT_PLAYED" or "PLAYING"

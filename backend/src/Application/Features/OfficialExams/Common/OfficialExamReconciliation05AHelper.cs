@@ -23,6 +23,9 @@ internal static class OfficialExamReconciliation05AHelper
     public const string StateUnanswered = "UNANSWERED";
     public const string StateMissingEvidence = "MISSING_EVIDENCE";
 
+    internal static bool HasVerifiedAudio(ExamQuestionSubmission answer) =>
+        answer.AudioVerifiedAt.HasValue && answer.AudioHashSha256 is { Length: 64 } hash && hash.All(Uri.IsHexDigit);
+
     private sealed record AuditEntry(Guid Id, Guid EntityId, string Action, string? NewValues, DateTime CreatedAt);
 
     private static async Task<List<AuditEntry>> LoadTicketAuditEntriesAsync(
@@ -381,18 +384,26 @@ internal static class OfficialExamReconciliation05AHelper
                 {
                     if (row.WrittenAnswerText is string text && !string.IsNullOrWhiteSpace(text))
                     {
+                        var hashOfText = RecoveryGate.WritingHash(text);
+                        // A promoted autosave is not the student's sealed answer if a
+                        // different upload is still outstanding for this exact item.
+                        if (HasMissingEvidenceIncidentForTurn(incidentList, question, item, row.FollowUpIndex, hashOfText))
+                        {
+                            result.Add(new RequiredAnswerReceipt(question, item, row.FollowUpIndex, StateMissingEvidence, row.Id));
+                            continue;
+                        }
                         result.Add(new RequiredAnswerReceipt(
                             question,
                             item,
                             row.FollowUpIndex,
                             StateReceived,
                             row.Id,
-                            RecoveryGate.WritingHash(text),
+                            hashOfText,
                             "WRITING"));
                         continue;
                     }
 
-                    if (row.AudioVerifiedAt.HasValue && row.AudioHashSha256 is { Length: 64 } hash)
+                    if (HasVerifiedAudio(row))
                     {
                         result.Add(new RequiredAnswerReceipt(
                             question,
@@ -400,7 +411,7 @@ internal static class OfficialExamReconciliation05AHelper
                             row.FollowUpIndex,
                             StateReceived,
                             row.Id,
-                            hash.ToLowerInvariant(),
+                            row.AudioHashSha256!.ToLowerInvariant(),
                             "AUDIO"));
                         continue;
                     }
@@ -486,7 +497,8 @@ internal static class OfficialExamReconciliation05AHelper
         List<ExamRecoveryIncident> incidents,
         Guid questionId,
         Guid? questionItemId,
-        int followUpIndex)
+        int followUpIndex,
+        string? receivedWritingHash = null)
     {
         foreach (var incident in incidents)
         {
@@ -498,7 +510,8 @@ internal static class OfficialExamReconciliation05AHelper
             if (incident.Kind is "SYNC_TIMEOUT" or "UPLOAD_PENDING")
             {
                 var turn = RecoveryGate.Turn(incident.CaptureId);
-                if (turn != followUpIndex)
+                if (turn != followUpIndex || (receivedWritingHash is not null &&
+                    string.Equals(receivedWritingHash, RecoveryGate.Hash(incident.CaptureId), StringComparison.OrdinalIgnoreCase)))
                 {
                     continue;
                 }
@@ -509,7 +522,7 @@ internal static class OfficialExamReconciliation05AHelper
                     return true;
                 }
             }
-            else if (incident.Kind == "NO_VALID_RECORDING")
+            else if (receivedWritingHash is null && incident.Kind == "NO_VALID_RECORDING")
             {
                 var turn = incident.CaptureId?.StartsWith("turn-", StringComparison.Ordinal) == true
                     && int.TryParse(incident.CaptureId[5..], out var parsedTurn)

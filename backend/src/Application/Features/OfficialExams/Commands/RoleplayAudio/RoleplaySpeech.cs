@@ -28,34 +28,43 @@ public static class RoleplaySpeech
     }
 
     public static async Task<string> SynthesizeAsync(ITextToSpeechService tts, IStorageService storage,
-        Guid ticketId, Guid submissionId, string text, bool slow, CancellationToken ct)
+        Guid ticketId, Guid submissionId, string text, bool slow, CancellationToken ct,
+        Action? onSynthesisRetry = null, int retryAttempt = 0)
     {
+        if (retryAttempt is < 0 or > 2) throw new ArgumentOutOfRangeException(nameof(retryAttempt));
         for (var attempt = 0; ; attempt++)
         {
             ct.ThrowIfCancellationRequested();
             using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
             budget.CancelAfter(TimeSpan.FromSeconds(5));
             SpeechSynthesisResult speech;
+            string extension;
             try
             {
                 speech = await tts.SynthesizeSpeechAsync(text, EnglishVoice, slow ? 0.8 : 1.0, budget.Token)
                     .WaitAsync(budget.Token);
+                extension = speech.ContentType switch
+                {
+                    "audio/mpeg" or "audio/mp3" => "mp3",
+                    "audio/wav" or "audio/x-wav" => "wav",
+                    _ => throw new InvalidDataException("Unsupported speech format.")
+                };
+                if (speech.AudioBytes.Length is 0 or > MaxBytes)
+                    throw new InvalidDataException("Invalid speech size.");
             }
             catch (Exception ex) when (attempt == 0 && !ct.IsCancellationRequested &&
-                ex is OperationCanceledException or TimeoutException or HttpRequestException or IOException)
+                ex is OperationCanceledException or TimeoutException or HttpRequestException or IOException
+                    or InvalidDataException or InvalidOperationException)
             {
+                onSynthesisRetry?.Invoke();
                 continue;
             }
 
-            var extension = speech.ContentType switch
-            {
-                "audio/mpeg" or "audio/mp3" => "mp3",
-                "audio/wav" or "audio/x-wav" => "wav",
-                _ => throw new InvalidDataException("Unsupported speech format.")
-            };
-            if (speech.AudioBytes.Length is 0 or > MaxBytes)
-                throw new InvalidDataException("Invalid speech size.");
-            var key = $"{Prefix(ticketId, submissionId)}.{extension}";
+            // Upload only the validated rendering. A storage failure must not generate a new reply.
+            // An upload may outlive WaitAsync. Its eventual completion or deletion must
+            // never overwrite or remove the clip published by a newer attempt.
+            var suffix = retryAttempt == 0 ? "" : $"-retry-{retryAttempt}";
+            var key = $"{Prefix(ticketId, submissionId)}{suffix}.{extension}";
             using var stream = new MemoryStream(speech.AudioBytes, writable: false);
             await storage.UploadFileAsync(stream, key, speech.ContentType).WaitAsync(TimeSpan.FromSeconds(4), ct);
             return key;
@@ -66,7 +75,13 @@ public static class RoleplaySpeech
     {
         if (string.IsNullOrWhiteSpace(key)) return null;
         var prefix = Prefix(ticketId, submissionId);
-        return key == $"{prefix}.mp3" ? "audio/mpeg" : key == $"{prefix}.wav" ? "audio/wav" : null;
+        if (!key.StartsWith(prefix, StringComparison.Ordinal)) return null;
+        return key[prefix.Length..] switch
+        {
+            ".mp3" or "-retry-1.mp3" or "-retry-2.mp3" => "audio/mpeg",
+            ".wav" or "-retry-1.wav" or "-retry-2.wav" => "audio/wav",
+            _ => null
+        };
     }
 
     internal static async Task<(string AudioBase64, string ContentType)> ReadAsync(

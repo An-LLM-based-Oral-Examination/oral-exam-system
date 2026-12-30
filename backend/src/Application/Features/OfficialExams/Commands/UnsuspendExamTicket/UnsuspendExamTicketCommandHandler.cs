@@ -154,7 +154,9 @@ public sealed class UnsuspendExamTicketCommandHandler(
             }
 
             submission.FinalScore = submission.AiScore;
-            submission.GradingStatus = submission.AiScore.HasValue ? "ai_graded" : "pending";
+            var scoredConversation = submission.IsFollowUp && submission.RoleplayResponseMode != null &&
+                nonDraftSubmissions.Any(s => s.ExamQuestionId == submission.ExamQuestionId && !s.IsFollowUp && s.AiScore.HasValue);
+            submission.GradingStatus = submission.AiScore.HasValue || scoredConversation ? "ai_graded" : "pending";
         }
 
         var requeuedGradingJobs = 0;
@@ -180,7 +182,9 @@ public sealed class UnsuspendExamTicketCommandHandler(
 
             // Đưa lại vào hàng đợi chấm AI mọi câu đã nộp trước khi đình chỉ nhưng chưa có AiScore
             // (tránh kẹt pending vĩnh viễn khi GradingJob cũ đã bị đóng lúc Suspend).
-            requeuedGradingJobs = RequeueUnscoredGradingJobs(context, nonDraftSubmissions, now);
+            requeuedGradingJobs = RequeueUnscoredGradingJobs(context, nonDraftSubmissions
+                .Where(s => s.RoleplayResponseMode == null || ticket.FinishedRoleplayQuestionIds.Contains(s.ExamQuestionId))
+                .ToList(), now);
         }
         else
         {
@@ -209,7 +213,8 @@ public sealed class UnsuspendExamTicketCommandHandler(
             }
             else
             {
-                requeuedGradingJobs = RequeueUnscoredGradingJobs(context, nonDraftSubmissions, now);
+                requeuedGradingJobs = RequeueUnscoredGradingJobs(context, nonDraftSubmissions
+                    .Where(s => s.RoleplayResponseMode == null || s.GradingJob != null).ToList(), now);
 
                 var localJobsBeforeFinalize = context.GradingJobs.Local.Count;
                 ticket.Status = ExamTicketStatus.InProgress;

@@ -252,6 +252,7 @@ public sealed class OfficialExamSubmissionsController(
     public async Task<IActionResult> RequestNextFollowUp(
         Guid ticketId,
         Guid submissionId,
+        [FromQuery] int retryAttempt = 0,
         CancellationToken cancellationToken = default)
     {
         var actorId = GetActorId();
@@ -270,7 +271,8 @@ public sealed class OfficialExamSubmissionsController(
             ticketId,
             submissionId,
             ResolveDeviceId(),
-            ResolveKioskSessionToken()), cancellationToken);
+            ResolveKioskSessionToken(),
+            retryAttempt), cancellationToken);
 
         if (result.IsSuccess
             && string.Equals(result.Value.Outcome, OfficialExamFollowUpOutcome.SystemError, StringComparison.Ordinal)

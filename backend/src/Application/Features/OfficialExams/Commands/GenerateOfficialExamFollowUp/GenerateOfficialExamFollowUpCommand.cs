@@ -10,4 +10,5 @@ public sealed record GenerateOfficialExamFollowUpCommand(
     Guid TicketId,
     Guid SubmissionId,
     string? DeviceId,
-    string? KioskSessionToken) : IRequest<Result<OfficialExamNextFollowUpResponse>>;
+    string? KioskSessionToken,
+    int RetryAttempt = 0) : IRequest<Result<OfficialExamNextFollowUpResponse>>;

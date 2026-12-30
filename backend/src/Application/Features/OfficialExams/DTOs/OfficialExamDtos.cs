@@ -952,7 +952,10 @@ public sealed record WorkstationFollowUpItemDto(
     Guid? QuestionItemId = null,
     string? RoleplayResponseMode = null,
     string? FollowUpGenerationStatus = null,
-    string RoleplayPlaybackState = "NOT_PLAYED");
+    string RoleplayPlaybackState = "NOT_PLAYED",
+    DateTime? TurnSubmittedAtUtc = null,
+    bool RoleplayFinished = false,
+    int RetryAttempts = 0);
 
 /// <summary>One imported roster row. SourceRow is the human-facing spreadsheet/CSV row number.</summary>
 public sealed record BulkExamTicketImportRow(
@@ -1076,7 +1079,8 @@ public sealed record StudentWorkstationTicketResponse(
     int? FrozenRemainingSeconds = null,
     int? FrozenRemainingSlotSeconds = null,
     DateTime? ShiftEndTimeUtc = null,
-    string? StorageNamespace = null);
+    string? StorageNamespace = null,
+    DateTime? CheckedInAt = null);
 
 public sealed record OfficialExamTicketStateResponse(
     Guid TicketId,
@@ -1118,7 +1122,8 @@ public sealed record OfficialExamTicketStateResponse(
     int? FrozenRemainingSeconds = null,
     int? FrozenRemainingSlotSeconds = null,
     DateTime? ShiftEndTimeUtc = null,
-    string? StorageNamespace = null);
+    string? StorageNamespace = null,
+    DateTime? CheckedInAt = null);
 
 public sealed record RequestDirectCheckInVerificationRequest(string? Reason);
 
