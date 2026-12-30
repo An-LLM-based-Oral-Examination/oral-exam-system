@@ -599,7 +599,7 @@ public class OfficialExamCheckInTests
             Code = $"FA{Guid.NewGuid().ToString("N")[..4]}",
             Name = "Fall 2026",
             StartDate = new DateOnly(2026, 9, 1),
-            EndDate = new DateOnly(2026, 12, 31),
+            EndDate = DateOnly.FromDateTime(ShiftDayUtc.AddDays(30)),
             IsActive = true
         };
         context.Semesters.Add(semester);
