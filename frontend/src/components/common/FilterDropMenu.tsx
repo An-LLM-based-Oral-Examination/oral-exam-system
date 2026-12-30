@@ -14,6 +14,7 @@ export interface FilterDropMenuOption {
 interface FilterDropMenuProps {
   id?: string
   label: string
+  ariaDescribedBy?: string
   value: string | readonly string[]
   options: FilterDropMenuOption[]
   onChange: (value: string) => void
@@ -71,6 +72,7 @@ const OVERFLOW_CLIPPING_VALUES = new Set(['auto', 'clip', 'hidden', 'scroll'])
 export function FilterDropMenu({
   id,
   label,
+  ariaDescribedBy,
   value,
   options,
   onChange,
@@ -429,7 +431,9 @@ export function FilterDropMenu({
         id={id}
         type="button"
         aria-label={label}
-        aria-describedby={selected ? valueId : undefined}
+        aria-describedby={
+          [selected ? valueId : undefined, ariaDescribedBy].filter(Boolean).join(' ') || undefined
+        }
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-disabled={unavailable || undefined}

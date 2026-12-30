@@ -1579,12 +1579,13 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     )
 
     fireEvent.click(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i }))
-    const roomSelect = screen.getByLabelText(/Tên phòng/) as HTMLSelectElement
-    expect(roomSelect.tagName).toBe('SELECT')
+    const roomSelect = screen.getByLabelText(/Tên phòng/)
+    expect(roomSelect.tagName).toBe('BUTTON')
     expect(screen.getByText(/Đang bận cùng khung giờ.*Ca trùng giờ/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Giám thị phòng 1/i }))
     expect(
-      screen.getByRole('option', { name: /Giám thị Bận — Bận ca khác cùng giờ/i }),
-    ).toBeInTheDocument()
+      screen.getByRole('option', { name: /Giám thị Bận.*Bận ca khác cùng giờ/i }),
+    ).toBeEnabled()
     expect(
       screen.getByText(/Đang bận ca khác cùng giờ \(Ca trùng giờ \(Phòng 101\)\)/i),
     ).toBeInTheDocument()
@@ -1730,7 +1731,7 @@ describe('EO Shift Staff & Time UX Helpers', () => {
       }),
     ).not.toBeInTheDocument()
     expect(
-      screen.getByText(/Tự chia phòng ngẫu nhiên \(phát đề sau khi TBM bàn giao\)/),
+      screen.getByText(/Tự chia phòng · Phát đề sau khi Trưởng Bộ môn bàn giao/),
     ).toBeInTheDocument()
 
     // Once TBM hands over >= 3 sets, the checkbox reappears enabled & checked by default
@@ -1746,7 +1747,7 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     })
     expect(checkbox).toBeEnabled()
     expect(checkbox).toBeChecked()
-    expect(screen.getByText(/Tự chia phòng ngẫu nhiên & phát bộ đề đã bàn giao/)).toBeInTheDocument()
+    expect(screen.getByText(/Tự chia phòng · Phát bộ đề đã bàn giao/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Yêu cầu TBM làm đề/i })).not.toBeInTheDocument()
   })
 

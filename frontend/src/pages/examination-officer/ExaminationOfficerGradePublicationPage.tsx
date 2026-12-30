@@ -13,6 +13,7 @@ import {
   FileBarChart2,
   LockKeyhole,
   RotateCcw,
+  Copy,
   ShieldCheck,
   UserX,
 } from 'lucide-react'
@@ -35,6 +36,7 @@ import { cn } from '@/lib/utils'
 import { EmptyState } from '@/components/common/EmptyState'
 import { toast } from '@/components/common/toastStore'
 import { userMessage } from '@/lib/userMessage'
+import { extractProblemDetails } from '@/lib/problemDetails'
 import {
   formatAbsentReason,
   formatEoTimeRange,
@@ -194,7 +196,7 @@ export function ExaminationOfficerGradePublicationPage() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [published, setPublished] = useState<PublishGradesResponse | null>(null)
-  const [confirmPublishOpen, setConfirmPublishOpen] = useState(false)
+  const [publishDialog, setPublishDialog] = useState<'standard' | 'early' | null>(null)
   const [confirmMarkAbsentOpen, setConfirmMarkAbsentOpen] = useState(false)
   const [reassignTarget, setReassignTarget] = useState<ReassignShiftStaffTarget | null>(null)
   const [unsuspendTarget, setUnsuspendTarget] = useState<UnsuspendTicketTarget | null>(null)
@@ -398,7 +400,7 @@ export function ExaminationOfficerGradePublicationPage() {
         prevShiftIdRef.current = shiftId
         setPublished(null)
         setCertificateHash(null)
-        setConfirmPublishOpen(false)
+        setPublishDialog(null)
         setConfirmMarkAbsentOpen(false)
         setReassignTarget(null)
         setUnsuspendTarget(null)
@@ -427,15 +429,24 @@ export function ExaminationOfficerGradePublicationPage() {
     setBusy(true)
     setError('')
     try {
-      const result = await officialExamService.publishGrades(shiftId)
+      const result = publishDialog === 'early'
+        ? await officialExamService.publishGrades(shiftId, { confirmEarlyPartialPublish: true })
+        : await officialExamService.publishGrades(shiftId)
       setPublished(result)
-      setConfirmPublishOpen(false)
+      setPublishDialog(null)
       toast.success(result.message || 'Đã công bố điểm.')
       await load()
     } catch (publishError) {
+      if (prevShiftIdRef.current !== shiftId) return
+      const problem = extractProblemDetails(publishError, 'Không thể công bố điểm.')
+      if (publishDialog === 'standard' && problem.status === 409 &&
+          problem.errorCode === 'EARLY_PARTIAL_PUBLISH_CONFIRMATION_REQUIRED') {
+        setPublishDialog('early')
+        return
+      }
       const message = userMessage(publishError, 'Không thể công bố điểm.')
       setError(message)
-      setConfirmPublishOpen(false)
+      setPublishDialog(null)
     } finally {
       actionPendingRef.current = false
       setBusy(false)
@@ -802,35 +813,38 @@ export function ExaminationOfficerGradePublicationPage() {
   return (
     <DialogScope name={shift?.shiftName}>
       <div className={eoUi.page}>
-      <header className={cn(eoUi.pageHeader, 'items-start')}>
-        <div className="flex min-w-0 flex-1 items-start gap-3">
+      <header className={cn(eoUi.contentPageHeader, 'items-start')}>
+        <div className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1">
           <Link
             to="/examination-officer/grades"
             aria-label="Quay lại danh sách ca"
             title="Quay lại danh sách ca"
-            className={cn(eoUi.bannerBtnOutline, 'size-9 shrink-0 justify-center px-0')}
+            className={cn(eoUi.contentPageActionOutline, 'row-span-2 size-9 shrink-0 justify-center px-0')}
           >
             <ArrowLeft className="size-4" />
           </Link>
-          <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className={eoUi.pageTitle}>
-              {shift
-                ? `${isAlreadyPublished ? 'Bảng điểm đã công bố' : 'Hậu kiểm & khóa điểm'} · ${shift.shiftName}`
-                : 'Hậu kiểm và khóa điểm'}
-            </h2>
-            {shift ? (
-              <span className={eoUi.bannerPill}>
-                {getShiftStatusMeta(shift.status).label}
-              </span>
-            ) : null}
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className={eoUi.contentPageIconWrap}>
+              <FileBarChart2 className={eoUi.contentPageIcon} aria-hidden="true" />
+            </span>
+            <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+              <h2 className={eoUi.contentPageTitle}>
+                {shift
+                  ? `${isAlreadyPublished ? 'Bảng điểm đã công bố' : 'Hậu kiểm & khóa điểm'} · ${shift.shiftName}`
+                  : 'Hậu kiểm và khóa điểm'}
+              </h2>
+              {shift ? (
+                <span className={eoUi.contentPagePill}>
+                  {getShiftStatusMeta(shift.status).label}
+                </span>
+              ) : null}
+            </div>
           </div>
-          <p className={cn(eoUi.pageSubtitle, 'tabular-nums')}>
+          <p className={cn(eoUi.contentPageSubtitle, 'col-start-2 tabular-nums')}>
             {shift
               ? `${formatRoomLabLabel(shift.roomLab)} · ${formatEoTimeRange(shift.startTime, shift.endTime)}`
               : 'Công bố và khóa cố định bảng điểm sau khi hoàn tất chấm & hậu kiểm.'}
           </p>
-          </div>
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -838,7 +852,7 @@ export function ExaminationOfficerGradePublicationPage() {
             type="button"
             onClick={() => void load()}
             disabled={loading}
-            className={eoUi.bannerBtnOutline}
+            className={eoUi.contentPageActionOutline}
           >
             <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới
           </button>
@@ -851,7 +865,7 @@ export function ExaminationOfficerGradePublicationPage() {
                 ? 'Chỉ xuất được biên bản Excel sau khi đã công bố điểm ca thi.'
                 : undefined
             }
-            className={eoUi.bannerBtnOutline}
+            className={eoUi.contentPageActionOutline}
           >
             <Download className="size-4" /> Xuất Excel
           </button>
@@ -864,7 +878,7 @@ export function ExaminationOfficerGradePublicationPage() {
                 ? 'Chỉ xuất được biên bản PDF ký số sau khi đã công bố điểm ca thi.'
                 : undefined
             }
-            className={eoUi.bannerBtnOutline}
+            className={eoUi.contentPageActionOutline}
           >
             <Download className="size-4" /> Xuất PDF
           </button>
@@ -880,21 +894,47 @@ export function ExaminationOfficerGradePublicationPage() {
         </div>
       ) : null}
       {certificateHash ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-600/28 bg-[#EBF9F2] px-4 py-3 text-xs font-medium text-[#126E57]">
-          <div className="flex flex-wrap items-center gap-2">
-            <ShieldCheck className="size-4 shrink-0" aria-hidden="true" />
-            <span>Mã xác thực biên bản:</span>
-            <code className="rounded-lg bg-white/80 px-2 py-0.5 font-mono break-all text-[#0F2854]">
+        <div className="flex flex-wrap items-start gap-2 rounded-2xl border border-emerald-600/28 bg-[#EBF9F2] px-4 py-2 text-xs font-medium text-[#126E57]">
+          <details key={certificateHash} className="group min-w-0 flex-auto">
+            <summary className="flex min-h-8 cursor-pointer list-none flex-wrap items-center gap-2 [&::-webkit-details-marker]:hidden">
+              <ShieldCheck className="size-4 shrink-0" aria-hidden="true" />
+              <span>Biên bản đã phát hành</span>
+              <code className="text-[#0F2854]">
+                {certificateHash.length > 15
+                  ? `${certificateHash.slice(0, 8)}…${certificateHash.slice(-6)}`
+                  : certificateHash}
+              </code>
+              <span className="sr-only">Chi tiết mã xác thực biên bản</span>
+              <ChevronDown className="size-4 group-open:rotate-180" aria-hidden="true" />
+            </summary>
+            <code className="mt-1 block select-all break-all rounded-lg bg-white/80 px-2 py-1 text-[#0F2854]">
               {certificateHash}
             </code>
-          </div>
+          </details>
+          <button
+            type="button"
+            aria-label="Sao chép mã xác thực biên bản"
+            title="Sao chép mã xác thực biên bản"
+            className="grid size-8 place-items-center rounded-lg hover:bg-white"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(certificateHash)
+                toast.success('Đã sao chép mã xác thực biên bản.')
+              } catch {
+                toast.warning('Không thể sao chép tự động. Hãy mở chi tiết mã để sao chép thủ công.')
+              }
+            }}
+          >
+            <Copy className="size-4" aria-hidden="true" />
+          </button>
           <Link
+            aria-label="Xác thực chứng thư QR"
             to={`/verify/grades/${encodeURIComponent(certificateHash)}`}
             target="_blank"
             rel="noopener noreferrer"
             className="rounded-xl border border-emerald-600/40 bg-white px-3 py-1.5 text-xs font-semibold text-[#126E57] transition hover:bg-[#F3FCF8]"
           >
-            Xác thực chứng thư QR →
+            Xác thực QR →
           </Link>
         </div>
       ) : null}
@@ -1263,7 +1303,7 @@ export function ExaminationOfficerGradePublicationPage() {
             ) : (
               <button
                 type="button"
-                onClick={() => setConfirmPublishOpen(true)}
+                onClick={() => setPublishDialog('standard')}
                 disabled={!canPublish}
                 className={eoUi.btnPrimary}
               >
@@ -1488,18 +1528,21 @@ export function ExaminationOfficerGradePublicationPage() {
         )}
       </section>
 
-      {confirmPublishOpen ? (
+      {publishDialog ? (
         <ConfirmDialog
+          key={publishDialog}
           variant="calm"
           tone="danger"
           eyebrow="KHÓA ĐIỂM CHÍNH THỨC · KHÔNG THỂ HOÀN TÁC"
-          title="Xác nhận công bố điểm toàn ca thi?"
-          message={`Hệ thống sẽ công bố điểm cho ${evidence.length} bài thi và khóa bảng điểm cố định. Mọi điều chỉnh về sau chỉ được thực hiện qua quy trình Phúc khảo.`}
-          confirmLabel="Xác nhận công bố điểm"
+          title={publishDialog === 'early' ? 'Xác nhận công bố điểm sớm?' : 'Xác nhận công bố điểm toàn ca thi?'}
+          message={publishDialog === 'early'
+            ? `Đợt thi vẫn còn ca hoặc phòng chưa kết thúc. Bạn có muốn công bố và khóa điểm riêng cho ${shift ? formatRoomLabLabel(shift.roomLab) + ' · ' + shift.shiftName : 'phòng này'} không? Sau khi công bố, chỉ có thể điều chỉnh điểm qua phúc khảo.`
+            : `Hệ thống sẽ công bố điểm cho ${evidence.length} bài thi và khóa bảng điểm cố định. Mọi điều chỉnh về sau chỉ được thực hiện qua quy trình Phúc khảo.`}
+          confirmLabel={publishDialog === 'early' ? 'Xác nhận công bố sớm' : 'Xác nhận công bố điểm'}
           cancelLabel="Hủy"
           pending={busy}
           onConfirm={() => void executePublish()}
-          onCancel={() => !busy && setConfirmPublishOpen(false)}
+          onCancel={() => !busy && setPublishDialog(null)}
         />
       ) : null}
 

@@ -204,9 +204,10 @@ describe('ExaminationOfficerExamManagementPage M4-8 >24 seats (up to 40)', () =>
     )
 
     fireEvent.click(within(dialog).getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i }))
-    await waitFor(() =>
-      expect(screen.getAllByRole('option', { name: /Nguyễn Giám thị/ })).not.toHaveLength(0),
-    )
+    const proctorPicker = within(dialog).getByRole('button', { name: 'Giám thị phòng 1' })
+    fireEvent.click(proctorPicker)
+    expect(await screen.findByRole('option', { name: /Nguyễn Giám thị/ })).toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'Escape' })
 
     const removeRoom2 = screen.queryByRole('button', { name: 'Xóa phòng 2' })
     if (removeRoom2) {
@@ -216,10 +217,13 @@ describe('ExaminationOfficerExamManagementPage M4-8 >24 seats (up to 40)', () =>
     fireEvent.change(screen.getByLabelText(/Tên ca/), { target: { value: 'Ca 1' } })
     fireEvent.change(screen.getByLabelText(/Bắt đầu/), { target: { value: '2026-11-20T08:00' } })
     fireEvent.change(screen.getByLabelText(/Kết thúc/), { target: { value: '2026-11-20T09:00' } })
-    fireEvent.change(screen.getAllByLabelText(/Tên phòng/)[0], { target: { value: 'Lab 402' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Phòng thi' }))
+    fireEvent.click(await screen.findByRole('option', { name: /Lab 402/ }))
     fireEvent.change(screen.getAllByLabelText(/Sức chứa/)[0], { target: { value: '35' } })
-    fireEvent.change(screen.getAllByLabelText(/Giám thị/)[0], { target: { value: 'proctor-1' } })
-    fireEvent.change(screen.getAllByLabelText(/Giám khảo/)[0], { target: { value: 'examiner-1' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Giám thị phòng 1' }))
+    fireEvent.click(await screen.findByRole('option', { name: /Nguyễn Giám thị/ }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Giám khảo phòng 1' }))
+    fireEvent.click(await screen.findByRole('option', { name: /Nguyễn Giám khảo/ }))
 
     fireEvent.click(within(dialog).getByRole('button', { name: /Tiếp tục: Xem lại/i }))
     expect(screen.queryByText(/tối đa 24 ghế\/phòng/)).toBeNull()

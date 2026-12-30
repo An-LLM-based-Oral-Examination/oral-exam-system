@@ -716,12 +716,15 @@ describe('RequestSemesterPreparationDialog', () => {
       />,
     )
 
-    const semesterSelect = screen.getByLabelText(/Học kỳ \*/) as HTMLSelectElement
-    expect(semesterSelect.value).toBe('sem-current')
-    const optionValues = Array.from(semesterSelect.querySelectorAll('option')).map(
-      (opt) => opt.value,
-    )
-    expect(optionValues).toEqual(['sem-future', 'sem-old', 'sem-current'])
+    const semesterMenu = screen.getByRole('button', { name: 'Học kỳ' })
+    expect(semesterMenu).toHaveTextContent('Current Active Semester (CURRENT)')
+    fireEvent.click(semesterMenu)
+    const optionLabels = screen.getAllByRole('option').map((option) => option.textContent?.trim())
+    expect(optionLabels).toEqual([
+      'Fall 2099 (FA99)',
+      'Spring 2025 (SP25)',
+      'Current Active Semester (CURRENT)',
+    ])
     await waitFor(() =>
       expect(officialExamService.getEligibleCourses).toHaveBeenCalledWith('sem-current'),
     )

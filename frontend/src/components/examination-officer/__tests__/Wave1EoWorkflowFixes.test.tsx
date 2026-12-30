@@ -89,6 +89,47 @@ describe('Wave 1 EO workflow fixes', () => {
     })
   })
 
+  it('blocks malformed MSSVs and submits each normalized code once without claiming verification', async () => {
+    render(<CandidateRosterImportPanel sessionId="session-1" examAttemptType="FE" onRosterChanged={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('tab', { name: /Thêm thủ công/i }))
+    const input = screen.getByLabelText('Danh sách mã số sinh viên nhập thủ công')
+    const submit = screen.getByRole('button', { name: /Thêm theo MSSV/i })
+    expect(submit).toBeDisabled()
+    fireEvent.change(input, { target: { value: '???\nse180001\nSE180001' } })
+    expect(screen.getByText('Đã nhập 3')).toBeVisible()
+    expect(screen.getByText('1 MSSV đúng định dạng')).toBeVisible()
+    expect(screen.getByText(/1 mã sai định dạng/)).toBeVisible()
+    expect(screen.getByText(/Bỏ qua 1 lượt nhập trùng/)).toBeVisible()
+    expect(screen.getByText('Chưa xác minh tài khoản')).toBeVisible()
+    expect(submit).toBeDisabled()
+    fireEvent.click(submit)
+    expect(officialExamService.addSessionCandidates).not.toHaveBeenCalled()
+    fireEvent.change(input, { target: { value: 'se180001; SE180001, he123456' } })
+    expect(submit).toBeEnabled()
+    fireEvent.click(submit)
+    expect(officialExamService.addSessionCandidates).toHaveBeenCalledWith('session-1', {
+      studentCodes: ['SE180001', 'HE123456'],
+    })
+    await waitFor(() => expect(input).toHaveValue(''))
+  })
+
+  it('limits manual entry to 200 distinct codes and collapses long error lists', async () => {
+    render(<CandidateRosterImportPanel sessionId="session-1" examAttemptType="FE" onRosterChanged={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('tab', { name: /Thêm thủ công/i }))
+    const input = screen.getByLabelText('Danh sách mã số sinh viên nhập thủ công')
+    const submit = screen.getByRole('button', { name: /Thêm theo MSSV/i })
+    fireEvent.change(input, { target: { value: 'SE123 12345678 ??? BAD' } })
+    expect(screen.getByText('BAD')).not.toBeVisible()
+    fireEvent.click(screen.getByText('Xem thêm 1 mã'))
+    expect(screen.getByText('BAD')).toBeVisible()
+    const codes = Array.from({ length: 200 }, (_, index) => `SE${100000 + index}`).join(' ')
+    fireEvent.change(input, { target: { value: codes + ' se100000' } })
+    expect(submit).toBeEnabled()
+    fireEvent.change(input, { target: { value: codes + ' SE100200' } })
+    expect(screen.getByText(/Vượt giới hạn 200 MSSV/)).toBeVisible()
+    expect(submit).toBeDisabled()
+  })
+
   it('CandidateRosterImportPanel supports manual student lookup selection and bulk MSSV entry', async () => {
     const onRosterChanged = vi.fn()
     render(

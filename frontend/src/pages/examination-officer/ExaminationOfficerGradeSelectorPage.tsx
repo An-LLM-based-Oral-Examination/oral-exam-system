@@ -363,28 +363,20 @@ export function ExaminationOfficerGradeSelectorPage() {
 
   return (
     <div className={eoUi.page}>
-      <header className={eoUi.pageHeader}>
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className={eoUi.pageTitle}>Chọn ca thi để công bố điểm</h2>
-            <span className={eoUi.bannerPill}>{filteredShifts.length} ca</span>
-          </div>
-          <p className={eoUi.pageSubtitle}>
-            Kiểm tra hậu kiểm, khóa điểm chính thức và xuất biên bản.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => void load()}
-          disabled={loading}
-          className={cn(eoUi.bannerBtnOutline, 'shrink-0')}
-        >
-          <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới
-        </button>
-      </header>
-
       <section className={eoUi.card}>
-        <div className="space-y-3 border-b-[1.5px] border-[#7EAAD6] bg-[#F4F9FD] px-4 py-3.5 sm:px-5">
+        <div className={cn(eoUi.cardHeader, 'space-y-3')}>
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className={eoUi.contentPageIconWrap}>
+                <FileBarChart2 className={eoUi.contentPageIcon} aria-hidden="true" />
+              </span>
+              <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+                <h2 className={eoUi.contentPageTitle}>Chọn ca thi để công bố điểm</h2>
+                <span className={eoUi.contentPagePill}>{filteredShifts.length} ca</span>
+              </div>
+            </div>
+            <p className={eoUi.contentPageSubtitle}>Kiểm tra hậu kiểm, khóa điểm chính thức và xuất biên bản.</p>
+          </div>
           <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
             <div className="relative min-w-0 flex-1">
               <SearchField
@@ -411,7 +403,17 @@ export function ExaminationOfficerGradeSelectorPage() {
                 buttonClassName={eoUi.filterButton}
               />
             ) : null}
+            <button
+              type="button"
+              onClick={() => void load()}
+              disabled={loading}
+              className={cn(eoUi.contentPageActionOutline, 'shrink-0')}
+            >
+              <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới
+            </button>
           </div>
+        </div>
+        <div className="border-b border-[#CBD8E6] bg-white px-4 py-2 sm:px-5">
           <StatusTabs
             variant="tabs"
             label="Lọc trạng thái công bố điểm"

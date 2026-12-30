@@ -93,10 +93,11 @@ describe('EO Sync & ReassignShiftStaffDialog Regression', () => {
       screen.getByText(/Ca thi đã kết thúc: Giám thị coi thi được giữ cố định/i),
     ).toBeInTheDocument()
 
-    const examinerSelect = container.querySelector('#reassign-shift-examiner') as HTMLSelectElement
+    const examinerSelect = container.querySelector('#reassign-shift-examiner') as HTMLButtonElement
     expect(examinerSelect).not.toBeNull()
     expect(examinerSelect).toBeEnabled()
-    fireEvent.change(examinerSelect, { target: { value: 'examiner-2' } })
+    fireEvent.click(examinerSelect)
+    fireEvent.click(screen.getByRole('option', { name: /Giám khảo B/ }))
 
     const reasonInput = screen.getByLabelText(/Lý do/i)
     fireEvent.change(reasonInput, { target: { value: 'Đổi giám khảo hậu kiểm' } })

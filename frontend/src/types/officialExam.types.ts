@@ -309,6 +309,7 @@ export interface PublishGradesResponse {
 /** Kept for backwards compatibility; the backend derives the actor from the access token. */
 export interface PublishGradesRequest {
   lecturerId?: string
+  confirmEarlyPartialPublish?: boolean
 }
 
 export interface PublishExamShiftResponse {

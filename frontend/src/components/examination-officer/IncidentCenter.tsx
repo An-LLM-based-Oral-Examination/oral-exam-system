@@ -539,17 +539,20 @@ export function IncidentCenter() {
   )
   return (
     <div className={eoUi.page}>
-      <header className={eoUi.pageHeader}>
+      <header className={eoUi.contentPageHeader}>
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className={eoUi.pageTitle}>Xử lý sự cố thi</h2>
-            <span className={eoUi.bannerPill}>{pending} yêu cầu chờ xử lý</span>
+            <span className={eoUi.contentPageIconWrap}>
+              <ShieldCheck className={eoUi.contentPageIcon} aria-hidden="true" />
+            </span>
+            <h2 className={eoUi.contentPageTitle}>Xử lý sự cố thi</h2>
+            <span className={eoUi.contentPagePill}>{pending} yêu cầu chờ xử lý</span>
           </div>
-          <p className={eoUi.pageSubtitle}>
+          <p className={eoUi.contentPageSubtitle}>
             Tiếp nhận và xử lý các yêu cầu phát sinh trong quá trình thi.
           </p>
         </div>
-        <button type="button" onClick={refresh} disabled={loading} className={eoUi.bannerBtnOutline}>
+        <button type="button" onClick={refresh} disabled={loading} className={eoUi.contentPageActionOutline}>
           <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới
         </button>
       </header>

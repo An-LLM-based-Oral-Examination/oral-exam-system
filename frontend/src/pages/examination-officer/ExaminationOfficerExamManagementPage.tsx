@@ -92,6 +92,16 @@ function withDefaultRoomNames(form: CreateShiftFormState): CreateShiftFormState 
   }
 }
 
+function normalizeExamSearchText(value: string) {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, 'd')
+    .toLocaleLowerCase('vi-VN')
+    .trim()
+    .replace(/\s+/g, ' ')
+}
+
 function isDateInsideSemester(date: string, semester: SemesterOption | undefined) {
   if (!semester || !date || !semester.startDate || !semester.endDate) return true
   const normalizedDate = toVietnamDateYmd(date)
@@ -680,7 +690,7 @@ export function ExaminationOfficerExamManagementPage() {
   )
 
   const visibleSessions = useMemo(() => {
-    const normalizedSearch = sessionSearch.trim().toLowerCase()
+    const normalizedSearch = normalizeExamSearchText(sessionSearch)
     const filteredSessions = scopedCourseSessions.filter((session) => {
       const attemptType = session.examAttemptType === 'RE' ? 'RE' : 'FE'
       if (attemptFilter !== 'ALL' && attemptType !== attemptFilter) return false
@@ -692,26 +702,42 @@ export function ExaminationOfficerExamManagementPage() {
       if (sessionStatusFilter !== 'ALL' && getSessionStatusFilter(effectiveStatus) !== sessionStatusFilter) {
         return false
       }
-      if (!normalizedSearch) return true
-      const sessionShifts = shiftsBySessionId.get(session.id) ?? []
-      const course = courseById.get(session.courseId)
-      const searchable = [
-        session.title,
-        session.courseCode,
-        session.courseName,
-        course?.courseCode,
-        course?.courseName,
-        session.examDate,
-        effectiveStatus,
-        attemptType,
-        formatAttemptTypeLabel(attemptType),
-        ...sessionShifts.flatMap((s) => [s.shiftName, s.roomLab]),
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase()
-      return searchable.includes(normalizedSearch)
+      return true
     })
+    let searchFilteredSessions = filteredSessions
+    if (normalizedSearch) {
+      const compactSearch = normalizedSearch.replace(/\s/g, '')
+      const courseCodeMatches = filteredSessions.filter((session) => {
+        const course = courseById.get(session.courseId)
+        return [session.courseCode, course?.courseCode]
+          .filter((courseCode): courseCode is string => Boolean(courseCode))
+          .some((courseCode) =>
+            normalizeExamSearchText(courseCode).replace(/\s/g, '').startsWith(compactSearch),
+          )
+      })
+
+      searchFilteredSessions =
+        courseCodeMatches.length > 0
+          ? courseCodeMatches
+          : filteredSessions.filter((session) => {
+              const course = courseById.get(session.courseId)
+              const sessionShifts = shiftsBySessionId.get(session.id) ?? []
+              const searchableValues = [
+                session.courseCode,
+                course?.courseCode,
+                session.courseName,
+                course?.courseName,
+                session.title,
+                ...sessionShifts.map((shift) => shift.roomLab),
+              ]
+
+              return searchableValues.some(
+                (value) =>
+                  typeof value === 'string' &&
+                  normalizeExamSearchText(value).includes(normalizedSearch),
+              )
+            })
+    }
     const getSortRank = (session: OfficialExamSession) => {
       const effectiveStatus = getEffectiveSessionStatus(
         session,
@@ -727,7 +753,7 @@ export function ExaminationOfficerExamManagementPage() {
       return 5
     }
 
-    return [...filteredSessions].sort((first, second) => {
+    return [...searchFilteredSessions].sort((first, second) => {
       const rankDifference = getSortRank(first) - getSortRank(second)
       if (rankDifference !== 0) return rankDifference
       const firstExamTime = Date.parse(first.examDate)
@@ -2345,117 +2371,107 @@ export function ExaminationOfficerExamManagementPage() {
         </div>
       ) : null}
 
-      <header className={eoUi.pageHeader}>
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className={eoUi.pageTitle}>Kỳ thi chính thức</h2>
-            <span className={eoUi.bannerPill}>
-              {isLoading ? '…' : `${visibleSessions.length} đợt thi`}
-            </span>
-          </div>
-          <p className={eoUi.pageSubtitle}>
-            Theo dõi lịch thi, trạng thái và số lượng thí sinh trong học kỳ.
-          </p>
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <button
-            ref={selectedCourseWorkspace ? createShiftButtonRef : undefined}
-            type="button"
-            onClick={() => {
-              const targetAttemptType = selectedCourseWorkspace
-                ? selectedCourseWorkspace.feSessions.length === 0
-                  ? 'FE'
-                  : selectedCourseWorkspace.reSessions.length === 0
-                    ? 'RE'
-                    : 'FE'
-                : undefined
-              openCreateShift(selectedCourseWorkspaceId || undefined, targetAttemptType)
-            }}
-            disabled={isLoading || semesters.length === 0}
-            className={eoUi.bannerBtnPrimary}
-          >
-            <Plus className="size-4" />{' '}
-            {selectedCourseWorkspace?.sessions.length === 0
-              ? 'Thiết lập đợt thi đầu tiên'
-              : 'Tạo đợt thi'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setIsSemesterPrepOpen(true)}
-            disabled={isLoading || semesters.length === 0}
-            className={eoUi.bannerBtnOutline}
-          >
-            <Send className="size-4" /> Yêu cầu đề theo kỳ
-          </button>
-        </div>
-      </header>
-
       <section className={eoUi.card}>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#CBD8E6] bg-white px-4 py-3 sm:px-5">
-          <div className="min-w-0">
-            <h3 className="text-sm font-bold text-[#0F2854]">Danh sách đợt thi</h3>
-            <p className="mt-0.5 text-xs text-[#416084]">
-              Lọc theo học kỳ, môn học, loại thi hoặc trạng thái.
-            </p>
+        <div className={cn(eoUi.cardHeader, 'space-y-3')}>
+          <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <span className={eoUi.contentPageIconWrap}>
+                <CalendarDays className={eoUi.contentPageIcon} aria-hidden="true" />
+              </span>
+              <h3 className={eoUi.contentPageTitle}>Danh sách đợt thi</h3>
+              <span className={eoUi.contentPagePill}>
+                {isLoading ? '…' : `${visibleSessions.length} đợt thi`}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                ref={selectedCourseWorkspace ? createShiftButtonRef : undefined}
+                type="button"
+                onClick={() => {
+                  const targetAttemptType = selectedCourseWorkspace
+                    ? selectedCourseWorkspace.feSessions.length === 0
+                      ? 'FE'
+                      : selectedCourseWorkspace.reSessions.length === 0
+                        ? 'RE'
+                        : 'FE'
+                    : undefined
+                  openCreateShift(selectedCourseWorkspaceId || undefined, targetAttemptType)
+                }}
+                disabled={isLoading || semesters.length === 0}
+                className={eoUi.btnPrimary}
+              >
+                <Plus className="size-4" />{' '}
+                {selectedCourseWorkspace?.sessions.length === 0
+                  ? 'Thiết lập đợt thi đầu tiên'
+                  : 'Tạo đợt thi'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsSemesterPrepOpen(true)}
+                disabled={isLoading || semesters.length === 0}
+                className={eoUi.btnOutline}
+              >
+                <Send className="size-4" /> Yêu cầu đề theo kỳ
+              </button>
+            </div>
           </div>
-        </div>
-
-        <div className="flex flex-col gap-3 border-b border-[#CBD8E6] bg-white px-4 py-3.5 sm:px-5 lg:flex-row lg:items-center">
-          <label className="relative min-w-0 flex-1 lg:max-w-md" htmlFor="session-search">
-            <span className="sr-only">Tìm đợt thi</span>
-            <SearchField
-              id="session-search"
-              className={cn(eoUi.inputField, 'pl-9')}
-              value={sessionSearch}
-              placeholder={
-                selectedCourseWorkspace
-                  ? 'Tìm đợt thi hoặc phòng thi của ' + selectedCourseWorkspace.courseCode
-                  : 'Tìm mã môn, tên môn, đợt thi hoặc phòng thi'
-              }
-              onChange={(event) => handleSessionSearchChange(event.target.value)}
-            />
-          </label>
-          <div className="flex flex-wrap items-center gap-2.5">
-            {semesters.length > 0 ? (
+          <div className="grid grid-cols-1 gap-3 2xl:grid-cols-[minmax(18rem,1fr)_auto] 2xl:items-center">
+            <label className="relative min-w-0 flex-1" htmlFor="session-search">
+              <span className="sr-only">Tìm đợt thi</span>
+              <SearchField
+                id="session-search"
+                className={cn(eoUi.inputField, 'pl-9')}
+                value={sessionSearch}
+                placeholder={
+                  selectedCourseWorkspace
+                    ? 'Tìm đợt thi hoặc phòng thi của ' + selectedCourseWorkspace.courseCode
+                    : 'Tìm mã môn, tên môn, đợt thi hoặc phòng thi'
+                }
+                onChange={(event) => handleSessionSearchChange(event.target.value)}
+              />
+            </label>
+            <div className="flex flex-wrap items-center gap-2.5">
+              {semesters.length > 0 ? (
+                <FilterDropMenu
+                  label="Lọc theo học kỳ"
+                  value={semesterFilter}
+                  options={semesterFilterOptions}
+                  onChange={handleSemesterFilterChange}
+                  className="w-full shrink-0 sm:w-56"
+                  matchTriggerWidth
+                  followTrigger
+                  wrapOptions
+                  buttonClassName={eoUi.filterButton}
+                />
+              ) : null}
               <FilterDropMenu
-                label="Lọc theo học kỳ"
-                value={semesterFilter}
-                options={semesterFilterOptions}
-                onChange={handleSemesterFilterChange}
-                className="w-full shrink-0 sm:w-56"
+                label="Lọc theo môn học"
+                value={selectedCourseWorkspaceId || 'ALL'}
+                options={courseFilterOptions}
+                onChange={handleCourseFilterChange}
+                className="w-full shrink-0 sm:w-60"
                 matchTriggerWidth
                 followTrigger
                 wrapOptions
                 buttonClassName={eoUi.filterButton}
               />
-            ) : null}
-            <FilterDropMenu
-              label="Lọc theo môn học"
-              value={selectedCourseWorkspaceId || 'ALL'}
-              options={courseFilterOptions}
-              onChange={handleCourseFilterChange}
-              className="w-full shrink-0 sm:w-60"
-              matchTriggerWidth
-              followTrigger
-              wrapOptions
-              buttonClassName={eoUi.filterButton}
-            />
-            <FilterDropMenu
-              label="Lọc theo loại thi"
-              value={attemptFilter}
-              options={[
-                { value: 'ALL', label: 'Tất cả loại thi' },
-                { value: 'FE', label: 'Thi lần 1' },
-                { value: 'RE', label: 'Thi lại' },
-              ]}
-              onChange={handleAttemptFilterChange}
-              className="w-full shrink-0 sm:w-44"
-              matchTriggerWidth
-              followTrigger
-              wrapOptions
-              buttonClassName={eoUi.filterButton}
-            />
-            <RefreshButton onClick={() => void loadPage()} busy={isLoading} />
+              <FilterDropMenu
+                label="Lọc theo loại thi"
+                value={attemptFilter}
+                options={[
+                  { value: 'ALL', label: 'Tất cả loại thi' },
+                  { value: 'FE', label: 'Thi lần 1' },
+                  { value: 'RE', label: 'Thi lại' },
+                ]}
+                onChange={handleAttemptFilterChange}
+                className="w-full shrink-0 sm:w-44"
+                matchTriggerWidth
+                followTrigger
+                wrapOptions
+                buttonClassName={eoUi.filterButton}
+              />
+              <RefreshButton onClick={() => void loadPage()} busy={isLoading} />
+            </div>
           </div>
         </div>
 

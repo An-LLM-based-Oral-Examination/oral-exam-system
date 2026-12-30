@@ -342,28 +342,20 @@ function RoomSelector() {
 
   return (
     <div className={eoUi.page}>
-      <header className={eoUi.pageHeader}>
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className={eoUi.pageTitle}>Chọn ca thi để giám sát</h2>
-            <span className={eoUi.bannerPill}>{filteredShifts.length} ca</span>
-          </div>
-          <p className={eoUi.pageSubtitle}>
-            Theo dõi điểm danh, thiết bị dự thi và cảnh báo quy chế theo ca.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => void load()}
-          disabled={loading}
-          className={eoUi.bannerBtnOutline}
-        >
-          <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới
-        </button>
-      </header>
-
       <section className={eoUi.card}>
-        <div className="space-y-3 border-b-[1.5px] border-[#7EAAD6] bg-[#F4F9FD] px-4 py-3.5 sm:px-5">
+        <div className={cn(eoUi.cardHeader, 'space-y-3')}>
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className={eoUi.contentPageIconWrap}>
+                <ScanSearch className={eoUi.contentPageIcon} aria-hidden="true" />
+              </span>
+              <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+                <h2 className={eoUi.contentPageTitle}>Chọn ca thi để giám sát</h2>
+                <span className={eoUi.contentPagePill}>{filteredShifts.length} ca</span>
+              </div>
+            </div>
+            <p className={eoUi.contentPageSubtitle}>Theo dõi điểm danh, thiết bị dự thi và cảnh báo quy chế theo ca.</p>
+          </div>
           <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
             <div className="relative min-w-0 flex-1">
               <SearchField
@@ -390,7 +382,17 @@ function RoomSelector() {
                 buttonClassName={eoUi.filterButton}
               />
             ) : null}
+            <button
+              type="button"
+              onClick={() => void load()}
+              disabled={loading}
+              className={eoUi.contentPageActionOutline}
+            >
+              <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới
+            </button>
           </div>
+        </div>
+        <div className="border-b border-[#CBD8E6] bg-white px-4 py-2 sm:px-5">
           <StatusTabs
             variant="tabs"
             label="Lọc trạng thái ca thi"

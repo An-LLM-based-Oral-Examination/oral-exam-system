@@ -7,6 +7,7 @@ import { RefreshCw, Ellipsis, ShieldAlert } from 'lucide-react'
 import { MonitoringEventList } from './room/StudentInspector'
 import type { ExamAntiCheatLog } from '@/types/officialExam.types'
 import { Button } from '@/components/common/Button'
+import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { TextareaField } from '@/components/common/TextareaField'
 import { toast } from '@/components/common/toastStore'
 import { userMessage } from '@/lib/userMessage'
@@ -891,20 +892,45 @@ export function ExamRecoveryPanel({
                   setQuery(event.target.value)
                 }}
               />
-              <select
-                aria-label="Lọc tình trạng nhận bài"
-                value={filter}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-2"
-                onChange={(event) => {
-                  setSelected(undefined)
-                  setFilter(event.target.value)
-                }}
-              >
-                <option value="all">Tất cả ({rows.length})</option>
-                <option value="attention">Cần chú ý ({rows.filter(needsAttention).length})</option>
-                <option value="pending">Đang đồng bộ ({pending})</option>
-                <option value="received">Đã nộp bài ({rows.filter(received).length})</option>
-              </select>
+              {officer ? (
+                <FilterDropMenu
+                  label="Lọc tình trạng nhận bài"
+                  value={filter}
+                  options={[
+                    { value: 'all', label: `Tất cả (${rows.length})` },
+                    {
+                      value: 'attention',
+                      label: `Cần chú ý (${rows.filter(needsAttention).length})`,
+                    },
+                    { value: 'pending', label: `Đang đồng bộ (${pending})` },
+                    {
+                      value: 'received',
+                      label: `Đã nộp bài (${rows.filter(received).length})`,
+                    },
+                  ]}
+                  className="min-w-[11rem]"
+                  buttonClassName="h-10"
+                  onChange={(nextFilter) => {
+                    setSelected(undefined)
+                    setFilter(nextFilter)
+                  }}
+                />
+              ) : (
+                <select
+                  aria-label="Lọc tình trạng nhận bài"
+                  value={filter}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2"
+                  onChange={(event) => {
+                    setSelected(undefined)
+                    setFilter(event.target.value)
+                  }}
+                >
+                  <option value="all">Tất cả ({rows.length})</option>
+                  <option value="attention">Cần chú ý ({rows.filter(needsAttention).length})</option>
+                  <option value="pending">Đang đồng bộ ({pending})</option>
+                  <option value="received">Đã nộp bài ({rows.filter(received).length})</option>
+                </select>
+              )}
             </div>
           )}
           <div

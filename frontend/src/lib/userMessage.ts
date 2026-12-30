@@ -14,7 +14,7 @@ function stripLeadingErrorPrefixes(raw: string): string {
 }
 
 const TECHNICAL =
-  /\b(?:42[0-9A-Z]{3}|22[0-9]{3}|235\d{2}|42703)\b|column\s+.+\s+does not exist|does not exist|POSITION:\s*\d+|Npgsql|PostgresException|EntityFrameworkCore|SqlException|System\.\w*Exception|at\s+\S+\.cs:line\s+\d+/i
+  /\b(?:42[0-9A-Z]{3}|22[0-9]{3}|235\d{2}|42703)\b|column\s+.+\s+does not exist|does not exist|POSITION:\s*\d+|Npgsql|PostgresException|EntityFrameworkCore|LINQ expression|DbSet<|SqlException|System\.\w*Exception|at\s+\S+\.cs:line\s+\d+/i
 
 export const SHIFT_CAPACITY_BELOW_ALLOCATION_MESSAGE =
   'Không thể giảm sức chứa thấp hơn số vé hoặc số ghế cao nhất đã cấp.'

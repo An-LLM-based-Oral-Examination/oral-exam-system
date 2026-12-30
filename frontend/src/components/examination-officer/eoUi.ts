@@ -18,6 +18,16 @@ export const eoUi = {
   bannerBtnOutline:
     'inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-white/45 bg-white/10 px-3 text-xs font-bold text-white transition duration-150 not-disabled:hover:border-white not-disabled:hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transition-none',
 
+  /** Header xanh nhạt đồng bộ với các trang nghiệp vụ trong cổng. */
+  contentPageHeader: `${ds.sectionHeader} rounded-2xl border border-[#9EB7D2] ${ds.panelShadow} flex flex-col gap-2.5 text-[#0F2854] sm:flex-row sm:items-center sm:justify-between`,
+  contentPageTitle: ds.sectionTitle,
+  contentPageSubtitle: ds.sectionHint,
+  contentPagePill: ds.sectionBadge,
+  contentPageIconWrap: ds.sectionIconWrap,
+  contentPageIcon: ds.sectionIcon,
+  contentPageActionPrimary: ds.primaryButton,
+  contentPageActionOutline: ds.outlineButton,
+
   /** Khối card cấp 1 chuẩn ds.section (viền 1px #9EB7D2, nền trắng, shadow học thuật) */
   card: ds.section,
   cardPadded: `rounded-2xl border border-[#9EB7D2] bg-white p-5 sm:p-6 ${ds.panelShadow}`,

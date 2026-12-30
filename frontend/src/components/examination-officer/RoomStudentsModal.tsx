@@ -5,6 +5,7 @@ import { proctorService } from '@/services/proctor.service'
 import type { ExamShift, SessionCandidateItem } from '@/types/officialExam.types'
 import type { ProctorSeatItem } from '@/types/proctor.types'
 import { FormDialog } from '@/design/overlays'
+import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { EmptyState } from '@/components/common/EmptyState'
 import { toast } from '@/components/common/toastStore'
 import { userMessage } from '@/lib/userMessage'
@@ -531,8 +532,9 @@ function RoomStudentsModalContent({
                   </div>
                 ) : null}
 
-                <select
+                <FilterDropMenu
                   id="manual-room-candidate-select"
+                  label="Chọn nhanh từ thí sinh chưa xếp phòng"
                   value={
                     unallocatedCandidates.some(
                       (candidate) =>
@@ -542,27 +544,29 @@ function RoomStudentsModalContent({
                       : ''
                   }
                   disabled={loading || loadingCandidates || isBusy || remainingSeats <= 0}
-                  onChange={(event) => {
-                    setStudentCode(event.target.value)
+                  options={[
+                    {
+                      value: '',
+                      label: loadingCandidates
+                        ? 'Đang tìm thí sinh chưa xếp phòng…'
+                        : candidatesError
+                          ? 'Không tải được danh sách — vui lòng nhập MSSV bên dưới'
+                          : unallocatedCandidates.length === 0
+                            ? 'Không tìm thấy thí sinh chưa xếp phòng khớp từ khóa'
+                            : '-- Chọn thí sinh chưa có phòng hoặc nhập MSSV bên dưới --',
+                    },
+                    ...unallocatedCandidates.map((candidate) => ({
+                      value: candidate.studentCode,
+                      label: `${candidate.studentCode} · ${candidate.fullName}`,
+                    })),
+                  ]}
+                  onChange={(nextStudentCode) => {
+                    setStudentCode(nextStudentCode)
                     if (error) setError('')
                   }}
-                  className={eoUi.selectField}
-                >
-                  <option value="">
-                    {loadingCandidates
-                      ? 'Đang tìm thí sinh chưa xếp phòng…'
-                      : candidatesError
-                        ? 'Không tải được danh sách — vui lòng nhập MSSV bên dưới'
-                        : unallocatedCandidates.length === 0
-                          ? 'Không tìm thấy thí sinh chưa xếp phòng khớp từ khóa'
-                          : '-- Chọn thí sinh chưa có phòng hoặc nhập MSSV bên dưới --'}
-                  </option>
-                  {unallocatedCandidates.map((candidate) => (
-                    <option key={candidate.studentId} value={candidate.studentCode}>
-                      {candidate.studentCode} · {candidate.fullName}
-                    </option>
-                  ))}
-                </select>
+                  buttonClassName="h-10"
+                  wrapOptions
+                />
               </div>
             ) : null}
 
@@ -778,21 +782,12 @@ function RoomStudentsModalContent({
                                     className="grid min-w-[200px] flex-1 gap-1.5 text-xs font-semibold text-[#334155]"
                                   >
                                     Chuyển phòng
-                                    <select
+                                    <FilterDropMenu
                                       id={`edit-ticket-shift-${seat.ticketId}`}
+                                      label={`Chuyển phòng cho sinh viên ${seat.studentCode}`}
                                       disabled={isBusy}
                                       value={editTargetShiftId}
-                                      onChange={(event) => {
-                                        const nextShiftId = event.target.value
-                                        setEditTargetShiftId(nextShiftId)
-                                        setEditSeatNumber(
-                                          nextShiftId === shift.id ? String(seat.seatNumber) : '',
-                                        )
-                                        if (error) setError('')
-                                      }}
-                                      className={eoUi.selectField}
-                                    >
-                                      {transferableShifts.map((candidate) => {
+                                      options={transferableShifts.map((candidate) => {
                                         const capacity =
                                           candidate.maxSeats ?? DEFAULT_SHIFT_CAPACITY
                                         const isCurrent = candidate.id === shift.id
@@ -800,20 +795,24 @@ function RoomStudentsModalContent({
                                           ? seats.length
                                           : (candidate.assignedTicketsCount ?? 0)
                                         const isFull = !isCurrent && occupied >= capacity
-                                        return (
-                                          <option
-                                            key={candidate.id}
-                                            value={candidate.id}
-                                            disabled={isFull}
-                                          >
-                                            {candidate.roomLab} · {candidate.shiftName} ({occupied}/
-                                            {capacity} ghế)
-                                            {isCurrent ? ' · Phòng hiện tại' : ''}
-                                            {isFull ? ' · Đã đầy' : ''}
-                                          </option>
-                                        )
+                                        return {
+                                          value: candidate.id,
+                                          label: `${candidate.roomLab} · ${candidate.shiftName}`,
+                                          description: `${occupied}/${capacity} ghế${isCurrent ? ' · Phòng hiện tại' : ''}${isFull ? ' · Đã đầy' : ''}`,
+                                          disabled: isFull,
+                                        }
                                       })}
-                                    </select>
+                                      onChange={(nextShiftId) => {
+                                        setEditTargetShiftId(nextShiftId)
+                                        setEditSeatNumber(
+                                          nextShiftId === shift.id ? String(seat.seatNumber) : '',
+                                        )
+                                        if (error) setError('')
+                                      }}
+                                      className="min-w-[200px] flex-1"
+                                      buttonClassName="h-10"
+                                      wrapOptions
+                                    />
                                   </label>
                                 ) : (
                                   <div className="min-w-[160px] text-xs font-medium text-[#475569]">

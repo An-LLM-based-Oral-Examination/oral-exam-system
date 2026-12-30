@@ -1,6 +1,6 @@
 import { formatViDateTime } from '@/lib/formatViDateTime'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { CheckCircle2, CircleHelp, LoaderCircle, RefreshCw, RotateCcw, Search } from 'lucide-react'
+import { CheckCircle2, CircleHelp, LoaderCircle, RefreshCw, RotateCcw, Search, TriangleAlert } from 'lucide-react'
 import { deadLetterQueueService } from '@/services/deadLetterQueue.service'
 import type { DeadLetterQueueTask } from '@/types/deadLetterQueue.types'
 import { DialogFooter, FormDialog } from '@/design/overlays'
@@ -14,6 +14,7 @@ import { toast } from '@/components/common/toastStore'
 import { userMessage } from '@/lib/userMessage'
 import { formatDlqTaskTypeLabel } from '@/components/examination-officer/eoFormatters'
 import { eoUi } from '@/components/examination-officer/eoUi'
+import { GradingIssueDetails } from '@/components/examination-officer/GradingIssueDetails'
 import { TableRowsSkeleton } from '@/components/examination-officer/PortalVipPrimitives'
 
 const DLQ_PAGE_SIZE = 20
@@ -377,30 +378,6 @@ export function ExaminationOfficerDlqPage() {
 
   return (
     <div className={eoUi.page}>
-      <header className={eoUi.pageHeader}>
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className={eoUi.pageTitle}>Bài chấm cần xử lý</h2>
-            <span className={eoUi.bannerPill}>
-              {loading
-                ? 'Đang tải dữ liệu…'
-                : `${statusCounts.all} bài chấm · ${statusCounts.needsIntervention} cần xử lý`}
-            </span>
-          </div>
-          <p className={eoUi.pageSubtitle}>
-            Chấm lại hoặc xác nhận các bài thi chính thức gặp lỗi chấm tự động.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => void load()}
-          disabled={loading || isAnyTaskBusy}
-          className={cn(eoUi.bannerBtnOutline, 'shrink-0')}
-        >
-          <RefreshCw className={cn('size-4', loading && 'animate-spin')} /> Làm mới
-        </button>
-      </header>
-
       {error ? (
         <div
           role="alert"
@@ -419,9 +396,34 @@ export function ExaminationOfficerDlqPage() {
       ) : null}
 
       <section className={eoUi.card}>
-        <div className="space-y-3 border-b-[1.5px] border-[#7EAAD6] bg-[#F4F9FD] px-4 py-3.5 sm:px-5">
-          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-            <label className="relative block min-w-0 flex-1 sm:max-w-md">
+        <div className={cn(eoUi.cardHeader, 'space-y-3')}>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className={eoUi.contentPageIconWrap}>
+                  <TriangleAlert className={eoUi.contentPageIcon} aria-hidden="true" />
+                </span>
+                <h2 className={eoUi.contentPageTitle}>Bài chấm cần xử lý</h2>
+                <span className={eoUi.contentPagePill}>
+                  {loading
+                    ? 'Đang tải dữ liệu…'
+                    : `${statusCounts.all} bài chấm · ${statusCounts.needsIntervention} cần xử lý`}
+                </span>
+              </div>
+              <p className={eoUi.contentPageSubtitle}>
+                Chấm lại hoặc xác nhận các bài thi chính thức gặp lỗi chấm tự động.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void load()}
+              disabled={loading || isAnyTaskBusy}
+              className={cn(eoUi.contentPageActionOutline, 'shrink-0 self-start sm:self-auto')}
+            >
+              <RefreshCw className={cn('size-4', loading && 'animate-spin')} /> Làm mới
+            </button>
+          </div>
+          <label className="relative block min-w-0 sm:max-w-md">
               <span className="sr-only">Tìm kiếm theo MSSV, mã vé, mã bài nộp hoặc lỗi</span>
               <Search
                 className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-[#314D70]"
@@ -438,8 +440,9 @@ export function ExaminationOfficerDlqPage() {
                   setPageNumber(1)
                 }}
               />
-            </label>
-          </div>
+          </label>
+        </div>
+        <div className="border-b border-[#CBD8E6] bg-white px-4 py-3 sm:px-5">
           <StatusTabs
             label="Lọc trạng thái bài chấm"
             value={status}
@@ -747,8 +750,7 @@ export function ExaminationOfficerDlqPage() {
             ) : null}
             <div className={cn(eoUi.subCard, 'p-3.5 text-xs text-[#314C70]')}>
               <p className="font-semibold text-[#0F2854]">
-                {formatDlqTaskTypeLabel(resolvingTask.taskType)} · Đã thử {resolvingTask.retryCount}{' '}
-                lần
+                {formatDlqTaskTypeLabel(resolvingTask.taskType)}
               </p>
               {resolvingContext &&
               (resolvingContext.studentCode ||
@@ -770,13 +772,14 @@ export function ExaminationOfficerDlqPage() {
                   ) : null}
                 </div>
               ) : null}
-              <p className="mt-1 break-words [overflow-wrap:anywhere]">
-                {userMessage(
-                  resolvingTask.errorMessage,
-                  'Quá trình chấm tự động gặp sự cố kỹ thuật. Vui lòng thử chấm lại hoặc xử lý thủ công.',
-                )}
-              </p>
             </div>
+            <GradingIssueDetails
+              key={resolvingTask.id}
+              task={resolvingTask}
+              status={getTaskStatus(resolvingTask.status)}
+              recordedAt={formatDate(resolvingTask.createdAt)}
+              confirming
+            />
             <label
               htmlFor="eo-dlq-resolve-notes"
               className={fieldLabelClass(Boolean(resolveNotesError))}
@@ -885,16 +888,12 @@ export function ExaminationOfficerDlqPage() {
                 </dl>
               ) : null}
             </section>
-            <section className="grid gap-2">
-              <h3 className="text-sm font-semibold text-[#0F2854]">Nội dung kỹ thuật</h3>
-              <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-[#B8D0E8] bg-[#F4F9FD] p-3.5 font-mono text-xs leading-relaxed text-[#314C70] [overflow-wrap:anywhere]">
-                {viewingTask.errorMessage || 'Không có nội dung lỗi được lưu.'}
-              </pre>
-            </section>
-            <p className="text-xs text-[#526D8F]">
-              Mã DLQ: <span className="break-all font-mono">{viewingTask.id}</span> · Lần thử{' '}
-              {viewingTask.retryCount} · {formatDate(viewingTask.createdAt)}
-            </p>
+            <GradingIssueDetails
+              key={viewingTask.id}
+              task={viewingTask}
+              status={getTaskStatus(viewingTask.status)}
+              recordedAt={formatDate(viewingTask.createdAt)}
+            />
           </div>
         ) : null}
       </FormDialog>

@@ -278,13 +278,13 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
     expect(keepFiveBtn).toBeEnabled()
 
     // Cross-course busy staff (proc-1 / exam-1) must NEVER be auto-picked into room 1
-    const firstRoomProctorSelect = screen.getByLabelText(/Giám thị phòng 1/i) as HTMLSelectElement
-    const firstRoomExaminerSelect = screen.getByLabelText(/Giám khảo phòng 1/i) as HTMLSelectElement
-    expect(firstRoomProctorSelect.value).toBe('proc-2')
-    expect(firstRoomExaminerSelect.value).toBe('exam-2')
+    const firstRoomProctorSelect = screen.getByRole('button', { name: /Giám thị phòng 1/i })
+    const firstRoomExaminerSelect = screen.getByRole('button', { name: /Giám khảo phòng 1/i })
+    expect(firstRoomProctorSelect).toHaveTextContent('Giám thị Rảnh')
+    expect(firstRoomExaminerSelect).toHaveTextContent('Giám khảo Rảnh')
     // Room 2 has no genuinely free staff left -> stays blank with inline hint instead of picking busy staff
-    const secondRoomProctorSelect = screen.getByLabelText(/Giám thị phòng 2/i) as HTMLSelectElement
-    expect(secondRoomProctorSelect.value).toBe('')
+    const secondRoomProctorSelect = screen.getByRole('button', { name: /Giám thị phòng 2/i })
+    expect(secondRoomProctorSelect).toHaveTextContent('Chọn Giám thị')
     expect(
       screen.getAllByText(/Không còn Giám thị rảnh trong khung giờ này/i).length,
     ).toBeGreaterThan(0)
@@ -490,6 +490,22 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
     vi.mocked(officialExamService.createShift).mockResolvedValue(
       makeShift({ id: 'new-ca2', sessionId: 'session-fe-existing', shiftName: 'Ca 2' }),
     )
+    vi.mocked(officialExamService.previewCandidateImport).mockResolvedValue({
+      sessionId: 'session-fe-existing',
+      examAttemptType: 'FE',
+      mode: 'APPEND',
+      totalRows: 1,
+      validCount: 1,
+      invalidCount: 0,
+      duplicateCount: 0,
+      canCommit: true,
+      existingCandidateCount: 20,
+      projectedTotalCandidates: 21,
+      maxStudentsPerRoom: 24,
+      recommendedTotalRooms: 1,
+      issues: [],
+      rows: [],
+    })
 
     render(
       <MemoryRouter initialEntries={['/examination-officer/exams?course=course-1']}>
@@ -506,8 +522,29 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
     await waitFor(() => expect(openBtn).toBeEnabled())
     fireEvent.click(openBtn)
 
-    // Advance from Step 1 -> Step 2 (both FE and RE exist, so openCreateShift defaults to FE)
-    fireEvent.click(await screen.findByRole('button', { name: /Tiếp tục/i }))
+    // The wizard must require a valid roster before proceeding to shift configuration.
+    const step1Continue = await screen.findByRole('button', {
+      name: /Tiếp tục: Cấu hình ca & phòng/i,
+    })
+    expect(step1Continue).toBeDisabled()
+
+    const candidateFile = new File(['student_code\nSE180001'], 'candidates.csv', {
+      type: 'text/csv',
+    })
+    fireEvent.change(screen.getByLabelText('Chọn tệp Excel danh sách thí sinh'), {
+      target: { files: [candidateFile] },
+    })
+    await waitFor(() =>
+      expect(officialExamService.previewCandidateImport).toHaveBeenCalledWith(
+        'session-fe-existing',
+        candidateFile,
+        'APPEND',
+      ),
+    )
+    await waitFor(() => expect(step1Continue).toBeEnabled())
+
+    // Advance from Step 1 -> Step 2 (both FE and RE exist, so openCreateShift defaults to FE).
+    fireEvent.click(step1Continue)
     expect(await screen.findByDisplayValue('Ca 2')).toBeInTheDocument()
 
     // Wait for busy schedules & staff pools
@@ -550,44 +587,63 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
     })
 
     vi.mocked(officialExamService.reorganizeSessionShifts).mockImplementation(async (_sid, req) => {
-      if (req.operation === 'MERGE_INTO_SHIFT' && (!req.roomOverrides || req.roomOverrides.length === 0)) {
-        return {
-          sessionId: 'session-1',
-          operation: 'MERGE_INTO_SHIFT',
-          dryRun: req.dryRun,
-          affectedShiftCount: 1,
-          movedStudentCount: 0,
-          returnedToWaitingCount: 0,
-          clearedDraftPaperTicketCount: 3,
-          cancelledInsteadOfDeletedCount: 0,
-          deletedShiftCount: 0,
-          requiresAdditionalExamSets: false,
-          currentRequiredSetCount: 2,
-          minimumRequiredSetCount: 1,
-          conflicts: [
-            {
-              shiftId: 'shift-ca2',
-              field: 'roomLab',
-              message: 'Phòng 101 đã được dùng ở Ca 1.',
-              suggestedRoomLab: 'Phòng 102',
-              suggestedProctorUserId: 'proc-2',
-              suggestedExaminerUserId: 'exam-2',
-            },
-          ],
-          roomPreviews: [
-            {
-              shiftId: 'shift-ca2',
-              shiftName: 'Ca 1',
-              roomLab: 'Phòng 101',
-              startTime: ca1.startTime,
-              endTime: ca1.endTime,
-              maxSeatsBefore: 24,
-              maxSeatsAfter: 24,
-              assignedBefore: 10,
-              assignedAfter: 10,
-              action: 'MOVED',
-            },
-          ],
+      if (req.operation === 'MERGE_INTO_SHIFT') {
+        const sourceOverride = req.roomOverrides?.find((item) => item.shiftId === ca2.id)
+        const conflicts = []
+        if (!['Lab 501', 'Phòng 102'].includes(sourceOverride?.roomLab ?? '')) {
+          conflicts.push({
+            shiftId: ca2.id,
+            field: 'roomLab',
+            message: 'Phòng 101 đã được dùng ở Ca 1.',
+            suggestedRoomLab: 'Phòng 102',
+          })
+        }
+        if (sourceOverride?.proctorUserId !== 'proc-2') {
+          conflicts.push({
+            shiftId: ca2.id,
+            field: 'proctorUserId',
+            message: "Giám thị 'Giám thị 1' đang bận ở ca 'Ca 1' tại Phòng 101.",
+            suggestedProctorUserId: 'proc-2',
+          })
+        }
+        if (sourceOverride?.examinerUserId !== 'exam-2') {
+          conflicts.push({
+            shiftId: ca2.id,
+            field: 'examinerUserId',
+            message: "Giám khảo 'Giám khảo 1' đang bận ở ca 'Ca 1' tại Phòng 101.",
+            suggestedExaminerUserId: 'exam-2',
+          })
+        }
+        if (conflicts.length > 0) {
+          return {
+            sessionId: 'session-1',
+            operation: 'MERGE_INTO_SHIFT',
+            dryRun: req.dryRun,
+            affectedShiftCount: 1,
+            movedStudentCount: 0,
+            returnedToWaitingCount: 0,
+            clearedDraftPaperTicketCount: 3,
+            cancelledInsteadOfDeletedCount: 0,
+            deletedShiftCount: 0,
+            requiresAdditionalExamSets: false,
+            currentRequiredSetCount: 2,
+            minimumRequiredSetCount: 1,
+            conflicts,
+            roomPreviews: [
+              {
+                shiftId: 'shift-ca2',
+                shiftName: 'Ca 1',
+                roomLab: sourceOverride?.roomLab ?? 'Phòng 101',
+                startTime: ca1.startTime,
+                endTime: ca1.endTime,
+                maxSeatsBefore: 24,
+                maxSeatsAfter: 24,
+                assignedBefore: 10,
+                assignedAfter: 10,
+                action: 'MOVED',
+              },
+            ],
+          }
         }
       }
       return {
@@ -646,9 +702,40 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
 
     expect(await screen.findByText(/Phòng 101 đã được dùng ở Ca 1/i)).toBeInTheDocument()
     expect(screen.getByText(/gỡ mã đề nháp trên/i)).toBeInTheDocument()
+    expect(screen.getAllByText('Trùng phòng trong cùng ca thi.')).toHaveLength(1)
+    expect(screen.getByText('Trùng giám thị trong cùng ca thi.')).toBeInTheDocument()
+    expect(screen.queryByText('Giám khảo đang bận ở ca khác.')).not.toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('Còn 3 xung đột cần xử lý')
 
     const confirmBtn = screen.getByRole('button', { name: /Xác nhận dồn sang ca đích/i })
     expect(confirmBtn).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: /Phòng thi cho Ca 2/ }))
+    fireEvent.click(await screen.findByRole('option', { name: /Nhập tên phòng khác/ }))
+    fireEvent.change(screen.getByRole('textbox', { name: /Phòng thi cho Ca 2/ }), {
+      target: { value: 'Lab 501' },
+    })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Còn 2 xung đột cần xử lý')
+    expect(screen.getByText('Trùng giám thị trong cùng ca thi.')).toBeInTheDocument()
+    expect(screen.queryByText('Trùng phòng trong cùng ca thi.')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Giám thị cho Ca 2/ }))
+    fireEvent.click(await screen.findByRole('option', { name: /Giám thị 2/ }))
+    expect(screen.queryByText('Trùng giám thị trong cùng ca thi.')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Giám khảo cho Ca 2/ }))
+    fireEvent.click(await screen.findByRole('option', { name: /Giám khảo 2/ }))
+    await waitFor(() => expect(confirmBtn).toBeEnabled())
+    expect(officialExamService.reorganizeSessionShifts).toHaveBeenLastCalledWith(
+      'session-1',
+      expect.objectContaining({
+        dryRun: true,
+        roomOverrides: [
+          { shiftId: ca2.id, roomLab: 'Lab 501', proctorUserId: 'proc-2', examinerUserId: 'exam-2' },
+        ],
+      }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: /Hoàn tác thay đổi/ }))
+    expect(confirmBtn).toBeDisabled()
+    expect(await screen.findByText(/Phòng 101 đã được dùng ở Ca 1/i)).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /Tự đổi sang phòng & nhân sự rảnh/i }))
 
@@ -789,7 +876,7 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
     expect(onClose).toHaveBeenCalled()
   })
 
-  it('CandidateRosterImportPanel renders amber "Ngoài lớp học phần" pill and summary warning banner for out-of-class valid students (D7)', async () => {
+  it('blocks the entire roster when one student is outside the class', async () => {
     vi.mocked(officialExamService.getSessionCandidates).mockResolvedValue({
       sessionId: 'session-1',
       examAttemptType: 'FE',
@@ -805,15 +892,15 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
       examAttemptType: 'FE',
       mode: 'REPLACE',
       totalRows: 2,
-      validCount: 2,
-      invalidCount: 0,
+      validCount: 1,
+      invalidCount: 1,
       duplicateCount: 0,
-      canCommit: true,
+      canCommit: false,
       existingCandidateCount: 0,
-      projectedTotalCandidates: 2,
+      projectedTotalCandidates: 1,
       maxStudentsPerRoom: 24,
       recommendedTotalRooms: 1,
-      issues: [],
+      issues: [{ sourceRow: 3, message: 'Ngoài lớp học phần' }],
       rows: [
         {
           sourceRow: 2,
@@ -834,8 +921,8 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
           email: 'sv2@fpt.edu.vn',
           isEnrolledInSemester: false,
           alreadyInSession: false,
-          isValid: true,
-          issues: [],
+          isValid: false,
+          issues: ['Ngoài lớp học phần'],
         },
       ],
     })
@@ -852,18 +939,11 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
     const mockFile = new File(['SE180001\nSE180002'], 'roster.csv', { type: 'text/csv' })
     fireEvent.change(fileInput, { target: { files: [mockFile] } })
 
-    await waitFor(() =>
-      expect(
-        screen
-          .getAllByRole('status')
-          .some((el) =>
-            /1\/2 thí sinh không thuộc lớp học phần môn này trong học kỳ/i.test(
-              el.textContent ?? '',
-            ),
-          ),
-      ).toBe(true),
-    )
-    expect(screen.getByText('Ngoài lớp học phần')).toBeInTheDocument()
+    expect(
+      await screen.findByText(/Chỉnh sửa tệp Excel\/CSV và tải lại để tiếp tục/i),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Xác nhận lưu/i })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: /Tất cả/i }))
     const inClassRow = screen.getByText('SE180001').closest('tr')
     expect(inClassRow).not.toBeNull()
     expect(within(inClassRow!).getByText('Hợp lệ')).toBeInTheDocument()
@@ -900,7 +980,52 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
     expect(screen.queryByRole('button', { name: /Quay lại Bước 2 · Tạo Ca thi/i })).not.toBeInTheDocument()
   })
 
-  it('ExaminationOfficerExamDetailPage shows Shift Group containers, >5 rooms advisory, D9.1 distribution badges, evictOverflowToWaitingList checkbox, and Step 5 D9.2 banners', async () => {
+  it.each([
+    ['Fall 2026', 'FA26', 'Fall 2026 (FA26)'],
+    ['', 'FA26', 'FA26'],
+    ['Fall 2026', '', 'Fall 2026'],
+    ['', '', 'Chưa xác định học kỳ'],
+  ])('uses semester metadata in the shift dialog for name "%s" and code "%s"', async (name, code, expected) => {
+    const semesterId = '00000000-0000-0000-0000-000000000007'
+    vi.mocked(classService.listSemesters).mockResolvedValue([
+      { id: semesterId, name, code, startDate: '2026-09-01', endDate: '2026-12-31', isActive: true },
+    ])
+    vi.mocked(officialExamService.getSessions).mockResolvedValue([
+      {
+        id: 'session-1',
+        courseId: 'course-1',
+        courseCode: 'ENT101',
+        semesterId,
+        title: 'ENT101 · FE Fall 2099',
+        examAttemptType: 'FE',
+        examDate: '2099-10-10',
+        examDistributionMode: 'SHARED_PER_SHIFT',
+        hasFollowUp: false,
+        maxFollowUpQuestions: 0,
+        examInputMode: 'VoiceOnly',
+        transcriptBufferSeconds: 60,
+        status: 'scheduled',
+        candidateCount: 130,
+        allocatedCandidateCount: 120,
+      },
+    ])
+    vi.mocked(officialExamService.getShifts).mockResolvedValue([])
+    vi.mocked(officialExamService.getExamSets).mockResolvedValue([])
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/exams/session-1?step=2']}>
+        <Routes>
+          <Route path="/examination-officer/exams/:sessionId" element={<ExaminationOfficerExamDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: /Thêm ca/ }))
+    const dialog = await screen.findByRole('dialog')
+    await waitFor(() => expect(dialog).toHaveTextContent(`ENT101 · ${expected} · Thi lần 1 (FE)`))
+    expect(dialog).not.toHaveTextContent(semesterId)
+    expect(classService.listSemesters).toHaveBeenCalledTimes(1)
+  })
+
+  it('ExaminationOfficerExamDetailPage hides the Step 2 distribution badge and shows shift groups, >5 rooms advisory, evictOverflowToWaitingList checkbox, and Step 5 D9.2 banners', async () => {
     const sixRooms = Array.from({ length: 6 }, (_, idx) =>
       makeShift({
         id: `ca1-r${idx + 1}`,
@@ -983,12 +1108,12 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
       </MemoryRouter>,
     )
 
-    // D9.1 Distribution badge on Step 2
+    expect(await screen.findByRole('heading', { name: 'Bước 2 · Ca & Phòng thi' })).toBeInTheDocument()
     expect(
-      await screen.findByText('ENT/PEN · Chung 1 đề/ca · Khác đề giữa các ca'),
-    ).toBeInTheDocument()
+      screen.queryByText('ENT/PEN · Chung 1 đề/ca · Khác đề giữa các ca'),
+    ).not.toBeInTheDocument()
     // Shift Group Container header & >5 rooms advisory banner
-    expect(screen.getByText(/Ca 1 · .*6 phòng · 120\/144 ghế/i)).toBeInTheDocument()
+    expect(await screen.findByText(/Ca 1 · .*6 phòng · 120\/144 ghế/i)).toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: /Tách phần vượt 5 phòng sang Ca kế tiếp/i }),
     ).toBeInTheDocument()
@@ -1278,14 +1403,14 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
     )
 
     // Switch group selector to Ca 2 -> Edit Room on editableRoom blocks cross-course < 15m turnaround and out-of-semester date
-    fireEvent.change(screen.getByLabelText(/Ca thi cần xem/i), { target: { value: 'Ca 2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Ca thi cần xem' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Ca 2' }))
     const editBtn = await screen.findByRole('button', { name: 'Chỉnh sửa phòng và lịch' })
     fireEvent.click(editBtn)
     const editDialog = await screen.findByRole('dialog', { name: /Chỉnh sửa phòng và lịch/i })
 
-    fireEvent.change(within(editDialog).getByLabelText(/Tên phòng/i), {
-      target: { value: 'Phòng 101' },
-    })
+    fireEvent.click(within(editDialog).getByRole('button', { name: 'Phòng thi' }))
+    fireEvent.click(await screen.findByRole('option', { name: /Phòng 101/ }))
     fireEvent.click(within(editDialog).getByRole('button', { name: /Lưu cập nhật phòng/i }))
     expect(
       await within(editDialog).findByText(/chưa đủ 15 phút chuyển ca/i),
@@ -1293,9 +1418,8 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
     expect(officialExamService.updateShift).not.toHaveBeenCalled()
 
     // Restore valid room, then test semester date bounds guard
-    fireEvent.change(within(editDialog).getByLabelText(/Tên phòng/i), {
-      target: { value: 'Phòng 202' },
-    })
+    fireEvent.click(within(editDialog).getByRole('button', { name: 'Phòng thi' }))
+    fireEvent.click(await screen.findByRole('option', { name: /Phòng 202/ }))
     fireEvent.change(within(editDialog).getByLabelText(/Bắt đầu/i), {
       target: { value: '2100-02-01T08:00' },
     })
@@ -1375,11 +1499,12 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
     // Ignores otherSessionCa8 -> suggests Ca 2 instead of Ca 9
     expect(screen.getByDisplayValue('Ca 2')).toBeInTheDocument()
     // Auto-pick skips proc-1 (within < 15m turnaround of 02:20 -> 02:30), picks proc-2, while exam-1 is allowed because Examiner is not blocked by turnaround gap
-    expect((screen.getByLabelText(/Giám thị phòng 1/i) as HTMLSelectElement).value).toBe('proc-2')
-    expect((screen.getByLabelText(/Giám khảo phòng 1/i) as HTMLSelectElement).value).toBe('exam-1')
+    expect(screen.getByRole('button', { name: /Giám thị phòng 1/i })).toHaveTextContent('Giám thị 2')
+    expect(screen.getByRole('button', { name: /Giám khảo phòng 1/i })).toHaveTextContent('Giám khảo 1')
 
     // Manually enter room Phòng 301 (ends 02:20 vs starts 02:30 -> 10m < 15m) -> blocked on submit
-    fireEvent.change(screen.getByLabelText('Tên phòng 1'), { target: { value: 'Phòng 301' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Tên phòng 1' }))
+    fireEvent.click(await screen.findByRole('option', { name: /Phòng 301/ }))
     fireEvent.click(screen.getByRole('button', { name: /Tạo Ca 2 và 1 phòng/i }))
     expect(
       await screen.findByText(/chưa đủ 15 phút chuyển ca/i),
@@ -1413,9 +1538,9 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
       />,
     )
 
-    expect((screen.getByLabelText(/Giám khảo phòng 1/i) as HTMLSelectElement).value).toBe('exam-1')
-    expect((screen.getByLabelText(/Giám khảo phòng 2/i) as HTMLSelectElement).value).toBe('exam-2')
-    expect((screen.getByLabelText(/Giám khảo phòng 3/i) as HTMLSelectElement).value).toBe('exam-1')
+    expect(screen.getByRole('button', { name: /Giám khảo phòng 1/i })).toHaveTextContent('Giám khảo 1')
+    expect(screen.getByRole('button', { name: /Giám khảo phòng 2/i })).toHaveTextContent('Giám khảo 2')
+    expect(screen.getByRole('button', { name: /Giám khảo phòng 3/i })).toHaveTextContent('Giám khảo 1')
 
     // P1 #7: groupShiftsIntoShiftGroups keeps canonical originalStartTime/originalEndTime for MERGE_INTO_SHIFT
     const extendedRoom = makeShift({

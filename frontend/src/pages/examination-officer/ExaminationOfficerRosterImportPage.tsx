@@ -1,6 +1,6 @@
 import { formatViDateTime } from '@/lib/formatViDateTime'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, RefreshCw } from 'lucide-react'
+import { ArrowLeft, FileText, RefreshCw } from 'lucide-react'
 import { Link, useParams } from 'react-router-dom'
 import { officialExamService } from '@/services/officialExam.service'
 import type { ExamSet, ExamShift, OfficialExamSession } from '@/types/officialExam.types'
@@ -114,13 +114,18 @@ export function ExaminationOfficerRosterImportPage() {
 
   return (
     <div className={eoUi.page}>
-      <header className={eoUi.pageHeader}>
-        <div className="min-w-0">
-          <h2 className={eoUi.pageTitle}>Nhập danh sách và phát vé hàng loạt</h2>
-          <p className={eoUi.pageSubtitle}>{shiftDescription}</p>
+      <header className={eoUi.contentPageHeader}>
+        <div className="min-w-0 space-y-1">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className={eoUi.contentPageIconWrap}>
+              <FileText className={eoUi.contentPageIcon} aria-hidden="true" />
+            </span>
+            <h2 className={eoUi.contentPageTitle}>Nhập danh sách và phát vé hàng loạt</h2>
+          </div>
+          <p className={eoUi.contentPageSubtitle}>{shiftDescription}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Link to={backHref} className={eoUi.bannerBtnOutline}>
+          <Link to={backHref} className={eoUi.contentPageActionOutline}>
             <ArrowLeft className="size-4" />{' '}
             {resolvedSessionId ? 'Quay lại chi tiết đợt thi' : 'Quay lại danh sách kỳ thi'}
           </Link>
@@ -128,7 +133,7 @@ export function ExaminationOfficerRosterImportPage() {
             type="button"
             onClick={() => void loadShift()}
             disabled={isLoading}
-            className={eoUi.bannerBtnOutline}
+            className={eoUi.contentPageActionOutline}
           >
             <RefreshCw className={isLoading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới ca thi
           </button>

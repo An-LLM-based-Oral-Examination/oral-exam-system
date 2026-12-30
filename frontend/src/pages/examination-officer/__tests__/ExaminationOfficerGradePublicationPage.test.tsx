@@ -125,6 +125,24 @@ describe('ExaminationOfficerGradePublicationPage', () => {
     expect(publishGrades).not.toHaveBeenCalled()
   })
 
+  it('requires explicit consent for early publication and never retries a second conflict', async () => {
+    const conflict = { status: 409, errorCode: 'EARLY_PARTIAL_PUBLISH_CONFIRMATION_REQUIRED',
+      detail: 'Còn phòng chưa kết thúc.' }
+    publishGrades.mockRejectedValueOnce(conflict).mockRejectedValueOnce(conflict).mockRejectedValueOnce(conflict)
+    renderGradePage()
+    await screen.findByText('SE170001 · Nguyen Van A')
+    for (const cancel of [true, false]) {
+      fireEvent.click(screen.getByRole('button', { name: 'Công bố điểm' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Xác nhận công bố điểm' }))
+      const confirm = await screen.findByRole('button', { name: 'Xác nhận công bố sớm' })
+      expect(publishGrades).toHaveBeenLastCalledWith('shift-grade-1')
+      fireEvent.click(cancel ? screen.getByRole('button', { name: 'Hủy' }) : confirm)
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+      expect(publishGrades).toHaveBeenCalledTimes(cancel ? 1 : 3)
+    }
+    expect(publishGrades).toHaveBeenLastCalledWith('shift-grade-1', { confirmEarlyPartialPublish: true })
+  })
+
   it('publishes via ConfirmDialog (zero window.confirm) and preserves ĐÃ CÔNG BỐ across F5 remount', async () => {
     const confirmSpy = vi.spyOn(window, 'confirm')
     const firstRender = renderGradePage()

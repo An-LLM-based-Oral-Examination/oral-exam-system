@@ -203,9 +203,12 @@ describe('MF-04 Prep & Setup Audit Regressions (FE)', () => {
 
     // Ended shift must be excluded from transfer target options
     fireEvent.click(editBtn)
-    const select = screen.getByLabelText(/Chuyển phòng/i)
-    const optionValues = Array.from(select.querySelectorAll('option')).map((opt) => opt.value)
-    expect(optionValues).toEqual(['shift-delayed', 'shift-valid-2'])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Chuyển phòng cho sinh viên SE181001' }),
+    )
+    expect(await screen.findByRole('option', { name: /Lab 301 · Ca trễ/ })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /Lab 303 · Ca 2/ })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /Lab 302 · Ca đã hết giờ/ })).not.toBeInTheDocument()
 
     // Switching to an ended unopened shift hides Edit & Remove
     rerender(
@@ -221,6 +224,55 @@ describe('MF-04 Prep & Setup Audit Regressions (FE)', () => {
     expect(await screen.findByText('SE181001')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Sửa$/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Gỡ$/i })).not.toBeInTheDocument()
+  })
+
+  it('shows Vietnamese room errors inline and blocks invalid capacity without browser tooltips', () => {
+    render(
+      <BatchShiftCreatorModal open sessionId="session-1" defaultExamDate="2099-11-20"
+        recommendedRooms={1} proctors={[]} examiners={[]} onClose={vi.fn()} onCreated={vi.fn()} />,
+    )
+    const seats = screen.getByLabelText('Sức chứa phòng 1')
+    expect(seats.closest('form')).toHaveAttribute('novalidate')
+    for (const value of ['0', '1.5', '41']) {
+      fireEvent.change(seats, { target: { value } })
+      expect(seats).toHaveAccessibleDescription('Nhập số ghế nguyên từ 1 đến 40.')
+    }
+    fireEvent.click(screen.getByRole('button', { name: /Tạo Ca \d+ và \d+ phòng/i }))
+    expect(screen.getByText('Vui lòng chọn giám thị.')).toBeVisible()
+    expect(screen.getByText('Vui lòng chọn giám khảo.')).toBeVisible()
+    fireEvent.change(seats, { target: { value: '40' } })
+    expect(screen.queryByText(/Nhập số ghế nguyên/)).not.toBeInTheDocument()
+    expect(officialExamService.batchOpenShifts).not.toHaveBeenCalled()
+  })
+
+  it('shows only the inline time warning and prevents submission until the end follows the start', () => {
+    render(
+      <BatchShiftCreatorModal
+        open
+        sessionId="session-1"
+        defaultExamDate="2099-11-20"
+        recommendedRooms={1}
+        proctors={[]}
+        examiners={[]}
+        onClose={vi.fn()}
+        onCreated={vi.fn()}
+      />,
+    )
+    const start = screen.getByLabelText(/Giờ bắt đầu nhóm ca/i)
+    const end = screen.getByLabelText(/Giờ kết thúc nhóm ca/i)
+    const submit = screen.getByRole('button', { name: /Tạo Ca \d+ và \d+ phòng/i })
+    fireEvent.change(start, { target: { value: '2099-11-20T10:00' } })
+    for (const time of ['09:00', '10:00']) {
+      fireEvent.change(end, { target: { value: `2099-11-20T${time}` } })
+      expect(submit).toBeDisabled()
+      fireEvent.submit(start.closest('form')!)
+      expect(screen.getByText('Giờ kết thúc phải sau giờ bắt đầu.')).toBeVisible()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      expect(officialExamService.batchOpenShifts).not.toHaveBeenCalled()
+    }
+    fireEvent.change(end, { target: { value: '2099-11-20T11:00' } })
+    expect(submit).toBeEnabled()
+    expect(screen.queryByText('Giờ kết thúc phải sau giờ bắt đầu.')).not.toBeInTheDocument()
   })
 
   it('#217-🟡7: BatchShiftCreatorModal blocks submitting under 45 minutes and shows advisory warning when shorter than blueprintDurationMinutes', async () => {

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { AlertTriangle, ChevronDown, LoaderCircle, UserCog } from 'lucide-react'
-import './reassignStaff.css'
+import { AlertTriangle, LoaderCircle, UserCog } from 'lucide-react'
 import { officialExamService } from '@/services/officialExam.service'
+import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import type { ShiftStaffCandidate } from '@/services/course.service'
 import type { ExamShift, ReassignExamShiftStaffResponse } from '@/types/officialExam.types'
 import { DialogFooter, FormDialog } from '@/design/overlays'
@@ -102,7 +102,6 @@ function StaffField({
   conflicts: Map<string, string>
   onChange: (value: string) => void
 }) {
-  const selected = candidates.find((item) => item.userId === value)
   const conflict = conflicts.get(value)
   const role = id === 'reassign-shift-proctor' ? 'Giám thị' : 'Giám khảo'
   const statusId = id + '-status'
@@ -118,61 +117,27 @@ function StaffField({
         </span>
       </label>
       <div className="min-w-0">
-        <div className="relative">
-          <select
-            id={id}
-            title={[selected?.fullName, selected?.detail].filter(Boolean).join(' · ')}
-            value={value}
-            disabled={disabled}
-            onKeyDown={(event) => {
-              if (
-                event.key === 'Escape' &&
-                globalThis.CSS?.supports?.('selector(select:open)') &&
-                event.currentTarget.matches(':open')
-              )
-                event.stopPropagation()
-            }}
-            onChange={(event) => onChange(event.target.value)}
-            aria-describedby={statusId}
-            className="eo-staff-select h-14 w-full cursor-pointer appearance-none rounded-xl border border-blue-300 bg-white px-3 text-transparent focus-visible:outline-2 focus-visible:outline-blue-700 disabled:cursor-not-allowed disabled:bg-slate-100"
-          >
-            <option value="">Chọn {role}</option>
-            {[false, true].map((isBusy) => {
-              const group = candidates.filter((item) => conflicts.has(item.userId) === isBusy)
-              return group.length ? (
-                <optgroup
-                  key={String(isBusy)}
-                  label={isBusy ? 'Trùng lịch' : 'Chưa ghi nhận trùng lịch'}
-                >
-                  {group.map((candidate) => (
-                    <option
-                      key={candidate.userId}
-                      value={candidate.userId}
-                      disabled={candidate.userId === excludedId}
-                    >
-                      {candidate.fullName}
-                      {candidate.detail ? ' · ' + candidate.detail : ''}
-                    </option>
-                  ))}
-                </optgroup>
-              ) : null
-            })}
-          </select>
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 flex items-center justify-between gap-2 px-3"
-          >
-            <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
-              <div className="truncate font-semibold">{selected?.fullName || 'Chọn ' + role}</div>
-              {selected?.detail && (
-                <div className="min-w-0 truncate text-right text-xs text-slate-600">
-                  {selected.detail}
-                </div>
-              )}
-            </div>
-            {!disabled && <ChevronDown className="size-4 shrink-0 text-blue-800" />}
-          </div>
-        </div>
+        <FilterDropMenu
+          id={id}
+          label={label}
+          ariaDescribedBy={statusId}
+          value={value}
+          disabled={disabled}
+          options={[
+            { value: '', label: `Chọn ${role}` },
+            ...candidates.map((candidate) => ({
+              value: candidate.userId,
+              label: `${candidate.fullName}${candidate.detail ? ` · ${candidate.detail}` : ''}`,
+              description: conflicts.has(candidate.userId)
+                ? `Trùng lịch · ${conflicts.get(candidate.userId)}`
+                : 'Chưa ghi nhận trùng lịch',
+              disabled: candidate.userId === excludedId,
+            })),
+          ]}
+          onChange={onChange}
+          buttonClassName="h-14 py-2 font-semibold"
+          wrapOptions
+        />
         <div
           id={statusId}
           aria-live="polite"
