@@ -1638,6 +1638,16 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("character varying(16)")
                         .HasColumnName("roleplay_response_mode");
 
+                    b.Property<int>("RoleplayRetryAttempts")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("roleplay_retry_attempts")
+                        .HasDefaultValue(0);
+
+                    b.Property<string>("PendingRoleplayPrompt")
+                        .HasColumnType("text")
+                        .HasColumnName("pending_roleplay_prompt");
+
                     b.Property<bool>("RoleplaySpeakSlowly")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")

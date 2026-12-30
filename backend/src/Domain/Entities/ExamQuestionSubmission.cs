@@ -16,6 +16,9 @@ public partial class ExamQuestionSubmission
     // Pinned at delivery. A missing mode identifies legacy, bounded follow-ups.
     public string? RoleplayResponseMode { get; set; }
     public string? GeneratedFollowUpAudioObjectKey { get; set; }
+    public int RoleplayRetryAttempts { get; set; }
+    // Server-only checkpoint. Never project an unfinished Audio Only reply to the client.
+    public string? PendingRoleplayPrompt { get; set; }
     public bool RoleplaySpeakSlowly { get; set; }
     public string RoleplayPlaybackState { get; set; } = "NOT_PLAYED";
     public DateTime? RoleplayAudioAttemptedAt { get; set; }

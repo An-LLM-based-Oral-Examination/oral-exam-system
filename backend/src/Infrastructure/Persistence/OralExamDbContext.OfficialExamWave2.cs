@@ -201,6 +201,8 @@ public partial class OralExamDbContext
             entity.Property(e => e.FollowUpPrompt).HasColumnName("follow_up_prompt");
             entity.Property(e => e.RoleplayResponseMode).HasColumnName("roleplay_response_mode").HasMaxLength(16);
             entity.Property(e => e.GeneratedFollowUpAudioObjectKey).HasColumnName("generated_follow_up_audio_object_key").HasMaxLength(512);
+            entity.Property(e => e.RoleplayRetryAttempts).HasColumnName("roleplay_retry_attempts").HasDefaultValue(0);
+            entity.Property(e => e.PendingRoleplayPrompt).HasColumnName("pending_roleplay_prompt");
             entity.Property(e => e.RoleplaySpeakSlowly).HasColumnName("roleplay_speak_slowly").HasDefaultValue(false);
             entity.Property(e => e.RoleplayPlaybackState).HasColumnName("roleplay_playback_state").HasMaxLength(16).HasDefaultValue("NOT_PLAYED");
             entity.Property(e => e.RoleplayAudioAttemptedAt).HasColumnName("roleplay_audio_attempted_at");
