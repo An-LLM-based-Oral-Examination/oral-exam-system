@@ -90,6 +90,9 @@ public sealed class SubmitPracticeAnswerCommandHandler : IRequestHandler<SubmitP
 
         var targetQuestion = await _context.PracticeQuestions
             .AsNoTracking()
+            .Include(q => q.QuestionType)
+            .Include(q => q.Items)
+            .AsSplitQuery()
             .FirstOrDefaultAsync(q => q.Id == request.QuestionId, cancellationToken);
 
         if (targetQuestion == null || targetQuestion.CourseId != session.CourseId || !targetQuestion.IsActive || targetQuestion.IsDeleted)
@@ -108,12 +111,28 @@ public sealed class SubmitPracticeAnswerCommandHandler : IRequestHandler<SubmitP
             .Select(c => (string?)c.ExamInputMode)
             .FirstOrDefaultAsync(cancellationToken) ?? session.Course?.ExamInputMode;
 
-        if (CourseLearningPolicyHelper.IsVoiceOnly(courseExamInputMode) &&
-            !string.IsNullOrWhiteSpace(request.AnswerText) &&
-            !TranscriptHelper.IsVerifiedServerTranscript(request.AnswerText, request.StudentId))
+        var (resolvedModality, modalityError) = PracticeQuestionDtoHelper.ResolveAndValidateSubmissionModalityAndItem(
+            targetQuestion,
+            request.QuestionItemId,
+            request.InputModality,
+            request.AnswerText,
+            request.StudentId,
+            courseExamInputMode,
+            allowClozePerItem: true);
+
+        if (modalityError is not null)
+        {
+            return Result<(Guid AnswerId, GradingTask Task)>.Failure(modalityError);
+        }
+
+        var questionArchetype = targetQuestion.QuestionType?.ArchetypeCode ?? QuestionArchetype.OralStandard;
+        if (request.IsFollowUp &&
+            (request.QuestionItemId.HasValue ||
+             QuestionArchetype.ForbidsFollowUp(questionArchetype) ||
+             string.Equals(questionArchetype, QuestionArchetype.StimulusMultiOral, StringComparison.OrdinalIgnoreCase)))
         {
             return Result<(Guid AnswerId, GradingTask Task)>.Failure(
-                "VOICE_ONLY_MODE: Môn học này cấu hình chỉ thu giọng nói (VoiceOnly), không cho phép nhập hoặc chỉnh sửa văn bản thủ công.");
+                "VALIDATION: ARCHETYPE_FOLLOW_UP_FORBIDDEN: Dạng bài này không hỗ trợ câu hỏi phụ (Follow-up).");
         }
 
         // 2. Validate Duplicate / Follow-Up Boundary
@@ -126,10 +145,26 @@ public sealed class SubmitPracticeAnswerCommandHandler : IRequestHandler<SubmitP
             }
 
             var existingMainAnswer = await _context.PracticeAnswers
-                .AnyAsync(a => a.SessionId == request.SessionId && a.QuestionId == request.QuestionId && !a.IsFollowUp, cancellationToken);
+                .AnyAsync(a => a.SessionId == request.SessionId &&
+                               a.QuestionId == request.QuestionId &&
+                               a.QuestionItemId == request.QuestionItemId &&
+                               !a.IsFollowUp, cancellationToken);
             if (existingMainAnswer)
             {
                 return Result<(Guid AnswerId, GradingTask Task)>.Failure("CONFLICT: Câu trả lời chính cho câu hỏi này đã được nộp trước đó.");
+            }
+
+            var hasOppositeGranularity = await _context.PracticeAnswers
+                .AnyAsync(a => a.SessionId == request.SessionId &&
+                               a.QuestionId == request.QuestionId &&
+                               !a.IsFollowUp &&
+                               (request.QuestionItemId.HasValue
+                                   ? a.QuestionItemId == null
+                                   : a.QuestionItemId != null), cancellationToken);
+            if (hasOppositeGranularity)
+            {
+                return Result<(Guid AnswerId, GradingTask Task)>.Failure(
+                    "CONFLICT: MIXED_SUBMISSION_GRANULARITY: Câu hỏi này đã được nộp ở chế độ khác, không thể nộp trộn cả bài và từng ý con trong cùng một phiên.");
             }
         }
         else
@@ -221,9 +256,11 @@ public sealed class SubmitPracticeAnswerCommandHandler : IRequestHandler<SubmitP
         {
             SessionId = request.SessionId,
             QuestionId = request.QuestionId,
+            QuestionItemId = request.QuestionItemId,
             StudentId = request.StudentId,
             OrderIndex = orderIndex,
             AnswerText = request.AnswerText,
+            InputModality = resolvedModality,
             IsFollowUp = request.IsFollowUp,
             ParentAnswerId = request.IsFollowUp ? request.ParentAnswerId : null,
             PromptText = resolvedPromptText,
@@ -257,7 +294,9 @@ public sealed class SubmitPracticeAnswerCommandHandler : IRequestHandler<SubmitP
             IsFollowUp = request.IsFollowUp,
             ParentAnswerId = request.IsFollowUp ? request.ParentAnswerId : null,
             IsFullSession = session.PracticeMode == "full_session",
-            ConnectionId = string.Empty
+            ConnectionId = string.Empty,
+            QuestionItemId = answer.QuestionItemId,
+            InputModality = answer.InputModality
         };
 
         return Result<(Guid AnswerId, GradingTask Task)>.Success((answer.Id, gradingTask));

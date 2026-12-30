@@ -143,6 +143,20 @@ public sealed class PublishGradesCommandHandler : IRequestHandler<PublishGradesC
                     return Result<PublishGradesResponseDto>.Failure(PublishGradesErrors.AlreadyPublished);
                 }
 
+                var pending05AByTicket = await OfficialExamReconciliation05AHelper.GetPendingRequiredAuditIdsAsync(
+                    _context,
+                    tickets.Select(t => t.Id).ToList(),
+                    ct);
+                if (pending05AByTicket.Count > 0)
+                {
+                    var affected = tickets
+                        .Where(t => pending05AByTicket.ContainsKey(t.Id))
+                        .Select(t => $"{t.Student?.StudentCode ?? t.StudentId.ToString("N")[..8]} ({t.Id})")
+                        .ToList();
+                    return Result<PublishGradesResponseDto>.Failure(
+                        $"CONFLICT: UNRESOLVED_05A_RECONCILIATION — Không thể công bố điểm vì còn {pending05AByTicket.Count} hồ sơ bất thường 05-A chưa đối soát: {string.Join(", ", affected)}.");
+                }
+
                 // 5. CHỐT CHẶN 100%: Toàn bộ sinh viên trong ca thi bắt buộc phải có điểm hoàn chỉnh
                 var unscoredTickets = tickets.Where(t => !OfficialExamTicketScoreHelper.HasCompleteScore(t)).ToList();
                 if (unscoredTickets.Any())
@@ -167,10 +181,7 @@ public sealed class PublishGradesCommandHandler : IRequestHandler<PublishGradesC
                         .Select(s => new
                         {
                             s.Status,
-                            s.EndTime,
-                            MaxCompensatedDeadline = s.StudentExamTickets
-                                .Where(t => t.CompensatedSeconds > 0 && t.ExamDeadlineUtc != null)
-                                .Max(t => t.ExamDeadlineUtc)
+                            s.EndTime
                         })
                         .ToListAsync(ct);
 
@@ -181,9 +192,7 @@ public sealed class PublishGradesCommandHandler : IRequestHandler<PublishGradesC
                             continue;
                         }
 
-                        var otherMaxEnd = otherShift.MaxCompensatedDeadline.HasValue && otherShift.MaxCompensatedDeadline.Value > otherShift.EndTime
-                            ? otherShift.MaxCompensatedDeadline.Value
-                            : otherShift.EndTime;
+                        var otherMaxEnd = TicketSectionClockHelper.AsUtc(otherShift.EndTime);
 
                         var isOtherEnded = string.Equals(otherShift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
                             && otherShift.EndTime != default

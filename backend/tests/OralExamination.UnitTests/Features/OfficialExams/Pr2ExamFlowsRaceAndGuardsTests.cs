@@ -320,7 +320,7 @@ public sealed class Pr2ExamFlowsRaceAndGuardsTests
             SessionId = session.Id,
             ShiftName = "Ca 1",
             RoomLab = "Lab 1",
-            StartTime = now.AddMinutes(-30),
+            StartTime = now.AddMinutes(-5),
             EndTime = now.AddMinutes(90),
             Status = ExamShiftWindow.Scheduled,
             IsExamPublished = true,
@@ -364,10 +364,11 @@ public sealed class Pr2ExamFlowsRaceAndGuardsTests
         withDevice.Value.ActiveSessionToken.Should().NotBeNullOrWhiteSpace();
     }
 
-    [Fact(DisplayName = "PR2-2.3B: Proctor UpdateTicketAttendance chặn điểm danh khi chưa phát đề hoặc chưa gán ExamSet và không biến đổi SeatNumber")]
-    public async Task Pr2_2_3_ProctorAttendance_RequiresPublishedShiftAndAssignedExamSet_WithoutMutatingSeatOnFailure()
+    [Fact(DisplayName = "PR2-2.3B: Proctor UpdateTicketAttendance cho phép điểm danh khi chưa gán ExamSet/chưa phát đề trong [-15p, +10p] và không biến đổi SeatNumber khi thất bại")]
+    public async Task Pr2_2_3_ProctorAttendance_AllowsPrePublishAndUnassignedSet_WithoutMutatingSeatOnFailure()
     {
         await using var db = CreateDbContext();
+        var now = DateTime.UtcNow;
         var proctor = new User { Id = Guid.NewGuid(), Email = "proctor.pr2@fpt.edu.vn", FullName = "Proctor PR2", Role = UserRole.Proctor, IsActive = true };
         var student = new User { Id = Guid.NewGuid(), Email = "student.pr2@fpt.edu.vn", FullName = "Student PR2", Role = UserRole.Student, IsActive = true };
         var shift = new RealExamSessionShift
@@ -376,6 +377,8 @@ public sealed class Pr2ExamFlowsRaceAndGuardsTests
             SessionId = Guid.NewGuid(),
             ShiftName = "Ca 1",
             RoomLab = "Lab 202",
+            StartTime = now.AddMinutes(-5),
+            EndTime = now.AddMinutes(55),
             ProctorUserId = proctor.Id,
             IsExamPublished = false,
             Status = ExamShiftWindow.Scheduled,
@@ -397,33 +400,24 @@ public sealed class Pr2ExamFlowsRaceAndGuardsTests
 
         var handler = new UpdateTicketAttendanceCommandHandler(db);
 
-        // 1. Chưa xuất bản đề -> chặn CONFLICT và không đổi SeatNumber
-        var unpublishedRes = await handler.Handle(
-            new UpdateTicketAttendanceCommand(proctor.Id, ticket.Id, IsPresent: true, SeatNumber: 8),
-            CancellationToken.None);
-        unpublishedRes.IsSuccess.Should().BeFalse();
-        unpublishedRes.Error.Should().StartWith("CONFLICT:");
-        ticket.SeatNumber.Should().Be(2);
-
-        // 2. Đã xuất bản đề nhưng vé chưa gán SessionSet -> chặn CONFLICT và không đổi SeatNumber
-        shift.IsExamPublished = true;
+        // 1. Quá +10p sau StartTime -> chặn ATTENDANCE_WINDOW_CLOSED và không đổi SeatNumber
+        shift.StartTime = now.AddMinutes(-15);
         await db.SaveChangesAsync();
-
-        var noSetRes = await handler.Handle(
+        var closedWindowRes = await handler.Handle(
             new UpdateTicketAttendanceCommand(proctor.Id, ticket.Id, IsPresent: true, SeatNumber: 8),
             CancellationToken.None);
-        noSetRes.IsSuccess.Should().BeFalse();
-        noSetRes.Error.Should().StartWith("CONFLICT:");
+        closedWindowRes.IsSuccess.Should().BeFalse();
+        closedWindowRes.Error.Should().Be(OfficialExamErrors.AttendanceWindowClosed);
         ticket.SeatNumber.Should().Be(2);
 
-        // 3. Đã gán SessionSet và đã xuất bản đề -> thành công
-        ticket.SessionSetId = Guid.NewGuid();
+        // 2. Trong cửa sổ [-15p, +10p] dù chưa xuất bản đề và chưa gán SessionSet -> thành công (Gói 1)
+        shift.StartTime = now.AddMinutes(-5);
         await db.SaveChangesAsync();
 
         var okRes = await handler.Handle(
             new UpdateTicketAttendanceCommand(proctor.Id, ticket.Id, IsPresent: true, SeatNumber: 8),
             CancellationToken.None);
-        okRes.IsSuccess.Should().BeTrue();
+        okRes.IsSuccess.Should().BeTrue(okRes.Error);
         okRes.Value.SeatNumber.Should().Be(8);
         okRes.Value.Status.Should().Be(ExamTicketStatus.InProgress);
     }

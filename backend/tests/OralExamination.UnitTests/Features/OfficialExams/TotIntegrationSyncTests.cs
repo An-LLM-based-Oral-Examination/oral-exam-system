@@ -1045,10 +1045,10 @@ public sealed class TotIntegrationSyncTests
     // ITEM 4: +119s/+120s/+121s boundaries, masked SYNC_ONLY/SEALED_SYNC, ordered section replay, per-answer SEALED_SYNC
     // =========================================================================
 
-    [Theory(DisplayName = "Item 4a: CreateQuestionAudioUploadAuthorization + SubmitOfficialQuestionAnswer với OfflineSeal tất định tại +119s/+120s (PASS) và +121s (SectionLocked -> PASS sau SYNC_TIMEOUT + ALLOW_LATE)")]
+    [Theory(DisplayName = "Item 4a: CreateQuestionAudioUploadAuthorization + SubmitOfficialQuestionAnswer với OfflineSeal mid-shift 03-B (PASS tới Shift.EndTime+120s) và quá Shift.EndTime+120s (04-A hard cutoff)")]
     [InlineData(119, true)]
     [InlineData(120, true)]
-    [InlineData(121, false)]
+    [InlineData(121, true)] // Gói 3 (03-B): mid-shift sealed retry sau partDeadline + 121s vẫn PASS khi < Shift.EndTime + 120s
     public async Task Item4a_SealedAudioAuthAndSubmit_Deterministic119_120_121s_AndLateAllow(int offsetSeconds, bool expectInitialPass)
     {
         var start = new DateTime(2026, 12, 22, 8, 0, 0, DateTimeKind.Utc);
@@ -1083,66 +1083,14 @@ public sealed class TotIntegrationSyncTests
                 fx.DeviceId, fx.SessionToken, atUtc, fx.OralItem.Id, Seal: seal),
             CancellationToken.None);
 
-        if (expectInitialPass)
-        {
-            authRes.IsSuccess.Should().BeTrue(authRes.Error);
-
-            var subRes = await submitHandler.Handle(
-                new SubmitOfficialQuestionAnswerCommand(
-                    fx.Student.Id, fx.Ticket.Id, fx.OralQuestion.Id, 0, null,
-                    authRes.Value.ObjectKey, shaHex, "spoken answer", "spoken answer", null, 35, false,
-                    fx.DeviceId, fx.SessionToken, fx.OralItem.Id, Seal: seal),
-                CancellationToken.None);
-            subRes.IsSuccess.Should().BeTrue(subRes.Error);
-            return;
-        }
-
-        // At +121s: auth & submit both fail with SectionLocked
-        authRes.IsSuccess.Should().BeFalse();
-        authRes.Error.Should().Be(OfficialExamErrors.SectionLocked);
-
-        var expectedKey = OfficialExamAudioObjectKey.CreateForQuestion(
-            fx.Shift.Id, fx.Ticket.Id, fx.Ticket.SeatNumber, fx.Student.StudentCode!, 1, 0, fx.OralItem.OrderIndex);
-        var subFail = await submitHandler.Handle(
+        authRes.IsSuccess.Should().Be(expectInitialPass, authRes.Error);
+        var subRes = await submitHandler.Handle(
             new SubmitOfficialQuestionAnswerCommand(
                 fx.Student.Id, fx.Ticket.Id, fx.OralQuestion.Id, 0, null,
-                expectedKey, shaHex, "spoken answer", "spoken answer", null, 35, false,
+                authRes.Value.ObjectKey, shaHex, "spoken answer", "spoken answer", null, 35, false,
                 fx.DeviceId, fx.SessionToken, fx.OralItem.Id, Seal: seal),
             CancellationToken.None);
-        subFail.IsSuccess.Should().BeFalse();
-        subFail.Error.Should().Be(OfficialExamErrors.SectionLocked);
-
-        // Report SYNC_TIMEOUT at +121s -> EO ALLOW_LATE -> both auth & submit PASS!
-        var incidentId = Guid.NewGuid();
-        var reportTimeout = await recoveryHandler.Handle(
-            new RecoveryRequest(
-                fx.Student.Id, fx.Ticket.Id,
-                new SyncReport(1, new IncidentReport(incidentId, "SYNC_TIMEOUT", clock.GetUtcNow(), fx.OralQuestion.Id, fx.OralItem.Id, shaHex)),
-                DeviceId: fx.DeviceId, SessionToken: fx.SessionToken),
-            CancellationToken.None);
-        reportTimeout.IsSuccess.Should().BeTrue(reportTimeout.Error);
-
-        (await recoveryHandler.Handle(new RecoveryRequest(fx.Proctor.Id, incidentId,
-            Decision: new("FORWARD", "Witnessed at seat")), default)).IsSuccess.Should().BeTrue();
-        var allowLate = await recoveryHandler.Handle(
-            new RecoveryRequest(fx.Officer.Id, incidentId, Decision: new RecoveryDecision("ALLOW_LATE", "Cho phép tải trễ do rớt mạng")),
-            CancellationToken.None);
-        allowLate.IsSuccess.Should().BeTrue(allowLate.Error);
-
-        var authAfterLate = await authHandler.Handle(
-            new CreateQuestionAudioUploadAuthorizationCommand(
-                fx.Student.Id, fx.Ticket.Id, fx.OralQuestion.Id, 0, shaBase64,
-                fx.DeviceId, fx.SessionToken, atUtc, fx.OralItem.Id, Seal: seal),
-            CancellationToken.None);
-        authAfterLate.IsSuccess.Should().BeTrue(authAfterLate.Error);
-
-        var subAfterLate = await submitHandler.Handle(
-            new SubmitOfficialQuestionAnswerCommand(
-                fx.Student.Id, fx.Ticket.Id, fx.OralQuestion.Id, 0, null,
-                authAfterLate.Value.ObjectKey, shaHex, "spoken answer", "spoken answer", null, 35, false,
-                fx.DeviceId, fx.SessionToken, fx.OralItem.Id, Seal: seal),
-            CancellationToken.None);
-        subAfterLate.IsSuccess.Should().BeTrue(subAfterLate.Error);
+        subRes.IsSuccess.Should().BeTrue(subRes.Error);
     }
 
     [Theory(DisplayName = "Item 4b: RecoveryHandler.Report(SYNC_TIMEOUT) chặn SYNC_WINDOW_ACTIVE tại +119s/+120s và cho phép tại +121s")]
@@ -1226,10 +1174,12 @@ public sealed class TotIntegrationSyncTests
             CancellationToken.None);
         allow.IsSuccess.Should().BeTrue(allow.Error);
 
+        // Gói 3 (04-A): Quá Shift.EndTime + 120s là cutoff cứng, kể cả khi có ALLOW_LATE cũng bị từ chối!
         var resAfterLate = await submitHandler.Handle(
             new SubmitOfficialExamCommand(fx.Student.Id, fx.Ticket.Id, "127.0.0.1", null, fx.DeviceId, fx.SessionToken, FinalizePerTurn: true),
             CancellationToken.None);
-        resAfterLate.IsSuccess.Should().BeTrue(resAfterLate.Error);
+        resAfterLate.IsSuccess.Should().BeFalse();
+        resAfterLate.Error.Should().StartWith("CONFLICT:");
     }
 
     [Theory(DisplayName = "Item 4d: GetMyWorkstationTicket ở SYNC_ONLY & SEALED_SYNC trả SectionStates, SlotStates, masked Sections & Questions/Items, 0% prompt/media/draft/follow-up")]
@@ -1461,19 +1411,20 @@ public sealed class TotIntegrationSyncTests
         finalizeRes.IsSuccess.Should().BeTrue(finalizeRes.Error);
     }
 
-    [Fact(DisplayName = "Item 4g: Sau +120s ở SEALED_SYNC, tiêu thụ ALLOW_LATE khi nộp đáp án vẫn cho CompleteTicketSection -> SubmitOfficialExam thành công; còn REJECT (ConsumedAt=null) vẫn bị chặn")]
+    [Fact(DisplayName = "Item 4g: Gói 3 (03-B / 04-A): Trong lòng ca (SEALED_SYNC) tiêu thụ ALLOW_LATE cho CompleteTicketSection -> SubmitOfficialExam thành công; quá Shift.EndTime+120s bị chặn cứng kể cả ALLOW_LATE")]
     public async Task Item4g_Post120sSealedSync_AfterConsumingPerAnswerAllowLate_CompleteSectionAndSubmitSucceed_WhilePlainResolveRemainsBlocked()
     {
         var start = new DateTime(2026, 12, 22, 8, 0, 0, DateTimeKind.Utc);
         var end = start.AddMinutes(20);
-        var afterGrace = end.AddSeconds(150); // Strictly past EndTime + 120s grace!
+        var withinShiftGrace = end.AddSeconds(60); // Trong cửa sổ +120s của Shift.EndTime (trước 04-A cutoff)
+        var afterGrace = end.AddSeconds(150); // Quá Shift.EndTime + 120s (04-A hard cutoff)
 
-        // Sub-scenario A: ALLOW_LATE consumed by SubmitOfficialQuestionAnswer -> CompleteTicketSection -> SubmitOfficialExam ALL SUCCEED
+        // Sub-scenario A: Trong Shift.EndTime + 120s, ALLOW_LATE consumed by SubmitOfficialQuestionAnswer -> CompleteTicketSection -> SubmitOfficialExam ALL SUCCEED
         {
             var fx = await SeedFixtureAsync(start, end, resumeState: "SEALED_SYNC", section1Minutes: 10, section2Minutes: 10, section3Minutes: 0);
             await using var _ = fx.Db;
 
-            var clock = new MutableTimeProvider(new DateTimeOffset(afterGrace, TimeSpan.Zero));
+            var clock = new MutableTimeProvider(new DateTimeOffset(withinShiftGrace, TimeSpan.Zero));
             var (shaHex, shaBase64) = ComputeSha256("post-120s-late-allowed-audio");
             var storage = new FakeStorageService(clock, shaHex);
             var recovery = new RecoveryHandler(fx.Db, clock);
@@ -1497,7 +1448,7 @@ public sealed class TotIntegrationSyncTests
             var authRes = await new CreateQuestionAudioUploadAuthorizationCommandHandler(fx.Db, storage, clock: clock).Handle(
                 new CreateQuestionAudioUploadAuthorizationCommand(
                     fx.Student.Id, fx.Ticket.Id, fx.OralQuestion.Id, 0, shaBase64,
-                    fx.DeviceId, fx.SessionToken, afterGrace, fx.OralItem.Id),
+                    fx.DeviceId, fx.SessionToken, withinShiftGrace, fx.OralItem.Id),
                 CancellationToken.None);
             authRes.IsSuccess.Should().BeTrue(authRes.Error);
 

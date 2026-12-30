@@ -233,7 +233,8 @@ public class PracticeController : ControllerBase
             isFullSession,
             request.Topic,
             resolvedDifficulties,
-            resolvedPracticeMode
+            resolvedPracticeMode,
+            request.QuestionTypeIds
         );
 
         var result = await _sender.Send(command, cancellationToken);
@@ -251,12 +252,25 @@ public class PracticeController : ControllerBase
                 }, result.Error));
             }
 
-            if (result.Error.Contains("không tồn tại", StringComparison.OrdinalIgnoreCase))
+            if (result.Error.Contains("không tồn tại", StringComparison.OrdinalIgnoreCase) &&
+                !result.Error.StartsWith("VALIDATION:", StringComparison.OrdinalIgnoreCase) &&
+                !result.Error.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase))
             {
                 return NotFound(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Status = StatusCodes.Status404NotFound,
                     Title = "Không tìm thấy tài nguyên.",
+                    Detail = cleanDetail,
+                    Type = "https://tools.ietf.org/html/rfc7807"
+                }, result.Error));
+            }
+
+            if (IsUnprocessablePracticeError(result.Error, allowGenericValidation: false))
+            {
+                return UnprocessableEntity(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
+                {
+                    Status = StatusCodes.Status422UnprocessableEntity,
+                    Title = "Unprocessable Entity",
                     Detail = cleanDetail,
                     Type = "https://tools.ietf.org/html/rfc7807"
                 }, result.Error));
@@ -416,7 +430,9 @@ public class PracticeController : ControllerBase
             targetStudentId,
             request.AnswerText,
             request.IsFollowUp,
-            request.ParentAnswerId
+            request.ParentAnswerId,
+            request.QuestionItemId,
+            request.InputModality
         );
 
         var result = await _sender.Send(command, cancellationToken);
@@ -431,6 +447,17 @@ public class PracticeController : ControllerBase
                     Title = "Unprocessable Entity",
                     Detail = cleanDetail,
                     Type = "https://oralexam.fpt.edu.vn/errors/voice-only-mode"
+                }, result.Error));
+            }
+
+            if (IsUnprocessablePracticeError(result.Error))
+            {
+                return UnprocessableEntity(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
+                {
+                    Status = StatusCodes.Status422UnprocessableEntity,
+                    Title = "Unprocessable Entity",
+                    Detail = cleanDetail,
+                    Type = "https://tools.ietf.org/html/rfc7807"
                 }, result.Error));
             }
 
@@ -524,6 +551,17 @@ public class PracticeController : ControllerBase
                     Title = "Unprocessable Entity",
                     Detail = cleanDetail,
                     Type = "https://oralexam.fpt.edu.vn/errors/voice-only-mode"
+                }, result.Error));
+            }
+
+            if (IsUnprocessablePracticeError(result.Error))
+            {
+                return UnprocessableEntity(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
+                {
+                    Status = StatusCodes.Status422UnprocessableEntity,
+                    Title = "Unprocessable Entity",
+                    Detail = cleanDetail,
+                    Type = "https://tools.ietf.org/html/rfc7807"
                 }, result.Error));
             }
 
@@ -670,6 +708,27 @@ public class PracticeController : ControllerBase
         return Ok(new { message = "Phiên luyện tập đã kết thúc thành công." });
     }
 
+    private static bool IsUnprocessablePracticeError(string? error, bool allowGenericValidation = true)
+    {
+        if (string.IsNullOrWhiteSpace(error))
+        {
+            return false;
+        }
+
+        if (error.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase)
+            || error.StartsWith("VOICE_ONLY_MODE:", StringComparison.OrdinalIgnoreCase)
+            || error.Contains("PART4_ARCHETYPE_NOT_ALLOWED_IN_PRACTICE_BANK", StringComparison.OrdinalIgnoreCase)
+            || error.Contains("INVALID_QUESTION_ITEM", StringComparison.OrdinalIgnoreCase)
+            || error.Contains("INVALID_QUESTION_TYPE", StringComparison.OrdinalIgnoreCase)
+            || error.Contains("INVALID_INPUT_MODALITY", StringComparison.OrdinalIgnoreCase)
+            || error.Contains("ARCHETYPE_FOLLOW_UP_FORBIDDEN", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return allowGenericValidation && error.StartsWith("VALIDATION:", StringComparison.OrdinalIgnoreCase);
+    }
+
     [HttpGet("student/history")]
     public async Task<IActionResult> GetStudentHistory(CancellationToken cancellationToken = default)
     {
@@ -696,7 +755,9 @@ public record SubmitPracticeAnswerRequest(
     Guid StudentId,
     string AnswerText,
     bool IsFollowUp,
-    Guid? ParentAnswerId
+    Guid? ParentAnswerId,
+    Guid? QuestionItemId = null,
+    string? InputModality = null
 );
 
 public sealed record CreateLivePracticeTokenRequest(

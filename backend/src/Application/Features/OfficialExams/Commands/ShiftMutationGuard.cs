@@ -12,14 +12,16 @@ internal static class ShiftMutationGuard
     public static async Task<string?> Conflict(IApplicationDbContext context, RealExamSessionShift shift,
         bool deleting, CancellationToken cancellationToken,
         bool allowRevokeUnusedTickets = false,
-        bool allowPastStartWhenUnopened = false)
+        bool allowPastStartWhenUnopened = false,
+        DateTime? nowUtc = null)
     {
         if (shift.IsExamPublished || shift.PublishedAt.HasValue) return ShiftMutationErrors.Published;
         if (!string.Equals(shift.Status, "scheduled", StringComparison.OrdinalIgnoreCase)) return ShiftMutationErrors.NotScheduled;
+        var effectiveNowUtc = OfficialExamSchedulingHelper.NormalizeUtc(nowUtc ?? DateTime.UtcNow);
         var startCutoffUtc = deleting
             ? OfficialExamSchedulingHelper.NormalizeUtc(shift.StartTime).AddMinutes(-15)
             : OfficialExamSchedulingHelper.NormalizeUtc(shift.StartTime);
-        if (!allowPastStartWhenUnopened && startCutoffUtc <= DateTime.UtcNow) return ShiftMutationErrors.AlreadyStarted;
+        if (!allowPastStartWhenUnopened && startCutoffUtc <= effectiveNowUtc) return ShiftMutationErrors.AlreadyStarted;
         var tickets = context.StudentExamTickets.Where(ticket => ticket.ShiftId == shift.Id);
         if (await context.ExamQuestionSubmissions.AnyAsync(submission => tickets.Any(ticket => ticket.Id == submission.TicketId), cancellationToken))
             return ShiftMutationErrors.HasSubmissions;
@@ -61,7 +63,7 @@ internal static class ShiftMutationGuard
             return true;
         }
 
-        if (await context.ExamRecoveryIncidents.AsNoTracking().AnyAsync(
+        if (await context.OperationalIncidents().AsNoTracking().AnyAsync(
             incident => tickets.Any(ticket => ticket.Id == incident.TicketId), cancellationToken))
         {
             return true;
@@ -88,6 +90,7 @@ internal static class ShiftMutationGuard
         CancellationToken cancellationToken)
     {
         var inProgressStatus = "status=" + ExamTicketStatus.InProgress;
+
         // Old/NewValues use a JSONB value converter. Filter by ticket in SQL,
         // then inspect decoded strings; SQL LIKE on the JSONB column is not supported.
         var attendanceHistory = await context.AuditLogs.AsNoTracking()
@@ -110,8 +113,12 @@ internal static class ShiftMutationGuard
         // then inspect decoded strings; SQL LIKE on the JSONB column is not supported.
         var attendanceHistory = await context.AuditLogs.AsNoTracking()
             .Where(log => log.Action == "PROCTOR_ATTENDANCE_UPDATED"
-                && log.EntityName == "student_exam_tickets" && tickets.Any(ticket => ticket.Id == log.EntityId))
-            .Select(log => new { log.OldValues, log.NewValues }).ToListAsync(cancellationToken);
+                && log.EntityName == "student_exam_tickets"
+                && log.EntityId.HasValue
+                && tickets.Any(ticket => ticket.Id == log.EntityId.Value))
+            .Select(log => new { log.OldValues, log.NewValues })
+            .ToListAsync(cancellationToken);
+
         return attendanceHistory.Any(log => MatchesInProgressAttendance(log.OldValues, log.NewValues, inProgressStatus));
     }
 

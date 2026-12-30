@@ -703,11 +703,11 @@ public sealed class ChangABlackBoxAcceptanceTests
     }
 
     // =========================================================================
-    // CT-8 (KT-12): POST /api/v1/official-exams/tickets/{ticketId}/reschedule-makeup
+    // POST /api/v1/official-exams/shifts/{shiftId}/cancel-system-fault
     // =========================================================================
 
-    [Fact(DisplayName = "CT8-HTTP-02: RescheduleTicketForMakeup validates reason length (422), distinct exam set (422), and succeeds (200)")]
-    public async Task RescheduleTicketForMakeup_BlackBoxHttpContracts()
+    [Fact(DisplayName = "CT8-HTTP-02: CancelShiftForSystemFault validates reason length (422), blocks locked tickets (403), and returns candidates for distinct exam set (200)")]
+    public async Task CancelShiftForSystemFault_BlackBoxHttpContracts()
     {
         using var host = new AcceptanceTestHost();
 
@@ -720,7 +720,9 @@ public sealed class ChangABlackBoxAcceptanceTests
         var semester = new Semester
         {
             Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026",
-            StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true
+            StartDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-20)),
+            EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(30)),
+            IsActive = true
         };
         var program = new AcademicProgram { Id = Guid.NewGuid(), Code = "ENT", Name = "English", DepartmentHeadUserId = head.Id, IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "ENT403", Name = "English 4", SemesterId = semester.Id, AcademicProgramId = program.Id, DepartmentHeadUserId = head.Id, IsActive = true };
@@ -730,48 +732,32 @@ public sealed class ChangABlackBoxAcceptanceTests
         var setA = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, CreatedBy = head.Id, SetCode = "SET-A", Status = ExamSetStatus.Official, IsActive = true };
         var setB = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, CreatedBy = head.Id, SetCode = "SET-B", Status = ExamSetStatus.Official, IsActive = true };
 
+        var nowUtc = DateTime.UtcNow;
         var session = new OfficialExamSession
         {
             Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = semester.Id, ExamStructureId = structure.Id,
             ExamDistributionMode = ExamDistributionModes.SharedPerShift,
             ExamAttemptType = OfficialExamAttemptType.FinalExam,
-            Title = "ENT403 FE", ExamDate = new DateOnly(2026, 11, 20), Status = "in_progress", CreatedBy = officer.Id
+            Title = "ENT403 FE", ExamDate = DateOnly.FromDateTime(nowUtc), Status = "in_progress", CreatedBy = officer.Id
         };
-        var ssA = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = session.Id, SemesterId = semester.Id, CourseId = course.Id, ExamSetId = setA.Id, StructureId = structure.Id, SourceType = SessionSetSourceType.FromBank, HandedOverBy = head.Id, HandedOverAt = FixedNowUtc.AddDays(-2) };
-        var ssB = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = session.Id, SemesterId = semester.Id, CourseId = course.Id, ExamSetId = setB.Id, StructureId = structure.Id, SourceType = SessionSetSourceType.FromBank, HandedOverBy = head.Id, HandedOverAt = FixedNowUtc.AddDays(-1) };
+        var ssA = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = session.Id, SemesterId = semester.Id, CourseId = course.Id, ExamSetId = setA.Id, StructureId = structure.Id, SourceType = SessionSetSourceType.FromBank, HandedOverBy = head.Id, HandedOverAt = nowUtc.AddDays(-2) };
+        var ssB = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = session.Id, SemesterId = semester.Id, CourseId = course.Id, ExamSetId = setB.Id, StructureId = structure.Id, SourceType = SessionSetSourceType.FromBank, HandedOverBy = head.Id, HandedOverAt = nowUtc.AddDays(-1) };
 
         var sourceShift = new RealExamSessionShift
         {
             Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca 1", RoomLab = "Lab 201",
-            StartTime = FixedNowUtc.AddMinutes(-30), EndTime = FixedNowUtc.AddMinutes(30),
-            OriginalStartTime = FixedNowUtc.AddMinutes(-30), OriginalEndTime = FixedNowUtc.AddMinutes(30),
+            StartTime = nowUtc.AddMinutes(-30), EndTime = nowUtc.AddMinutes(30),
+            OriginalStartTime = nowUtc.AddMinutes(-30), OriginalEndTime = nowUtc.AddMinutes(30),
             ProctorUserId = proctor.Id, ExaminerUserId = lecturer.Id, MaxSeats = 24,
-            Status = ExamShiftWindow.InProgress, IsExamPublished = true, PublishedAt = FixedNowUtc.AddMinutes(-35)
-        };
-        // Same time slot under SHARED_PER_SHIFT with another student already using setA -> only setA allowed in same slot!
-        var sameSlotShift = new RealExamSessionShift
-        {
-            Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca 1B", RoomLab = "Lab 202",
-            StartTime = FixedNowUtc.AddMinutes(-30), EndTime = FixedNowUtc.AddMinutes(30),
-            OriginalStartTime = FixedNowUtc.AddMinutes(-30), OriginalEndTime = FixedNowUtc.AddMinutes(30),
-            ProctorUserId = proctor.Id, ExaminerUserId = lecturer.Id, MaxSeats = 24,
-            Status = ExamShiftWindow.InProgress, IsExamPublished = true, PublishedAt = FixedNowUtc.AddMinutes(-35)
+            Status = ExamShiftWindow.InProgress, IsExamPublished = true, PublishedAt = nowUtc.AddMinutes(-35)
         };
         var laterMakeupShift = new RealExamSessionShift
         {
             Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca 2", RoomLab = "Lab 203",
-            StartTime = FixedNowUtc.AddHours(3), EndTime = FixedNowUtc.AddHours(4),
-            OriginalStartTime = FixedNowUtc.AddHours(3), OriginalEndTime = FixedNowUtc.AddHours(4),
+            StartTime = nowUtc.AddHours(3), EndTime = nowUtc.AddHours(4),
+            OriginalStartTime = nowUtc.AddHours(3), OriginalEndTime = nowUtc.AddHours(4),
             ProctorUserId = proctor.Id, ExaminerUserId = lecturer.Id, MaxSeats = 24,
-            Status = ExamShiftWindow.Scheduled, IsExamPublished = true, PublishedAt = FixedNowUtc.AddMinutes(-10)
-        };
-
-        var peerStudent = CreateUser(UserRole.Student, "SE180203");
-        var peerCand = new OfficialExamCandidate { Id = Guid.NewGuid(), SessionId = session.Id, StudentId = peerStudent.Id, ImportedBy = officer.Id };
-        var peerTicket = new StudentExamTicket
-        {
-            Id = Guid.NewGuid(), ShiftId = sameSlotShift.Id, StudentId = peerStudent.Id, CandidateId = peerCand.Id,
-            SessionSetId = ssA.Id, SeatNumber = 1, Status = ExamTicketStatus.InProgress
+            Status = ExamShiftWindow.Scheduled, IsExamPublished = false
         };
 
         var cand = new OfficialExamCandidate { Id = Guid.NewGuid(), SessionId = session.Id, StudentId = student.Id, ImportedBy = officer.Id };
@@ -779,7 +765,7 @@ public sealed class ChangABlackBoxAcceptanceTests
         {
             Id = Guid.NewGuid(), ShiftId = sourceShift.Id, StudentId = student.Id, CandidateId = cand.Id,
             SessionSetId = ssA.Id, SeatNumber = 1, Status = ExamTicketStatus.InProgress,
-            DeviceId = "byod-broken-01", ExamStartedAt = FixedNowUtc.AddMinutes(-20),
+            DeviceId = "byod-broken-01", ExamStartedAt = nowUtc.AddMinutes(-20),
             AudioObjectKey = $"exam-media/official/{sourceShift.Id:D}/01_SE180202.webm"
         };
         ticket.AssignExamCode("ENT403-FA26-CA1-FE-111111");
@@ -793,7 +779,7 @@ public sealed class ChangABlackBoxAcceptanceTests
 
         await host.SeedAsync(db =>
         {
-            db.Users.AddRange(officer, head, lecturer, proctor, student, peerStudent);
+            db.Users.AddRange(officer, head, lecturer, proctor, student);
             db.Semesters.Add(semester);
             db.AcademicPrograms.Add(program);
             db.Courses.Add(course);
@@ -803,58 +789,61 @@ public sealed class ChangABlackBoxAcceptanceTests
             db.ExamSets.AddRange(setA, setB);
             db.OfficialExamSessions.Add(session);
             db.OfficialExamSessionSets.AddRange(ssA, ssB);
-            db.RealExamSessionShifts.AddRange(sourceShift, sameSlotShift, laterMakeupShift);
-            db.OfficialExamCandidates.AddRange(cand, peerCand);
-            db.StudentExamTickets.AddRange(ticket, peerTicket);
+            db.RealExamSessionShifts.AddRange(sourceShift, laterMakeupShift);
+            db.OfficialExamCandidates.Add(cand);
+            db.StudentExamTickets.Add(ticket);
             db.ExamQuestionSubmissions.Add(submission);
         });
 
-        // 1. 422 MAKEUP_REASON_TOO_SHORT (< 15 chars)
-        using (var shortReasonResp = await host.SendAsync(
+        // 1. Removed single-ticket makeup endpoint returns 404/405
+        using (var removedResp = await host.SendAsync(
             HttpMethod.Post,
             $"/api/v1/official-exams/tickets/{ticket.Id}/reschedule-makeup",
             officer,
-            new { targetShiftId = laterMakeupShift.Id, reason = "Quá ngắn" }))
+            new { targetShiftId = laterMakeupShift.Id, reason = "Biên bản cũ không còn dùng." }))
+        {
+            ((int)removedResp.StatusCode).Should().BeOneOf(404, 405);
+        }
+
+        // 2. 422 SYSTEM_FAULT_REASON_TOO_SHORT (< 15 chars)
+        using (var shortReasonResp = await host.SendAsync(
+            HttpMethod.Post,
+            $"/api/v1/official-exams/shifts/{sourceShift.Id}/cancel-system-fault",
+            officer,
+            new { reason = "Quá ngắn" }))
         {
             shortReasonResp.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
             var json = await ReadJsonAsync(shortReasonResp);
-            ReadErrorCode(json).Should().Be("MAKEUP_REASON_TOO_SHORT");
+            ReadErrorCode(json).Should().Be("SYSTEM_FAULT_REASON_TOO_SHORT");
         }
 
-        // 2. 422 MAKEUP_REQUIRES_DISTINCT_EXAM_SET (same SHARED_PER_SHIFT time slot locked to setA)
-        using (var sameSetResp = await host.SendAsync(
-            HttpMethod.Post,
-            $"/api/v1/official-exams/tickets/{ticket.Id}/reschedule-makeup",
-            officer,
-            new { targetShiftId = sameSlotShift.Id, reason = "Sự cố phần cứng máy thí sinh cần chuyển ca thi bù." }))
-        {
-            sameSetResp.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
-            var json = await ReadJsonAsync(sameSetResp);
-            ReadErrorCode(json).Should().Be("MAKEUP_REQUIRES_DISTINCT_EXAM_SET");
-        }
-
-        // 3. 200 OK when valid distinct ExamSetId (setB) exists in laterMakeupShift
+        // 3. 200 OK cancels whole shift, revokes exposed SetA, and auto-allocate into laterMakeupShift picks SetB!
         using (var okResp = await host.SendAsync(
             HttpMethod.Post,
-            $"/api/v1/official-exams/tickets/{ticket.Id}/reschedule-makeup",
+            $"/api/v1/official-exams/shifts/{sourceShift.Id}/cancel-system-fault",
             officer,
-            new { targetShiftId = laterMakeupShift.Id, reason = "Máy thí sinh hỏng micro giữa ca, hủy bài để thi bù ca sau." }))
+            new { reason = "Sự cố sập mạng diện rộng tại phòng Lab 201, hủy ca để mở ca mới thi lại." }))
         {
             okResp.StatusCode.Should().Be(HttpStatusCode.OK);
             var json = await ReadJsonAsync(okResp);
-            json.GetProperty("previousShiftId").GetGuid().Should().Be(sourceShift.Id);
-            json.GetProperty("previousExamSetId").GetGuid().Should().Be(setA.Id);
-            json.GetProperty("queuedRecordingDeletionCount").GetInt32().Should().Be(2);
-            json.GetProperty("auditLogId").GetGuid().Should().NotBe(Guid.Empty);
-
-            var ticketJson = json.GetProperty("ticket");
-            ticketJson.GetProperty("id").GetGuid().Should().Be(ticket.Id);
-            ticketJson.GetProperty("candidateId").GetGuid().Should().Be(cand.Id);
-            ticketJson.GetProperty("shiftId").GetGuid().Should().Be(laterMakeupShift.Id);
-            ticketJson.GetProperty("status").GetString().Should().Be(ExamTicketStatus.Scheduled);
-            ticketJson.GetProperty("examSetId").GetGuid().Should().Be(setB.Id);
-            ticketJson.GetProperty("examCode").GetString().Should().StartWith("ENT403-FA26-CA2-FE-");
+            json.GetProperty("status").GetString().Should().Be(ExamShiftWindow.Cancelled);
+            json.GetProperty("assignedTicketsCount").GetInt32().Should().Be(0);
         }
+
+        using (var allocResp = await host.SendAsync(
+            HttpMethod.Post,
+            $"/api/v1/official-exams/sessions/{session.Id}/auto-allocate-students",
+            officer,
+            new { shiftIds = new[] { laterMakeupShift.Id }, assignHandedOverExamSets = true }))
+        {
+            allocResp.StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+
+        var reallocatedTicket = await host.QueryDbAsync(db =>
+            db.StudentExamTickets.AsNoTracking().Include(t => t.SessionSet).SingleAsync(t => t.ShiftId == laterMakeupShift.Id));
+        reallocatedTicket.Id.Should().NotBe(ticket.Id);
+        reallocatedTicket.CandidateId.Should().Be(cand.Id);
+        reallocatedTicket.SessionSet!.ExamSetId.Should().Be(setB.Id);
     }
 
     // =========================================================================

@@ -272,6 +272,13 @@ public sealed class OfficialExamSubmissionsController(
             ResolveDeviceId(),
             ResolveKioskSessionToken()), cancellationToken);
 
+        if (result.IsSuccess
+            && string.Equals(result.Value.Outcome, OfficialExamFollowUpOutcome.SystemError, StringComparison.Ordinal)
+            && HttpContext is not null)
+        {
+            HttpContext.Items[OralExamination.API.Middlewares.ExamServiceFaultMiddleware.SuppressRecoveryItemKey] = true;
+        }
+
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
     }
 
@@ -316,6 +323,7 @@ public sealed class OfficialExamSubmissionsController(
     }
 
     [HttpGet("submission")]
+    [HttpGet("submission-status")]
     public async Task<IActionResult> GetSubmissionStatus(Guid ticketId, CancellationToken cancellationToken = default)
     {
         var actorId = GetActorId();

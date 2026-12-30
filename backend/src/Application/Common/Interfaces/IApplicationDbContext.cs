@@ -25,6 +25,8 @@ public interface IApplicationDbContext
     DbSet<Rubric> Rubrics { get; }
     DbSet<RubricCriterion> RubricCriteria { get; }
     DbSet<PracticeQuestion> PracticeQuestions { get; }
+    DbSet<PracticeQuestionItem> PracticeQuestionItems =>
+        throw new NotSupportedException("This context does not expose practice question items.");
     DbSet<ExamQuestion> ExamQuestions { get; }
     DbSet<ExamQuestionItem> ExamQuestionItems { get; }
     DbSet<PracticeSession> PracticeSessions { get; }
@@ -64,6 +66,10 @@ public interface IApplicationDbContext
     DbSet<AuditLog> AuditLogs { get; }
     DbSet<SystemConfig> SystemConfigs { get; }
     DbSet<InClassExamShift> InClassExamShifts { get; }
+    DbSet<InClassShiftTypeAllocation> InClassShiftTypeAllocations =>
+        throw new NotSupportedException("This context does not expose in-class shift type allocations.");
+    DbSet<InClassShiftSelectedQuestion> InClassShiftSelectedQuestions =>
+        throw new NotSupportedException("This context does not expose in-class shift selected questions.");
     DbSet<InClassShiftPassword> InClassShiftPasswords { get; }
     DbSet<InClassShiftParticipant> InClassShiftParticipants { get; }
     DbSet<InClassExamSubmission> InClassExamSubmissions { get; }
@@ -261,6 +267,15 @@ public interface IApplicationDbContext
         Guid questionId,
         int followUpIndex,
         CancellationToken cancellationToken = default) =>
+        LoadInClassSubmissionSnapshotAsync(shiftId, studentId, questionId, followUpIndex, null, cancellationToken);
+
+    Task<InClassSubmissionSnapshot?> LoadInClassSubmissionSnapshotAsync(
+        Guid shiftId,
+        Guid studentId,
+        Guid questionId,
+        int followUpIndex,
+        Guid? questionItemId,
+        CancellationToken cancellationToken = default) =>
         InClassExamShifts
             .Where(s => s.Id == shiftId)
             .Select(s => new InClassSubmissionSnapshot
@@ -284,6 +299,7 @@ public interface IApplicationDbContext
                     .Where(sub => sub.ShiftId == s.Id
                         && sub.StudentId == studentId
                         && sub.QuestionId == questionId
+                        && sub.QuestionItemId == questionItemId
                         && sub.FollowUpIndex == followUpIndex)
                     .Select(sub => new InClassExistingSubmissionSnapshot
                     {
@@ -291,6 +307,8 @@ public interface IApplicationDbContext
                         ShiftId = sub.ShiftId,
                         StudentId = sub.StudentId,
                         QuestionId = sub.QuestionId,
+                        QuestionItemId = sub.QuestionItemId,
+                        InputModality = sub.InputModality,
                         Status = sub.Status,
                         SubmittedAt = sub.SubmittedAt,
                         IsFollowUp = sub.IsFollowUp,
@@ -398,6 +416,8 @@ public sealed class InClassExistingSubmissionSnapshot
     public Guid ShiftId { get; init; }
     public Guid StudentId { get; init; }
     public Guid QuestionId { get; init; }
+    public Guid? QuestionItemId { get; init; }
+    public string InputModality { get; init; } = "VOICE";
     public string Status { get; init; } = string.Empty;
     public DateTime SubmittedAt { get; init; }
     public bool IsFollowUp { get; init; }

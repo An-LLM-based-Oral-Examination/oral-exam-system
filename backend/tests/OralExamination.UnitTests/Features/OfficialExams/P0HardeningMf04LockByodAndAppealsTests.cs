@@ -200,7 +200,7 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
             SessionId = session.Id,
             ShiftName = "Ca 1 P0A",
             RoomLab = "Lab 301",
-            StartTime = shiftEnded ? DateTime.UtcNow.AddHours(-2) : InsideShift.AddMinutes(-30),
+            StartTime = shiftEnded ? DateTime.UtcNow.AddHours(-2) : InsideShift.AddMinutes(-5),
             EndTime = shiftEnded ? DateTime.UtcNow.AddMinutes(-10) : InsideShift.AddMinutes(90),
             ProctorUserId = proctor.Id,
             ExaminerUserId = examiner.Id,

@@ -22,13 +22,18 @@ public sealed class CreateInClassShiftCommandValidator : AbstractValidator<Creat
             .WithMessage(InClassShiftErrors.InvalidTimeRange);
 
         RuleFor(x => x.QuestionPoolMode)
-            .Must(m => string.Equals(m, InClassShiftPoolConfig.AllCourseBank, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(m, InClassShiftPoolConfig.SelectedClos, StringComparison.OrdinalIgnoreCase))
+            .Must(InClassShiftPoolConfig.IsCanonicalPoolMode)
             .WithMessage(InClassShiftErrors.InvalidPoolMode);
 
         RuleFor(x => x.SelectedQuestionIds)
-            .Must(ids => ids is null || ids.All(id => id == Guid.Empty))
-            .WithMessage(InClassShiftErrors.LegacySelectedQuestionIdsForbidden);
+            .Must((cmd, ids) =>
+                string.Equals(cmd.QuestionPoolMode?.Trim(), InClassShiftPoolConfig.QuestionTypes, StringComparison.OrdinalIgnoreCase)
+                    ? ids is null || (ids.All(id => id != Guid.Empty) && ids.Distinct().Count() == ids.Count)
+                    : ids is null || ids.All(id => id == Guid.Empty))
+            .WithMessage(cmd =>
+                string.Equals(cmd.QuestionPoolMode?.Trim(), InClassShiftPoolConfig.QuestionTypes, StringComparison.OrdinalIgnoreCase)
+                    ? InClassShiftErrors.InvalidSelectedQuestionIds
+                    : InClassShiftErrors.LegacySelectedQuestionIdsForbidden);
 
         RuleFor(x => x.TotalQuestionsPerStudent)
             .InclusiveBetween(1, 10)

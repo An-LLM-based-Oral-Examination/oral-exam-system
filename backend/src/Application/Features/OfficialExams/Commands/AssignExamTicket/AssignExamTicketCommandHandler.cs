@@ -40,10 +40,13 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
 
         if (sessionId.HasValue && sessionId.Value != Guid.Empty)
         {
-            var existingOtherShiftId = await ResolveExistingOtherShiftIdAsync(request, sessionId.Value, cancellationToken);
             return await _context.ExecuteOfficialSessionAllocationAsync(
                 sessionId.Value,
-                sessionCt => LockShiftsAndHandleAsync(request, existingOtherShiftId, sessionCt),
+                async sessionCt =>
+                {
+                    var existingOtherShiftId = await ResolveExistingOtherShiftIdAsync(request, sessionId.Value, sessionCt);
+                    return await LockShiftsAndHandleAsync(request, existingOtherShiftId, sessionCt);
+                },
                 cancellationToken);
         }
 
@@ -156,16 +159,10 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
         }
 
         var nowUtc = _clock.GetUtcNow().UtcDateTime;
-        if (!ExamShiftWindow.IsOpenStatus(shift.Status))
+        var targetShiftLockError = OfficialExamSchedulingHelper.ValidatePreStartEditableShift(shift, nowUtc, "Ca thi đích");
+        if (targetShiftLockError is not null)
         {
-            return Result<ExamTicketResponse>.Failure(
-                "CONFLICT: Ca thi đã kết thúc hoặc bị hủy, không thể gán thí sinh vào phòng.");
-        }
-
-        if (shift.EndTime != default && OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime) <= nowUtc)
-        {
-            return Result<ExamTicketResponse>.Failure(
-                "CONFLICT: Ca thi đã quá giờ kết thúc dự kiến, không thể thêm sinh viên mới.");
+            return Result<ExamTicketResponse>.Failure(targetShiftLockError);
         }
 
         if (request.SeatNumber > shift.MaxSeats)
@@ -238,14 +235,21 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
         if (existingOtherTicket is not null)
         {
             var sourceShift = existingOtherTicket.Shift;
+            var sourceShiftLockError = OfficialExamSchedulingHelper.ValidatePreStartEditableShift(
+                sourceShift,
+                nowUtc,
+                $"Phòng thi hiện tại '{sourceShift.RoomLab}'");
+            if (sourceShiftLockError is not null)
+            {
+                return Result<ExamTicketResponse>.Failure(sourceShiftLockError);
+            }
+
             var sourceTicketQuery = _context.StudentExamTickets.Where(t => t.Id == existingOtherTicket.Id);
             var hasProtectedActivity = existingOtherTicket.IsLocked
                 || existingOtherTicket.GradesPublishedAt.HasValue
                 || existingOtherTicket.Status != ExamTicketStatus.Scheduled
                 || existingOtherTicket.ExamStartedAt.HasValue
                 || existingOtherTicket.DeviceId != null
-                || !ExamShiftWindow.IsOpenStatus(sourceShift.Status)
-                || (sourceShift.EndTime != default && OfficialExamSchedulingHelper.NormalizeUtc(sourceShift.EndTime) <= nowUtc)
                 || await _context.ExamQuestionSubmissions.AsNoTracking().AnyAsync(s => s.TicketId == existingOtherTicket.Id, cancellationToken)
                 || await _context.ExamAntiCheatLogs.AsNoTracking().AnyAsync(l => l.TicketId == existingOtherTicket.Id, cancellationToken)
                 || await ShiftMutationGuard.HasProtectedTicketActivityAsync(_context, sourceTicketQuery, cancellationToken);
@@ -254,6 +258,19 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
             {
                 return Result<ExamTicketResponse>.Failure(
                     "CONFLICT: Sinh viên đã được gán vé và đã có hoạt động thi hoặc ca thi nguồn đã đóng ở một phòng khác trong cùng kỳ thi.");
+            }
+
+            var moveScheduleConflict = await OfficialExamSchedulingHelper.FindStudentScheduleConflictAsync(
+                _context,
+                student.Id,
+                shift.SessionId,
+                shift.StartTime,
+                shift.EndTime,
+                excludeTicketId: existingOtherTicket.Id,
+                cancellationToken);
+            if (moveScheduleConflict is not null)
+            {
+                return Result<ExamTicketResponse>.Failure(moveScheduleConflict);
             }
 
             if (shift.Session is not null)
@@ -382,12 +399,17 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
                     shift.CheckInPhotoPolicy));
         }
 
-        if (shift.IsExamPublished
-            || shift.PublishedAt.HasValue
-            || !string.Equals(shift.Status, ExamShiftWindow.Scheduled, StringComparison.OrdinalIgnoreCase))
+        var studentScheduleConflict = await OfficialExamSchedulingHelper.FindStudentScheduleConflictAsync(
+            _context,
+            student.Id,
+            shift.SessionId,
+            shift.StartTime,
+            shift.EndTime,
+            excludeTicketId: null,
+            cancellationToken);
+        if (studentScheduleConflict is not null)
         {
-            return Result<ExamTicketResponse>.Failure(
-                "CONFLICT: Ca thi đã mở đề hoặc không còn ở trạng thái Đã lên lịch, không thể thêm sinh viên mới.");
+            return Result<ExamTicketResponse>.Failure(studentScheduleConflict);
         }
 
         if (shift.Session is not null)
@@ -545,6 +567,7 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
             CheckInPhotoPolicy: resolvedCheckInPhotoPolicy,
             DirectCheckInVerificationStatus: ticket.DirectCheckInVerificationStatus,
             DirectCheckInVerificationRequestedAtUtc: ticket.DirectCheckInVerificationRequestedAt,
-            DirectCheckInVerificationConfirmedAtUtc: ticket.DirectCheckInVerificationConfirmedAt);
+            DirectCheckInVerificationConfirmedAtUtc: ticket.DirectCheckInVerificationConfirmedAt,
+            StorageNamespace: TicketConfiguration.StorageNamespace(ticket));
     }
 }

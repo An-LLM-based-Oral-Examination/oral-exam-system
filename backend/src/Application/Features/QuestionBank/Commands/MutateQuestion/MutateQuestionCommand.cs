@@ -84,8 +84,10 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
             .FirstOrDefaultAsync(
                 q => q.Id == request.QuestionId && !q.IsDeleted && !q.IsPaperCopy, cancellationToken);
         var practice = exam is null
-            ? await _context.PracticeQuestions.FirstOrDefaultAsync(
-                q => q.Id == request.QuestionId && !q.IsDeleted, cancellationToken)
+            ? await _context.PracticeQuestions
+                .Include(q => q.Items)
+                .FirstOrDefaultAsync(
+                    q => q.Id == request.QuestionId && !q.IsDeleted, cancellationToken)
             : null;
         if (exam is null && practice is null)
             return Result<Guid>.Failure("NOT_FOUND: Không tìm thấy câu hỏi.");
@@ -121,11 +123,27 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
                     courseId,
                     questionSource,
                     exam is not null,
-                    exam?.QuestionTypeId,
+                    exam?.QuestionTypeId ?? practice?.QuestionTypeId,
                     exam?.Items,
+                    practice?.Items,
+                    practice?.HasFollowUp ?? false,
                     exam?.RubricId,
+                    practice?.AudioObjectKey,
+                    practice?.AuthoringConfigJson,
                     cancellationToken);
-                if (validation.Error is not null) return Result<Guid>.Failure($"VALIDATION: {validation.Error}");
+                if (validation.Error is not null)
+                {
+                    var err = validation.Error;
+                    if (err.StartsWith("VALIDATION:", StringComparison.OrdinalIgnoreCase)
+                        || err.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase)
+                        || err.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase)
+                        || err.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase)
+                        || err.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return Result<Guid>.Failure(err);
+                    }
+                    return Result<Guid>.Failure($"VALIDATION: {err}");
+                }
                 var draft = request.Draft!;
                 if (exam is not null)
                 {
@@ -225,13 +243,34 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
                 }
                 else
                 {
+                    if (draft.Items is not null && practice!.Items.Count > 0)
+                    {
+                        var existingItemIds = practice.Items.Select(i => i.Id).ToList();
+                        var itemUsed = await _context.PracticeAnswers.AsNoTracking()
+                                .AnyAsync(a => a.QuestionItemId.HasValue && existingItemIds.Contains(a.QuestionItemId.Value), cancellationToken)
+                            || await _context.MockExamAnswers.AsNoTracking()
+                                .AnyAsync(a => a.QuestionItemId.HasValue && existingItemIds.Contains(a.QuestionItemId.Value), cancellationToken)
+                            || await _context.InClassExamSubmissions.AsNoTracking()
+                                .AnyAsync(s => s.QuestionItemId.HasValue && existingItemIds.Contains(s.QuestionItemId.Value), cancellationToken);
+                        if (itemUsed)
+                        {
+                            return Result<Guid>.Failure("CONFLICT: Câu hỏi con đã có dữ liệu bài làm nên không thể thay thế hoặc xóa.");
+                        }
+
+                        var oldPracticeItems = practice.Items.ToList();
+                        practice.Items.Clear();
+                        _context.PracticeQuestionItems.RemoveRange(oldPracticeItems);
+                        await _context.SaveChangesAsync(cancellationToken);
+                    }
+
                     practice!.Title = draft.Title.Trim();
                     practice.Content = draft.Content.Trim();
-                    practice.SampleAnswer = draft.SampleAnswer.Trim();
+                    practice.SampleAnswer = validation.SampleAnswer;
                     practice.KeyPoints = JsonSerializer.Serialize(draft.KeyPoints);
                     practice.Difficulty = validation.Difficulty;
                     practice.BloomLevel = validation.BloomLevel;
                     practice.CloId = validation.CloId;
+                    practice.QuestionTypeId = validation.ResolvedPracticeQuestionTypeId;
                     if (draft.HasFollowUp.HasValue)
                     {
                         practice.HasFollowUp = draft.HasFollowUp.Value;
@@ -246,6 +285,17 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
                         draft,
                         v => practice.ImageUrl = v,
                         v => practice.ImageDescription = v);
+                    practice.AudioObjectKey = validation.NormalizedPracticeAudioKey;
+                    practice.AuthoringConfigJson = validation.NormalizedPracticeConfigJson;
+                    if (validation.BuiltPracticeItems is not null)
+                    {
+                        foreach (var builtItem in validation.BuiltPracticeItems)
+                        {
+                            builtItem.PracticeQuestionId = practice.Id;
+                            practice.Items.Add(builtItem);
+                            _context.PracticeQuestionItems.Add(builtItem);
+                        }
+                    }
                     practice.RubricId = rubric.Id;
                     practice.Rubric = rubric;
                     practice.ApprovalStatus = ApprovalStatus.Draft;
@@ -359,7 +409,11 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
         string BloomLevel = "",
         Guid? CloId = null,
         string SampleAnswer = "",
-        Rubric? AutoSynthesizedRubric = null);
+        Rubric? AutoSynthesizedRubric = null,
+        Guid? ResolvedPracticeQuestionTypeId = null,
+        string? NormalizedPracticeAudioKey = null,
+        string? NormalizedPracticeConfigJson = null,
+        List<PracticeQuestionItem>? BuiltPracticeItems = null);
 
     private async Task<ValidatedDraftResult> ValidateDraftAsync(
         UpdateQuestionDraftDto? draft,
@@ -368,7 +422,11 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
         bool isExamQuestion,
         Guid? currentQuestionTypeId,
         ICollection<ExamQuestionItem>? currentItems,
+        ICollection<PracticeQuestionItem>? currentPracticeItems,
+        bool currentPracticeHasFollowUp,
         Guid? currentRubricId,
+        string? currentPracticeAudioKey,
+        string? currentPracticeConfigJson,
         CancellationToken cancellationToken)
     {
         if (draft is null) return new("Thiếu nội dung câu hỏi.", null);
@@ -478,9 +536,14 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
         }
 
         Guid? resolvedCloId = null;
-        if (!draft.CloId.HasValue || draft.CloId.Value == Guid.Empty)
+        if (draft.CloId == Guid.Empty)
         {
-            if (!isEnglishCourse)
+            return new("CloId không được là Guid.Empty.", null);
+        }
+
+        if (!draft.CloId.HasValue)
+        {
+            if (!isEnglishCourse && (isExamQuestion || (!draft.QuestionTypeId.HasValue && !currentQuestionTypeId.HasValue)))
                 return new("Câu hỏi bắt buộc phải gắn với một CLO đang hoạt động của môn học.", null);
         }
         else
@@ -490,6 +553,87 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
                 return new("CLO không hoạt động hoặc không thuộc môn học.", null);
 
             resolvedCloId = draft.CloId.Value;
+        }
+
+        Guid? resolvedPracticeTypeId = null;
+        string? normalizedPracticeAudioKey = null;
+        string? normalizedPracticeConfigJson = null;
+        List<PracticeQuestionItem>? builtPracticeItems = null;
+
+        if (!isExamQuestion)
+        {
+            var effectivePracticeTypeId = draft.QuestionTypeId ?? currentQuestionTypeId;
+            var (practiceType, practiceTypeErr) = await PracticeQuestionAuthoringHelper.ValidateAndResolvePracticeTypeAsync(
+                _context,
+                courseId,
+                isEnglishCourse,
+                effectivePracticeTypeId,
+                resolvedCloId,
+                cancellationToken);
+            if (practiceTypeErr is not null)
+            {
+                return new(practiceTypeErr, null);
+            }
+
+            resolvedPracticeTypeId = practiceType?.Id;
+            var effectiveAudioKey = draft.ClearAudio
+                ? null
+                : draft.AudioObjectKey is not null
+                    ? draft.AudioObjectKey
+                    : currentPracticeAudioKey;
+            var effectiveConfigJson = draft.ClearAuthoringConfig
+                ? null
+                : draft.AuthoringConfigJson is not null
+                    ? draft.AuthoringConfigJson
+                    : currentPracticeConfigJson;
+
+            var (audioKey, configJson, audioConfigErr) = PracticeQuestionAuthoringHelper.ValidateAudioAndConfig(
+                practiceType,
+                courseId,
+                effectiveAudioKey,
+                effectiveConfigJson);
+            if (audioConfigErr is not null)
+            {
+                return new(audioConfigErr, null);
+            }
+
+            normalizedPracticeAudioKey = audioKey;
+            normalizedPracticeConfigJson = configJson;
+
+            var effectiveHasFollowUp = draft.HasFollowUp ?? currentPracticeHasFollowUp;
+            var effectiveItemInputs = draft.Items is not null
+                ? draft.Items
+                : (currentPracticeItems ?? [])
+                    .OrderBy(i => i.OrderIndex)
+                    .Select(i => new ExamQuestionItemInput(
+                        i.OrderIndex,
+                        i.PromptText,
+                        i.ExpectedAnswer,
+                        i.ScoringNotes,
+                        i.InternalWeight))
+                    .ToList();
+
+            var (validatedItems, syncedSampleAnswer, itemsErr) = PracticeQuestionAuthoringHelper.ValidateAndBuildPracticeItems(
+                Guid.Empty,
+                practiceType,
+                resolvedSampleAnswer,
+                effectiveHasFollowUp,
+                effectiveItemInputs,
+                requireCompleteSampleAnswer: true);
+            if (itemsErr is not null)
+            {
+                return new(itemsErr, null);
+            }
+
+            if (syncedSampleAnswer is not null)
+            {
+                resolvedSampleAnswer = syncedSampleAnswer.Trim();
+            }
+
+            if (draft.Items is not null)
+            {
+                builtPracticeItems = validatedItems;
+            }
         }
 
         if (isExamQuestion)
@@ -549,7 +693,11 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
                 return new("Barem Rubric được chọn không đạt chuẩn 10.00 điểm (tối thiểu 2 tiêu chí dương, tối đa 2 chữ số thập phân).", null);
             }
 
-            return new(null, existingRubric, normalizedDifficulty, normalizedBloom, resolvedCloId, resolvedSampleAnswer);
+            return new(null, existingRubric, normalizedDifficulty, normalizedBloom, resolvedCloId, resolvedSampleAnswer,
+                ResolvedPracticeQuestionTypeId: resolvedPracticeTypeId,
+                NormalizedPracticeAudioKey: normalizedPracticeAudioKey,
+                NormalizedPracticeConfigJson: normalizedPracticeConfigJson,
+                BuiltPracticeItems: builtPracticeItems);
         }
 
         if (isClozeType && draft.Rubric is null)
@@ -567,12 +715,20 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
 
                 if (currentRubric is not null && IsValidExistingRubric(currentRubric))
                 {
-                    return new(null, currentRubric, normalizedDifficulty, normalizedBloom, resolvedCloId, resolvedSampleAnswer);
+                    return new(null, currentRubric, normalizedDifficulty, normalizedBloom, resolvedCloId, resolvedSampleAnswer,
+                        ResolvedPracticeQuestionTypeId: resolvedPracticeTypeId,
+                        NormalizedPracticeAudioKey: normalizedPracticeAudioKey,
+                        NormalizedPracticeConfigJson: normalizedPracticeConfigJson,
+                        BuiltPracticeItems: builtPracticeItems);
                 }
             }
 
             var autoClozeRubric = BuildAutoClozeRubric(draft.Title.Trim(), courseId);
-            return new(null, null, normalizedDifficulty, normalizedBloom, resolvedCloId, resolvedSampleAnswer, autoClozeRubric);
+            return new(null, null, normalizedDifficulty, normalizedBloom, resolvedCloId, resolvedSampleAnswer, autoClozeRubric,
+                ResolvedPracticeQuestionTypeId: resolvedPracticeTypeId,
+                NormalizedPracticeAudioKey: normalizedPracticeAudioKey,
+                NormalizedPracticeConfigJson: normalizedPracticeConfigJson,
+                BuiltPracticeItems: builtPracticeItems);
         }
 
         if (draft.Rubric?.Criteria is null || draft.Rubric.Criteria.Count < 2 ||
@@ -606,7 +762,11 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
             }
         }
 
-        return new(null, null, normalizedDifficulty, normalizedBloom, resolvedCloId, resolvedSampleAnswer);
+        return new(null, null, normalizedDifficulty, normalizedBloom, resolvedCloId, resolvedSampleAnswer,
+            ResolvedPracticeQuestionTypeId: resolvedPracticeTypeId,
+            NormalizedPracticeAudioKey: normalizedPracticeAudioKey,
+            NormalizedPracticeConfigJson: normalizedPracticeConfigJson,
+            BuiltPracticeItems: builtPracticeItems);
     }
 
     private static Rubric BuildRubric(RubricDraftDto draft, Guid courseId)

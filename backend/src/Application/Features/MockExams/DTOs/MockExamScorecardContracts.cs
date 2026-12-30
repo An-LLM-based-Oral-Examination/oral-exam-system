@@ -37,7 +37,13 @@ public record MockExamQuestionScoreDto(
     bool IsFollowUp = false,
     Guid? AnswerId = null,
     Guid? ParentAnswerId = null,
-    string? CloCode = null
+    string? CloCode = null,
+    Guid? QuestionItemId = null,
+    string InputModality = "VOICE",
+    Guid? QuestionTypeId = null,
+    string? QuestionTypeCode = null,
+    string? QuestionTypeName = null,
+    string? ArchetypeCode = null
 )
 {
     [System.Text.Json.Serialization.JsonIgnore]
@@ -65,6 +71,50 @@ public record MockExamQuestionScoreDto(
 }
 
 /// <summary>
+/// Chi tiết điểm từng câu hỏi con trong một Slot của bài thi thử 2 tầng.
+/// </summary>
+public record MockExamItemScorecardDto(
+    Guid AnswerId,
+    Guid? QuestionItemId,
+    int OrderIndex,
+    string PromptText,
+    string InputModality,
+    string? Transcript,
+    decimal Score,
+    string? Feedback
+);
+
+/// <summary>
+/// Chi tiết điểm quy đổi theo trọng số MaxPoints của từng Slot trong bài thi thử 2 tầng.
+/// </summary>
+public record MockExamSlotScorecardDto(
+    Guid SlotId,
+    int SlotOrder,
+    Guid QuestionId,
+    Guid QuestionTypeId,
+    string? QuestionTypeCode,
+    string QuestionTypeName,
+    string ArchetypeCode,
+    decimal MaxPoints,
+    decimal EarnedPoints,
+    decimal RawScore10,
+    string? Feedback,
+    List<MockExamItemScorecardDto> ItemBreakdowns
+);
+
+/// <summary>
+/// Chi tiết điểm tổng hợp theo Phần (Section) trong bảng điểm bài thi thử 2 tầng.
+/// </summary>
+public record MockExamSectionScorecardDto(
+    Guid SectionId,
+    int OrderIndex,
+    string SectionTitle,
+    decimal MaxPoints,
+    decimal EarnedPoints,
+    List<MockExamSlotScorecardDto> Slots
+);
+
+/// <summary>
 /// DTO Bảng điểm Instant Scorecard đầy đủ phản hồi sau khi nộp bài thi thử (MF-02).
 /// </summary>
 public record MockExamScorecardDto(
@@ -85,5 +135,7 @@ public record MockExamScorecardDto(
     bool IsGradingPending = false,
     int TranscriptBufferSeconds = 60,
     int MaxFollowUps = 0,
-    string ExamInputMode = "VoiceWithTranscriptEdit"
+    string ExamInputMode = "VoiceWithTranscriptEdit",
+    List<MockExamSectionScorecardDto>? SectionBreakdowns = null,
+    List<MockExamSectionDto>? Sections = null
 );

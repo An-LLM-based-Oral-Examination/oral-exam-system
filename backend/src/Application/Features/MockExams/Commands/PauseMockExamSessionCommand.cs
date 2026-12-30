@@ -58,7 +58,7 @@ public sealed class PauseMockExamSessionCommandHandler(IApplicationDbContext con
                 if (effectiveExpiresAt >= maxAllowedExpiresAt)
                 {
                     // Đã dùng hết trần cộng bù tạm dừng (MaxPauseExtensionMinutes = 15 phút) -> không cho tạm dừng tiếp
-                    return Result<int>.Failure("CONFLICT: Ca thi đã dùng hết thời gian cộng bù tạm dừng tối đa.");
+                    return Result<int>.Failure("CONFLICT: PAUSE_CAP_EXCEEDED: Ca thi đã dùng hết thời gian cộng bù tạm dừng tối đa.");
                 }
 
                 session.PausedAt = now;

@@ -142,14 +142,15 @@ public sealed class R1M1FixesRegressionTests
         return (officer, examiner, student, session, shift, ticket, question);
     }
 
-    [Fact(DisplayName = "R1 #9 / M1.1: OverrideExamScore dùng ExamShiftWindow.EndFor thay vì shift.EndTime cho vé được bù giờ khôi phục")]
+    [Fact(DisplayName = "R1 #9 / M1.1: OverrideExamScore kẹp hạn ca theo Shift.EndTime (không vượt quá Shift.EndTime dù có CompensatedSeconds)")]
     public async Task OverrideExamScore_RespectsRecoveryExtendedDeadline_BeforeAndAfterGraceWindow()
     {
         await using var db = CreateDb();
-        // shift.EndTime đã qua (> 2 phút trước), nhưng vé có CompensatedSeconds = 600 nên ExamDeadlineUtc vẫn còn hiệu lực (> UtcNow)
+        // Gói 2: ExamShiftWindow.EndFor luôn kẹp cứng tại shift.EndTime (kể cả khi vé có CompensatedSeconds = 600).
+        // Khi shift.EndTime mới qua 1 phút (trong 2 phút ân hạn) -> chặn; qua +2 phút ân hạn -> cho phép.
         var now = DateTime.UtcNow;
-        var shiftStart = now.AddMinutes(-35);
-        var shiftEnd = now.AddMinutes(-5);
+        var shiftStart = now.AddMinutes(-31);
+        var shiftEnd = now.AddMinutes(-1);
         var extendedDeadline = now.AddMinutes(5);
 
         var (_, examiner, _, _, shift, ticket, _) = await SeedOfficialShiftAsync(
@@ -163,19 +164,19 @@ public sealed class R1M1FixesRegressionTests
 
         var handler = new OverrideExamScoreCommandHandler(db);
         var blocked = await handler.Handle(
-            new OverrideExamScoreCommand(examiner.Id, ticket.Id, 8.0m, "Hậu kiểm khi vé vẫn đang trong thời gian bù giờ."),
+            new OverrideExamScoreCommand(examiner.Id, ticket.Id, 8.0m, "Hậu kiểm khi ca vẫn đang trong 2 phút ân hạn."),
             CancellationToken.None);
 
         blocked.IsSuccess.Should().BeFalse();
         blocked.Error.Should().Contain("Ca thi chưa kết thúc");
 
-        // Khi ExamDeadlineUtc + 2m grace đã qua (dù shift.Status vẫn InProgress) -> cho phép hậu kiểm
-        var trackedTicket = await db.StudentExamTickets.SingleAsync(t => t.Id == ticket.Id);
-        trackedTicket.ExamDeadlineUtc = now.AddMinutes(-3);
+        // Khi shift.EndTime + 2m grace đã qua (dù shift.Status vẫn InProgress và CompensatedSeconds = 600) -> cho phép hậu kiểm
+        var trackedShift = await db.RealExamSessionShifts.SingleAsync(s => s.Id == shift.Id);
+        trackedShift.EndTime = now.AddMinutes(-3);
         await db.SaveChangesAsync();
 
         var allowed = await handler.Handle(
-            new OverrideExamScoreCommand(examiner.Id, ticket.Id, 8.0m, "Hậu kiểm sau khi hết thời gian bù giờ và ân hạn."),
+            new OverrideExamScoreCommand(examiner.Id, ticket.Id, 8.0m, "Hậu kiểm sau khi hết Shift.EndTime và 2 phút ân hạn."),
             CancellationToken.None);
 
         allowed.IsSuccess.Should().BeTrue(allowed.Error);
@@ -366,10 +367,22 @@ public sealed class R1M1FixesRegressionTests
             BloomLevel = BloomLevel.Apply,
             IsActive = true
         };
+        var englishQuestionType = new CourseQuestionType
+        {
+            Id = Guid.NewGuid(),
+            CourseId = englishCourse.Id,
+            Code = "P1",
+            Name = "Part 1 Interview",
+            ArchetypeCode = QuestionArchetype.OralStandard,
+            DisplayOrder = 1,
+            IsActive = true,
+            CreatedBy = head.Id
+        };
         db.Users.Add(head);
         db.Semesters.Add(semester);
         db.Courses.AddRange(englishCourse, foreignCourse);
         db.CourseClos.Add(foreignClo);
+        db.CourseQuestionTypes.Add(englishQuestionType);
         await db.SaveChangesAsync();
 
         var rubric = new RubricDraftDto(
@@ -400,7 +413,8 @@ public sealed class R1M1FixesRegressionTests
                         false,
                         null,
                         rubric,
-                        CloId: null)
+                        CloId: null,
+                        QuestionTypeId: englishQuestionType.Id)
                 ]),
             CancellationToken.None);
 
@@ -426,7 +440,8 @@ public sealed class R1M1FixesRegressionTests
                         false,
                         null,
                         rubric,
-                        CloId: foreignClo.Id)
+                        CloId: foreignClo.Id,
+                        QuestionTypeId: englishQuestionType.Id)
                 ]),
             CancellationToken.None);
 

@@ -70,10 +70,23 @@ public sealed class StartExamTicketCommandHandler(
                 {
                     return Result<StartExamTicketResponse>.Failure(OfficialExamErrors.Forbidden);
                 }
+                if (ticket.IsLocked || string.Equals(ticket.Status, ExamTicketStatus.Locked, StringComparison.OrdinalIgnoreCase))
+                {
+                    return Result<StartExamTicketResponse>.Failure(OfficialExamErrors.TicketLocked);
+                }
                 if (!string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
                 {
                     return Result<StartExamTicketResponse>.Failure(
                         "CONFLICT: PROCTOR_ATTENDANCE_REQUIRED — Giám thị chưa điểm danh cho vé thi này.");
+                }
+                if (!ticket.SessionSetId.HasValue)
+                {
+                    return Result<StartExamTicketResponse>.Failure(
+                        $"CONFLICT: {OfficialExamErrors.ExamSetNotAssigned}");
+                }
+                if (!ExamShiftWindow.IsOpenStatus(ticket.Shift.Status))
+                {
+                    return Result<StartExamTicketResponse>.Failure(OfficialExamErrors.ShiftClosed);
                 }
                 if (!ticket.Shift.IsExamPublished
                     || !string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase))
@@ -88,8 +101,7 @@ public sealed class StartExamTicketCommandHandler(
                 {
                     return Result<StartExamTicketResponse>.Failure(OfficialExamErrors.ShiftNotOpen);
                 }
-                if (!ticket.ExamStartedAt.HasValue
-                    && ticket.Shift.EndTime != default
+                if (ticket.Shift.EndTime != default
                     && nowUtc >= OfficialExamSchedulingHelper.NormalizeUtc(ticket.Shift.EndTime))
                 {
                     return Result<StartExamTicketResponse>.Failure(OfficialExamErrors.ShiftClosed);

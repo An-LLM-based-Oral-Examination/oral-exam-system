@@ -108,78 +108,23 @@ public sealed class AdjustInClassSubmissionScoreCommandHandler(
                         .ToListAsync(ct);
 
                     var allSubmissions = studentSubmissions.Append(submission).ToList();
-                    var questionGroups = allSubmissions.GroupBy(s => s.QuestionId).ToList();
+                    var itemWeightsById = await InClassScoreAggregator.LoadItemWeightsByIdAsync(
+                        context,
+                        allSubmissions.Select(s => s.QuestionItemId),
+                        ct);
 
-                    var effectiveAiScores = new List<decimal>();
-                    var effectiveFinalScores = new List<decimal>();
+                    var (totalAi, totalFinal) = InClassScoreAggregator.ComputeParticipantTotals(
+                        allSubmissions,
+                        itemWeightsById);
 
-                    foreach (var group in questionGroups)
+                    if (totalAi.HasValue)
                     {
-                        var mainSub = group.FirstOrDefault(s => !s.IsFollowUp) ?? group.First();
-                        var followUps = group.Where(s => s.IsFollowUp && s.Id != mainSub.Id).ToList();
-
-                        // Đồng bộ công thức với GradingQueueWorker: chỉ tổng hợp câu đã có điểm,
-                        // tuyệt đối không ép 0m giả cho các câu đang chờ AI chấm song song.
-                        if (mainSub.AiScore.HasValue)
-                        {
-                            decimal bestAi = mainSub.AiScore.Value;
-                            foreach (var fu in followUps)
-                            {
-                                if (fu.AiScore.HasValue && fu.AiScore.Value > bestAi)
-                                {
-                                    bestAi = fu.AiScore.Value;
-                                }
-                            }
-                            effectiveAiScores.Add(bestAi);
-                        }
-                        else
-                        {
-                            var anyFuAi = followUps
-                                .Where(f => f.AiScore.HasValue)
-                                .Select(f => f.AiScore!.Value)
-                                .ToList();
-                            if (anyFuAi.Count > 0)
-                            {
-                                effectiveAiScores.Add(anyFuAi.Max());
-                            }
-                        }
-
-                        decimal? mainFinal = mainSub.FinalScore ?? mainSub.AiScore;
-                        if (mainFinal.HasValue)
-                        {
-                            decimal bestFinal = mainFinal.Value;
-                            foreach (var fu in followUps)
-                            {
-                                var fuFinal = fu.FinalScore ?? fu.AiScore;
-                                if (fuFinal.HasValue && fuFinal.Value > bestFinal)
-                                {
-                                    bestFinal = fuFinal.Value;
-                                }
-                            }
-                            effectiveFinalScores.Add(bestFinal);
-                        }
-                        else
-                        {
-                            var anyFuFinal = followUps
-                                .Select(f => f.FinalScore ?? f.AiScore)
-                                .Where(sc => sc.HasValue)
-                                .Select(sc => sc!.Value)
-                                .ToList();
-                            if (anyFuFinal.Count > 0)
-                            {
-                                effectiveFinalScores.Add(anyFuFinal.Max());
-                            }
-                        }
+                        participant.TotalAiScore = totalAi.Value;
                     }
 
-                    if (effectiveAiScores.Count > 0)
+                    if (totalFinal.HasValue)
                     {
-                        participant.TotalAiScore = Math.Round(effectiveAiScores.Average(), 2, MidpointRounding.AwayFromZero);
-                    }
-
-                    if (effectiveFinalScores.Count > 0)
-                    {
-                        participant.TotalFinalScore = Math.Round(effectiveFinalScores.Average(), 2, MidpointRounding.AwayFromZero);
+                        participant.TotalFinalScore = totalFinal.Value;
                     }
 
                     if (string.Equals(participant.Status, "SUBMITTED", StringComparison.OrdinalIgnoreCase))
@@ -190,11 +135,19 @@ public sealed class AdjustInClassSubmissionScoreCommandHandler(
                             assignedIds.Add(participant.AssignedQuestionId.Value);
                         }
 
-                        var mainSubmittedIds = allSubmissions
+                        var multiItemIdsByQuestion = await InClassScoreAggregator.LoadMultiItemIdsByQuestionAsync(
+                            context,
+                            assignedIds,
+                            ct);
+                        var requiredSlots = InClassScoreAggregator.BuildRequiredMainSlots(
+                            assignedIds,
+                            multiItemIdsByQuestion);
+
+                        var submittedMainSlots = allSubmissions
                             .Where(s => !s.IsFollowUp)
-                            .Select(s => s.QuestionId)
+                            .Select(s => new InClassRequiredSlot(s.QuestionId, s.QuestionItemId))
                             .ToHashSet();
-                        var allMainAnswered = assignedIds.Count == 0 || assignedIds.All(mainSubmittedIds.Contains);
+                        var allMainAnswered = requiredSlots.Count == 0 || requiredSlots.All(submittedMainSlots.Contains);
                         var allScored = allSubmissions.Count > 0 && allSubmissions.All(s =>
                             !string.Equals(s.Status, "SUBMITTED", StringComparison.OrdinalIgnoreCase) &&
                             (s.FinalScore.HasValue || s.AiScore.HasValue));
@@ -209,9 +162,26 @@ public sealed class AdjustInClassSubmissionScoreCommandHandler(
 
                 var questionInfo = await context.PracticeQuestions
                     .AsNoTracking()
+                    .Include(q => q.QuestionType)
                     .Where(q => q.Id == submission.QuestionId)
-                    .Select(q => new { q.Title, q.Content })
+                    .Select(q => new
+                    {
+                        q.Title,
+                        q.Content,
+                        q.QuestionTypeId,
+                        QuestionTypeCode = q.QuestionType != null ? q.QuestionType.Code : null,
+                        QuestionTypeName = q.QuestionType != null ? q.QuestionType.Name : null,
+                        ArchetypeCode = q.QuestionType != null ? q.QuestionType.ArchetypeCode : null
+                    })
                     .FirstOrDefaultAsync(ct);
+
+                var itemInfo = submission.QuestionItemId.HasValue
+                    ? await context.PracticeQuestionItems
+                        .AsNoTracking()
+                        .Where(i => i.Id == submission.QuestionItemId.Value)
+                        .Select(i => new { i.OrderIndex, i.PromptText })
+                        .FirstOrDefaultAsync(ct)
+                    : null;
 
                 var response = new InClassExamSubmissionResponse(
                     submission.Id,
@@ -235,7 +205,15 @@ public sealed class AdjustInClassSubmissionScoreCommandHandler(
                     FollowUpIndex: submission.FollowUpIndex,
                     FollowUpPrompt: submission.FollowUpPrompt,
                     AiConfidenceScore: submission.AiConfidenceScore,
-                    StudentCode: submission.Student?.StudentCode
+                    StudentCode: submission.Student?.StudentCode,
+                    QuestionItemId: submission.QuestionItemId,
+                    QuestionItemOrderIndex: itemInfo?.OrderIndex,
+                    QuestionItemPromptText: itemInfo?.PromptText,
+                    InputModality: submission.InputModality,
+                    QuestionTypeId: questionInfo?.QuestionTypeId,
+                    QuestionTypeCode: questionInfo?.QuestionTypeCode,
+                    QuestionTypeName: questionInfo?.QuestionTypeName,
+                    ArchetypeCode: questionInfo?.ArchetypeCode
                 );
 
                 return Result<InClassExamSubmissionResponse>.Success(response);

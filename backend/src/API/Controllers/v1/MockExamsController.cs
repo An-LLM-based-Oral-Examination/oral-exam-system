@@ -279,7 +279,9 @@ public class MockExamsController : ControllerBase
                 ContentType: contentType,
                 TimeTakenSeconds: request.TimeTakenSeconds,
                 DirectTranscript: request.Transcript,
-                AnswerId: request.AnswerId
+                AnswerId: request.AnswerId,
+                QuestionItemId: request.QuestionItemId,
+                InputModality: request.InputModality
             );
 
             var result = await _sender.Send(command, cancellationToken);
@@ -595,7 +597,15 @@ public class MockExamsController : ControllerBase
 
         if (!string.IsNullOrWhiteSpace(extractedCode))
         {
-            return extractedCode.ToUpperInvariant();
+            var upperCode = extractedCode.ToUpperInvariant();
+            return upperCode switch
+            {
+                "PART4_ARCHETYPE_NOT_ALLOWED_IN_PRACTICE_BANK" => "UNPROCESSABLE",
+                "INVALID_QUESTION_ITEM" => "UNPROCESSABLE",
+                "INVALID_INPUT_MODALITY" => "UNPROCESSABLE",
+                "MOCK_BANK_INSUFFICIENT" => "CONFLICT",
+                _ => upperCode
+            };
         }
 
         return ResolveLegacyMockExamCode(rawError);
@@ -666,6 +676,8 @@ public class SubmitMockExamAnswerFormRequest
 {
     public Guid QuestionId { get; set; }
     public Guid? AnswerId { get; set; }
+    public Guid? QuestionItemId { get; set; }
+    public string? InputModality { get; set; }
     public IFormFile? File { get; set; }
     public int TimeTakenSeconds { get; set; }
     public string? Transcript { get; set; }

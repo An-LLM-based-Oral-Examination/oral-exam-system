@@ -129,6 +129,12 @@ public sealed class LockExamTicketCommandHandler
                     }
                 }
 
+                if (await OfficialExamReconciliation05AHelper.HasPendingForTicketAsync(_context, ticket.Id, ct))
+                {
+                    return Result<LockExamTicketResponseDto>.Failure(
+                        OfficialExamErrors.Unresolved05AReconciliation);
+                }
+
                 // Chặn rửa vé vi phạm Kiosk (Status == LOCKED, IsLocked == false) sang khóa điểm tay (IsLocked == true),
                 // tránh vô hiệu hóa SuspendExamTicket của Khảo thí và lách chốt chặn UT-DEF-001 tại PublishGrades.
                 if (ticket.Status == ExamTicketStatus.Locked)

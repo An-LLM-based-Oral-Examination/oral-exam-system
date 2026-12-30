@@ -23,11 +23,21 @@ import {
 } from 'lucide-react'
 import { toast } from '@/components/common/toastStore'
 import { QuestionImage } from '@/components/question/QuestionImage'
+import { ExamPrompt } from '@/components/question/ExamPrompt'
 import { useAudioRecorder } from '@/hooks/useAudioRecorder'
 import { MicrophoneRecoveryBanner } from '@/components/audio/MicrophoneRecoveryBanner'
 import { RecordingMicButton } from '@/components/audio/RecordingMicButton'
+import {
+  countWords,
+  getArchetypeMeta,
+  inferQuestionArchetype,
+  isEnglishCourseCode,
+  parseAuthoringConfig,
+  sanitizeSafeMediaUrl,
+} from '@/lib/mf04V4Archetypes'
 import { ENGLISH_STT_HINT } from '@/lib/speechCourseLanguage'
 import { shouldIgnoreSpaceShortcut } from '@/lib/keyboardShortcuts'
+import { isFollowUpCompatibleWithArchetype } from '@/utils/inClassShiftPool'
 import { scheduleUi } from '@/lib/scheduleUi'
 import {
   classifySegmentError,
@@ -52,6 +62,7 @@ import {
 import type {
   InClassParticipantHoldState,
   InClassShift,
+  InputModality,
   StudentExamQuestion,
 } from '@/types/inClassShift.types'
 import {
@@ -74,6 +85,8 @@ interface FollowUpTurnState {
 interface PendingAnswer {
   turnKey: string
   questionId: string
+  questionItemId?: string | null
+  inputModality?: InputModality | null
   transcript: string
   isFollowUp: boolean
   parentSubmissionId: string | null
@@ -82,6 +95,57 @@ interface PendingAnswer {
 
 function getTurnKey(questionId: string, followUpIndex: number) {
   return followUpIndex > 0 ? `${questionId}:fu:${followUpIndex}` : questionId
+}
+
+function getItemTurnKey(questionId: string, itemId: string) {
+  return `${questionId}:item:${itemId}`
+}
+
+function isMultiItemOralQuestion(question?: StudentExamQuestion | null): boolean {
+  if (!question || !question.items || question.items.length === 0) return false
+  const arch = inferQuestionArchetype({
+    archetypeCode: question.archetypeCode,
+    questionTypeCode: question.questionTypeCode,
+  })
+  return arch === 'STIMULUS_MULTI_ORAL'
+}
+
+function sanitizePrivateAudioPreviewUrl(rawUrl?: string | null): string | null {
+  const safe = sanitizeSafeMediaUrl(rawUrl)
+  if (!safe) return null
+  if (/^https?:\/\//i.test(safe)) {
+    try {
+      const parsed = new URL(safe)
+      const host = parsed.hostname.toLowerCase()
+      if (host === 'r2.dev' || host.endsWith('.r2.dev')) {
+        let hasSignature = false
+        parsed.searchParams.forEach((value, key) => {
+          const lower = key.toLowerCase()
+          if ((lower === 'x-amz-signature' || lower === 'signature') && value.trim().length > 0) {
+            hasSignature = true
+          }
+        })
+        if (!hasSignature) return null
+      }
+    } catch {
+      return null
+    }
+  }
+  return safe
+}
+
+function resolveQuestionModality(
+  question: StudentExamQuestion,
+  clozeModalities: Record<string, InputModality>,
+): InputModality | undefined {
+  const arch = inferQuestionArchetype({
+    archetypeCode: question.archetypeCode,
+    questionTypeCode: question.questionTypeCode,
+  })
+  if (arch === 'TEXT_WRITING') return 'TEXT'
+  if (arch === 'ORAL_CLOZE_READ_ALOUD') return clozeModalities[question.questionId] ?? 'TEXT'
+  if (arch === 'STIMULUS_MULTI_ORAL') return 'VOICE'
+  return undefined
 }
 
 function formatClock(totalSeconds: number) {
@@ -380,6 +444,8 @@ export function InClassExamSessionPage() {
     () => draftBoot?.submittedKeys ?? {},
   )
   const [followUpTurns, setFollowUpTurns] = useState<Record<string, FollowUpTurnState>>({})
+  const [selectedItemIdByQuestion, setSelectedItemIdByQuestion] = useState<Record<string, string>>({})
+  const [clozeModalityByQuestion, setClozeModalityByQuestion] = useState<Record<string, InputModality>>({})
   const [busy, setBusy] = useState(false)
   const [isReadingQuestion, setIsReadingQuestion] = useState(false)
   const [autoRead, setAutoRead] = useState(() => readDevicePreferences().autoReadQuestions)
@@ -415,9 +481,10 @@ export function InClassExamSessionPage() {
   const [focusLossCount, setFocusLossCount] = useState(
     () => loadPersistedFocusState(targetShiftId).count,
   )
-  const [focusWarningVisible, setFocusWarningVisible] = useState(
-    () => loadPersistedFocusState(targetShiftId).warned,
-  )
+  const [focusWarningVisible, setFocusWarningVisible] = useState(() => {
+    const persisted = loadPersistedFocusState(targetShiftId)
+    return persisted.warned || persisted.count >= 3
+  })
   const focusLossCountRef = useRef(0)
   const isCurrentlyAwayRef = useRef(false)
   const awayStartedAtMsRef = useRef<number | null>(null)
@@ -474,6 +541,8 @@ export function InClassExamSessionPage() {
   const questionsRef = useRef(questions)
   const questionIndexRef = useRef(questionIndex)
   const followUpTurnsRef = useRef(followUpTurns)
+  const selectedItemIdByQuestionRef = useRef(selectedItemIdByQuestion)
+  const clozeModalityByQuestionRef = useRef(clozeModalityByQuestion)
   const readingGenerationRef = useRef(0)
 
   useEffect(() => {
@@ -486,6 +555,33 @@ export function InClassExamSessionPage() {
   }, [])
 
   const question = questions[questionIndex]
+  const currentArchetype = question
+    ? inferQuestionArchetype({
+        archetypeCode: question.archetypeCode,
+        questionTypeCode: question.questionTypeCode,
+      })
+    : 'ORAL_STANDARD'
+  const isClozeQuestion = currentArchetype === 'ORAL_CLOZE_READ_ALOUD'
+  const isWritingQuestion = currentArchetype === 'TEXT_WRITING'
+  const isMultiItemOral = isMultiItemOralQuestion(question)
+  const subItems = isMultiItemOral ? question?.items ?? [] : []
+  const activeSubItemIndex = isMultiItemOral
+    ? Math.max(
+        0,
+        subItems.findIndex(
+          (item) => item.id === (question ? selectedItemIdByQuestion[question.questionId] : undefined),
+        ),
+      )
+    : -1
+  const activeSubItem = isMultiItemOral && activeSubItemIndex >= 0 ? subItems[activeSubItemIndex] : null
+  const activeItemId = activeSubItem?.id ?? null
+  const activeModality = question
+    ? resolveQuestionModality(question, clozeModalityByQuestion)
+    : undefined
+  const isTextInputMode = isWritingQuestion || (isClozeQuestion && activeModality === 'TEXT')
+  const questionAllowsFollowUp =
+    isFollowUpCompatibleWithArchetype(currentArchetype) && !isMultiItemOral
+
   const currentTurn: FollowUpTurnState = question
     ? followUpTurns[question.questionId] ?? {
         followUpIndex: 0,
@@ -493,28 +589,40 @@ export function InClassExamSessionPage() {
         followUpPrompt: null,
       }
     : { followUpIndex: 0, parentSubmissionId: null, followUpPrompt: null }
-  const turnKey = question ? getTurnKey(question.questionId, currentTurn.followUpIndex) : ''
+  const turnKey = question
+    ? activeItemId
+      ? getItemTurnKey(question.questionId, activeItemId)
+      : getTurnKey(question.questionId, currentTurn.followUpIndex)
+    : ''
   const draft = turnKey ? drafts[turnKey] ?? '' : ''
   const isLast = questionIndex >= questions.length - 1
-  const maxFollowUps = shift?.hasFollowUp ? Math.max(0, shift.maxFollowUpQuestions || 0) : 0
+  const maxFollowUps =
+    shift?.hasFollowUp && questionAllowsFollowUp ? Math.max(0, shift.maxFollowUpQuestions || 0) : 0
   const hasPendingFollowUpTurns = maxFollowUps > 0 && currentTurn.followUpIndex < maxFollowUps
   const activePromptText =
-    currentTurn.followUpIndex > 0 && currentTurn.followUpPrompt
-      ? currentTurn.followUpPrompt
-      : question?.content || question?.title || ''
+    activeSubItem
+      ? activeSubItem.promptText
+      : currentTurn.followUpIndex > 0 && currentTurn.followUpPrompt
+        ? currentTurn.followUpPrompt
+        : question?.content || question?.title || ''
   const isUrgent = secondsLeft <= 60
   const isHeldByLecturer = holdState.isOnHold
   // MF-05 đồng bộ MF-01/02/04: MediaRecorder phân đoạn 20s → POST /api/v1/speech/stt là nguồn STT duy nhất trên mọi trình duyệt.
   const isRecordingNow = recorder.isRecording
   const isInteractionLocked =
     isRecordingNow || isStartingRecording || isTranscribing || busy || isHeldByLecturer
-  const hasTranscript = Boolean(turnKey && (Object.hasOwn(drafts, turnKey) || submitted[turnKey]))
-  const showTranscript = hasTranscript && !isRecordingNow && !isTranscribing && !reRecording
+  const hasTranscript = Boolean(
+    turnKey && (Boolean((drafts[turnKey] ?? '').trim()) || submitted[turnKey]),
+  )
+  const showTranscript =
+    !isTextInputMode && hasTranscript && !isRecordingNow && !isTranscribing && !reRecording
   const showFirstMic =
     Boolean(question) &&
+    !isTextInputMode &&
     !submitted[turnKey] &&
     !reRecording &&
     (isRecordingNow || isTranscribing || !hasTranscript)
+  const safeListeningAudioUrl = sanitizePrivateAudioPreviewUrl(question?.audioPreviewUrl)
 
 
   const leaveWithMessage = useCallback(
@@ -596,17 +704,43 @@ export function InClassExamSessionPage() {
     const pendingDrafts = { ...draftsRef.current }
     draftsRef.current = pendingDrafts
 
-    const pendingMainAnswers: PendingAnswer[] = questionsRef.current
-      .filter((item) => !submittedRef.current[item.questionId])
-      .map((item) => ({
-        turnKey: item.questionId,
-        questionId: item.questionId,
-        transcript: (pendingDrafts[item.questionId] ?? '').trim(),
-        isFollowUp: false,
-        parentSubmissionId: null,
-        followUpIndex: 0,
-      }))
-      .filter((item) => item.transcript.length > 0)
+    const pendingMainAnswers: PendingAnswer[] = []
+    for (const item of questionsRef.current) {
+      if (isMultiItemOralQuestion(item) && item.items) {
+        for (const sub of item.items) {
+          const itemKey = getItemTurnKey(item.questionId, sub.id)
+          const itemText = (pendingDrafts[itemKey] ?? '').trim()
+          if (itemText && !submittedRef.current[itemKey]) {
+            pendingMainAnswers.push({
+              turnKey: itemKey,
+              questionId: item.questionId,
+              questionItemId: sub.id,
+              inputModality: 'VOICE',
+              transcript: itemText,
+              isFollowUp: false,
+              parentSubmissionId: null,
+              followUpIndex: 0,
+            })
+          }
+        }
+        continue
+      }
+      if (!submittedRef.current[item.questionId]) {
+        const text = (pendingDrafts[item.questionId] ?? '').trim()
+        if (text.length > 0) {
+          const modality = resolveQuestionModality(item, clozeModalityByQuestionRef.current)
+          pendingMainAnswers.push({
+            turnKey: item.questionId,
+            questionId: item.questionId,
+            ...(modality ? { inputModality: modality } : {}),
+            transcript: text,
+            isFollowUp: false,
+            parentSubmissionId: null,
+            followUpIndex: 0,
+          })
+        }
+      }
+    }
 
     for (const [questionId, turn] of Object.entries(followUpTurnsRef.current)) {
       if (!turn || turn.followUpIndex <= 0) continue
@@ -786,11 +920,21 @@ export function InClassExamSessionPage() {
     const targetShift = shiftRef.current
     const targetQuestion = questionsRef.current[questionIndexRef.current]
     if (!targetShift || !targetQuestion) return Promise.resolve(false)
+    const targetMultiItem = isMultiItemOralQuestion(targetQuestion)
+    const targetSubItems = targetMultiItem ? targetQuestion.items ?? [] : []
+    const targetSubItem = targetMultiItem
+      ? targetSubItems.find(
+          (item) => item.id === selectedItemIdByQuestionRef.current[targetQuestion.questionId],
+        ) ?? targetSubItems[0]
+      : null
     const targetTurn = followUpTurnsRef.current[targetQuestion.questionId]
-    const targetFollowUpIndex = targetTurn?.followUpIndex ?? 0
-    const targetTurnKey = getTurnKey(targetQuestion.questionId, targetFollowUpIndex)
-    const targetPrompt =
-      targetFollowUpIndex > 0 && targetTurn?.followUpPrompt
+    const targetFollowUpIndex = targetSubItem ? 0 : targetTurn?.followUpIndex ?? 0
+    const targetTurnKey = targetSubItem
+      ? getItemTurnKey(targetQuestion.questionId, targetSubItem.id)
+      : getTurnKey(targetQuestion.questionId, targetFollowUpIndex)
+    const targetPrompt = targetSubItem
+      ? targetSubItem.promptText
+      : targetFollowUpIndex > 0 && targetTurn?.followUpPrompt
         ? targetTurn.followUpPrompt
         : targetQuestion.content || targetQuestion.title || ''
     const recordedSec = Math.max(1, recordingSecondsRef.current)
@@ -825,7 +969,7 @@ export function InClassExamSessionPage() {
         )
         const transcript = sttResult.transcript.trim()
         const echoTarget =
-          targetFollowUpIndex > 0
+          targetSubItem || targetFollowUpIndex > 0
             ? { title: targetQuestion.title, content: targetPrompt }
             : targetQuestion
         if (
@@ -957,12 +1101,14 @@ export function InClassExamSessionPage() {
             isFollowUp: item.isFollowUp,
             parentSubmissionId: item.parentSubmissionId,
             followUpIndex: item.followUpIndex,
+            ...(item.questionItemId ? { questionItemId: item.questionItemId } : {}),
+            ...(item.inputModality ? { inputModality: item.inputModality } : {}),
           },
         )
         submittedRef.current = {
           ...submittedRef.current,
           [item.turnKey]: true,
-          ...(!item.isFollowUp ? { [item.questionId]: true } : {}),
+          ...(!item.isFollowUp && !item.questionItemId ? { [item.questionId]: true } : {}),
         }
         setSubmitted(submittedRef.current)
       } catch (submitError) {
@@ -970,7 +1116,7 @@ export function InClassExamSessionPage() {
           submittedRef.current = {
             ...submittedRef.current,
             [item.turnKey]: true,
-            ...(!item.isFollowUp ? { [item.questionId]: true } : {}),
+            ...(!item.isFollowUp && !item.questionItemId ? { [item.questionId]: true } : {}),
           }
           setSubmitted(submittedRef.current)
           continue
@@ -1035,6 +1181,7 @@ export function InClassExamSessionPage() {
       baseQuestions: StudentExamQuestion[],
       existingServerRows?: Array<{
         questionId: string
+        questionItemId?: string | null
         isFollowUp?: boolean
         followUpIndex?: number
         transcript?: string | null
@@ -1047,9 +1194,11 @@ export function InClassExamSessionPage() {
         const nextSubmitted = { ...submittedRef.current }
         for (const row of existingServerRows) {
           if (!row.transcript?.trim()) continue
-          const key = getTurnKey(row.questionId, row.isFollowUp ? row.followUpIndex || 1 : 0)
+          const key = row.questionItemId
+            ? getItemTurnKey(row.questionId, row.questionItemId)
+            : getTurnKey(row.questionId, row.isFollowUp ? row.followUpIndex || 1 : 0)
           nextSubmitted[key] = true
-          if (!row.isFollowUp) {
+          if (!row.isFollowUp && !row.questionItemId) {
             nextSubmitted[row.questionId] = true
           }
         }
@@ -1087,12 +1236,14 @@ export function InClassExamSessionPage() {
               isFollowUp: item.isFollowUp,
               parentSubmissionId: item.parentSubmissionId,
               followUpIndex: item.followUpIndex,
+              ...(item.questionItemId ? { questionItemId: item.questionItemId } : {}),
+              ...(item.inputModality ? { inputModality: item.inputModality } : {}),
             },
           )
           submittedRef.current = {
             ...submittedRef.current,
             [item.turnKey]: true,
-            ...(!item.isFollowUp ? { [item.questionId]: true } : {}),
+            ...(!item.isFollowUp && !item.questionItemId ? { [item.questionId]: true } : {}),
           }
           setSubmitted(submittedRef.current)
         } catch (submitError) {
@@ -1101,7 +1252,7 @@ export function InClassExamSessionPage() {
             submittedRef.current = {
               ...submittedRef.current,
               [item.turnKey]: true,
-              ...(!item.isFollowUp ? { [item.questionId]: true } : {}),
+              ...(!item.isFollowUp && !item.questionItemId ? { [item.questionId]: true } : {}),
             }
             setSubmitted(submittedRef.current)
           } else {
@@ -1207,6 +1358,7 @@ export function InClassExamSessionPage() {
 
       const nextSubmitted: Record<string, boolean> = { ...submittedRef.current }
       const serverTranscripts: Record<string, string> = {}
+      const restoredModalities: Record<string, InputModality> = {}
       const latestRowByQuestion = new Map<
         string,
         (typeof mySubmissions)[number] & { turnIndex: number }
@@ -1215,14 +1367,20 @@ export function InClassExamSessionPage() {
 
       for (const row of mySubmissions) {
         const turnIndex = row.isFollowUp ? row.followUpIndex || 1 : 0
-        const key = getTurnKey(row.questionId, turnIndex)
+        const key = row.questionItemId
+          ? getItemTurnKey(row.questionId, row.questionItemId)
+          : getTurnKey(row.questionId, turnIndex)
         if (row.transcript?.trim()) {
           nextSubmitted[key] = true
-          if (!row.isFollowUp) {
+          if (!row.isFollowUp && !row.questionItemId) {
             nextSubmitted[row.questionId] = true
           }
           serverTranscripts[key] = row.transcript
         }
+        if (row.inputModality && !row.questionItemId && !row.isFollowUp) {
+          restoredModalities[row.questionId] = row.inputModality
+        }
+        if (row.questionItemId) continue
         const turns = submittedTurnSet.get(row.questionId) ?? new Set<number>()
         turns.add(turnIndex)
         submittedTurnSet.set(row.questionId, turns)
@@ -1305,6 +1463,9 @@ export function InClassExamSessionPage() {
       setExamEndsAt(resolvedEndsAt)
       setSecondsLeft(resolvedRemainingSeconds)
       setSubmitted(nextSubmitted)
+      if (Object.keys(restoredModalities).length > 0) {
+        setClozeModalityByQuestion((current) => ({ ...restoredModalities, ...current }))
+      }
       if (Object.keys(reconstructedFollowUps).length > 0) {
         setFollowUpTurns((current) => {
           const merged = { ...current }
@@ -1462,12 +1623,19 @@ export function InClassExamSessionPage() {
     questionsRef.current = questions
     questionIndexRef.current = questionIndex
     followUpTurnsRef.current = followUpTurns
+    selectedItemIdByQuestionRef.current = selectedItemIdByQuestion
+    clozeModalityByQuestionRef.current = clozeModalityByQuestion
     holdStateRef.current = holdState
     applyParticipantHoldStateRef.current = applyParticipantHoldState
     endExamRef.current = endExam
     submitExamForGradingRef.current = submitExamForGrading
     persistDraftsRef.current = persistDrafts
-    vocabularyHintRef.current = shift?.englishStt ? ENGLISH_STT_HINT : buildInClassVocabularyHint(shift?.courseCode, shift?.courseName)
+    vocabularyHintRef.current =
+      shift?.englishStt ||
+      shift?.questionPoolMode === 'QUESTION_TYPES' ||
+      isEnglishCourseCode(shift?.courseCode)
+        ? ENGLISH_STT_HINT
+        : buildInClassVocabularyHint(shift?.courseCode, shift?.courseName)
   })
 
   const shiftId = shift?.id
@@ -1510,7 +1678,11 @@ export function InClassExamSessionPage() {
       const nextCount = Math.max(focusLossCountRef.current, persisted.count) + 1
       focusLossCountRef.current = nextCount
       setFocusLossCount(nextCount)
-      savePersistedFocusState(shiftRef.current.id, nextCount, persisted.warned)
+      const reachedThreshold = persisted.warned || nextCount >= 3
+      if (reachedThreshold) {
+        setFocusWarningVisible(true)
+      }
+      savePersistedFocusState(shiftRef.current.id, nextCount, reachedThreshold)
 
       clearAwayTimer()
       awayLongTimerRef.current = window.setTimeout(() => {
@@ -1916,14 +2088,14 @@ export function InClassExamSessionPage() {
   }, [isRecordingNow])
 
   useEffect(() => {
-    if (!question || !autoRead) return
+    if (!question || !autoRead || isWritingQuestion || Boolean(safeListeningAudioUrl)) return
     const text = activePromptText
     const timer = window.setTimeout(() => startReadingQuestion(text), 0)
     return () => {
       window.clearTimeout(timer)
       stopReadingQuestion()
     }
-  }, [activePromptText, autoRead, question, startReadingQuestion, stopReadingQuestion, turnKey])
+  }, [activePromptText, autoRead, isWritingQuestion, question, safeListeningAudioUrl, startReadingQuestion, stopReadingQuestion, turnKey])
 
   useEffect(() => {
     if (!settingsOpen) return
@@ -1937,7 +2109,9 @@ export function InClassExamSessionPage() {
   useEffect(() => {
     if (!shift) return
     const onKeyDown = (event: KeyboardEvent) => {
+      const targetTag = (event.target as HTMLElement | null)?.tagName?.toLowerCase()
       if (
+        targetTag === 'audio' ||
         confirmSubmit ||
         blocker.state === 'blocked' ||
         Boolean(remoteCloseWarning) ||
@@ -1952,6 +2126,7 @@ export function InClassExamSessionPage() {
         isHeldByLecturer ||
         isStartingRecording ||
         isTranscribing ||
+        isTextInputMode ||
         !question ||
         submitted[turnKey]
       ) {
@@ -1977,6 +2152,7 @@ export function InClassExamSessionPage() {
     isHeldByLecturer,
     isRecordingNow,
     isStartingRecording,
+    isTextInputMode,
     isTranscribing,
     question,
     reRecording,
@@ -2058,15 +2234,17 @@ export function InClassExamSessionPage() {
         question.questionId,
         transcript,
         {
-          isFollowUp: currentTurn.followUpIndex > 0,
-          parentSubmissionId: currentTurn.parentSubmissionId,
-          followUpIndex: currentTurn.followUpIndex,
+          isFollowUp: activeItemId ? false : currentTurn.followUpIndex > 0,
+          parentSubmissionId: activeItemId ? null : currentTurn.parentSubmissionId,
+          followUpIndex: activeItemId ? 0 : currentTurn.followUpIndex,
+          ...(activeItemId ? { questionItemId: activeItemId } : {}),
+          ...(activeModality ? { inputModality: activeModality } : {}),
         },
       )
       const nextSubmittedMap = {
         ...submittedRef.current,
         [turnKey]: true,
-        [question.questionId]: true,
+        ...(!activeItemId ? { [question.questionId]: true } : {}),
       }
       submittedRef.current = nextSubmittedMap
       setSubmitted(nextSubmittedMap)
@@ -2181,6 +2359,8 @@ export function InClassExamSessionPage() {
 
   const shouldRequestFollowUp = hasPendingFollowUpTurns && Boolean(draft.trim()) && !submitted[turnKey]
 
+  const hasNextSubItem = isMultiItemOral && activeSubItemIndex >= 0 && activeSubItemIndex < subItems.length - 1
+
   const goNext = async () => {
     if (isInteractionLocked) return
     const hasText = Boolean((drafts[turnKey] ?? '').trim())
@@ -2191,6 +2371,16 @@ export function InClassExamSessionPage() {
     cancelActiveRecorder()
     setReRecording(false)
     setSegmentWarning('')
+    if (hasNextSubItem && question) {
+      const nextItem = subItems[activeSubItemIndex + 1]
+      if (nextItem) {
+        setSelectedItemIdByQuestion((current) => ({
+          ...current,
+          [question.questionId]: nextItem.id,
+        }))
+        return
+      }
+    }
     setQuestionIndex((current) => Math.min(questions.length - 1, current + 1))
   }
 
@@ -2202,9 +2392,18 @@ export function InClassExamSessionPage() {
     setQuestionIndex((current) => Math.min(questions.length - 1, current + 1))
   }
 
-  const unanswered = questions.filter((item) =>
-      !submitted[item.questionId] && !(drafts[item.questionId] ?? '').trim(),
-    ).length
+  const isQuestionAnsweredOrDrafted = (item: StudentExamQuestion) => {
+    if (isMultiItemOralQuestion(item) && item.items) {
+      return item.items.every(
+        (sub) =>
+          Boolean(submitted[getItemTurnKey(item.questionId, sub.id)]) ||
+          Boolean((drafts[getItemTurnKey(item.questionId, sub.id)] ?? '').trim()),
+      )
+    }
+    return Boolean(submitted[item.questionId] || (drafts[item.questionId] ?? '').trim())
+  }
+
+  const unanswered = questions.filter((item) => !isQuestionAnsweredOrDrafted(item)).length
   const unansweredFollowUp = currentTurn.followUpIndex > 0 && !draft.trim() && !submitted[turnKey]
   const warnings = [
       unanswered > 0 ? `Bạn còn ${unanswered} câu chính chưa trả lời.` : '',
@@ -2213,7 +2412,7 @@ export function InClassExamSessionPage() {
   // `Nộp bài` chỉ nổi chính ở câu cuối hoặc khi đã trả lời hết câu chính và không còn câu phụ chờ xử lý;
   // ngược lại `Câu tiếp` / `Câu hỏi phụ` là hành động chính để sinh viên không bấm nộp sớm.
   const isSubmitPrimary =
-    (isLast || (questions.length > 0 && unanswered === 0)) &&
+    ((isLast && !hasNextSubItem) || (questions.length > 0 && unanswered === 0)) &&
     !unansweredFollowUp &&
     !shouldRequestFollowUp
   const finish = () => {
@@ -2341,7 +2540,7 @@ export function InClassExamSessionPage() {
                   }}
                   className={cn(
                     'h-full min-w-0 flex-1 rounded-full transition enabled:hover:opacity-90 disabled:cursor-not-allowed',
-                    submitted[item.questionId] || (drafts[item.questionId] ?? '').trim()
+                    isQuestionAnsweredOrDrafted(item)
                       ? 'bg-white'
                       : index === questionIndex
                         ? 'bg-[#BDE8F5]'
@@ -2443,6 +2642,16 @@ export function InClassExamSessionPage() {
               <div className="flex flex-wrap items-center justify-between gap-2.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="text-sm font-semibold text-[#1E3A5F]">{question.title}</p>
+                  {question.questionTypeName && (
+                    <span className="inline-flex items-center rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2.5 py-0.5 text-xs font-bold text-[#1C4D8D]">
+                      {question.questionTypeName}
+                    </span>
+                  )}
+                  {currentArchetype !== 'ORAL_STANDARD' && !question.questionTypeName && (
+                    <span className="inline-flex items-center rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2.5 py-0.5 text-xs font-bold text-[#1C4D8D]">
+                      {getArchetypeMeta(currentArchetype).shortLabel}
+                    </span>
+                  )}
                   {maxFollowUps > 0 && (
                     <span className="inline-flex items-center gap-1 rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2.5 py-0.5 text-xs font-bold text-[#1C4D8D]">
                       <MessageSquarePlus className="size-3.5" />
@@ -2452,21 +2661,23 @@ export function InClassExamSessionPage() {
                     </span>
                   )}
                 </div>
-                <button
-                  type="button"
-                  data-space-ignore="true"
-                  aria-pressed={isReadingQuestion}
-                  onClick={toggleReadQuestion}
-                  className={cn(
-                    'inline-flex min-h-10 items-center gap-2 rounded-xl border px-3 text-sm font-bold transition',
-                    isReadingQuestion
-                      ? 'border-rose-600 bg-[#fff1f3] text-[#9f1239] hover:border-rose-700 hover:bg-[#ffe4e9]'
-                      : 'border-[#4988C4] bg-white text-[#1C4D8D] hover:border-[#1C4D8D] hover:bg-[#F4FBFD]',
-                  )}
-                >
-                  {isReadingQuestion ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
-                  {isReadingQuestion ? 'Tắt đọc' : 'Đọc câu hỏi'}
-                </button>
+                {!isWritingQuestion && (
+                  <button
+                    type="button"
+                    data-space-ignore="true"
+                    aria-pressed={isReadingQuestion}
+                    onClick={toggleReadQuestion}
+                    className={cn(
+                      'inline-flex min-h-10 items-center gap-2 rounded-xl border px-3 text-sm font-bold transition',
+                      isReadingQuestion
+                        ? 'border-rose-600 bg-[#fff1f3] text-[#9f1239] hover:border-rose-700 hover:bg-[#ffe4e9]'
+                        : 'border-[#4988C4] bg-white text-[#1C4D8D] hover:border-[#1C4D8D] hover:bg-[#F4FBFD]',
+                    )}
+                  >
+                    {isReadingQuestion ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
+                    {isReadingQuestion ? 'Tắt đọc' : 'Đọc câu hỏi'}
+                  </button>
+                )}
               </div>
 
               {currentTurn.followUpIndex > 0 && currentTurn.followUpPrompt ? (
@@ -2483,8 +2694,31 @@ export function InClassExamSessionPage() {
                   <div className="p-3.5">
                     <h2 className="text-[18px] leading-snug font-semibold whitespace-pre-line text-[#0F2854]">
                       <span className="font-semibold">Câu {questionIndex + 1}. </span>
-                      {renderTtsFormattedPrompt(question.content || question.title)}
+                      {currentArchetype === 'ORAL_STANDARD' ? (
+                        renderTtsFormattedPrompt(question.content || question.title)
+                      ) : (
+                        <ExamPrompt
+                          type={currentArchetype}
+                          text={question.content || question.title}
+                          config={question.authoringConfigJson}
+                        />
+                      )}
                     </h2>
+                    {safeListeningAudioUrl && (
+                      <div className="mt-3 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] p-3">
+                        <p className="mb-1.5 text-xs font-bold text-[#1C4D8D]">
+                          Audio ngữ liệu
+                        </p>
+                        <audio
+                          controls
+                          controlsList="nodownload"
+                          preload="metadata"
+                          data-space-ignore="true"
+                          src={safeListeningAudioUrl}
+                          className="w-full"
+                        />
+                      </div>
+                    )}
                     {question.imageUrl?.trim() && (
                       <QuestionImage
                         imageUrl={question.imageUrl}
@@ -2496,6 +2730,174 @@ export function InClassExamSessionPage() {
                   </div>
                 </div>
               )}
+
+              {isClozeQuestion && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD] px-3.5 py-2.5">
+                  <span className="text-xs font-bold text-[#0F2854]">
+                    Hình thức trả lời Part 1 (Điền khuyết)
+                  </span>
+                  <div role="group" aria-label="Chọn hình thức trả lời điền khuyết" className="inline-flex rounded-xl border border-[#9EB7D2] bg-white p-1">
+                    <button
+                      type="button"
+                      data-space-ignore="true"
+                      aria-pressed={activeModality === 'TEXT'}
+                      disabled={Boolean(submitted[turnKey]) || isInteractionLocked}
+                      onClick={() => {
+                        cancelActiveRecorder()
+                        setReRecording(false)
+                        setClozeModalityByQuestion((current) => ({
+                          ...current,
+                          [question.questionId]: 'TEXT',
+                        }))
+                      }}
+                      className={cn(
+                        'rounded-lg px-3 py-1.5 text-xs font-bold transition',
+                        activeModality === 'TEXT'
+                          ? 'bg-[#1C4D8D] text-white'
+                          : 'text-[#1E3A5F] hover:bg-[#E7F3FB]',
+                      )}
+                    >
+                      Nhập văn bản (Text)
+                    </button>
+                    <button
+                      type="button"
+                      data-space-ignore="true"
+                      aria-pressed={activeModality === 'VOICE'}
+                      disabled={Boolean(submitted[turnKey]) || isInteractionLocked}
+                      onClick={() => {
+                        cancelActiveRecorder()
+                        setReRecording(Boolean(draft.trim()))
+                        setClozeModalityByQuestion((current) => ({
+                          ...current,
+                          [question.questionId]: 'VOICE',
+                        }))
+                      }}
+                      className={cn(
+                        'rounded-lg px-3 py-1.5 text-xs font-bold transition',
+                        activeModality === 'VOICE'
+                          ? 'bg-[#1C4D8D] text-white'
+                          : 'text-[#1E3A5F] hover:bg-[#E7F3FB]',
+                      )}
+                    >
+                      Ghi âm đọc to (Voice)
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {isMultiItemOral && activeSubItem && (
+                <div className="space-y-2.5 rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD] p-3.5">
+                  <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Danh sách câu hỏi con">
+                    {subItems.map((sub, subIdx) => {
+                      const subKey = getItemTurnKey(question.questionId, sub.id)
+                      const subDone = Boolean(submitted[subKey] || (drafts[subKey] ?? '').trim())
+                      const isCurrentSub = sub.id === activeSubItem.id
+                      return (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={isCurrentSub}
+                          data-space-ignore="true"
+                          disabled={isInteractionLocked}
+                          onClick={() => {
+                            cancelActiveRecorder()
+                            setReRecording(false)
+                            setSegmentWarning('')
+                            setSelectedItemIdByQuestion((current) => ({
+                              ...current,
+                              [question.questionId]: sub.id,
+                            }))
+                          }}
+                          className={cn(
+                            'rounded-xl border px-3 py-1.5 text-xs font-bold transition',
+                            isCurrentSub
+                              ? 'border-[#1C4D8D] bg-[#1C4D8D] text-white'
+                              : subDone
+                                ? 'border-[#80C9AF] bg-[#E8F8F1] text-[#14765e]'
+                                : 'border-[#9EB7D2] bg-white text-[#0F2854] hover:border-[#4988C4]',
+                          )}
+                        >
+                          Ý {sub.orderIndex || subIdx + 1}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <div className="rounded-xl border border-[#9EB7D2] bg-white px-3.5 py-3">
+                    <p className="text-xs font-bold text-[#1C4D8D]">
+                      Câu hỏi con {activeSubItem.orderIndex || activeSubItemIndex + 1}/{subItems.length}
+                    </p>
+                    <p className="mt-1 text-base leading-snug font-semibold text-[#0F2854]">
+                      {activeSubItem.promptText}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {isTextInputMode && (() => {
+                const writingConfig = isWritingQuestion
+                  ? parseAuthoringConfig(question.authoringConfigJson)
+                  : {}
+                const currentWordCount = countWords(draft)
+                const wordTargetLabel =
+                  writingConfig.minWords && writingConfig.maxWords
+                    ? `Mục tiêu ${writingConfig.minWords}–${writingConfig.maxWords} từ`
+                    : writingConfig.minWords
+                      ? `Tối thiểu ${writingConfig.minWords} từ`
+                      : writingConfig.maxWords
+                        ? `Tối đa ${writingConfig.maxWords} từ`
+                        : null
+                return (
+                  <div className="flex flex-col gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label htmlFor="in-class-text-answer" className="text-sm font-semibold text-[#0F2854]">
+                        {isWritingQuestion
+                          ? 'Bài viết trả lời (Text)'
+                          : 'Điền từ khuyết theo thứ tự (1)–(5)'}
+                      </label>
+                      {isWritingQuestion && (
+                        <div className="flex items-center gap-2 text-xs font-bold">
+                          {wordTargetLabel && (
+                            <span className="rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2.5 py-0.5 text-[#1E3A5F]">
+                              {wordTargetLabel}
+                            </span>
+                          )}
+                          <span
+                            data-testid="writing-word-counter"
+                            className="rounded-full border border-[#b7e4cf] bg-[#e8f8f1] px-2.5 py-0.5 text-[#14765e] tabular-nums"
+                          >
+                            {currentWordCount} từ
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                    <textarea
+                      id="in-class-text-answer"
+                      data-space-ignore="true"
+                      rows={isWritingQuestion ? 7 : 4}
+                      value={draft}
+                      placeholder={
+                        isWritingQuestion
+                          ? 'Nhập bài viết tiếng Anh của bạn tại đây...'
+                          : 'Nhập đáp án các chỗ trống theo thứ tự (1), (2), ... (cách nhau bởi dấu phẩy hoặc xuống dòng)'
+                      }
+                      disabled={isHeldByLecturer || Boolean(submitted[turnKey]) || busy || secondsLeft <= 0}
+                      onChange={(event) => {
+                        const nextValue = event.target.value
+                        const nextDrafts = { ...draftsRef.current, [turnKey]: nextValue }
+                        draftsRef.current = nextDrafts
+                        setDrafts(nextDrafts)
+                      }}
+                      className="min-h-[132px] w-full resize-y rounded-2xl border border-[#4988C4] bg-white px-3.5 py-3 text-[15px] leading-7 text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30 disabled:opacity-60"
+                    />
+                    <p className="text-xs leading-relaxed text-[#1E3A5F]">
+                      {isWritingQuestion
+                        ? 'Bài viết tự động lưu nháp khi bạn nhập, chuyển câu hoặc nộp bài (không cần ghi âm).'
+                        : 'Đáp án tự động lưu nháp khi bạn chuyển câu hoặc nộp bài.'}
+                    </p>
+                  </div>
+                )
+              })()}
 
               {showFirstMic && (
                 <div className="flex flex-col items-center gap-2 py-1">
@@ -2694,7 +3096,7 @@ export function InClassExamSessionPage() {
                       <ArrowRight className="size-4" />
                     </button>
                   )}
-                  {!isLast && currentTurn.followUpIndex === 0 && !draft.trim() && !submitted[turnKey] && (
+                  {(!isLast || hasNextSubItem) && currentTurn.followUpIndex === 0 && !draft.trim() && !submitted[turnKey] && (
                     <button
                       type="button"
                       data-space-ignore="true"
@@ -2702,16 +3104,26 @@ export function InClassExamSessionPage() {
                         cancelActiveRecorder()
                         setReRecording(false)
                         setSegmentWarning('')
+                        if (hasNextSubItem && question) {
+                          const nextItem = subItems[activeSubItemIndex + 1]
+                          if (nextItem) {
+                            setSelectedItemIdByQuestion((current) => ({
+                              ...current,
+                              [question.questionId]: nextItem.id,
+                            }))
+                            return
+                          }
+                        }
                         setQuestionIndex((current) => current + 1)
                       }}
                       disabled={isInteractionLocked || secondsLeft <= 0}
                       className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-4 text-sm font-bold text-[#0F2854] shadow-[0_3px_8px_rgba(23,48,96,0.05)] enabled:hover:-translate-y-0.5 enabled:hover:border-[#4988C4] disabled:opacity-40 motion-reduce:transform-none"
                     >
-                      Bỏ qua
+                      {hasNextSubItem ? 'Bỏ qua ý' : 'Bỏ qua'}
                       <ArrowRight className="size-4" />
                     </button>
                   )}
-                  {!isLast && (Boolean(draft.trim()) || submitted[turnKey]) && (
+                  {(!isLast || hasNextSubItem) && (Boolean(draft.trim()) || submitted[turnKey]) && (
                     <button
                       type="button"
                       data-space-ignore="true"
@@ -2721,13 +3133,15 @@ export function InClassExamSessionPage() {
                     >
                       {busy
                         ? 'Đang lưu...'
-                        : hasPendingFollowUpTurns && !submitted[turnKey]
-                          ? `Gửi & Câu phụ (${currentTurn.followUpIndex + 1}/${maxFollowUps})`
-                          : 'Câu tiếp'}
+                        : hasNextSubItem
+                          ? 'Ý tiếp theo'
+                          : hasPendingFollowUpTurns && !submitted[turnKey]
+                            ? `Gửi & Câu phụ (${currentTurn.followUpIndex + 1}/${maxFollowUps})`
+                            : 'Câu tiếp'}
                       <ArrowRight className="size-4" />
                     </button>
                   )}
-                  {isLast && shouldRequestFollowUp && (
+                  {isLast && !hasNextSubItem && shouldRequestFollowUp && (
                     <button
                       type="button"
                       data-space-ignore="true"

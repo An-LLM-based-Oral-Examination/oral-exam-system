@@ -1,3 +1,4 @@
+using System.Text.Json;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
@@ -152,12 +153,27 @@ public sealed partial class RecoveryHandler : IRequestHandler<IncidentInbox, Res
                 && (t.IsLocked || t.GradesPublishedAt.HasValue || t.Status == ExamTicketStatus.Published || t.shiftStatus == ExamShiftWindow.Cancelled))
                 continue;
             if (req.History && t.shiftStatus != ExamShiftWindow.InProgress && bucket is "pending" or "waiting" && !isActionableCompletedDiscipline) continue;
+            var resolvedCause = entry.Kind == "SESSION_INTERRUPTED"
+                ? trail.LastOrDefault(a => a.EntityName == CauseEvidence)?.Action ?? "UNKNOWN"
+                : null;
             rows.Add(new {
-                entry.Id,entry.TicketId,entry.Kind,current.Status,affectedCount=grouped[entry],bucket,t.ShiftId,t.ShiftName,t.RoomLab,t.SessionId,t.sessionTitle,
-                t.courseCode,t.FullName,t.studentCode,t.SeatNumber,t.StartTime,t.EndTime,t.shiftStatus,t.proctorId,t.proctorName,
+                entry.Id,entry.TicketId,entry.Kind,current.Status,affectedCount=grouped[entry],bucket,
+                t.ShiftId,
+                t.ShiftName,
+                t.RoomLab,
+                t.SessionId,t.sessionTitle,
+                t.courseCode,t.FullName,t.studentCode,
+                t.SeatNumber,
+                t.StartTime,
+                t.EndTime,
+                t.shiftStatus,
+                t.proctorId,
+                t.proctorName,
                 queuedAt=forwarded?.CreatedAt ?? entry.At, seenAt=trail.FirstOrDefault(a=>a.Action==Viewed)?.CreatedAt,
                 groupId, batchEligible=exclusion==null,exclusion,
-                cause = entry.Kind == "SESSION_INTERRUPTED" ? trail.FirstOrDefault(a => a.EntityName == CauseEvidence)?.Action ?? "UNKNOWN" : null,
+                cause = resolvedCause,
+                isRoomInfrastructureFault = resolvedCause == "ROOM_INFRASTRUCTURE",
+                recoveryMode = resolvedCause != null ? ResolveRecoveryMode(resolvedCause) : null,
                 evidenceCode = trail.FirstOrDefault(a => a.EntityName == DeviceEvidence)?.Action,
                 reason=entry.Kind=="SESSION_INTERRUPTED"?SafeReadReason(forwarded?.NewValues):entry.Reason,
                 decisionReason=entry.Kind=="DISCIPLINE"?decision?.NewValues:entry.Reason

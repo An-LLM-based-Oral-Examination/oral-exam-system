@@ -20,7 +20,7 @@ public sealed class IncidentCenterController(ISender sender, IServiceScopeFactor
     private Guid Actor => Guid.TryParse(User.FindFirstValue("sub") ?? User.FindFirstValue(ClaimTypes.NameIdentifier), out var id)
         ? id : Guid.Empty;
     public sealed record Review([property: System.Text.Json.Serialization.JsonRequired] bool Suspend, string? Reason);
-    public sealed record Batch(Guid[] Ids, string Reason);
+    public sealed record Batch(Guid[] Ids, string Reason, bool IsRoomInfrastructureFault = false);
 
     [Authorize(Roles = UserRole.ExaminationOfficer)]
     [HttpGet]
@@ -100,7 +100,21 @@ public sealed class IncidentCenterController(ISender sender, IServiceScopeFactor
                     instancePath: Request?.Path.Value,
                     explicitErrorCode: "GROUP_REPORT_MIN_TWO_TICKETS",
                     explicitDetail: "Báo cáo sự cố theo nhóm phòng thi cần chọn ít nhất 2 thí sinh. Với sự cố đơn lẻ 1 thí sinh, vui lòng báo cáo trực tiếp tại thẻ ghế thí sinh."));
-        var action = new RecoveryDecision(shiftId.HasValue ? "FORWARD" : "APPROVE_RESUME", request.Reason.Trim())
+        var trimmedReason = request.Reason.Trim();
+        if (!shiftId.HasValue && request.IsRoomInfrastructureFault &&
+            trimmedReason.Length < OralExamination.Application.Features.OfficialExams.OfficialExamRules.MinRoomInfrastructureReasonLength)
+            return StatusCode(
+                StatusCodes.Status400BadRequest,
+                OfficialExamProblemHelper.CreateRecoveryProblemDetails(
+                    rawError: null,
+                    statusCode: StatusCodes.Status400BadRequest,
+                    instancePath: Request?.Path.Value,
+                    explicitErrorCode: "ROOM_INFRASTRUCTURE_REASON_TOO_SHORT",
+                    explicitDetail: $"Khi xác nhận sự cố hạ tầng phòng thi / hệ thống, bắt buộc nhập lý do kiểm toán tối thiểu {OralExamination.Application.Features.OfficialExams.OfficialExamRules.MinRoomInfrastructureReasonLength} ký tự."));
+        var action = new RecoveryDecision(
+            shiftId.HasValue ? "FORWARD" : "APPROVE_RESUME",
+            trimmedReason,
+            IsRoomInfrastructureFault: !shiftId.HasValue && request.IsRoomInfrastructureFault)
             { BatchId = Guid.NewGuid() };
         var actor = Actor;
         var results = new object[ids.Length];

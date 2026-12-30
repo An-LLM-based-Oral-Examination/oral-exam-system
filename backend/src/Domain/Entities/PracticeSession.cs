@@ -25,6 +25,7 @@ public partial class PracticeSession
     public DateTime LastActivityAt { get; set; } = DateTime.UtcNow;
     public string SelectedDifficulties { get; set; } = "[]";
     public string SelectedQuestionIdsJson { get; set; } = "[]";
+    public string SelectedQuestionTypeIdsJson { get; set; } = "[]";
     public string? LivePersona { get; set; }
     public int? LiveDurationSeconds { get; set; }
     public int LiveOffTopicStrikes { get; set; } = 0;

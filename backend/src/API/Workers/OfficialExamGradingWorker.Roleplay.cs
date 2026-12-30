@@ -92,15 +92,26 @@ public sealed partial class OfficialExamGradingWorker
     {
         if (turns.Count == 0) return false;
         var root = turns[0];
-        // Reuse V3's authoritative manifest, including continuity, parent references and unresolved incidents.
+        // The V3 manifest reports evidence. Verify the dialogue chain separately.
         var status = await new GetOfficialExamSubmissionStatusQueryHandler(context).Handle(new(studentId, root.TicketId), ct);
         if (!status.IsSuccess || status.Value.Status != ExamTicketStatus.Submitted ||
             status.Value.RequiredAnswers is not { } receipts) return false;
-        var received = receipts.Where(r => r.QuestionId == root.ExamQuestionId && r.QuestionItemId == root.QuestionItemId
-            && r.State == "RECEIVED" && r.AnswerKind == "AUDIO").ToDictionary(r => r.FollowUpIndex);
-        return received.Count == turns.Count && turns.All(t => t.RoleplayResponseMode == root.RoleplayResponseMode
-            && t.RecordingFinalized && received.TryGetValue(t.FollowUpIndex, out var receipt) &&
-            receipt.SubmissionId == t.Id && receipt.Sha256 == t.AudioHashSha256);
+        var received = receipts.Where(r => r.QuestionId == root.ExamQuestionId && r.QuestionItemId == root.QuestionItemId)
+            .OrderBy(r => r.FollowUpIndex).ToArray();
+        if (received.Length != turns.Count) return false;
+        for (var index = 0; index < turns.Count; index++)
+        {
+            var turn = turns[index];
+            var receipt = received[index];
+            if (turn.FollowUpIndex != index || turn.IsFollowUp != (index > 0) ||
+                turn.ParentSubmissionId != (index == 0 ? (Guid?)null : turns[index - 1].Id) ||
+                turn.RoleplayResponseMode != root.RoleplayResponseMode || !turn.RecordingFinalized ||
+                receipt.FollowUpIndex != index || receipt.State != "RECEIVED" || receipt.AnswerKind != "AUDIO" ||
+                receipt.SubmissionId != turn.Id || receipt.Sha256 is not { Length: 64 } ||
+                !string.Equals(receipt.Sha256, turn.AudioHashSha256, StringComparison.OrdinalIgnoreCase))
+                return false;
+        }
+        return true;
     }
 
     private static async Task<(List<RoleplayGradingTurn> Audio, List<RoleplayAudioObservation> Earlier)>

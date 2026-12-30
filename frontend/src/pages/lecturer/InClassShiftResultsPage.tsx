@@ -266,6 +266,17 @@ function canMarkRowAbsent(item: InClassSubmission): boolean {
   return list.every((answer) => answer.status === 'PENDING' || answer.answerId.startsWith('pending-'))
 }
 
+function formatAnswerTabLabel(answer: InClassQuestionAnswer, index: number): string {
+  const mainNo = answer.mainOrderIndex ?? index + 1
+  if (answer.isFollowUp) {
+    return `Câu ${mainNo} · Phụ #${answer.followUpIndex || 1}`
+  }
+  if (answer.questionItemOrderIndex != null) {
+    return `Câu ${mainNo}.${answer.questionItemOrderIndex}`
+  }
+  return `Câu ${mainNo}`
+}
+
 function answerStatusMeta(
   status: InClassQuestionAnswer['status'],
   isShiftClosed = false,
@@ -926,10 +937,7 @@ export function InClassShiftResultsPage() {
           current.map((item) => (item.id === updated.id ? updated : item)),
         )
         const who = updated.studentCode !== '—' ? updated.studentCode : updated.studentName
-        const mainNo = activeAnswer.mainOrderIndex ?? answerIndex + 1
-        const qLabel = activeAnswer.isFollowUp
-          ? `Câu ${mainNo} · Phụ #${activeAnswer.followUpIndex || 1}`
-          : `Câu ${mainNo}`
+        const qLabel = formatAnswerTabLabel(activeAnswer, answerIndex)
         toast.success(`Đã lưu điểm ${qLabel} cho ${who} (${score.toFixed(1)}).`)
         setGradeDialogOpen(false)
       } catch (gradeError) {
@@ -1814,15 +1822,10 @@ export function InClassShiftResultsPage() {
                       label="Các câu trong bài làm"
                       className="min-w-max flex-nowrap [&>button]:flex-1 [&>button]:justify-center [&>button]:gap-1 [&>button]:px-2 [&>button]:text-xs sm:[&>button]:text-sm"
                       value={String(answerIndex)}
-                      options={answers.map((answer, index) => {
-                        const mainNo = answer.mainOrderIndex ?? index + 1
-                        return {
-                          value: String(index),
-                          label: answer.isFollowUp
-                            ? `Câu ${mainNo} · Phụ #${answer.followUpIndex || 1}`
-                            : `Câu ${mainNo}`,
-                        }
-                      })}
+                      options={answers.map((answer, index) => ({
+                        value: String(index),
+                        label: formatAnswerTabLabel(answer, index),
+                      }))}
                       onChange={(value) => setAnswerCursor(Number(value))}
                     />
                   </div>
@@ -1906,10 +1909,7 @@ export function InClassShiftResultsPage() {
                             (activeAnswer.status === 'GRADING' || activeAnswer.status === 'ANSWERED')
                           const qEffectiveScore =
                             activeAnswer.lecturerScore ?? activeAnswer.aiScore
-                          const qMainNo = activeAnswer.mainOrderIndex ?? answerIndex + 1
-                          const qName = activeAnswer.isFollowUp
-                            ? `Câu ${qMainNo} · Phụ #${activeAnswer.followUpIndex || 1}`
-                            : `Câu ${qMainNo}`
+                          const qName = formatAnswerTabLabel(activeAnswer, answerIndex)
                           return (
                             <>
                               {isPendingAiOnClosedShift && (
@@ -1971,11 +1971,32 @@ export function InClassShiftResultsPage() {
                           )
                         })()}
                         <section className={cn('rounded-2xl border border-[#9EB7D2] bg-white p-4', ds.panelShadow)}>
-                          <p className="text-xs font-bold tracking-[0.07em] text-[#1E3A5F] uppercase">
-                            {activeAnswer.isFollowUp
-                              ? `Câu hỏi phụ AI #${activeAnswer.followUpIndex || 1}`
-                              : 'Đề bài'}
-                          </p>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-xs font-bold tracking-[0.07em] text-[#1E3A5F] uppercase">
+                              {activeAnswer.isFollowUp
+                                ? `Câu hỏi phụ AI #${activeAnswer.followUpIndex || 1}`
+                                : 'Đề bài'}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {activeAnswer.questionTypeName && (
+                                <span className="inline-flex rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2.5 py-0.5 text-[11px] font-bold text-[#1C4D8D]">
+                                  {activeAnswer.questionTypeName}
+                                </span>
+                              )}
+                              {activeAnswer.inputModality && (
+                                <span
+                                  className={cn(
+                                    'inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-bold',
+                                    activeAnswer.inputModality === 'TEXT'
+                                      ? 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]'
+                                      : 'border-[#9EB7D2] bg-[#E7F3FB] text-[#1C4D8D]',
+                                  )}
+                                >
+                                  {activeAnswer.inputModality === 'TEXT' ? 'Văn bản (Text)' : 'Giọng nói (Voice)'}
+                                </span>
+                              )}
+                            </div>
+                          </div>
                           <h3 className="mt-2 text-base leading-snug font-bold text-[#0F2854]">
                             {activeAnswer.title}
                           </h3>
@@ -1984,8 +2005,18 @@ export function InClassShiftResultsPage() {
                               ? activeAnswer.followUpPrompt?.trim() ||
                                 activeAnswer.content?.trim() ||
                                 'Không có nội dung câu hỏi phụ.'
-                              : <ExamPrompt text={activeAnswer.content?.trim() || 'Không có nội dung đề bài.'} />}
+                              : <ExamPrompt type={activeAnswer.archetypeCode} text={activeAnswer.content?.trim() || 'Không có nội dung đề bài.'} />}
                           </p>
+                          {!activeAnswer.isFollowUp && activeAnswer.questionItemPromptText?.trim() && (
+                            <div className="mt-3 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-3.5 py-2.5">
+                              <p className="text-xs font-bold text-[#1C4D8D]">
+                                Ý #{activeAnswer.questionItemOrderIndex ?? 1}
+                              </p>
+                              <p className="mt-1 text-sm leading-relaxed font-semibold text-[#0F2854]">
+                                {activeAnswer.questionItemPromptText}
+                              </p>
+                            </div>
+                          )}
                         </section>
                         <section className={cn('rounded-2xl border border-[#82aedb]/55 bg-white p-4', ds.panelShadow)}>
                           <p className="text-xs font-bold tracking-[0.07em] text-[#5b6b84] uppercase">
@@ -2103,11 +2134,7 @@ export function InClassShiftResultsPage() {
           titleId="grade-exam-dialog-title"
           eyebrow={
             gradeMode === 'answer' && activeAnswer
-              ? `Hậu kiểm riêng · ${
-                  activeAnswer.isFollowUp
-                    ? `Câu ${activeAnswer.mainOrderIndex ?? answerIndex + 1} · Phụ #${activeAnswer.followUpIndex || 1}`
-                    : `Câu ${activeAnswer.mainOrderIndex ?? answerIndex + 1}`
-                }`
+              ? `Hậu kiểm riêng · ${formatAnswerTabLabel(activeAnswer, answerIndex)}`
               : 'Hậu kiểm toàn bài · Kết quả ca kiểm tra'
           }
           title={selected.studentName}

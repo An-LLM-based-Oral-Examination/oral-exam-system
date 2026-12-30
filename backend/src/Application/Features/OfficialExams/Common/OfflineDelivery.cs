@@ -18,14 +18,21 @@ internal static class OfflineDelivery
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             $"{t.Id}|{t.DeviceUnlockCount}|{t.DeviceId}|{key}")));
 
-    private static IQueryable<AuditLog> Anchors(IApplicationDbContext db, Guid id) =>
-        db.AuditLogs.AsNoTracking().Where(x => x.EntityName == "StudentExamTicket" && x.EntityId == id && x.Action == Action);
+    private static IQueryable<AuditLog> Anchors(IApplicationDbContext db, Guid id, DateTime attemptStartedAtUtc)
+    {
+        var floorUtc = TicketSectionClockHelper.AsUtc(attemptStartedAtUtc);
+        return db.AuditLogs.AsNoTracking().Where(x =>
+            x.EntityName == "StudentExamTicket"
+            && x.EntityId == id
+            && x.Action == Action
+            && x.CreatedAt >= floorUtc);
+    }
 
     internal static async Task Register(IApplicationDbContext db, StudentExamTicket ticket, string key, DateTime now, CancellationToken ct)
     {
-        if (key.Length != 124 || ticket.ExamDeadlineUtc <= now) return;
+        if (key.Length != 124 || !ticket.ExamStartedAt.HasValue || ticket.ExamDeadlineUtc <= now) return;
         var binding = Binding(ticket, key);
-        var rows = await Anchors(db, ticket.Id).Select(x => x.NewValues).Take(32).ToListAsync(ct);
+        var rows = await Anchors(db, ticket.Id, ticket.ExamStartedAt.Value).Select(x => x.NewValues).Take(32).ToListAsync(ct);
         if (rows.Count >= 32 || rows.Contains(binding)) return;
         db.AuditLogs.Add(new AuditLog { UserId = ticket.StudentId, EntityName = "StudentExamTicket",
             EntityId = ticket.Id, Action = Action, CreatedAt = now, NewValues = binding });
@@ -51,6 +58,29 @@ internal static class OfflineDelivery
     internal static async Task<Permit?> Check(IApplicationDbContext db, StudentExamTicket ticket, Guid question,
         Guid? item, string? hash, OfflineSeal? seal, DateTime now, CancellationToken ct, int turn = 0)
     {
+        var shift = ticket.Shift;
+        if (shift is null && ticket.ShiftId != Guid.Empty)
+        {
+            shift = await db.RealExamSessionShifts
+                .AsNoTracking()
+                .FirstOrDefaultAsync(s => s.Id == ticket.ShiftId, ct);
+        }
+
+        if (shift is null || !ExamShiftWindow.IsOpenStatus(shift.Status))
+        {
+            return null;
+        }
+
+        var nowUtc = TicketSectionClockHelper.AsUtc(now);
+        var shiftEndUtc = shift.EndTime != default
+            ? TicketSectionClockHelper.AsUtc(shift.EndTime)
+            : (DateTime?)null;
+        var retryCutoffUtc = shiftEndUtc?.AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
+        if (retryCutoffUtc.HasValue && nowUtc > retryCutoffUtc.Value)
+        {
+            return null;
+        }
+
         var manual = await RecoveryGate.Approval(db, ticket.Id, question, item, hash, ct, turn);
         if (manual != null) return new Permit(manual);
         if (seal == null || hash is not { Length: 64 } || ticket.ExamStartedAt == null ||
@@ -67,15 +97,23 @@ internal static class OfflineDelivery
             s.TicketId == ticket.Id && s.SlotId == slot.StructureSlotId, ct);
         if (task?.AllocatedSeconds != null && (task.StartedAt == null || task.DeadlineUtc == null)) return null;
         if (task != null && task.Status is not (TicketSlotStatus.InProgress or TicketSlotStatus.TimedOut)) return null;
-        var deadline = new DateTime?[] { ExamShiftWindow.EndFor(ticket), ticket.ExamDeadlineUtc, section.DeadlineUtc, task?.DeadlineUtc }
-            .Where(x => x.HasValue).Select(x => TicketSectionClockHelper.AsUtc(x!.Value)).Min();
-        if (now < deadline || now > deadline.AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds)) return null;
+        var deadlineCandidates = new DateTime?[] { shiftEndUtc, ticket.ExamDeadlineUtc, section.DeadlineUtc, task?.DeadlineUtc }
+            .Where(x => x.HasValue)
+            .Select(x => TicketSectionClockHelper.AsUtc(x!.Value))
+            .ToList();
+        if (deadlineCandidates.Count == 0) return null;
+        var deadline = deadlineCandidates.Min();
+        var effectiveCutoff = retryCutoffUtc ?? deadline.AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
+        if (nowUtc < deadline || nowUtc > effectiveCutoff) return null;
         var binding = Binding(ticket, seal.Key);
-        var anchors = await Anchors(db, ticket.Id).Select(x => new { x.CreatedAt, x.NewValues }).Take(32).ToListAsync(ct);
+        var anchors = await Anchors(db, ticket.Id, ticket.ExamStartedAt.Value).Select(x => new { x.CreatedAt, x.NewValues }).Take(32).ToListAsync(ct);
         var anchor = anchors.OrderBy(x => x.CreatedAt).FirstOrDefault(x => x.NewValues == binding);
-        if (anchor == null || anchor.CreatedAt < ticket.ExamStartedAt) return null;
+        if (anchor == null || TicketSectionClockHelper.AsUtc(anchor.CreatedAt) < TicketSectionClockHelper.AsUtc(ticket.ExamStartedAt.Value)) return null;
         var captured = TicketSectionClockHelper.AsUtc(anchor.CreatedAt).AddMilliseconds(seal.ElapsedMs);
-        if (captured < section.StartedAt || captured < task?.StartedAt || captured > deadline) return null;
+        if (captured < TicketSectionClockHelper.AsUtc(section.StartedAt.Value)
+            || (task?.StartedAt != null && captured < TicketSectionClockHelper.AsUtc(task.StartedAt.Value))
+            || captured > deadline)
+            return null;
         return new Permit(null);
     }
 }

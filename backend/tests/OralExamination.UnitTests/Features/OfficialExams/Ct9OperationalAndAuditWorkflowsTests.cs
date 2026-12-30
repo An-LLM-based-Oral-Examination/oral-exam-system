@@ -982,8 +982,8 @@ public sealed class Ct9OperationalAndAuditWorkflowsTests
         });
         await db.SaveChangesAsync();
 
-        // Target window: 09:20–10:20 UTC (16:20–17:20 Vietnam time):
-        // Raw EndTime was 16:00 (gap 20m >= 15m), but EffectiveOccupiedEndUtc is 16:12 (gap 8m < 15m => turnaround conflict!)
+        // Gói 2: Bù giờ không vượt trần Shift.EndTime => EffectiveOccupiedEndUtc của adjacentShift giữ nguyên 09:00 UTC (16:00 VN):
+        // Target window 09:10–10:10 UTC (16:10–17:10 VN) có khoảng đệm 10m < 15m => hiển thị đúng khung giờ gốc 15:00–16:00 (không còn 16:12).
         var handler = new ReorganizeSessionShiftsCommandHandler(db, clock: Clock());
         var dryRunRes = await handler.Handle(
             new ReorganizeSessionShiftsCommand(
@@ -994,17 +994,295 @@ public sealed class Ct9OperationalAndAuditWorkflowsTests
                 DryRun: true,
                 SourceShiftIds: [sourceShift.Id],
                 TargetShiftGroupName: "Ca Đích",
-                TargetStartTime: new DateTime(2026, 11, 20, 9, 20, 0, DateTimeKind.Utc),
-                TargetEndTime: new DateTime(2026, 11, 20, 10, 20, 0, DateTimeKind.Utc)),
+                TargetStartTime: new DateTime(2026, 11, 20, 9, 10, 0, DateTimeKind.Utc),
+                TargetEndTime: new DateTime(2026, 11, 20, 10, 10, 0, DateTimeKind.Utc)),
             CancellationToken.None);
 
         dryRunRes.IsSuccess.Should().BeTrue(dryRunRes.Error);
         var roomConflict = dryRunRes.Value.Conflicts.Single(c => c.Field == "roomLab");
         var proctorConflict = dryRunRes.Value.Conflicts.Single(c => c.Field == "proctorUserId");
 
-        roomConflict.Message.Should().Contain("15:00–16:12");
-        roomConflict.Message.Should().NotContain("15:00–16:00");
-        proctorConflict.Message.Should().Contain("15:00–16:12");
-        proctorConflict.Message.Should().NotContain("15:00–16:00");
+        roomConflict.Message.Should().Contain("15:00–16:00");
+        roomConflict.Message.Should().NotContain("15:00–16:12");
+        proctorConflict.Message.Should().Contain("15:00–16:00");
+        proctorConflict.Message.Should().NotContain("15:00–16:12");
+    }
+
+    [Fact(DisplayName = "CT-9 / P0-1 (M2 T2): Hậu kiểm toàn vé kèm AcceptedPronunciationIds khi bài nộp phát âm có AiScore == null && ContentScore == null -> thành công nếu có ExplicitAuditedScore và trả UNPROCESSABLE nếu thiếu")]
+    public async Task Kt14_WholeTicketAuditWithAcceptedPronunciationIds_UnscoredPronunciationSubmission_RequiresExplicitScore()
+    {
+        await using var db = CreateDb();
+        var now = FixedNowUtc;
+
+        var deptHead = new User { Id = Guid.NewGuid(), Email = "dh-t2@fpt.edu.vn", FullName = "TBM T2", Role = UserRole.DepartmentHead, IsActive = true };
+        var examiner = new User { Id = Guid.NewGuid(), Email = "ex-t2@fpt.edu.vn", FullName = "Giám khảo T2", Role = UserRole.Lecturer, IsActive = true };
+        var student = new User { Id = Guid.NewGuid(), Email = "sv-t2@fpt.edu.vn", FullName = "SV T2", StudentCode = "SE181499", Role = UserRole.Student, IsActive = true };
+
+        var semester = new Semester
+        {
+            Id = Guid.NewGuid(),
+            Code = "FA26",
+            Name = "Fall 2026",
+            StartDate = new DateOnly(2026, 9, 1),
+            EndDate = new DateOnly(2026, 12, 31),
+            IsActive = true
+        };
+        var course = new Course
+        {
+            Id = Guid.NewGuid(),
+            Code = "PEN401",
+            Name = "English Oral 4",
+            SemesterId = semester.Id,
+            DepartmentHeadUserId = deptHead.Id,
+            IsActive = true
+        };
+        var q1 = new ExamQuestion
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            Title = "Read Aloud",
+            Content = "Read the prompt aloud.",
+            SampleAnswer = new string('A', 60),
+            ApprovalStatus = ApprovalStatus.Approved,
+            IsActive = true
+        };
+        var session = new OfficialExamSession
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            SemesterId = semester.Id,
+            Title = "PEN401 FE",
+            ExamDate = DateOnly.FromDateTime(now),
+            Status = "scheduled"
+        };
+        var shift = new RealExamSessionShift
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            ShiftName = "Ca 1",
+            RoomLab = "Lab 202",
+            StartTime = now.AddHours(-3),
+            EndTime = now.AddHours(-1),
+            ExaminerUserId = examiner.Id,
+            Status = ExamShiftWindow.Completed,
+            IsExamPublished = true,
+            PublishedAt = now.AddHours(-3)
+        };
+        var ticket = new StudentExamTicket
+        {
+            Id = Guid.NewGuid(),
+            ShiftId = shift.Id,
+            StudentId = student.Id,
+            SeatNumber = 1,
+            Status = ExamTicketStatus.Submitted,
+            IsLocked = false,
+            SubmittedAt = now.AddHours(-1)
+        };
+        var unscoredPronSub = new ExamQuestionSubmission
+        {
+            Id = Guid.NewGuid(),
+            TicketId = ticket.Id,
+            ExamQuestionId = q1.Id,
+            AiScore = null,
+            FinalScore = null,
+            GradingStatus = "failed",
+            RequiresPronunciationReview = true,
+            TranscriptWhisper = "Sample pronunciation transcript",
+            SubmittedAt = now.AddMinutes(-70)
+        };
+
+        db.AddRange(deptHead, examiner, student, semester, course, q1, session, shift, ticket, unscoredPronSub);
+        await db.SaveChangesAsync();
+
+        var confirmHandler = new ConfirmTicketAuditCommandHandler(db);
+        var overrideHandler = new OverrideExamScoreCommandHandler(db);
+
+        // 1. ConfirmTicketAuditCommand toàn vé với AcceptedPronunciationIds nhưng AuditedScore = null -> UNPROCESSABLE, vẫn giữ RequiresPronunciationReview = true
+        var missingExplicitScore = await confirmHandler.Handle(
+            new ConfirmTicketAuditCommand(
+                examiner.Id,
+                ticket.Id,
+                AuditedScore: null,
+                OverrideReason: null,
+                SubmissionId: null,
+                AcceptedPronunciationIds: [unscoredPronSub.Id]),
+            CancellationToken.None);
+        missingExplicitScore.IsSuccess.Should().BeFalse();
+        missingExplicitScore.Error.Should().StartWith("UNPROCESSABLE:");
+
+        var subAfterReject = await db.ExamQuestionSubmissions.AsNoTracking().SingleAsync(s => s.Id == unscoredPronSub.Id);
+        subAfterReject.RequiresPronunciationReview.Should().BeTrue();
+        (await db.StudentExamTickets.AsNoTracking().SingleAsync(t => t.Id == ticket.Id))
+            .Status.Should().Be(ExamTicketStatus.Submitted);
+
+        // 2. ConfirmTicketAuditCommand toàn vé với AuditedScore tường minh + AcceptedPronunciationIds -> AUDITED, IsLocked = false, RequiresPronunciationReview = false
+        var confirmedWithScore = await confirmHandler.Handle(
+            new ConfirmTicketAuditCommand(
+                examiner.Id,
+                ticket.Id,
+                AuditedScore: 7.50m,
+                OverrideReason: "Giám khảo chấm bù điểm phát âm khi AI không trả về điểm gốc.",
+                SubmissionId: null,
+                AcceptedPronunciationIds: [unscoredPronSub.Id]),
+            CancellationToken.None);
+        confirmedWithScore.IsSuccess.Should().BeTrue(confirmedWithScore.Error);
+        confirmedWithScore.Value.TicketStatus.Should().Be(ExamTicketStatus.Audited);
+        confirmedWithScore.Value.IsLocked.Should().BeFalse();
+        confirmedWithScore.Value.AuditedScore.Should().Be(7.50m);
+
+        var reloadedSub = await db.ExamQuestionSubmissions.AsNoTracking().SingleAsync(s => s.Id == unscoredPronSub.Id);
+        reloadedSub.RequiresPronunciationReview.Should().BeFalse();
+        var reloadedTicket = await db.StudentExamTickets.AsNoTracking().SingleAsync(t => t.Id == ticket.Id);
+        reloadedTicket.Status.Should().Be(ExamTicketStatus.Audited);
+        reloadedTicket.IsLocked.Should().BeFalse();
+
+        // 3. Reset lại trạng thái chưa hậu kiểm để xác minh OverrideExamScoreCommand toàn vé (không IsAuditConfirmation)
+        // với AcceptedPronunciationIds cũng xử lý đúng cả 2 nhánh (thiếu OptionalAuditedScore -> UNPROCESSABLE vs có điểm -> AUDITED)
+        var trackedSub = await db.ExamQuestionSubmissions.SingleAsync(s => s.Id == unscoredPronSub.Id);
+        trackedSub.RequiresPronunciationReview = true;
+        trackedSub.AiScore = null;
+        trackedSub.FinalScore = null;
+        trackedSub.GradingStatus = "failed";
+        var trackedTicket = await db.StudentExamTickets.SingleAsync(t => t.Id == ticket.Id);
+        trackedTicket.Status = ExamTicketStatus.Submitted;
+        trackedTicket.IsLocked = false;
+        await db.SaveChangesAsync();
+
+        var overrideWithScore = await overrideHandler.Handle(
+            new OverrideExamScoreCommand(
+                examiner.Id,
+                ticket.Id,
+                AuditedScore: 8.25m,
+                OverrideReason: "Ghi đè điểm toàn vé sau khi rà soát phát âm khi AI lỗi.",
+                AcceptedPronunciationIds: [unscoredPronSub.Id]),
+            CancellationToken.None);
+        overrideWithScore.IsSuccess.Should().BeTrue(overrideWithScore.Error);
+        overrideWithScore.Value.TicketStatus.Should().Be(ExamTicketStatus.Audited);
+        overrideWithScore.Value.IsLocked.Should().BeFalse();
+        overrideWithScore.Value.AuditedScore.Should().Be(8.25m);
+
+        (await db.ExamQuestionSubmissions.AsNoTracking().SingleAsync(s => s.Id == unscoredPronSub.Id))
+            .RequiresPronunciationReview.Should().BeFalse();
+    }
+
+    [Fact(DisplayName = "CT-9 / P0-1 (Gate 2 Bug A): OfficialExamsController.OverrideScore với IsAuditConfirmation=false và AcceptedPronunciationIds chuyển tiếp đủ danh sách ID để hậu kiểm thành công (200 OK, AUDITED, IsLocked=false)")]
+    public async Task Kt14_OverrideScoreEndpoint_NonAuditConfirmationWithAcceptedPronunciationIds_SucceedsAndClearsPronunciationReview()
+    {
+        await using var db = CreateDb();
+        var now = FixedNowUtc;
+
+        var deptHead = new User { Id = Guid.NewGuid(), Email = "dh-buga@fpt.edu.vn", FullName = "TBM BugA", Role = UserRole.DepartmentHead, IsActive = true };
+        var examiner = new User { Id = Guid.NewGuid(), Email = "ex-buga@fpt.edu.vn", FullName = "Giám khảo BugA", Role = UserRole.Lecturer, IsActive = true };
+        var student = new User { Id = Guid.NewGuid(), Email = "sv-buga@fpt.edu.vn", FullName = "SV BugA", StudentCode = "SE181500", Role = UserRole.Student, IsActive = true };
+
+        var semester = new Semester
+        {
+            Id = Guid.NewGuid(),
+            Code = "FA26",
+            Name = "Fall 2026",
+            StartDate = new DateOnly(2026, 9, 1),
+            EndDate = new DateOnly(2026, 12, 31),
+            IsActive = true
+        };
+        var course = new Course
+        {
+            Id = Guid.NewGuid(),
+            Code = "PEN401",
+            Name = "English Oral 4",
+            SemesterId = semester.Id,
+            DepartmentHeadUserId = deptHead.Id,
+            IsActive = true
+        };
+        var q1 = new ExamQuestion
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            Title = "Read Aloud",
+            Content = "Read the prompt aloud.",
+            SampleAnswer = new string('A', 60),
+            ApprovalStatus = ApprovalStatus.Approved,
+            IsActive = true
+        };
+        var session = new OfficialExamSession
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            SemesterId = semester.Id,
+            Title = "PEN401 FE",
+            ExamDate = DateOnly.FromDateTime(now),
+            Status = "scheduled"
+        };
+        var shift = new RealExamSessionShift
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            ShiftName = "Ca 1",
+            RoomLab = "Lab 203",
+            StartTime = now.AddHours(-3),
+            EndTime = now.AddHours(-1),
+            ExaminerUserId = examiner.Id,
+            Status = ExamShiftWindow.Completed,
+            IsExamPublished = true,
+            PublishedAt = now.AddHours(-3)
+        };
+        var ticket = new StudentExamTicket
+        {
+            Id = Guid.NewGuid(),
+            ShiftId = shift.Id,
+            StudentId = student.Id,
+            SeatNumber = 1,
+            Status = ExamTicketStatus.AiGraded,
+            IsLocked = false,
+            SubmittedAt = now.AddHours(-1)
+        };
+        var pronSub = new ExamQuestionSubmission
+        {
+            Id = Guid.NewGuid(),
+            TicketId = ticket.Id,
+            ExamQuestionId = q1.Id,
+            AiScore = 6.50m,
+            GradingStatus = "ai_graded",
+            RequiresPronunciationReview = true,
+            TranscriptWhisper = "Sample read aloud answer",
+            SubmittedAt = now.AddMinutes(-70)
+        };
+
+        db.AddRange(deptHead, examiner, student, semester, course, q1, session, shift, ticket, pronSub);
+        await db.SaveChangesAsync();
+
+        var services = new ServiceCollection();
+        services.AddApplication();
+        services.AddScoped<IApplicationDbContext>(_ => db);
+        await using var provider = services.BuildServiceProvider();
+        var controller = CreateControllerWithPrincipal(provider.GetRequiredService<ISender>(), examiner.Id, UserRole.Lecturer);
+
+        var actionResult = await controller.OverrideScore(
+            ticket.Id,
+            new OverrideExamScoreRequest
+            {
+                IsAuditConfirmation = false,
+                AuditedScore = 8.25m,
+                OverrideReason = "Giám khảo hậu kiểm và điều chỉnh điểm sau khi chấp nhận phát âm từng từ.",
+                AcceptedPronunciationIds = [pronSub.Id]
+            },
+            CancellationToken.None);
+
+        var okResult = actionResult.Should().BeOfType<OkObjectResult>().Subject;
+        okResult.StatusCode.Should().Be(StatusCodes.Status200OK);
+        var dto = okResult.Value.Should().BeOfType<OverrideExamScoreResponseDto>().Subject;
+        dto.AuditedScore.Should().Be(8.25m);
+        dto.TicketStatus.Should().Be(ExamTicketStatus.AiGraded);
+        dto.IsLocked.Should().BeFalse();
+
+        var reloadedSub = await db.ExamQuestionSubmissions.AsNoTracking().SingleAsync(s => s.Id == pronSub.Id);
+        reloadedSub.RequiresPronunciationReview.Should().BeFalse();
+
+        // Khi RequiresPronunciationReview đã được gỡ qua /override-score, bước xác nhận hậu kiểm sau đó chuyển thẳng sang AUDITED (vẫn giữ IsLocked = false)
+        var confirmResult = await controller.ConfirmTicketAudit(ticket.Id, new ConfirmTicketAuditRequest(), CancellationToken.None);
+        var confirmOk = confirmResult.Should().BeOfType<OkObjectResult>().Subject;
+        var confirmDto = confirmOk.Value.Should().BeOfType<OverrideExamScoreResponseDto>().Subject;
+        confirmDto.TicketStatus.Should().Be(ExamTicketStatus.Audited);
+        confirmDto.IsLocked.Should().BeFalse();
+        confirmDto.AuditedScore.Should().Be(8.25m);
     }
 }

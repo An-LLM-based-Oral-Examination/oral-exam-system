@@ -109,13 +109,55 @@ public sealed class GetMyInClassShiftsQueryHandler(
                     .Where(sub => sub.StudentId == request.StudentUserId)
                     .Select(sub => new
                     {
+                        sub.Id,
                         sub.QuestionId,
+                        sub.QuestionItemId,
                         sub.IsFollowUp,
-                        Score = sub.FinalScore ?? sub.AiScore
+                        sub.AiScore,
+                        sub.FinalScore
                     })
                     .ToList()
             })
             .ToListAsync(cancellationToken);
+
+        var shiftIds = rawShifts.Select(s => s.Id).ToList();
+        var typeAllocationsByShift = shiftIds.Count == 0
+            ? new Dictionary<Guid, List<InClassShiftTypeAllocationDto>>()
+            : (await context.InClassShiftTypeAllocations
+                .AsNoTracking()
+                .Include(a => a.QuestionType)
+                .Where(a => shiftIds.Contains(a.ShiftId))
+                .OrderBy(a => a.QuestionType.DisplayOrder)
+                .ThenBy(a => a.QuestionType.Name)
+                .ThenBy(a => a.QuestionTypeId)
+                .Select(a => new
+                {
+                    a.ShiftId,
+                    Dto = new InClassShiftTypeAllocationDto(
+                        a.QuestionTypeId,
+                        a.QuestionType.Code,
+                        a.QuestionType.Name,
+                        a.QuestionType.ArchetypeCode,
+                        a.QuestionCount)
+                })
+                .ToListAsync(cancellationToken))
+                .GroupBy(x => x.ShiftId)
+                .ToDictionary(g => g.Key, g => g.Select(x => x.Dto).ToList());
+
+        var selectedQuestionIdsByShift = shiftIds.Count == 0
+            ? new Dictionary<Guid, List<Guid>>()
+            : (await context.InClassShiftSelectedQuestions
+                .AsNoTracking()
+                .Where(sq => shiftIds.Contains(sq.ShiftId))
+                .Select(sq => new { sq.ShiftId, sq.PracticeQuestionId })
+                .ToListAsync(cancellationToken))
+                .GroupBy(x => x.ShiftId)
+                .ToDictionary(g => g.Key, g => g.Select(x => x.PracticeQuestionId).Distinct().ToList());
+
+        var itemWeightsById = await InClassScoreAggregator.LoadItemWeightsByIdAsync(
+            context,
+            rawShifts.SelectMany(s => s.MySubmissions).Select(sub => sub.QuestionItemId),
+            cancellationToken);
 
         var allSelectedCloIds = rawShifts
             .SelectMany(s => InClassShiftPoolConfig.ParseGuidList(s.SelectedCloIdsJson))
@@ -173,21 +215,24 @@ public sealed class GetMyInClassShiftsQueryHandler(
 
                         if (relevantSubmissions.Count > 0)
                         {
-                            var sumScores = relevantSubmissions
-                                .GroupBy(sub => sub.QuestionId)
-                                .Sum(group => group
-                                    .Select(sub => sub.Score)
-                                    .Where(score => score.HasValue)
-                                    .Select(score => score!.Value)
-                                    .DefaultIfEmpty(0m)
-                                    .Max());
-                            myFinalScore = Math.Round(
-                                sumScores / Math.Max(1, s.TotalQuestionsPerStudent),
-                                2,
-                                MidpointRounding.AwayFromZero);
+                            myFinalScore = InClassScoreAggregator.ComputeFinalizedAverageAcrossTotalQuestions(
+                                relevantSubmissions.Select(sub => new InClassSubmissionScoreEntry(
+                                    sub.Id,
+                                    sub.QuestionId,
+                                    sub.QuestionItemId,
+                                    sub.IsFollowUp,
+                                    sub.AiScore,
+                                    sub.FinalScore)),
+                                s.TotalQuestionsPerStudent,
+                                itemWeightsById);
                         }
                     }
                 }
+
+                var shiftSelectedIds = selectedQuestionIdsByShift.TryGetValue(s.Id, out var dbSelectedIds) && dbSelectedIds.Count > 0
+                    ? dbSelectedIds
+                    : EnterInClassShiftCommandHandler.ParseGuidList(s.SelectedQuestionIdsJson);
+                typeAllocationsByShift.TryGetValue(s.Id, out var shiftTypeAllocations);
 
                 return new InClassExamShiftResponse(
                     s.Id,
@@ -207,7 +252,7 @@ public sealed class GetMyInClassShiftsQueryHandler(
                     s.SubmissionsCount,
                     s.Description,
                     s.QuestionPoolMode,
-                    EnterInClassShiftCommandHandler.ParseGuidList(s.SelectedQuestionIdsJson),
+                    shiftSelectedIds,
                     s.TotalQuestionsPerStudent,
                     s.HasFollowUp,
                     s.MaxFollowUpQuestions,
@@ -222,7 +267,8 @@ public sealed class GetMyInClassShiftsQueryHandler(
                     shiftCloCodes,
                     s.CourseCode,
                     s.CourseName,
-                    myFinalScore
+                    myFinalScore,
+                    shiftTypeAllocations is { Count: > 0 } ? shiftTypeAllocations : null
                 );
             })
             .ToList();

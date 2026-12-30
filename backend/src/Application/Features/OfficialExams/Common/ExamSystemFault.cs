@@ -11,21 +11,6 @@ public static class ExamSystemFault
     private const string RoleplayAward = "ROLEPLAY_CLOCK_CREDIT";
     private sealed record Interval(DateTime Start, DateTime End);
 
-    // Only legacy *successful* follow-up processing pauses its own independent clock.
-    // An opted-in turn may have received a fault credit before a later retry succeeded.
-    internal static async Task<int> RemainingSecondsAsync(IApplicationDbContext db, Guid ticketId, CancellationToken ct)
-    {
-        var interrupted = await db.ExamRecoveryIncidents
-            .Where(i => i.TicketId == ticketId && i.Kind == "SESSION_INTERRUPTED" && i.CompensationSeconds > 0)
-            .SumAsync(i => i.CompensationSeconds, ct);
-        var unavailable = await db.ExamQuestionSubmissions
-            .Where(s => s.TicketId == ticketId &&
-                (s.RoleplayResponseMode != null || s.FollowUpGenerationStatus == OfficialExamRules.FollowUpStatusSkippedSystemError) &&
-                s.FollowUpCompensatedSeconds > 0)
-            .SumAsync(s => s.FollowUpCompensatedSeconds, ct);
-        return Math.Max(0, OfficialExamRules.MaxRecoveryCompensatedSeconds - interrupted - unavailable);
-    }
-
     // Called only from the server-side STT/dialogue/speech pipeline on a failed operation.
     // Neither the client nor its clock can choose a fault start, end or duration.
     public static Task RecordRoleplayFaultAsync(IApplicationDbContext db, Guid ticketId, Guid submissionId,
@@ -37,7 +22,7 @@ public static class ExamSystemFault
                 s.FollowUpGenerationStatus == OfficialExamRules.FollowUpStatusProcessing, token);
             if (turn?.FollowUpGenerationStartedAt is not DateTime claimed || end <= claimed) return false;
             if (start < claimed) start = claimed;
-            var ticket = await db.StudentExamTickets.Include(t => t.Shift).Include(t => t.SessionSet)
+            var ticket = await db.StudentExamTickets.Include(t => t.Shift)
                 .FirstAsync(t => t.Id == ticketId, token);
             if (ticket.Status != ExamTicketStatus.InProgress || ticket.IsLocked || ticket.SubmittedAt.HasValue ||
                 ticket.ResumeState is not (null or "ACTIVE") || ticket.FinishedRoleplayQuestionIds.Contains(turn.ExamQuestionId) ||
@@ -52,32 +37,14 @@ public static class ExamSystemFault
 
             var section = sections.SingleOrDefault(s => s.SectionId == sectionId);
             var slot = slots.SingleOrDefault(s => s.SlotId == slotId);
-            // Submission time is the earliest server receipt of this sealed turn. Never reset
-            // the point at which another task becomes available when a retry starts.
-            var alternateAt = (turn.SubmittedAt < claimed ? turn.SubmittedAt : claimed)
-                .AddSeconds(OfficialExamRules.FollowUpCutoffSeconds);
-            if (end > alternateAt && slot?.AllocatedSeconds == null && ticket.SessionSet is not null)
-            {
-                var otherQuestions = await db.ExamSetQuestions.AsNoTracking()
-                    .Where(q => q.ExamSetId == ticket.SessionSet.ExamSetId && q.StructureSlot != null &&
-                        q.StructureSlot.SectionId == sectionId && q.StructureSlotId != slotId)
-                    .Select(q => new { q.ExamQuestionId, q.StructureSlotId, Items = q.ExamQuestion.Items.Count })
-                    .ToListAsync(token);
-                var answers = await db.ExamQuestionSubmissions.AsNoTracking()
-                    .Where(s => s.TicketId == ticketId && !s.IsFollowUp && s.GradingStatus != "draft"
-                        && s.SubmittedAt <= alternateAt && s.RoleplayResponseMode == null)
-                    .Select(s => s.ExamQuestionId).ToListAsync(token);
-                if (otherQuestions.Any(q => !ticket.FinishedRoleplayQuestionIds.Contains(q.ExamQuestionId) &&
-                    !slots.Any(s => s.SlotId == q.StructureSlotId && s.Status is TicketSlotStatus.Completed or TicketSlotStatus.TimedOut) &&
-                    answers.Count(id => id == q.ExamQuestionId) < Math.Max(1, q.Items)))
-                    end = alternateAt;
-            }
+            // A different task is not available during an active conversation.
+            var shiftEnd = TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime);
+            if (end > shiftEnd) end = shiftEnd;
             if (end <= start) return false;
 
             var seconds = await UncoveredSecondsAsync(db, ticketId, start, end, token);
-            var remaining = await RemainingSecondsAsync(db, ticketId, token);
-            var headroom = await RecoveryHandler.SecondsBeforeNextShiftAsync(db, ticket, deadline, token);
-            seconds = Math.Min(seconds, Math.Min(remaining, headroom));
+            var headroom = Math.Max(0, (int)Math.Floor((shiftEnd - deadline).TotalSeconds));
+            seconds = Math.Min(seconds, headroom);
             if (seconds <= 0) return false;
 
             ticket.ExamDeadlineUtc = deadline.AddSeconds(seconds);
@@ -106,7 +73,7 @@ public static class ExamSystemFault
             .Where(a => a.EntityName == "ExamSystemFault" && a.Action == RoleplayAward &&
                 a.EntityId == ticketId && a.CreatedAt > start && a.NewValues != null)
             .Select(a => a.NewValues!).ToListAsync(ct);
-        var covered = await db.ExamRecoveryIncidents.AsNoTracking()
+        var covered = await db.OperationalIncidents().AsNoTracking()
             .Where(i => i.TicketId == ticketId && i.Kind == "SESSION_INTERRUPTED" &&
                 i.CompensationSeconds > 0 && i.ConsumedAt > start && i.DetectedAt < end)
             .Select(i => new Interval(i.DetectedAt, i.ConsumedAt!.Value)).ToListAsync(ct);
@@ -122,6 +89,6 @@ public static class ExamSystemFault
             cursor = interval.End;
         }
         if (cursor < end) ticks += (end - cursor).Ticks;
-        return (int)Math.Min(OfficialExamRules.MaxRecoveryCompensatedSeconds, ticks / TimeSpan.TicksPerSecond);
+        return (int)(ticks / TimeSpan.TicksPerSecond);
     }
 }

@@ -28,7 +28,19 @@ public sealed record ReviewQuestionSnapshot(
 {
     public static ReviewQuestionSnapshot From(PracticeQuestion q) =>
         Create(q.Title, q.Content, q.SampleAnswer, q.Difficulty, q.BloomLevel, q.CloId, q.Clo?.CloCode,
-            q.ImageUrl, q.ImageDescription, q.Source, q.Rubric, q.KeyPoints, q.CreatedAt);
+            q.ImageUrl, q.ImageDescription, q.Source, q.Rubric, q.KeyPoints, q.CreatedAt,
+            q.QuestionTypeId, q.AudioObjectKey, q.AuthoringConfigJson,
+            (q.Items ?? [])
+                .OrderBy(i => i.OrderIndex)
+                .ThenBy(i => i.Id)
+                .Select(i => new ReviewQuestionItemSnapshot(
+                    i.OrderIndex,
+                    i.PromptText,
+                    i.ExpectedAnswer,
+                    i.ScoringNotes,
+                    i.InternalWeight,
+                    null))
+                .ToList());
 
     public static ReviewQuestionSnapshot From(ExamQuestion q) =>
         Create(q.Title, q.Content, q.SampleAnswer, q.Difficulty, q.BloomLevel, q.CloId, q.Clo?.CloCode,

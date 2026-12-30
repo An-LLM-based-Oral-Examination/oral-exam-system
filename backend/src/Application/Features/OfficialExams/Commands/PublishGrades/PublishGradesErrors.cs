@@ -10,4 +10,5 @@ public static class PublishGradesErrors
     public const string AlreadyPublished = "Ca thi đã được công bố hoặc có trạng thái khóa không nhất quán.";
     public const string IncompleteGrades = "Không thể công bố điểm. Còn sinh viên chưa có điểm hoàn chỉnh.";
     public const string GradingNotFinalized = "Không thể công bố điểm. Giảng viên cần hoàn tất hậu kiểm toàn ca trước khi Khảo thí công bố điểm.";
+    public const string Unresolved05AReconciliation = OfficialExamErrors.Unresolved05AReconciliation;
 }

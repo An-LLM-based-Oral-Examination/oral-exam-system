@@ -225,22 +225,13 @@ public sealed class UpdateExamTicketCommandHandler : IRequestHandler<UpdateExamT
 
         var isRoomChange = targetShiftId != sourceShift.Id;
 
-        if (!isRoomChange
-            && (sourceShift.IsExamPublished
-                || sourceShift.PublishedAt.HasValue
-                || !string.Equals(sourceShift.Status, ExamShiftWindow.Scheduled, StringComparison.OrdinalIgnoreCase)
-                || OfficialExamSchedulingHelper.NormalizeUtc(sourceShift.EndTime) <= nowUtc))
+        var sourceShiftLockError = OfficialExamSchedulingHelper.ValidatePreStartEditableShift(
+            sourceShift,
+            nowUtc,
+            $"Phòng thi hiện tại '{sourceShift.RoomLab}'");
+        if (sourceShiftLockError is not null)
         {
-            return Result<ExamTicketResponse>.Failure(
-                "CONFLICT: Phòng thi hiện tại đã mở đề, đã quá giờ kết thúc hoặc không còn ở trạng thái chưa mở ca, không thể đổi ghế.");
-        }
-
-        if (isRoomChange
-            && (!ExamShiftWindow.IsOpenStatus(sourceShift.Status)
-                || OfficialExamSchedulingHelper.NormalizeUtc(sourceShift.EndTime) <= nowUtc))
-        {
-            return Result<ExamTicketResponse>.Failure(
-                "CONFLICT: Phòng thi hiện tại đã kết thúc, đã hủy hoặc đã quá giờ thi, không thể chuyển thí sinh sang phòng khác.");
+            return Result<ExamTicketResponse>.Failure(sourceShiftLockError);
         }
 
         if (await _context.ExamQuestionSubmissions.AsNoTracking().AnyAsync(s => s.TicketId == ticket.Id, cancellationToken))
@@ -279,11 +270,13 @@ public sealed class UpdateExamTicketCommandHandler : IRequestHandler<UpdateExamT
                     "CONFLICT: Chỉ được chuyển thí sinh giữa các phòng trong cùng đợt thi.");
             }
 
-            if (!ExamShiftWindow.IsOpenStatus(loadedTarget.Status)
-                || OfficialExamSchedulingHelper.NormalizeUtc(loadedTarget.EndTime) <= nowUtc)
+            var targetShiftLockError = OfficialExamSchedulingHelper.ValidatePreStartEditableShift(
+                loadedTarget,
+                nowUtc,
+                $"Phòng thi đích '{loadedTarget.RoomLab}'");
+            if (targetShiftLockError is not null)
             {
-                return Result<ExamTicketResponse>.Failure(
-                    "CONFLICT: Phòng thi đích đã kết thúc, đã hủy hoặc đã quá giờ thi, không thể chuyển thí sinh sang.");
+                return Result<ExamTicketResponse>.Failure(targetShiftLockError);
             }
 
             var targetHasDuplicateStudent = await _context.StudentExamTickets
@@ -293,6 +286,19 @@ public sealed class UpdateExamTicketCommandHandler : IRequestHandler<UpdateExamT
             {
                 return Result<ExamTicketResponse>.Failure(
                     $"CONFLICT: Sinh viên đã có vé thi tại phòng {loadedTarget.RoomLab}.");
+            }
+
+            var studentScheduleConflict = await OfficialExamSchedulingHelper.FindStudentScheduleConflictAsync(
+                _context,
+                ticket.StudentId,
+                loadedTarget.SessionId,
+                loadedTarget.StartTime,
+                loadedTarget.EndTime,
+                excludeTicketId: ticket.Id,
+                cancellationToken);
+            if (studentScheduleConflict is not null)
+            {
+                return Result<ExamTicketResponse>.Failure(studentScheduleConflict);
             }
 
             var demandError = await ExamSetAllocationPlan.CheckDemandAsync(

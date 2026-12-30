@@ -24,5 +24,7 @@ public sealed class CourseQuestionType
     public Course Course { get; set; } = null!;
     public User CreatedByUser { get; set; } = null!;
     public ICollection<ExamQuestion> ExamQuestions { get; set; } = new List<ExamQuestion>();
+    public ICollection<PracticeQuestion> PracticeQuestions { get; set; } = new List<PracticeQuestion>();
     public ICollection<ExamStructureSlot> StructureSlots { get; set; } = new List<ExamStructureSlot>();
+    public ICollection<InClassShiftTypeAllocation> InClassShiftTypeAllocations { get; set; } = new List<InClassShiftTypeAllocation>();
 }

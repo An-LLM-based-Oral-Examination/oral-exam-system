@@ -91,9 +91,14 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
             course.Code);
 
         Guid? resolvedCloId = null;
-        if (!request.CloId.HasValue || request.CloId.Value == Guid.Empty)
+        if (request.CloId == Guid.Empty)
         {
-            if (!isEnglishCourse)
+            return Result<Guid>.Failure("VALIDATION: CloId không được là Guid.Empty.");
+        }
+
+        if (!request.CloId.HasValue)
+        {
+            if (!isEnglishCourse && (normalizedScope != "practice" || !request.QuestionTypeId.HasValue || request.QuestionTypeId.Value == Guid.Empty))
             {
                 return Result<Guid>.Failure("VALIDATION: Câu hỏi bắt buộc phải gắn với một CLO đang hoạt động của môn học.");
             }
@@ -369,6 +374,7 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
         bool createExam = !createPractice;
 
         Guid? resolvedQuestionTypeId = null;
+        CourseQuestionType? resolvedPracticeQuestionType = null;
         if (createExam)
         {
             if (!request.QuestionTypeId.HasValue || request.QuestionTypeId.Value == Guid.Empty)
@@ -388,12 +394,30 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
 
             resolvedQuestionTypeId = request.QuestionTypeId.Value;
         }
+        else
+        {
+            var (practiceType, practiceTypeErr) = await PracticeQuestionAuthoringHelper.ValidateAndResolvePracticeTypeAsync(
+                _context,
+                request.CourseId,
+                isEnglishCourse,
+                request.QuestionTypeId,
+                resolvedCloId,
+                cancellationToken);
+            if (practiceTypeErr is not null)
+            {
+                return Result<Guid>.Failure(practiceTypeErr);
+            }
+
+            resolvedPracticeQuestionType = practiceType;
+            resolvedQuestionTypeId = practiceType?.Id;
+        }
 
         var questionId = Guid.NewGuid();
 
         string? normalizedAudioObjectKey = null;
         string? normalizedAuthoringConfigJson = null;
         List<ExamQuestionItem> builtItems = [];
+        List<PracticeQuestionItem> builtPracticeItems = [];
         if (createExam)
         {
             var (audioKey, audioErrCode, audioErrMsg) = QuestionAuthoringV4Validator.ValidateAudioObjectKey(request.AudioObjectKey, request.CourseId);
@@ -417,6 +441,35 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
             normalizedAudioObjectKey = audioKey;
             normalizedAuthoringConfigJson = configJson;
             builtItems = items;
+        }
+        else
+        {
+            var (practiceAudioKey, practiceConfigJson, practiceAudioErr) = PracticeQuestionAuthoringHelper.ValidateAudioAndConfig(
+                resolvedPracticeQuestionType,
+                request.CourseId,
+                request.AudioObjectKey,
+                request.AuthoringConfigJson);
+            if (practiceAudioErr is not null)
+            {
+                return Result<Guid>.Failure(practiceAudioErr);
+            }
+
+            var (practiceItems, practiceSampleAnswer, practiceItemsErr) = PracticeQuestionAuthoringHelper.ValidateAndBuildPracticeItems(
+                questionId,
+                resolvedPracticeQuestionType,
+                effectiveSampleAnswer,
+                request.HasFollowUp,
+                request.Items,
+                requireCompleteSampleAnswer: false);
+            if (practiceItemsErr is not null)
+            {
+                return Result<Guid>.Failure(practiceItemsErr);
+            }
+
+            normalizedAudioObjectKey = practiceAudioKey;
+            normalizedAuthoringConfigJson = practiceConfigJson;
+            builtPracticeItems = practiceItems;
+            effectiveSampleAnswer = practiceSampleAnswer;
         }
 
         if (createExam)
@@ -464,6 +517,7 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
                 Id = questionId,
                 CourseId = request.CourseId,
                 CloId = resolvedCloId,
+                QuestionTypeId = resolvedQuestionTypeId,
                 RubricId = rubric.Id,
                 Rubric = rubric,
                 Title = trimmedTitle,
@@ -476,6 +530,9 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
                 FollowUpPrompt = request.FollowUpPrompt,
                 ImageUrl = imageUrl,
                 ImageDescription = imageDescription,
+                AudioObjectKey = normalizedAudioObjectKey,
+                AuthoringConfigJson = normalizedAuthoringConfigJson,
+                Items = builtPracticeItems,
                 Source = normalizedSource,
                 ApprovalStatus = approvalStatus,
                 ApprovedBy = approvedBy,

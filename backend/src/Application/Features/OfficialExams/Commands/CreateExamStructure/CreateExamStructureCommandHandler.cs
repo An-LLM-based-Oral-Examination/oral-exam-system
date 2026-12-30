@@ -66,12 +66,10 @@ public sealed class CreateExamStructureCommandHandler(IApplicationDbContext cont
         }
 
         if (string.IsNullOrWhiteSpace(request.Name) ||
-            request.Name.Trim().Length > ExamStructureBounds.MaxNameLength ||
-            request.TotalQuestions is < ExamStructureBounds.MockMinTotalQuestions or > ExamStructureBounds.MockMaxTotalQuestions ||
-            request.DurationMinutes is < ExamStructureBounds.MockMinDurationMinutes or > ExamStructureBounds.MockMaxDurationMinutes)
+            request.Name.Trim().Length > ExamStructureBounds.MaxNameLength)
         {
             return Result<ExamStructureDto>.Failure(
-                $"VALIDATION: Tên cấu trúc đề (1-{ExamStructureBounds.MaxNameLength} ký tự), số lượng câu hỏi ({ExamStructureBounds.MockMinTotalQuestions}-{ExamStructureBounds.MockMaxTotalQuestions}) hoặc thời lượng ({ExamStructureBounds.MockMinDurationMinutes}-{ExamStructureBounds.MockMaxDurationMinutes} phút) không hợp lệ.");
+                $"VALIDATION: Tên cấu trúc đề phải có từ 1 đến {ExamStructureBounds.MaxNameLength} ký tự.");
         }
 
         if (request.RequiredSetCount is < ExamStructureBounds.MinRequiredSetCount or > ExamStructureBounds.MaxRequiredSetCount)
@@ -80,77 +78,104 @@ public sealed class CreateExamStructureCommandHandler(IApplicationDbContext cont
                 $"VALIDATION: Số lượng bộ đề cần soạn (RequiredSetCount) phải nằm trong khoảng từ {ExamStructureBounds.MinRequiredSetCount} đến {ExamStructureBounds.MaxRequiredSetCount}.");
         }
 
-        if (!string.IsNullOrWhiteSpace(request.SlotDefinitions))
+        var isTwoTierMock = request.Sections is { Count: > 0 };
+        MockStructureBlueprintHelper.PreparedBlueprint? preparedPlan = null;
+
+        if (isTwoTierMock)
         {
-            try
+            var (plan, planError) = await MockStructureBlueprintHelper.ValidateAndPrepareAsync(
+                _context,
+                course,
+                request.Sections!,
+                cancellationToken);
+            if (planError is not null || plan is null)
             {
-                using var doc = JsonDocument.Parse(request.SlotDefinitions.Trim());
-                if (doc.RootElement.ValueKind != JsonValueKind.Array)
+                return Result<ExamStructureDto>.Failure(planError ?? "VALIDATION: Cấu trúc đề MOCK 2 tầng không hợp lệ.");
+            }
+
+            preparedPlan = plan;
+        }
+        else
+        {
+            if (request.TotalQuestions is < ExamStructureBounds.MockMinTotalQuestions or > ExamStructureBounds.MockMaxTotalQuestions ||
+                request.DurationMinutes is < ExamStructureBounds.MockMinDurationMinutes or > ExamStructureBounds.MockMaxDurationMinutes)
+            {
+                return Result<ExamStructureDto>.Failure(
+                    $"VALIDATION: Tên cấu trúc đề (1-{ExamStructureBounds.MaxNameLength} ký tự), số lượng câu hỏi ({ExamStructureBounds.MockMinTotalQuestions}-{ExamStructureBounds.MockMaxTotalQuestions}) hoặc thời lượng ({ExamStructureBounds.MockMinDurationMinutes}-{ExamStructureBounds.MockMaxDurationMinutes} phút) không hợp lệ.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(request.SlotDefinitions))
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(request.SlotDefinitions.Trim());
+                    if (doc.RootElement.ValueKind != JsonValueKind.Array)
+                    {
+                        return Result<ExamStructureDto>.Failure(
+                            "VALIDATION: SlotDefinitions phải là mảng JSON hợp lệ.");
+                    }
+                }
+                catch (JsonException)
                 {
                     return Result<ExamStructureDto>.Failure(
                         "VALIDATION: SlotDefinitions phải là mảng JSON hợp lệ.");
                 }
             }
-            catch (JsonException)
-            {
-                return Result<ExamStructureDto>.Failure(
-                    "VALIDATION: SlotDefinitions phải là mảng JSON hợp lệ.");
-            }
-        }
 
-        if (!string.IsNullOrWhiteSpace(request.BloomDistribution) &&
-            request.BloomDistribution.Trim() != "{}")
-        {
-            Dictionary<string, int>? bloomMap;
-            try
+            if (!string.IsNullOrWhiteSpace(request.BloomDistribution) &&
+                request.BloomDistribution.Trim() != "{}")
             {
-                bloomMap = JsonSerializer.Deserialize<Dictionary<string, int>>(request.BloomDistribution.Trim());
-            }
-            catch
-            {
-                bloomMap = null;
-            }
-
-            if (bloomMap is null)
-            {
-                return Result<ExamStructureDto>.Failure(
-                    "VALIDATION: Phân bổ mức độ nhận thức Bloom (BloomDistribution) phải là chuỗi JSON hợp lệ.");
-            }
-
-            var seenBloomKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var key in bloomMap.Keys)
-            {
-                var trimmedKey = key?.Trim() ?? string.Empty;
-                if (string.IsNullOrWhiteSpace(trimmedKey) ||
-                    !BloomLevel.All.Contains(trimmedKey, StringComparer.OrdinalIgnoreCase))
+                Dictionary<string, int>? bloomMap;
+                try
                 {
-                    return Result<ExamStructureDto>.Failure(
-                        $"VALIDATION: Mức độ nhận thức Bloom '{key}' không hợp lệ. Chỉ chấp nhận: {string.Join(", ", BloomLevel.All)}.");
+                    bloomMap = JsonSerializer.Deserialize<Dictionary<string, int>>(request.BloomDistribution.Trim());
+                }
+                catch
+                {
+                    bloomMap = null;
                 }
 
-                if (!seenBloomKeys.Add(trimmedKey))
+                if (bloomMap is null)
                 {
                     return Result<ExamStructureDto>.Failure(
-                        $"VALIDATION: Mức độ nhận thức Bloom '{trimmedKey}' bị khai báo trùng lặp trong BloomDistribution.");
+                        "VALIDATION: Phân bổ mức độ nhận thức Bloom (BloomDistribution) phải là chuỗi JSON hợp lệ.");
                 }
-            }
 
-            if (bloomMap.Values.Any(v => v < 0))
-            {
-                return Result<ExamStructureDto>.Failure(
-                    "VALIDATION: Số lượng câu hỏi của từng mức độ Bloom không được là số âm.");
-            }
+                var seenBloomKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var key in bloomMap.Keys)
+                {
+                    var trimmedKey = key?.Trim() ?? string.Empty;
+                    if (string.IsNullOrWhiteSpace(trimmedKey) ||
+                        !BloomLevel.All.Contains(trimmedKey, StringComparer.OrdinalIgnoreCase))
+                    {
+                        return Result<ExamStructureDto>.Failure(
+                            $"VALIDATION: Mức độ nhận thức Bloom '{key}' không hợp lệ. Chỉ chấp nhận: {string.Join(", ", BloomLevel.All)}.");
+                    }
 
-            if (bloomMap.Count > 0 && bloomMap.Values.Sum() <= 0)
-            {
-                return Result<ExamStructureDto>.Failure(
-                    "VALIDATION: Tổng số câu hỏi trong phân bổ Bloom (BloomDistribution) phải lớn hơn 0.");
-            }
+                    if (!seenBloomKeys.Add(trimmedKey))
+                    {
+                        return Result<ExamStructureDto>.Failure(
+                            $"VALIDATION: Mức độ nhận thức Bloom '{trimmedKey}' bị khai báo trùng lặp trong BloomDistribution.");
+                    }
+                }
 
-            if (bloomMap.Count > 0 && bloomMap.Values.Sum() > request.TotalQuestions)
-            {
-                return Result<ExamStructureDto>.Failure(
-                    $"VALIDATION: Tổng số câu hỏi trong phân bổ Bloom ({bloomMap.Values.Sum()}) không được vượt quá tổng số câu hỏi của đề ({request.TotalQuestions}).");
+                if (bloomMap.Values.Any(v => v < 0))
+                {
+                    return Result<ExamStructureDto>.Failure(
+                        "VALIDATION: Số lượng câu hỏi của từng mức độ Bloom không được là số âm.");
+                }
+
+                if (bloomMap.Count > 0 && bloomMap.Values.Sum() <= 0)
+                {
+                    return Result<ExamStructureDto>.Failure(
+                        "VALIDATION: Tổng số câu hỏi trong phân bổ Bloom (BloomDistribution) phải lớn hơn 0.");
+                }
+
+                if (bloomMap.Count > 0 && bloomMap.Values.Sum() > request.TotalQuestions)
+                {
+                    return Result<ExamStructureDto>.Failure(
+                        $"VALIDATION: Tổng số câu hỏi trong phân bổ Bloom ({bloomMap.Values.Sum()}) không được vượt quá tổng số câu hỏi của đề ({request.TotalQuestions}).");
+                }
             }
         }
 
@@ -171,13 +196,17 @@ public sealed class CreateExamStructureCommandHandler(IApplicationDbContext cont
         var structure = new ExamStructure
         {
             Id = Guid.NewGuid(),
+            BlueprintGroupId = Guid.NewGuid(),
             CourseId = course.Id,
             CreatedBy = actor.Id,
             Name = request.Name.Trim(),
             StructureKind = ExamStructureKind.Mock,
             Version = 1,
-            TotalQuestions = request.TotalQuestions,
-            DurationMinutes = request.DurationMinutes,
+            EasyCount = preparedPlan?.EasyCount ?? 0,
+            MediumCount = preparedPlan?.MediumCount ?? 0,
+            HardCount = preparedPlan?.HardCount ?? 0,
+            TotalQuestions = preparedPlan?.TotalSlots ?? request.TotalQuestions,
+            DurationMinutes = preparedPlan?.TotalDurationMinutes ?? request.DurationMinutes,
             BloomDistribution = string.IsNullOrWhiteSpace(request.BloomDistribution)
                 ? "{}"
                 : request.BloomDistribution.Trim(),
@@ -187,6 +216,13 @@ public sealed class CreateExamStructureCommandHandler(IApplicationDbContext cont
         };
 
         _context.ExamStructures.Add(structure);
+        if (preparedPlan is not null)
+        {
+            var (builtSections, builtSlots) = MockStructureBlueprintHelper.BuildEntities(structure.Id, preparedPlan);
+            _context.ExamStructureSections.AddRange(builtSections);
+            _context.ExamStructureSlots.AddRange(builtSlots);
+        }
+
         _context.AuditLogs.Add(new AuditLog
         {
             Id = Guid.NewGuid(),
@@ -194,11 +230,21 @@ public sealed class CreateExamStructureCommandHandler(IApplicationDbContext cont
             Action = "CREATE_EXAM_STRUCTURE",
             EntityName = "exam_structures",
             EntityId = structure.Id,
-            NewValues = $"name={structure.Name};totalQuestions={structure.TotalQuestions};durationMinutes={structure.DurationMinutes};requiredSetCount={structure.RequiredSetCount};isActive={structure.IsActive}",
+            NewValues = $"name={structure.Name};totalQuestions={structure.TotalQuestions};durationMinutes={structure.DurationMinutes};requiredSetCount={structure.RequiredSetCount};isActive={structure.IsActive};sections={preparedPlan?.Sections.Count ?? 0}",
             CreatedAt = now
         });
 
         await _context.SaveChangesAsync(cancellationToken);
+
+        IReadOnlyList<MockStructureSectionDto> sectionDtos = [];
+        if (preparedPlan is not null)
+        {
+            var loadedMap = await MockStructureBlueprintHelper.LoadSectionsMapAsync(
+                _context,
+                [structure.Id],
+                cancellationToken);
+            sectionDtos = loadedMap.GetValueOrDefault(structure.Id) ?? [];
+        }
 
         return Result<ExamStructureDto>.Success(new ExamStructureDto(
             structure.Id,
@@ -214,8 +260,13 @@ public sealed class CreateExamStructureCommandHandler(IApplicationDbContext cont
             structure.RequiredSetCount,
             "[]")
         {
+            EasyCount = structure.EasyCount,
+            MediumCount = structure.MediumCount,
+            HardCount = structure.HardCount,
+            CloIds = preparedPlan?.DistinctCloIds ?? [],
             StructureKind = structure.StructureKind,
-            Version = structure.Version
+            Version = structure.Version,
+            Sections = sectionDtos
         });
     }
 }

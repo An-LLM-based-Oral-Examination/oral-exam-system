@@ -93,10 +93,24 @@ public sealed class RefreshTicketMediaUrlsCommandHandler(
             return Result<RefreshTicketMediaUrlsResponse>.Failure(OfficialExamErrors.ShiftNotOpen);
         }
 
+        if (ticket.Shift.EndTime != default && nowUtc >= TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime))
+        {
+            return Result<RefreshTicketMediaUrlsResponse>.Failure(OfficialExamErrors.ShiftClosed);
+        }
+
         var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc, ticket);
         if (shiftWindowError is not null)
         {
             return Result<RefreshTicketMediaUrlsResponse>.Failure(shiftWindowError);
+        }
+
+        if (!ticket.ExamStartedAt.HasValue
+            || ticket.ResumeState is "HOLD" or "RESUME_READY" or "BLOCKED" or "SYNC_ONLY" or "SEALED_SYNC")
+        {
+            return Result<RefreshTicketMediaUrlsResponse>.Success(new RefreshTicketMediaUrlsResponse(
+                TicketId: ticket.Id,
+                ServerUtcNow: nowUtc,
+                MediaPreCache: []));
         }
 
         if (!ticket.SessionSetId.HasValue || ticket.SessionSet is null)

@@ -602,7 +602,7 @@ public class SatelliteModulesTests
             SessionId = sessionId,
             ShiftName = "Ca 1 - Lab 201",
             RoomLab = "Lab 201",
-            StartTime = DateTime.UtcNow.AddMinutes(-15),
+            StartTime = DateTime.UtcNow.AddMinutes(-5),
             EndTime = DateTime.UtcNow.AddMinutes(45),
             ProctorUserId = proctor.Id,
             IsExamPublished = true,

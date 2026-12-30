@@ -37,4 +37,6 @@ public partial class InClassExamShift : ILockableEntity
     public virtual ICollection<InClassShiftPassword> Passwords { get; set; } = new List<InClassShiftPassword>();
     public virtual ICollection<InClassShiftParticipant> Participants { get; set; } = new List<InClassShiftParticipant>();
     public virtual ICollection<InClassExamSubmission> Submissions { get; set; } = new List<InClassExamSubmission>();
+    public virtual ICollection<InClassShiftTypeAllocation> TypeAllocations { get; set; } = new List<InClassShiftTypeAllocation>();
+    public virtual ICollection<InClassShiftSelectedQuestion> SelectedQuestions { get; set; } = new List<InClassShiftSelectedQuestion>();
 }

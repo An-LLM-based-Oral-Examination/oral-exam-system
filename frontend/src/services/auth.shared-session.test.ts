@@ -148,6 +148,7 @@ describe('shared browser authentication session', () => {
   })
 
   it('clears Kiosk session tokens, MF-04 drafts, and writing draft store on clearSession()', async () => {
+    sessionStorage.setItem('oes:review:roleplay:speakers', 'both')
     sessionStorage.setItem('access_token', 'token-shared-pc')
     sessionStorage.setItem('oes_web_kiosk_device_id', 'WEB-KIOSK-SHARED-1234567890')
     sessionStorage.setItem('mf04_kiosk_session_draft_user-1_ticket-1', '{"step":2}')
@@ -169,6 +170,7 @@ describe('shared browser authentication session', () => {
 
     authService.clearSession()
 
+    expect(sessionStorage.getItem('oes:review:roleplay:speakers')).toBeNull()
     expect(sessionStorage.getItem('access_token')).toBeNull()
     expect(sessionStorage.getItem('oes_web_kiosk_device_id')).toBeNull()
     expect(sessionStorage.getItem('oes_web_kiosk_session_token_ticket-1')).toBeNull()

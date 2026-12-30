@@ -26,7 +26,8 @@ public partial class ResumeAndClozeTests
     [InlineData(30, 119, true)]
     [InlineData(60, 120, true)]
     [InlineData(61, 30, false)]
-    [InlineData(30, 121, false)]
+    [InlineData(30, 180, true)] // Gói 3 (03-B): mid-shift sealed retry allowed whenever now <= Shift.EndTime + 120s
+    [InlineData(30, 3661, false)] // Gói 3 (04-A): Shift.EndTime (start+1h) + 121s exceeds hard cutoff
     [InlineData(30, 30, false, true)]
     public async Task OfflineDelivery_RequiresBoundHashAndClock(int captureSeconds, int delay, bool accepted, bool changed = false)
     {
@@ -59,7 +60,13 @@ public partial class ResumeAndClozeTests
         var handler = new CreateQuestionAudioUploadAuthorizationCommandHandler(db, storage.Object, clock: new MutableTimeProvider(now));
         var result = await handler.Handle(req, CancellationToken.None);
         result.IsSuccess.Should().Be(accepted, result.Error ?? "offline delivery");
-        if (!accepted) result.Error.Should().Be(OfficialExamErrors.SectionLocked);
+        if (!accepted)
+        {
+            var expectedError = delay > 3600
+                ? OfficialExamErrors.ShiftNotOpen
+                : OfficialExamErrors.SectionLocked;
+            result.Error.Should().Be(expectedError);
+        }
     }
 
     [Fact]

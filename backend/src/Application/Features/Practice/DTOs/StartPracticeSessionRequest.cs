@@ -13,5 +13,6 @@ public record StartPracticeSessionRequest(
     List<string>? Difficulties = null,
     string? PracticeMode = null,
     List<string>? SelectedDifficulties = null,
-    int? TotalQuestions = null
+    int? TotalQuestions = null,
+    List<Guid>? QuestionTypeIds = null
 );

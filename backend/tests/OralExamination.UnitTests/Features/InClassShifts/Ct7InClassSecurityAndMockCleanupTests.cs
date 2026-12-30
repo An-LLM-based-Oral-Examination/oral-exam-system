@@ -918,4 +918,142 @@ public sealed class Ct7InClassSecurityAndMockCleanupTests
         goneObj.StatusCode.Should().Be(StatusCodes.Status410Gone);
         goneObj.Value.Should().BeAssignableTo<ProblemDetails>().Which.Extensions["errorCode"].Should().Be("SESSION_EXPIRED");
     }
+
+    [Fact(DisplayName = "CT-7.7 (M3 T3): PauseSession vượt trần 15p trả 409 PAUSE_CAP_EXCEEDED, EnterShift sai OTP trả 401 INVALID_OTP tiếng Việt sạch, và body deviceId hoạt động khi thiếu header X-Device-Id")]
+    public async Task PauseCap409_InvalidOtp401_AndBodyDeviceIdWithoutHeader_WorkCleanly()
+    {
+        // 1. MockExamsController.PauseSession khi đã dùng hết trần cộng bù tạm dừng -> HTTP 409 + Extensions["errorCode"] == "PAUSE_CAP_EXCEEDED"
+        using var mockDb = CreateDbContext();
+        var studentId = Guid.NewGuid();
+        var courseId = Guid.NewGuid();
+        var now = DateTime.UtcNow;
+        var startedAt = now.AddMinutes(-20);
+        var maxAllowedExpiresAt = startedAt.AddMinutes(30 + MockExamClockHelper.MaxPauseExtensionMinutes);
+
+        mockDb.Courses.Add(new Course
+        {
+            Id = courseId,
+            Code = "PRN231",
+            Name = ".NET 8",
+            MockExamDurationMinutes = 30,
+            IsActive = true
+        });
+        mockDb.ExamStructures.Add(new ExamStructure
+        {
+            Id = Guid.NewGuid(),
+            CourseId = courseId,
+            CreatedBy = studentId,
+            Name = "Mock 30m",
+            TotalQuestions = 1,
+            DurationMinutes = 30,
+            IsActive = true
+        });
+        var mockSession = new MockExamSession
+        {
+            Id = Guid.NewGuid(),
+            StudentId = studentId,
+            CourseId = courseId,
+            HasFollowUp = false,
+            StartedAt = startedAt,
+            ExpiresAt = maxAllowedExpiresAt,
+            PausedAt = null,
+            Status = "in_progress"
+        };
+        mockDb.MockExamSessions.Add(mockSession);
+        await mockDb.SaveChangesAsync();
+
+        var pauseHandler = new PauseMockExamSessionCommandHandler(mockDb);
+        var pauseSenderMock = new Mock<ISender>();
+        pauseSenderMock.Setup(s => s.Send(It.IsAny<PauseMockExamSessionCommand>(), It.IsAny<CancellationToken>()))
+            .Returns<PauseMockExamSessionCommand, CancellationToken>((cmd, ct) => pauseHandler.Handle(cmd, ct));
+
+        var mockController = new MockExamsController(pauseSenderMock.Object)
+        {
+            ControllerContext = CreateHttpContext(studentId, "student")
+        };
+
+        var pauseRes = await mockController.PauseSession(mockSession.Id, CancellationToken.None);
+        var pauseConflict = pauseRes.Should().BeOfType<ConflictObjectResult>().Subject;
+        pauseConflict.StatusCode.Should().Be(StatusCodes.Status409Conflict);
+        var pauseProblem = pauseConflict.Value.Should().BeAssignableTo<ProblemDetails>().Subject;
+        pauseProblem.Extensions.Should().ContainKey("errorCode");
+        pauseProblem.Extensions["errorCode"].Should().Be("PAUSE_CAP_EXCEEDED");
+        pauseProblem.Detail.Should().NotContain("CONFLICT:");
+        pauseProblem.Detail.Should().NotContain("PAUSE_CAP_EXCEEDED:");
+
+        // 2. InClassShiftsController.EnterShift sai OTP -> 401 + Extensions["errorCode"] == "INVALID_OTP" + Detail tiếng Việt sạch
+        using var shiftDb = CreateDbContext();
+        var (_, _, _, _, student1, _, _, _, _, shift) = await SeedActiveInClassShiftAsync(shiftDb);
+        var monitor = new InClassShiftSecurityMonitor();
+        var queueMock = new Mock<IGradingQueueChannel>();
+        var enterHandler = new EnterInClassShiftCommandHandler(
+            shiftDb,
+            new EnterInClassShiftCommandValidator(),
+            queueMock.Object,
+            new Pbkdf2PasswordHasher(),
+            monitor);
+        var resumeHandler = new ResumeInClassShiftCommandHandler(shiftDb, queueMock.Object, monitor);
+
+        var shiftSenderMock = new Mock<ISender>();
+        shiftSenderMock.Setup(s => s.Send(It.IsAny<EnterInClassShiftCommand>(), It.IsAny<CancellationToken>()))
+            .Returns<EnterInClassShiftCommand, CancellationToken>((cmd, ct) => enterHandler.Handle(cmd, ct));
+        shiftSenderMock.Setup(s => s.Send(It.IsAny<ResumeInClassShiftCommand>(), It.IsAny<CancellationToken>()))
+            .Returns<ResumeInClassShiftCommand, CancellationToken>((cmd, ct) => resumeHandler.Handle(cmd, ct));
+
+        var staffClientMock = new Mock<IInClassShiftClient>();
+        var clientsMock = new Mock<IHubClients<IInClassShiftClient>>();
+        clientsMock.Setup(c => c.Group(InClassShiftHub.StaffGroupName(shift.Id))).Returns(staffClientMock.Object);
+        var hubMock = new Mock<IHubContext<InClassShiftHub, IInClassShiftClient>>();
+        hubMock.Setup(h => h.Clients).Returns(clientsMock.Object);
+
+        var shiftController = new InClassShiftsController(shiftSenderMock.Object, hubMock.Object, monitor)
+        {
+            ControllerContext = CreateHttpContext(student1.Id, "student", deviceId: null, remoteIpText: "10.20.0.10")
+        };
+
+        var badOtpResult = await shiftController.EnterShift(
+            shift.Id,
+            new EnterInClassShiftRequest("000000", DeviceId: "body-device-A"),
+            CancellationToken.None);
+        var unauthObj = badOtpResult.Should().BeOfType<UnauthorizedObjectResult>().Subject;
+        unauthObj.StatusCode.Should().Be(StatusCodes.Status401Unauthorized);
+        var otpProblem = unauthObj.Value.Should().BeOfType<ProblemDetails>().Subject;
+        otpProblem.Extensions.Should().ContainKey("errorCode");
+        otpProblem.Extensions["errorCode"].Should().Be("INVALID_OTP");
+        otpProblem.Detail.Should().Be("Mã OTP không chính xác hoặc đã hết hạn (chu kỳ 5 phút).");
+        otpProblem.Detail.Should().NotContain("INVALID_OTP:");
+
+        // 3. Omitting X-Device-Id header: EnterShift dùng DeviceId từ JSON body (dù stream Request.Body đã đọc xong bởi [FromBody])
+        // và ResumeShift đọc deviceId từ JSON body không lỗi JsonException, phát hiện đổi thiết bị body-device-A -> body-device-B!
+        var validOtp = TotpPasswordHelper.GenerateCode(shift.TotpSecretKey);
+        var enterJsonBytes = Encoding.UTF8.GetBytes($"{{\"otpCode\":\"{validOtp}\",\"deviceId\":\"body-device-A\"}}");
+        var enterContext = CreateHttpContext(student1.Id, "student", deviceId: null, remoteIpText: "10.20.0.10");
+        enterContext.HttpContext.Request.ContentType = "application/json";
+        enterContext.HttpContext.Request.ContentLength = enterJsonBytes.Length;
+        enterContext.HttpContext.Request.Body = new MemoryStream(enterJsonBytes);
+        enterContext.HttpContext.Request.Body.Position = enterJsonBytes.Length; // Giả lập ASP.NET Core đã đọc xong body khi bind [FromBody]
+        shiftController.ControllerContext = enterContext;
+
+        var enterOk = await shiftController.EnterShift(
+            shift.Id,
+            new EnterInClassShiftRequest(validOtp, DeviceId: "body-device-A"),
+            CancellationToken.None);
+        enterOk.Should().BeOfType<OkObjectResult>();
+
+        var resumeJsonBytes = Encoding.UTF8.GetBytes("{\"deviceId\":\"body-device-B\"}");
+        var resumeContext = CreateHttpContext(student1.Id, "student", deviceId: null, remoteIpText: "10.20.0.11");
+        resumeContext.HttpContext.Request.ContentType = "application/json";
+        resumeContext.HttpContext.Request.ContentLength = resumeJsonBytes.Length;
+        resumeContext.HttpContext.Request.Body = new MemoryStream(resumeJsonBytes);
+        shiftController.ControllerContext = resumeContext;
+
+        var resumeOk = await shiftController.ResumeShift(shift.Id, CancellationToken.None);
+        resumeOk.Should().BeOfType<OkObjectResult>();
+
+        var alerts = monitor.GetAlerts(shift.Id);
+        alerts.Should().ContainSingle(a => a.AlertType == "RESUME_DEVICE_MISMATCH");
+        alerts[0].DeviceId.Should().Be("body-device-B");
+        alerts[0].Message.Should().Contain("body-device-A");
+        alerts[0].Message.Should().Contain("body-device-B");
+    }
 }

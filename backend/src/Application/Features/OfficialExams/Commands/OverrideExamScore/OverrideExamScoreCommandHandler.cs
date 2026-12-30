@@ -309,33 +309,35 @@ public sealed class OverrideExamScoreCommandHandler
             }
         }
 
-        if (targetSubmission is null && request.AcceptedPronunciationIds is { Count: > 0 })
-        {
-            var pendingPronSubs = nonDraftSubmissions.Where(s => s.RequiresPronunciationReview).ToList();
-            if (pendingPronSubs.Count > 0)
-            {
-                var acceptedSet = request.AcceptedPronunciationIds
-                    .Where(id => id != Guid.Empty)
-                    .ToHashSet();
-
-                var allCoveredAndScored = pendingPronSubs.All(s =>
-                    acceptedSet.Contains(s.Id)
-                    && OfficialExamTicketScoreHelper.IsValidScore(ResolveSubmissionBaselineScore(s)));
-
-                if (allCoveredAndScored)
-                {
-                    foreach (var pendingSub in pendingPronSubs)
-                    {
-                        pendingSub.RequiresPronunciationReview = false;
-                    }
-                }
-            }
-        }
-
         if (targetSubmission is null && OfficialExamTicketScoreHelper.HasPendingPronunciationReview(ticket))
         {
-            return Result<OverrideExamScoreResponseDto>.Failure(
-                "UNPROCESSABLE: Giảng viên cần xác nhận phát âm từng từ trước khi ghi đè điểm toàn vé.");
+            var pendingPronSubs = nonDraftSubmissions.Where(s => s.RequiresPronunciationReview).ToList();
+            var hasPendingDraftPron = ticket.Submissions.Any(s =>
+                string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase)
+                && s.RequiresPronunciationReview);
+
+            if (request.AcceptedPronunciationIds is not { Count: > 0 }
+                || pendingPronSubs.Count == 0
+                || hasPendingDraftPron)
+            {
+                return Result<OverrideExamScoreResponseDto>.Failure(
+                    "UNPROCESSABLE: Giảng viên cần xác nhận phát âm từng từ trước khi ghi đè điểm toàn vé.");
+            }
+
+            var acceptedSet = request.AcceptedPronunciationIds
+                .Where(id => id != Guid.Empty)
+                .ToHashSet();
+
+            var allCoveredAndValid = pendingPronSubs.All(s =>
+                acceptedSet.Contains(s.Id)
+                && (request.ExplicitAuditedScore.HasValue
+                    || OfficialExamTicketScoreHelper.IsValidScore(ResolveSubmissionBaselineScore(s))));
+
+            if (!allCoveredAndValid)
+            {
+                return Result<OverrideExamScoreResponseDto>.Failure(
+                    "UNPROCESSABLE: Giảng viên cần xác nhận phát âm từng từ trước khi ghi đè điểm toàn vé.");
+            }
         }
 
         var baselineCurrentScore = ResolveBaselineCurrentScore(ticket, targetSubmission, nonDraftSubmissions, examSetQuestions);
@@ -631,8 +633,8 @@ public sealed class OverrideExamScoreCommandHandler
         {
             foreach (var submission in nonDraftSubmissions)
             {
-                // Ghi đè toàn vé là quyết định cuối của Giám khảo: gỡ cờ duyệt từng từ để vé không kẹt
-                // ở OfficialExamTicketScoreHelper.HasPendingPronunciationReview (khóa vé/chốt ca/công bố).
+                // Chỉ chạy sau khi đã xác minh đủ AcceptedPronunciationIds ở bước tiền kiểm;
+                // gỡ cờ duyệt từng từ để vé không kẹt ở HasPendingPronunciationReview khi khóa vé/chốt ca/công bố.
                 submission.RequiresPronunciationReview = false;
                 submission.FinalScore = roundedAuditedScore;
                 submission.GradingStatus = "audited";

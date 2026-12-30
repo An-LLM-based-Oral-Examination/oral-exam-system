@@ -50,8 +50,11 @@ public sealed class ReviewQuestionDecisionCommandHandler
 
         var practiceOnlyQuestion = question == null
             ? await _context.PracticeQuestions
+                .Include(q => q.QuestionType)
+                .Include(q => q.Items)
                 .Include(q => q.Rubric)
                     .ThenInclude(r => r.Criteria)
+                .AsSplitQuery()
                 .FirstOrDefaultAsync(q => q.Id == request.QuestionId && !q.IsDeleted, cancellationToken)
             : null;
 
@@ -149,6 +152,12 @@ public sealed class ReviewQuestionDecisionCommandHandler
                     if (pqError != null)
                     {
                         return Result<QuestionReviewDecisionResponseDto>.Failure(pqError);
+                    }
+
+                    var pqPracticeError = PracticeQuestionAuthoringHelper.ValidatePersistedPracticeQuestionBeforeApprove(practiceOnlyQuestion);
+                    if (pqPracticeError != null)
+                    {
+                        return Result<QuestionReviewDecisionResponseDto>.Failure(pqPracticeError);
                     }
                     // Trưởng Bộ Môn phụ trách môn học được phép tự phê duyệt câu hỏi luyện tập (practice) do chính mình biên soạn
                     // (vì mỗi môn chỉ có 1 TBM duy nhất); câu hỏi thi thật (ExamQuestion) vẫn cấm tuyệt đối tự duyệt.

@@ -17,8 +17,13 @@ public sealed class SubmitPracticeAnswerCommandValidator : AbstractValidator<Sub
             .NotEmpty().WithMessage("StudentId không được để trống.");
 
         RuleFor(v => v.AnswerText)
-            .NotEmpty().WithMessage("Nội dung câu trả lời không được để trống.")
-            .MinimumLength(10).WithMessage("Câu trả lời quá ngắn.");
+            .NotEmpty().WithMessage("Nội dung câu trả lời không được để trống.");
+
+        RuleFor(v => v.InputModality)
+            .Must(m => string.IsNullOrWhiteSpace(m)
+                || string.Equals(m.Trim(), "VOICE", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(m.Trim(), "TEXT", StringComparison.OrdinalIgnoreCase))
+            .WithMessage("VALIDATION: INVALID_INPUT_MODALITY: Phương thức trả lời (inputModality) chỉ chấp nhận 'VOICE' hoặc 'TEXT'.");
 
         When(v => !v.IsFollowUp, () =>
         {

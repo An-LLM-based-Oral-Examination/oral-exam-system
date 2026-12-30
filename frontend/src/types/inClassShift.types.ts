@@ -1,4 +1,5 @@
 import type { ResultSection } from '@/lib/resultSection'
+import type { QuestionArchetype } from '@/types/mf04V3.types'
 /** MF-05 / R6 — Ca thi vấn đáp trên lớp (điểm thành phần). */
 
 export type InClassShiftStatus = 'SCHEDULED' | 'ACTIVE' | 'CLOSED' | 'FINALIZED'
@@ -15,11 +16,17 @@ export type InClassSubmissionStatus =
 
 export type InClassDifficulty = 'easy' | 'medium' | 'hard'
 
-/** Chế độ nguồn câu hỏi khi đọc ca (hỗ trợ đọc tương thích ngược ca cũ SELECTED_POOL). */
-export type InClassQuestionPoolMode = 'ALL_COURSE_BANK' | 'SELECTED_CLOS' | 'SELECTED_POOL'
+export type InputModality = 'VOICE' | 'TEXT'
 
-/** Chế độ nguồn câu hỏi khi tạo ca mới theo thiết kế RC-3. */
-export type InClassCreatePoolMode = 'ALL_COURSE_BANK' | 'SELECTED_CLOS'
+/** Chế độ nguồn câu hỏi khi đọc ca (hỗ trợ đọc tương thích ngược ca cũ SELECTED_POOL). */
+export type InClassQuestionPoolMode =
+  | 'ALL_COURSE_BANK'
+  | 'SELECTED_CLOS'
+  | 'SELECTED_POOL'
+  | 'QUESTION_TYPES'
+
+/** Chế độ nguồn câu hỏi khi tạo ca mới theo thiết kế RC-3 & CT-5. */
+export type InClassCreatePoolMode = 'ALL_COURSE_BANK' | 'SELECTED_CLOS' | 'QUESTION_TYPES'
 
 export interface InClassDifficultyCounts {
   easy: number
@@ -35,12 +42,53 @@ export interface InClassCloPoolStat {
   counts: InClassDifficultyCounts
 }
 
+export interface InClassPoolQuestionTypeStats {
+  questionTypeId: string
+  code?: string | null
+  name: string
+  archetypeCode: QuestionArchetype | string
+  counts: InClassDifficultyCounts
+}
+
 export interface InClassShiftPoolStats {
   classId: string
   courseId: string
   courseCode: string
+  isEnglishCourse?: boolean
   courseBankCounts: InClassDifficultyCounts
   clos: InClassCloPoolStat[]
+  questionTypes?: InClassPoolQuestionTypeStats[]
+}
+
+export interface InClassShiftTypeAllocationInput {
+  questionTypeId: string
+  questionCount: number
+}
+
+export interface InClassShiftTypeAllocationDto {
+  questionTypeId: string
+  questionTypeCode?: string | null
+  questionTypeName: string
+  archetypeCode: QuestionArchetype | string
+  questionCount: number
+}
+
+export interface InClassApprovedBasketQuestion {
+  id: string
+  title: string
+  difficulty: InClassDifficulty
+  questionTypeId?: string | null
+  questionTypeName?: string | null
+  archetypeCode?: QuestionArchetype | string | null
+  hasAudio?: boolean
+  itemCount?: number
+}
+
+export interface InClassAssignedQuestionItem {
+  id: string
+  orderIndex: number
+  promptText: string
+  internalWeight: number
 }
 
 export interface LecturerClassOption {
@@ -74,6 +122,8 @@ export interface InClassShift {
   selectedDifficulties: InClassDifficulty[]
   selectedCloIds: string[]
   selectedCloCodes?: string[]
+  typeAllocations?: InClassShiftTypeAllocationDto[]
+  selectedQuestionIds?: string[]
   passwordRotationSeconds: number
   gracePeriodSeconds: number
   joinedCount: number
@@ -103,6 +153,8 @@ export interface CreateInClassShiftRequest {
   totalQuestionsPerStudent: number
   selectedDifficulties: InClassDifficulty[]
   selectedCloIds?: string[]
+  typeAllocations?: InClassShiftTypeAllocationInput[]
+  selectedQuestionIds?: string[]
   hasFollowUp: boolean
   maxFollowUpQuestions: number
   isAutoPublishGrades: boolean
@@ -125,6 +177,15 @@ export type InClassAnswerStatus = 'PENDING' | 'ANSWERED' | 'GRADING' | 'GRADED' 
 export interface InClassQuestionAnswer {
   answerId: string
   questionId: string
+  questionItemId?: string | null
+  questionItemOrderIndex?: number | null
+  questionItemPromptText?: string | null
+  questionItemWeight?: number | null
+  inputModality?: InputModality | null
+  questionTypeId?: string | null
+  questionTypeCode?: string | null
+  questionTypeName?: string | null
+  archetypeCode?: QuestionArchetype | string | null
   orderIndex: number
   /** Số thứ tự câu hỏi chính (1..N) để định danh nhóm câu chính + câu phụ */
   mainOrderIndex?: number
@@ -182,6 +243,13 @@ export interface StudentExamQuestion {
   content: string
   imageUrl?: string | null
   imageDescription?: string | null
+  questionTypeId?: string | null
+  questionTypeCode?: string | null
+  questionTypeName?: string | null
+  archetypeCode?: QuestionArchetype | string | null
+  audioPreviewUrl?: string | null
+  authoringConfigJson?: string | null
+  items?: InClassAssignedQuestionItem[]
 }
 
 /** Kết quả enter / resume phòng làm bài. */
@@ -240,6 +308,15 @@ export interface StudentExamResult extends ResultSection {
   }[]
   submissionId: string
   questionId: string
+  questionItemId?: string | null
+  questionItemOrderIndex?: number | null
+  questionItemPromptText?: string | null
+  questionItemWeight?: number | null
+  inputModality?: InputModality | null
+  questionTypeId?: string | null
+  questionTypeCode?: string | null
+  questionTypeName?: string | null
+  archetypeCode?: QuestionArchetype | string | null
   mainOrderIndex?: number
   title: string
   content: string
@@ -269,6 +346,8 @@ export interface SubmitStudentInClassAnswerResponse {
   submissionId: string
   shiftId: string
   questionId: string
+  questionItemId?: string | null
+  inputModality?: InputModality | null
   status: string
   isFollowUp: boolean
   parentSubmissionId: string | null

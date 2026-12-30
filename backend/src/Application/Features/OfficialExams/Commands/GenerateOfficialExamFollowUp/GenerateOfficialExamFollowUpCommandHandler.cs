@@ -483,7 +483,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                         .Where(s => s.TicketId == request.TicketId)
                         .ToListAsync(cancellationToken);
                     DateTime? pollEffectiveDeadline = ticketSnap.ExamDeadlineUtc.HasValue
-                        ? (ticketSnap.CompensatedSeconds <= 0 && ticketSnap.ShiftEndTime.HasValue && ticketSnap.ShiftEndTime.Value != default
+                        ? (ticketSnap.ShiftEndTime.HasValue && ticketSnap.ShiftEndTime.Value != default
                             ? TicketSectionClockHelper.MinUtc(ticketSnap.ExamDeadlineUtc.Value, ticketSnap.ShiftEndTime.Value)
                             : TicketSectionClockHelper.AsUtc(ticketSnap.ExamDeadlineUtc.Value))
                         : null;
@@ -970,13 +970,19 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
             async ct =>
             {
                 var nowUtc = UtcNow();
+                Task DiscardReplyAsync() => RoleplaySpeech.QueueUnusedAsync(context, request.TicketId,
+                    request.SubmissionId, replyKey, nowUtc, ct);
                 if (conversation && await context.StudentExamTickets.AsNoTracking().AnyAsync(t =>
                     t.Id == request.TicketId && t.FinishedRoleplayQuestionIds.Contains(submission.ExamQuestionId), ct))
+                {
+                    await DiscardReplyAsync();
                     return Result<OfficialExamNextFollowUpResponse>.Failure(OfficialExamErrors.FollowUpNotEnabled);
+                }
 
                 var (revalidationError, lockedEffectiveExamDeadline) = await ValidateTrackedTicketForFollowUpAsync(context, request, nowUtc, ct);
                 if (revalidationError is not null)
                 {
+                    await DiscardReplyAsync();
                     if (preClaim.ExtendedJobLease)
                     {
                         await ReleaseOwnPendingJobInCurrentLockAsync(context, request.SubmissionId, nowUtc, ct);
@@ -990,6 +996,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
 
                 if (tracked is null)
                 {
+                    await DiscardReplyAsync();
                     return Result<OfficialExamNextFollowUpResponse>.Failure("NOT_FOUND: Không tìm thấy bài nộp câu hỏi cho vé thi này.");
                 }
 
@@ -1059,6 +1066,9 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 {
                     await context.SaveChangesAsync(ct);
                 }
+
+                // The accepted reply is now persisted. Only discard a late or losing TTS result.
+                if (replyKey != tracked.GeneratedFollowUpAudioObjectKey) await DiscardReplyAsync();
 
                 await CompleteFollowUpAttemptInCurrentLockAsync(
                     context,
@@ -1279,7 +1289,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         if (tracked.RoleplayResponseMode is null &&
             terminalStatus == OfficialExamRules.FollowUpStatusSkippedSystemError && maxCompensatedSeconds > 0)
         {
-            // Informational only. This wait is accounted for here, never again at session resume.
+            // Valid system-fault evidence in the CT-6 incident window; in-shift wait is bounded strictly by Shift.EndTime.
             var student = await context.StudentExamTickets.Where(t => t.Id == ticketId)
                 .Select(t => t.StudentId).SingleAsync(cancellationToken);
             context.AuditLogs.Add(new AuditLog
@@ -1287,8 +1297,6 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 EntityName = "ExamSystemFault", EntityId = ticketId, UserId = student,
                 Action = "AI_UNAVAILABLE", CreatedAt = nowUtc
             });
-            compensatedSeconds = Math.Min(compensatedSeconds,
-                await ExamSystemFault.RemainingSecondsAsync(context, ticketId, cancellationToken));
         }
 
         if (compensatedSeconds > 0)
@@ -1298,12 +1306,22 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 .FirstOrDefaultAsync(t => t.Id == ticketId, cancellationToken);
             if (ticket is not null && ticket.ExamDeadlineUtc.HasValue)
             {
-                var deadline = TicketSectionClockHelper.AsUtc(ticket.ExamDeadlineUtc.Value);
-                var headroom = await RecoveryHandler.SecondsBeforeNextShiftAsync(context, ticket, deadline, cancellationToken);
-                compensatedSeconds = Math.Min(compensatedSeconds, headroom);
+                var shiftEndCeiling = ticket.Shift is not null && ticket.Shift.EndTime != default
+                    ? TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime)
+                    : (DateTime?)null;
+                var deadline = shiftEndCeiling.HasValue
+                    ? TicketSectionClockHelper.MinUtc(TicketSectionClockHelper.AsUtc(ticket.ExamDeadlineUtc.Value), shiftEndCeiling.Value)
+                    : TicketSectionClockHelper.AsUtc(ticket.ExamDeadlineUtc.Value);
+                var availableInShift = shiftEndCeiling.HasValue
+                    ? Math.Max(0, (int)Math.Floor((shiftEndCeiling.Value - deadline).TotalSeconds))
+                    : int.MaxValue;
+                compensatedSeconds = Math.Min(compensatedSeconds, availableInShift);
                 tracked.FollowUpCompensatedSeconds = compensatedSeconds;
                 ticket.CompensatedSeconds += compensatedSeconds;
-                ticket.ExamDeadlineUtc = deadline.AddSeconds(compensatedSeconds);
+                var updatedDeadline = deadline.AddSeconds(compensatedSeconds);
+                ticket.ExamDeadlineUtc = shiftEndCeiling.HasValue
+                    ? TicketSectionClockHelper.MinUtc(updatedDeadline, shiftEndCeiling.Value)
+                    : updatedDeadline;
 
                 TicketSectionState? sectionState = null;
                 if (sectionId.HasValue)

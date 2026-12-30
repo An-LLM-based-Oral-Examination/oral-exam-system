@@ -15,5 +15,7 @@ public record BatchAnswerDto(
     Guid QuestionId,
     string AnswerText,
     bool IsFollowUp,
-    Guid? ParentAnswerId
+    Guid? ParentAnswerId,
+    Guid? QuestionItemId = null,
+    string? InputModality = null
 );

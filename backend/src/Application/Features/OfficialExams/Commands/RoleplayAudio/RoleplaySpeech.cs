@@ -1,5 +1,7 @@
+using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Domain.Entities;
 
 namespace OralExamination.Application.Features.OfficialExams.Commands.RoleplayAudio;
 
@@ -10,6 +12,20 @@ public static class RoleplaySpeech
 
     private static string Prefix(Guid ticketId, Guid submissionId) =>
         $"official-exams/{ticketId:D}/roleplay/{submissionId:D}";
+
+    internal static async Task QueueUnusedAsync(IApplicationDbContext db, Guid ticketId, Guid submissionId,
+        string? key, DateTime now, CancellationToken ct)
+    {
+        if (GetContentType(ticketId, submissionId, key) is null) return;
+        if (await db.ExamQuestionSubmissions.AsNoTracking().AnyAsync(s =>
+                s.TicketId == ticketId && (s.AudioObjectKey == key || s.GeneratedFollowUpAudioObjectKey == key), ct)) return;
+        if (await db.PendingRecordingDeletions.AnyAsync(p => p.ObjectKey == key, ct)) return;
+        db.PendingRecordingDeletions.Add(new PendingRecordingDeletion
+        {
+            Id = Guid.NewGuid(), ObjectKey = key!, DeleteAfterUtc = now
+        });
+        await db.SaveChangesAsync(ct);
+    }
 
     public static async Task<string> SynthesizeAsync(ITextToSpeechService tts, IStorageService storage,
         Guid ticketId, Guid submissionId, string text, bool slow, CancellationToken ct)
@@ -46,12 +62,18 @@ public static class RoleplaySpeech
         }
     }
 
+    internal static string? GetContentType(Guid ticketId, Guid submissionId, string? key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return null;
+        var prefix = Prefix(ticketId, submissionId);
+        return key == $"{prefix}.mp3" ? "audio/mpeg" : key == $"{prefix}.wav" ? "audio/wav" : null;
+    }
+
     internal static async Task<(string AudioBase64, string ContentType)> ReadAsync(
         IStorageService storage, Guid ticketId, Guid submissionId, string key, CancellationToken ct)
     {
-        var prefix = Prefix(ticketId, submissionId);
-        var type = key == $"{prefix}.mp3" ? "audio/mpeg" : key == $"{prefix}.wav" ? "audio/wav" :
-            throw new InvalidDataException("Invalid speech reference.");
+        var type = GetContentType(ticketId, submissionId, key)
+            ?? throw new InvalidDataException("Invalid speech reference.");
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(5));
         await using var stream = await storage.OpenReadStreamAsync(key, budget.Token).WaitAsync(budget.Token);

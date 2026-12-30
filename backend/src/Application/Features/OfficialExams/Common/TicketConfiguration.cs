@@ -16,4 +16,12 @@ public static class TicketConfiguration
             set.RevokedAt.HasValue || set.StructureId != structure.Id)) return null;
         return $"{structure.Id:N}.{structure.Version}";
     }
+
+    public static string StorageNamespace(Guid ticketId, Guid shiftId) =>
+        shiftId == Guid.Empty
+            ? ticketId.ToString("D")
+            : $"{ticketId:D}_{shiftId:D}";
+
+    public static string StorageNamespace(StudentExamTicket ticket) =>
+        StorageNamespace(ticket.Id, ticket.ShiftId);
 }

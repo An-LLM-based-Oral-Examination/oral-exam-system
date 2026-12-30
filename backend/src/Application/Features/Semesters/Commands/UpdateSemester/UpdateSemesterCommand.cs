@@ -6,6 +6,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.Semesters.DTOs;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
@@ -98,8 +99,10 @@ public sealed class UpdateSemesterCommandHandler
                     "CONFLICT: Không thể thu hẹp thời gian học kỳ vì đang có kỳ thi chính thức nằm ngoài khoảng ngày mới.");
             }
 
-            var rangeStartUtc = request.StartDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
-            var rangeEndExclusiveUtc = request.EndDate.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+            var rangeStartUtc = request.StartDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc)
+                - OfficialExamSchedulingHelper.VietnamUtcOffset;
+            var rangeEndExclusiveUtc = request.EndDate.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc)
+                - OfficialExamSchedulingHelper.VietnamUtcOffset;
 
             var hasOutOfRangeOfficialShift = await _context.RealExamSessionShifts
                 .AsNoTracking()
@@ -141,6 +144,21 @@ public sealed class UpdateSemesterCommandHandler
             {
                 return Result<SemesterItemDto>.Failure(
                     "CONFLICT: Không thể vô hiệu hóa học kỳ khi vẫn còn ca thi chính thức đang lên lịch hoặc đang diễn ra.");
+            }
+
+            var hasUnpublishedCompletedOfficialShifts = await _context.StudentExamTickets
+                .AsNoTracking()
+                .AnyAsync(
+                    t => t.Shift.Session.SemesterId == semester.Id &&
+                         t.Shift.Session.Status.ToLower() != "cancelled" &&
+                         t.Shift.Status.ToLower() == "completed" &&
+                         t.Status != ExamTicketStatus.Published &&
+                         t.GradesPublishedAt == null,
+                    cancellationToken);
+            if (hasUnpublishedCompletedOfficialShifts)
+            {
+                return Result<SemesterItemDto>.Failure(
+                    "CONFLICT: Không thể vô hiệu hóa học kỳ khi vẫn còn ca thi chính thức đã kết thúc nhưng chưa hoàn tất hậu kiểm và công bố điểm.");
             }
 
             var hasActiveInClassShifts = await _context.InClassExamShifts

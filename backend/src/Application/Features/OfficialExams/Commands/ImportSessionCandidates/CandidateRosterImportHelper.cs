@@ -53,7 +53,8 @@ internal static class CandidateRosterImportEvaluator
         Guid sessionId,
         string? rawMode,
         IReadOnlyList<CandidateRosterImportRow>? rows,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TimeProvider? clock = null)
     {
         if (sessionId == Guid.Empty)
         {
@@ -123,12 +124,14 @@ internal static class CandidateRosterImportEvaluator
             context,
             resolvedSemesterId,
             session.CourseId,
-            cancellationToken);
+            cancellationToken,
+            clock);
         if (semesterOpenError is not null)
         {
             return Result<CandidateRosterEvaluation>.Failure(semesterOpenError);
         }
 
+        var nowUtc = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
         var activeShifts = await context.RealExamSessionShifts
             .AsNoTracking()
             .Where(sh => sh.SessionId == session.Id && sh.Status.ToLower() != ExamShiftWindow.Cancelled)
@@ -136,6 +139,8 @@ internal static class CandidateRosterImportEvaluator
             {
                 sh.Id,
                 sh.Status,
+                sh.StartTime,
+                sh.EndTime,
                 sh.IsExamPublished,
                 sh.PublishedAt
             })
@@ -155,27 +160,40 @@ internal static class CandidateRosterImportEvaluator
                 })
                 .ToListAsync(cancellationToken);
 
-        if (mode == CandidateRosterImportMode.Replace && existingTickets.Count > 0)
+        if (mode == CandidateRosterImportMode.Replace)
         {
-            var hasPublishedOrStartedShift = activeShifts.Any(sh =>
-                sh.IsExamPublished
-                || sh.PublishedAt.HasValue
-                || !string.Equals(sh.Status, "scheduled", StringComparison.OrdinalIgnoreCase));
+            var hasPublishedOrStartedShift = !string.Equals(normalizedSessionStatus, "scheduled", StringComparison.OrdinalIgnoreCase)
+                || activeShifts.Any(sh =>
+                    sh.IsExamPublished
+                    || sh.PublishedAt.HasValue
+                    || !string.Equals(sh.Status, "scheduled", StringComparison.OrdinalIgnoreCase)
+                    || (sh.StartTime != default && OfficialExamSchedulingHelper.NormalizeUtc(sh.StartTime) <= nowUtc)
+                    || (sh.EndTime != default && OfficialExamSchedulingHelper.NormalizeUtc(sh.EndTime) <= nowUtc));
 
-            var sessionTicketsQuery = context.StudentExamTickets.Where(t => sessionShiftIds.Contains(t.ShiftId));
-            var hasEvidenceOrAttendanceHistory = hasPublishedOrStartedShift
-                || await ShiftMutationGuard.HasProtectedTicketActivityAsync(context, sessionTicketsQuery, cancellationToken)
-                || await context.ExamQuestionSubmissions.AsNoTracking().AnyAsync(
-                    sub => sessionTicketsQuery.Any(t => t.Id == sub.TicketId), cancellationToken)
-                || await context.ExamAntiCheatLogs.AsNoTracking().AnyAsync(
-                    log => sessionShiftIds.Contains(log.ShiftId) || sessionTicketsQuery.Any(t => t.Id == log.TicketId), cancellationToken)
-                || await context.AppealRequests.AsNoTracking().AnyAsync(
-                    appeal => sessionTicketsQuery.Any(t => t.Id == appeal.TicketId), cancellationToken);
+            var hasSystemFaultHistory = await context.AuditLogs.AsNoTracking().AnyAsync(
+                a => a.EntityName == "official_exam_sessions"
+                    && a.EntityId == session.Id
+                    && a.Action == UpdateExamShiftStatus.UpdateExamShiftStatusCommandHandler.ExposedExamSetAuditAction,
+                cancellationToken);
 
-            if (hasEvidenceOrAttendanceHistory)
+            var hasTicketEvidenceOrAttendanceHistory = false;
+            if (!hasPublishedOrStartedShift && !hasSystemFaultHistory && sessionShiftIds.Count > 0)
+            {
+                var sessionTicketsQuery = context.StudentExamTickets.Where(t => sessionShiftIds.Contains(t.ShiftId));
+                hasTicketEvidenceOrAttendanceHistory =
+                    (existingTickets.Count > 0 && await ShiftMutationGuard.HasProtectedTicketActivityAsync(context, sessionTicketsQuery, cancellationToken))
+                    || await context.ExamQuestionSubmissions.AsNoTracking().AnyAsync(
+                        sub => sessionTicketsQuery.Any(t => t.Id == sub.TicketId), cancellationToken)
+                    || await context.ExamAntiCheatLogs.AsNoTracking().AnyAsync(
+                        log => sessionShiftIds.Contains(log.ShiftId) || sessionTicketsQuery.Any(t => t.Id == log.TicketId), cancellationToken)
+                    || await context.AppealRequests.AsNoTracking().AnyAsync(
+                        appeal => sessionTicketsQuery.Any(t => t.Id == appeal.TicketId), cancellationToken);
+            }
+
+            if (hasPublishedOrStartedShift || hasSystemFaultHistory || hasTicketEvidenceOrAttendanceHistory)
             {
                 return Result<CandidateRosterEvaluation>.Failure(
-                    "CONFLICT: Đợt thi đã mở đề hoặc đã có thí sinh điểm danh/làm bài nên không thể thay thế toàn bộ danh sách. Vui lòng chọn \"Thêm vào danh sách hiện có\" để bổ sung thí sinh mới.");
+                    "CONFLICT: Đợt thi đã tới giờ bắt đầu, đã mở đề hoặc đã có thí sinh điểm danh/làm bài nên không thể thay thế toàn bộ danh sách. Vui lòng chọn \"Thêm vào danh sách hiện có\" để bổ sung thí sinh mới.");
             }
         }
 

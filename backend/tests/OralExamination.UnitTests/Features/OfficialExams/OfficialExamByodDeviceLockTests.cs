@@ -74,7 +74,7 @@ public sealed class OfficialExamByodDeviceLockTests
             SessionId = session.Id,
             ShiftName = "Ca 1",
             RoomLab = "Lab 301",
-            StartTime = InsideShift.AddMinutes(-30),
+            StartTime = InsideShift.AddMinutes(-5),
             EndTime = InsideShift.AddMinutes(90),
             ProctorUserId = proctor.Id,
             Status = ExamShiftWindow.InProgress,
@@ -438,9 +438,9 @@ public sealed class OfficialExamByodDeviceLockTests
         (await context.AuditLogs.AsNoTracking().AnyAsync(a => a.Action == "OFFICIAL_TICKET_DEVICE_UNLOCKED" && a.EntityId == ticket1.Id))
             .Should().BeTrue();
 
-        // Student rebinds on replacement LaptopB
+        // Student rebinds on replacement LaptopB (within [-15m, +10m] while ticket is still Scheduled)
         var rebind = await checkInHandler.Handle(
-            new CheckInExamTicketCommand(student1.Id, ticket1.Id, "10.0.0.22", InsideShift.AddMinutes(10), LaptopB),
+            new CheckInExamTicketCommand(student1.Id, ticket1.Id, "10.0.0.22", InsideShift.AddMinutes(3), LaptopB),
             CancellationToken.None);
         rebind.IsSuccess.Should().BeTrue();
         rebind.Value.DeviceId.Should().Be(LaptopB);

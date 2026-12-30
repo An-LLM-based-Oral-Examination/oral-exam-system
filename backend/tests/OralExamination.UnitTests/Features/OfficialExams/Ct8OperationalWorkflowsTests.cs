@@ -19,8 +19,9 @@ using OralExamination.Application.Features.OfficialExams.Commands.AssignExamTick
 using OralExamination.Application.Features.OfficialExams.Commands.ImportSessionCandidates;
 using OralExamination.Application.Features.OfficialExams.Commands.PublishGrades;
 using OralExamination.Application.Features.OfficialExams.Commands.PublishSessionGrades;
-using OralExamination.Application.Features.OfficialExams.Commands.RescheduleTicketForMakeup;
+using OralExamination.Application.Features.OfficialExams.Commands.AutoAllocateSessionStudents;
 using OralExamination.Application.Features.OfficialExams.Commands.UnpublishExamShift;
+using OralExamination.Application.Features.OfficialExams.Commands.UpdateExamShiftStatus;
 using OralExamination.Application.Features.OfficialExams.Commands.UpdateExamTicket;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Application.Features.OfficialExams.Queries.ExportSessionExcel;
@@ -86,72 +87,94 @@ public sealed class Ct8OperationalWorkflowsTests
     }
 
     // =========================================================================
-    // KT-03: Move SCHEDULED ticket across published/in-progress shifts & Safe Unpublish
+    // KT-03: Lock ticket moves on started/published shifts & allow after Safe Unpublish on pre-start shifts
     // =========================================================================
 
     [Fact]
-    public async Task Kt03_UpdateAndAssignTicket_Should_Move_Scheduled_Ticket_From_Published_And_InProgress_Shifts_With_Audit_And_Code()
+    public async Task Kt03_UpdateAndAssignTicket_Should_Block_Started_Or_Published_Shifts_And_Succeed_Between_PreStart_Unpublished_Shifts()
     {
         await using var db = CreateDb();
         var (officer, _, lecturer, proctor, _, _, _, session, _, setA, setB, ssA, ssB) = SeedSessionWithTwoSets(db);
         var student = new User { Id = Guid.NewGuid(), Email = "sv-kt03@fpt.edu.vn", FullName = "SV KT03", StudentCode = "SE180101", Role = UserRole.Student, IsActive = true };
         var cand = new OfficialExamCandidate { Id = Guid.NewGuid(), SessionId = session.Id, StudentId = student.Id, ImportedBy = officer.Id };
 
-        var shift1 = new RealExamSessionShift
+        var startedShift = new RealExamSessionShift
         {
-            Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca 1", RoomLab = "Lab 101",
+            Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca Đang Thi", RoomLab = "Lab 100",
             StartTime = FixedNowUtc.AddMinutes(-10), EndTime = FixedNowUtc.AddHours(2),
             ProctorUserId = proctor.Id, ExaminerUserId = lecturer.Id, MaxSeats = 24,
             Status = ExamShiftWindow.InProgress, IsExamPublished = true, PublishedAt = FixedNowUtc.AddMinutes(-20)
         };
-        var shift2 = new RealExamSessionShift
+        var futureShift1 = new RealExamSessionShift
+        {
+            Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca 1", RoomLab = "Lab 101",
+            StartTime = FixedNowUtc.AddHours(1), EndTime = FixedNowUtc.AddHours(3),
+            ProctorUserId = proctor.Id, ExaminerUserId = lecturer.Id, MaxSeats = 24,
+            Status = ExamShiftWindow.Scheduled, IsExamPublished = false
+        };
+        var futureShift2 = new RealExamSessionShift
         {
             Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca 2", RoomLab = "Lab 102",
-            StartTime = FixedNowUtc.AddHours(3), EndTime = FixedNowUtc.AddHours(5),
+            StartTime = FixedNowUtc.AddHours(4), EndTime = FixedNowUtc.AddHours(6),
             ProctorUserId = proctor.Id, ExaminerUserId = lecturer.Id, MaxSeats = 24,
-            Status = ExamShiftWindow.Scheduled, IsExamPublished = true, PublishedAt = FixedNowUtc.AddMinutes(-15)
+            Status = ExamShiftWindow.Scheduled, IsExamPublished = true, PublishedAt = FixedNowUtc.AddMinutes(-5)
         };
         var ticket = new StudentExamTicket
         {
-            Id = Guid.NewGuid(), ShiftId = shift1.Id, StudentId = student.Id, CandidateId = cand.Id,
+            Id = Guid.NewGuid(), ShiftId = futureShift1.Id, StudentId = student.Id, CandidateId = cand.Id,
             SessionSetId = ssA.Id, SeatNumber = 1, Status = ExamTicketStatus.Scheduled
         };
         ticket.AssignExamCode("SWD392-FA26-CA1-FE-123456");
 
-        db.AddRange(student, cand, shift1, shift2, ticket);
+        db.AddRange(student, cand, startedShift, futureShift1, futureShift2, ticket);
         await db.SaveChangesAsync();
 
-        // 1. Move via UpdateExamTicketCommandHandler from in_progress+published shift1 -> published shift2
         var updateHandler = new UpdateExamTicketCommandHandler(db, Clock());
+        var assignHandler = new AssignExamTicketCommandHandler(db, new AssignExamTicketCommandValidator(), Clock());
+
+        // 1. Moving into an already-started or published shift is strictly blocked
+        var blockedIntoStarted = await updateHandler.Handle(
+            new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, ticket.Id, startedShift.Id, 2),
+            CancellationToken.None);
+        blockedIntoStarted.IsSuccess.Should().BeFalse();
+        blockedIntoStarted.Error.Should().Contain("SHIFT_LOCKED_AFTER_START_OR_PUBLISH");
+
+        var blockedIntoPublished = await updateHandler.Handle(
+            new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, ticket.Id, futureShift2.Id, 3),
+            CancellationToken.None);
+        blockedIntoPublished.IsSuccess.Should().BeFalse();
+        blockedIntoPublished.Error.Should().Contain("SHIFT_LOCKED_AFTER_START_OR_PUBLISH");
+
+        // 2. After EO revokes premature exam publication on futureShift2 (0 activity), transfer succeeds cleanly
+        var unpub = await new UnpublishExamShiftCommandHandler(db, Clock()).Handle(
+            new UnpublishExamShiftCommand(futureShift2.Id, officer.Id, UserRole.ExaminationOfficer),
+            CancellationToken.None);
+        unpub.IsSuccess.Should().BeTrue(unpub.Error);
+
         var moved = await updateHandler.Handle(
-            new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, ticket.Id, shift2.Id, 3, "Chuyển thí sinh sang ca sau do trễ xe buýt."),
+            new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, ticket.Id, futureShift2.Id, 3, "Chuyển thí sinh sang ca chiều chưa mở đề."),
             CancellationToken.None);
 
         moved.IsSuccess.Should().BeTrue(moved.Error);
-        moved.Value.ShiftId.Should().Be(shift2.Id);
+        moved.Value.ShiftId.Should().Be(futureShift2.Id);
         moved.Value.SeatNumber.Should().Be(3);
-        moved.Value.SessionSetId.Should().Be(ssA.Id);
-        moved.Value.ExamSetId.Should().Be(setA.Id);
-        moved.Value.ExamCode.Should().StartWith("SWD392-FA26-CA2-FE-");
 
         var audit = await db.AuditLogs.SingleAsync(a => a.Action == "OFFICIAL_EXAM_TICKET_UPDATED" && a.EntityId == ticket.Id);
         using (var doc = System.Text.Json.JsonDocument.Parse(audit.NewValues!))
         {
-            doc.RootElement.GetProperty("Reason").GetString().Should().Contain("Chuyển thí sinh sang ca sau");
+            doc.RootElement.GetProperty("Reason").GetString().Should().Contain("Chuyển thí sinh sang ca chiều");
         }
 
-        // 2. Move back via AssignExamTicketCommandHandler in-place (preserving CandidateId 1:1)
-        var assignHandler = new AssignExamTicketCommandHandler(db, new AssignExamTicketCommandValidator(), Clock());
+        // 3. Move back via AssignExamTicketCommandHandler in-place between two pre-start unpublished shifts
         var reassigned = await assignHandler.Handle(
-            new AssignExamTicketCommand(officer.Id, shift1.Id, student.Id, 2, null, Reason: "Khảo thí điều phối lại vào Ca 1"),
+            new AssignExamTicketCommand(officer.Id, futureShift1.Id, student.Id, 2, null, Reason: "Khảo thí điều phối lại vào Ca 1"),
             CancellationToken.None);
 
         reassigned.IsSuccess.Should().BeTrue(reassigned.Error);
         reassigned.Value.Id.Should().Be(ticket.Id);
         reassigned.Value.CandidateId.Should().Be(cand.Id);
-        reassigned.Value.ShiftId.Should().Be(shift1.Id);
+        reassigned.Value.ShiftId.Should().Be(futureShift1.Id);
         reassigned.Value.SeatNumber.Should().Be(2);
-        reassigned.Value.ExamCode.Should().StartWith("SWD392-FA26-CA1-FE-");
     }
 
     [Fact]
@@ -213,14 +236,16 @@ public sealed class Ct8OperationalWorkflowsTests
     }
 
     // =========================================================================
-    // KT-12: Void Mid-Exam Ticket & Reschedule Makeup (1:1 uq_tickets_candidate)
+    // System-Fault Whole-Shift Cancellation & Exposed ExamSet Isolation
     // =========================================================================
 
     [Fact]
-    public async Task Kt12_RescheduleTicketForMakeup_Should_Void_Children_Snapshot_Dedupe_R2_And_Allocate_Distinct_ExamSet()
+    public async Task CancelShiftDueToSystemFault_Should_Snapshot_Dedupe_R2_Revoke_Exposed_Set_And_Reallocate_With_Distinct_Set()
     {
         await using var db = CreateDb();
         var (officer, _, lecturer, proctor, _, _, course, session, _, setA, setB, ssA, ssB) = SeedSessionWithTwoSets(db);
+        session.RequiredSetCount = 2;
+        session.HandedOverAt = FixedNowUtc.AddDays(-1);
         var student = new User { Id = Guid.NewGuid(), Email = "sv-kt12@fpt.edu.vn", FullName = "SV KT12", StudentCode = "SE180201", Role = UserRole.Student, IsActive = true };
         var cand = new OfficialExamCandidate { Id = Guid.NewGuid(), SessionId = session.Id, StudentId = student.Id, ImportedBy = officer.Id };
         var rubric = new Rubric { Id = Guid.NewGuid(), CourseId = course.Id, Name = "R1" };
@@ -239,7 +264,7 @@ public sealed class Ct8OperationalWorkflowsTests
             Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca 2", RoomLab = "Lab 102",
             StartTime = FixedNowUtc.AddHours(2), EndTime = FixedNowUtc.AddHours(4),
             ProctorUserId = proctor.Id, ExaminerUserId = lecturer.Id, MaxSeats = 24,
-            Status = ExamShiftWindow.Scheduled, IsExamPublished = true
+            Status = ExamShiftWindow.Scheduled, IsExamPublished = false
         };
 
         var ticket = new StudentExamTicket
@@ -285,7 +310,6 @@ public sealed class Ct8OperationalWorkflowsTests
             Id = Guid.NewGuid(), TaskType = "OFFICIAL_GRADING", CorrelationId = followUpSub.Id,
             ErrorMessage = "Transient timeout", Status = "pending"
         };
-        // Pre-existing PendingRecordingDeletion to test deduplication
         var existingDeletion = new PendingRecordingDeletion
         {
             Id = Guid.NewGuid(), ObjectKey = "official-exams/sub-parent.webm", DeleteAfterUtc = FixedNowUtc.AddHours(-1)
@@ -294,120 +318,111 @@ public sealed class Ct8OperationalWorkflowsTests
         db.AddRange(student, cand, rubric, criterion, question, shift1, shift2, ticket, parentSub, followUpSub, audit, auditDetail, incident, dlq, existingDeletion);
         await db.SaveChangesAsync();
 
-        var handler = new RescheduleTicketForMakeupCommandHandler(db, Clock());
-        var result = await handler.Handle(
-            new RescheduleTicketForMakeupCommand(officer.Id, UserRole.ExaminationOfficer, ticket.Id, shift2.Id, "Sự cố micro phòng lab không thu được tiếng ổn định"),
+        var cancelRes = await new UpdateExamShiftStatusCommandHandler(db, Clock()).Handle(
+            new UpdateExamShiftStatusCommand(
+                officer.Id,
+                UserRole.ExaminationOfficer,
+                shift1.Id,
+                ExamShiftWindow.Cancelled,
+                "Sự cố sập nguồn điện toàn phòng Lab 101 không thể khôi phục kịp trong ca",
+                CancelDueToSystemFault: true),
             CancellationToken.None);
 
-        result.IsSuccess.Should().BeTrue(result.Error);
-        result.Value.PreviousShiftId.Should().Be(shift1.Id);
-        result.Value.PreviousExamSetId.Should().Be(setA.Id);
-        result.Value.QueuedRecordingDeletionCount.Should().Be(4); // master, checkin, take-2, sub-fu (sub-parent deduplicated!)
-        result.Value.Ticket.Id.Should().Be(ticket.Id);
-        result.Value.Ticket.CandidateId.Should().Be(cand.Id);
-        result.Value.Ticket.ShiftId.Should().Be(shift2.Id);
-        result.Value.Ticket.SessionSetId.Should().Be(ssB.Id);
-        result.Value.Ticket.ExamSetId.Should().Be(setB.Id);
-        result.Value.Ticket.Status.Should().Be(ExamTicketStatus.Scheduled);
-        result.Value.Ticket.DeviceId.Should().BeNull();
-        result.Value.Ticket.ExamCode.Should().StartWith("SWD392-FA26-CA2-FE-");
+        cancelRes.IsSuccess.Should().BeTrue(cancelRes.Error);
+        cancelRes.Value.Status.Should().Be(ExamShiftWindow.Cancelled);
+        cancelRes.Value.AssignedTicketsCount.Should().Be(0);
 
+        // Ticket & children removed, Candidate preserved, DLQ abandoned, R2 deduplicated, exposed SetA revoked
+        (await db.StudentExamTickets.CountAsync(t => t.ShiftId == shift1.Id)).Should().Be(0);
+        (await db.OfficialExamCandidates.CountAsync(c => c.Id == cand.Id)).Should().Be(1);
         (await db.ExamQuestionSubmissions.CountAsync(s => s.TicketId == ticket.Id)).Should().Be(0);
+        (await db.ExamRecoveryIncidents.CountAsync(i => i.Id == incident.Id)).Should().Be(0);
         (await db.LecturerAudits.CountAsync(a => a.TicketId == ticket.Id)).Should().Be(0);
-        (await db.PendingRecordingDeletions.CountAsync(p => p.ObjectKey == "official-exams/sub-parent.webm")).Should().Be(1);
+        (await db.PendingRecordingDeletions.CountAsync()).Should().Be(5); // 1 existing + 4 net-new keys
+        (await db.DeadLetterQueues.AsNoTracking().SingleAsync(d => d.Id == dlq.Id)).Status.Should().Be("abandoned");
+        (await db.OfficialExamSessionSets.AsNoTracking().SingleAsync(ss => ss.Id == ssA.Id)).RevokedAt.Should().NotBeNull();
+        (await db.OfficialExamSessions.AsNoTracking().SingleAsync(s => s.Id == session.Id)).HandedOverAt.Should().BeNull();
 
-        var updatedIncident = await db.ExamRecoveryIncidents.AsNoTracking().SingleAsync(i => i.Id == incident.Id);
-        updatedIncident.Status.Should().Be("VOIDED_MAKEUP");
-        updatedIncident.ResolvedBy.Should().Be(officer.Id);
+        var faultAudit = await db.AuditLogs.AsNoTracking()
+            .SingleAsync(a => a.Action == UpdateExamShiftStatusCommandHandler.SystemFaultCancelledAuditAction && a.EntityId == shift1.Id);
+        faultAudit.NewValues.Should().Contain("official-exams/take-2.webm");
 
-        var updatedDlq = await db.DeadLetterQueues.AsNoTracking().SingleAsync(d => d.Id == dlq.Id);
-        updatedDlq.Status.Should().Be("abandoned");
-
-        var voidAudit = await db.AuditLogs.AsNoTracking().SingleAsync(a => a.Action == "OFFICIAL_TICKET_VOIDED_FOR_MAKEUP" && a.EntityId == ticket.Id);
-        voidAudit.NewValues.Should().Contain("official-exams/take-2.webm");
+        // Re-allocating into future Shift 2 gives a brand-new TicketId and automatically picks non-exposed SetB!
+        var allocRes = await new AutoAllocateSessionStudentsCommandHandler(db, clock: Clock()).Handle(
+            new AutoAllocateSessionStudentsCommand(officer.Id, session.Id, [shift2.Id], AssignHandedOverExamSets: true),
+            CancellationToken.None);
+        allocRes.IsSuccess.Should().BeTrue(allocRes.Error);
+        var newTicket = await db.StudentExamTickets.AsNoTracking().SingleAsync(t => t.ShiftId == shift2.Id && t.StudentId == student.Id);
+        newTicket.Id.Should().NotBe(ticket.Id);
+        newTicket.SessionSetId.Should().Be(ssB.Id);
     }
 
     [Fact]
-    public async Task Kt12_RescheduleTicketForMakeup_Should_Enforce_Guards_And_Rollback_When_No_Distinct_ExamSet()
+    public async Task CancelShiftDueToSystemFault_Should_Enforce_Reason_Lock_And_Block_Exposed_ExamSet_Even_When_Sibling_Room_Survives()
     {
         await using var db = CreateDb();
-        var (officer, _, _, proctor, _, _, _, session, _, _, _, ssA, ssB) = SeedSessionWithTwoSets(db, "ENT403", "ENT", ExamDistributionModes.SharedPerShift);
-        var student = new User { Id = Guid.NewGuid(), Email = "sv-kt12g@fpt.edu.vn", FullName = "SV KT12G", StudentCode = "SE180202", Role = UserRole.Student, IsActive = true };
-        var cand = new OfficialExamCandidate { Id = Guid.NewGuid(), SessionId = session.Id, StudentId = student.Id, ImportedBy = officer.Id };
+        var (officer, _, _, proctor, _, _, _, session, _, setA, _, ssA, ssB) = SeedSessionWithTwoSets(db, "ENT403", "ENT", ExamDistributionModes.SharedPerShift);
+        var student1 = new User { Id = Guid.NewGuid(), Email = "sv-sf1@fpt.edu.vn", FullName = "SV 1", StudentCode = "SE180202", Role = UserRole.Student, IsActive = true };
+        var student2 = new User { Id = Guid.NewGuid(), Email = "sv-sf2@fpt.edu.vn", FullName = "SV 2", StudentCode = "SE180203", Role = UserRole.Student, IsActive = true };
+        var cand1 = new OfficialExamCandidate { Id = Guid.NewGuid(), SessionId = session.Id, StudentId = student1.Id, ImportedBy = officer.Id };
+        var cand2 = new OfficialExamCandidate { Id = Guid.NewGuid(), SessionId = session.Id, StudentId = student2.Id, ImportedBy = officer.Id };
 
-        var shift1 = new RealExamSessionShift
+        var room1 = new RealExamSessionShift
         {
-            Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca 1", RoomLab = "Lab 101",
+            Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca 1 - Lab 101", RoomLab = "Lab 101",
             StartTime = FixedNowUtc.AddHours(-1), EndTime = FixedNowUtc.AddHours(1),
+            OriginalStartTime = FixedNowUtc.AddHours(-1), OriginalEndTime = FixedNowUtc.AddHours(1),
             ProctorUserId = proctor.Id, MaxSeats = 24, Status = ExamShiftWindow.InProgress, IsExamPublished = true
         };
-        var sameSlotShift = new RealExamSessionShift
+        var siblingRoom2 = new RealExamSessionShift
         {
-            Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca 1", RoomLab = "Lab 102",
+            Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca 1 - Lab 102", RoomLab = "Lab 102",
             StartTime = FixedNowUtc.AddHours(-1), EndTime = FixedNowUtc.AddHours(1),
+            OriginalStartTime = FixedNowUtc.AddHours(-1), OriginalEndTime = FixedNowUtc.AddHours(1),
             ProctorUserId = proctor.Id, MaxSeats = 24, Status = ExamShiftWindow.InProgress, IsExamPublished = true
         };
-        var earlierShift = new RealExamSessionShift
-        {
-            Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca 0", RoomLab = "Lab 100",
-            StartTime = FixedNowUtc.AddHours(-3), EndTime = FixedNowUtc.AddHours(2),
-            ProctorUserId = proctor.Id, MaxSeats = 24, Status = ExamShiftWindow.Scheduled, IsExamPublished = true
-        };
-        var laterShift = new RealExamSessionShift
+        var makeupShift = new RealExamSessionShift
         {
             Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca 2", RoomLab = "Lab 103",
-            StartTime = FixedNowUtc.AddHours(2), EndTime = FixedNowUtc.AddHours(4),
-            ProctorUserId = proctor.Id, MaxSeats = 24, Status = ExamShiftWindow.Scheduled, IsExamPublished = true
-        };
-        // Occupant in sameSlotShift using ssA locks sameSlotShift's time slot to SetA!
-        var otherStudent = new User { Id = Guid.NewGuid(), Email = "sv-other@fpt.edu.vn", FullName = "Other", StudentCode = "SE180203", Role = UserRole.Student, IsActive = true };
-        var otherCand = new OfficialExamCandidate { Id = Guid.NewGuid(), SessionId = session.Id, StudentId = otherStudent.Id, ImportedBy = officer.Id };
-        var otherTicket = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = sameSlotShift.Id, StudentId = otherStudent.Id, CandidateId = otherCand.Id, SessionSetId = ssA.Id, SeatNumber = 1, Status = ExamTicketStatus.InProgress };
-
-        var ticket = new StudentExamTicket
-        {
-            Id = Guid.NewGuid(), ShiftId = shift1.Id, StudentId = student.Id, CandidateId = cand.Id,
-            SessionSetId = ssA.Id, SeatNumber = 1, Status = ExamTicketStatus.InProgress, IsLocked = false
+            StartTime = FixedNowUtc.AddHours(3), EndTime = FixedNowUtc.AddHours(5),
+            OriginalStartTime = FixedNowUtc.AddHours(3), OriginalEndTime = FixedNowUtc.AddHours(5),
+            ProctorUserId = proctor.Id, MaxSeats = 24, Status = ExamShiftWindow.Scheduled, IsExamPublished = false
         };
 
-        // Remove ssB so only ssA exists in the session -> laterShift has no distinct ExamSet available!
+        var ticket1 = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = room1.Id, StudentId = student1.Id, CandidateId = cand1.Id, SessionSetId = ssA.Id, SeatNumber = 1, Status = ExamTicketStatus.InProgress };
+        var ticket2 = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = siblingRoom2.Id, StudentId = student2.Id, CandidateId = cand2.Id, SessionSetId = ssA.Id, SeatNumber = 1, Status = ExamTicketStatus.InProgress };
+
         db.OfficialExamSessionSets.Remove(ssB);
-        db.AddRange(student, cand, otherStudent, otherCand, shift1, sameSlotShift, earlierShift, laterShift, otherTicket, ticket);
+        db.AddRange(student1, student2, cand1, cand2, room1, siblingRoom2, makeupShift, ticket1, ticket2);
         await db.SaveChangesAsync();
 
-        var handler = new RescheduleTicketForMakeupCommandHandler(db, Clock());
+        var handler = new UpdateExamShiftStatusCommandHandler(db, Clock());
 
-        // Reason 14 chars -> 422 MAKEUP_REASON_TOO_SHORT
+        // 1. Reason < 15 chars -> 422 SYSTEM_FAULT_REASON_TOO_SHORT
         var shortReason = await handler.Handle(
-            new RescheduleTicketForMakeupCommand(officer.Id, UserRole.ExaminationOfficer, ticket.Id, laterShift.Id, new string('x', 14)),
+            new UpdateExamShiftStatusCommand(officer.Id, UserRole.ExaminationOfficer, room1.Id, ExamShiftWindow.Cancelled, "Quá ngắn", CancelDueToSystemFault: true),
             CancellationToken.None);
-        shortReason.Error.Should().Contain("MAKEUP_REASON_TOO_SHORT");
+        shortReason.Error.Should().Contain("SYSTEM_FAULT_REASON_TOO_SHORT");
 
-        // Same shift -> 422 TARGET_SHIFT_MUST_BE_DISTINCT
-        var sameShift = await handler.Handle(
-            new RescheduleTicketForMakeupCommand(officer.Id, UserRole.ExaminationOfficer, ticket.Id, shift1.Id, new string('x', 15)),
+        // 2. Cancel room1 due to system fault while siblingRoom2 survives with SetA:
+        // ssA remains un-revoked for siblingRoom2, BUT SetA is marked exposed and CANNOT be allocated to makeupShift!
+        var ok = await handler.Handle(
+            new UpdateExamShiftStatusCommand(officer.Id, UserRole.ExaminationOfficer, room1.Id, ExamShiftWindow.Cancelled, "Sự cố mất mạng toàn bộ phòng Lab 101 kéo dài quá giờ", CancelDueToSystemFault: true),
             CancellationToken.None);
-        sameShift.Error.Should().Contain("TARGET_SHIFT_MUST_BE_DISTINCT");
+        ok.IsSuccess.Should().BeTrue(ok.Error);
+        (await db.OfficialExamSessionSets.AsNoTracking().SingleAsync(ss => ss.Id == ssA.Id)).RevokedAt.Should().BeNull();
 
-        // Earlier shift -> 422 TARGET_SHIFT_MUST_BE_LATER
-        var earlier = await handler.Handle(
-            new RescheduleTicketForMakeupCommand(officer.Id, UserRole.ExaminationOfficer, ticket.Id, earlierShift.Id, new string('x', 15)),
+        var allocNoFreshPaper = await new AutoAllocateSessionStudentsCommandHandler(db, clock: Clock()).Handle(
+            new AutoAllocateSessionStudentsCommand(officer.Id, session.Id, [makeupShift.Id], AssignHandedOverExamSets: true),
             CancellationToken.None);
-        earlier.Error.Should().Contain("TARGET_SHIFT_MUST_BE_LATER");
+        allocNoFreshPaper.IsSuccess.Should().BeFalse();
+        allocNoFreshPaper.Error.Should().StartWith("UNPROCESSABLE:");
 
-        // SharedPerShift slot already locked to SetA -> 422 MAKEUP_REQUIRES_DISTINCT_EXAM_SET
-        var noDistinct = await handler.Handle(
-            new RescheduleTicketForMakeupCommand(officer.Id, UserRole.ExaminationOfficer, ticket.Id, laterShift.Id, new string('x', 15)),
-            CancellationToken.None);
-        noDistinct.Error.Should().Contain("MAKEUP_REQUIRES_DISTINCT_EXAM_SET");
-        ticket.ShiftId.Should().Be(shift1.Id);
-        ticket.Status.Should().Be(ExamTicketStatus.InProgress);
-
-        // Locked ticket -> 403 LOCKED
-        ticket.IsLocked = true;
+        // 3. Locked ticket on siblingRoom2 -> 403 LOCKED: SHIFT_HAS_LOCKED_OR_PUBLISHED_TICKETS
+        ticket2.IsLocked = true;
         await db.SaveChangesAsync();
         var locked = await handler.Handle(
-            new RescheduleTicketForMakeupCommand(officer.Id, UserRole.ExaminationOfficer, ticket.Id, laterShift.Id, new string('x', 15)),
+            new UpdateExamShiftStatusCommand(officer.Id, UserRole.ExaminationOfficer, siblingRoom2.Id, ExamShiftWindow.Cancelled, new string('x', 20), CancelDueToSystemFault: true),
             CancellationToken.None);
         locked.Error.Should().StartWith("LOCKED:");
     }

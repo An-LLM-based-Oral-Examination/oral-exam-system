@@ -212,7 +212,12 @@ public class ProctorController(ISender sender) : ControllerBase
                 || string.Equals(err, OfficialExamErrors.TicketNotFound, StringComparison.Ordinal)
                 || string.Equals(err, OfficialExamErrors.ShiftNotFound, StringComparison.Ordinal) => StatusCodes.Status404NotFound,
             _ when isLocked => StatusCodes.Status403Forbidden,
-            var err when err.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status409Conflict,
+            var err when err.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(err, OfficialExamErrors.AttendanceWindowNotOpen, StringComparison.Ordinal)
+                || string.Equals(err, OfficialExamErrors.AttendanceWindowClosed, StringComparison.Ordinal)
+                || string.Equals(err, OfficialExamErrors.CannotRevokeAttendanceAfterExamStart, StringComparison.Ordinal)
+                || string.Equals(err, OfficialExamErrors.ShiftClosed, StringComparison.Ordinal)
+                || string.Equals(err, OfficialExamErrors.ShiftNotOpen, StringComparison.Ordinal) => StatusCodes.Status409Conflict,
             var err when err.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status422UnprocessableEntity,
             _ => StatusCodes.Status400BadRequest
         };

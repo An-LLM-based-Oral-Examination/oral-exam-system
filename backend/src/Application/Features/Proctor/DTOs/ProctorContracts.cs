@@ -46,6 +46,10 @@ public sealed record ShiftAttendanceMonitorResponseDto
     public string ShiftStatus { get; init; } = string.Empty;
     public DateTime StartTime { get; init; }
     public DateTime EndTime { get; init; }
+    public DateTime AttendanceOpensAtUtc { get; init; }
+    public DateTime AttendanceClosesAtUtc { get; init; }
+    public bool IsAttendanceWindowOpen { get; init; }
+    public bool IsAttendanceLocked { get; init; }
     public int TotalSeats { get; init; } = OfficialExamRules.DefaultShiftCapacity;
     public int AssignedTicketsCount { get; init; }
     public int CheckedInCount { get; init; }

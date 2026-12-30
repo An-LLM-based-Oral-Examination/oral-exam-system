@@ -198,7 +198,8 @@ public class AdversarialPostgresSchemaReconcilerChallengerTests
             "20261226100000_ResultSections",
             "20261226110000_RemovePracticeSections",
             "20261228100000_AppealAnswerScores",
-            "20261228160000_TimeBasedRoleplay");
+            "20261229114254_AddEnglishPracticeBankAndMockBlueprints",
+            "20261230120000_TimeBasedRoleplay");
 
         var migrator = db.GetService<IMigrator>();
         var upSql = migrator.GenerateScript(fromMigration: Migration.InitialDatabase, toMigration: migrations[^1]);
@@ -230,6 +231,10 @@ public class AdversarialPostgresSchemaReconcilerChallengerTests
         upSql.Should().Contain("CREATE TABLE exam_question_items");
         upSql.Should().Contain("CREATE TABLE ticket_slot_states");
         upSql.Should().Contain("CREATE TABLE kiosk_emergency_exit_challenges");
+        upSql.Should().Contain("CREATE TABLE practice_question_items");
+        upSql.Should().Contain("CREATE TABLE in_class_shift_type_allocations");
+        upSql.Should().Contain("CREATE TABLE in_class_shift_selected_questions");
+        upSql.Should().Contain("selected_question_type_ids");
         upSql.Should().Contain("ck_users_role");
         upSql.Should().Contain("ix_practice_sessions_student_course_mode_started");
         upSql.Should().Contain("ck_practice_sessions_live_fields");

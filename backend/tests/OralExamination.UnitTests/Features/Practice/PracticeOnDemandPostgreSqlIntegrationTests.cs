@@ -1433,7 +1433,7 @@ public class PracticeOnDemandPostgreSqlIntegrationTests : IAsyncLifetime
             // T8A-F017: Khôi phục lại index trong finally
             await rawContext.Database.ExecuteSqlRawAsync("""
                 CREATE UNIQUE INDEX IF NOT EXISTS uq_practice_answers_session_question_main
-                ON practice_answers (session_id, question_id)
+                ON practice_answers (session_id, question_id, question_item_id) NULLS NOT DISTINCT
                 WHERE is_follow_up = false AND parent_answer_id IS NULL;
                 """);
         }
@@ -1497,7 +1497,7 @@ public class PracticeOnDemandPostgreSqlIntegrationTests : IAsyncLifetime
             await rawContext.Database.ExecuteSqlRawAsync("DROP INDEX IF EXISTS uq_practice_answers_session_question_main;");
             await rawContext.Database.ExecuteSqlRawAsync("""
                 CREATE UNIQUE INDEX uq_practice_answers_session_question_main
-                ON practice_answers (session_id, question_id)
+                ON practice_answers (session_id, question_id, question_item_id) NULLS NOT DISTINCT
                 WHERE (is_follow_up = false AND parent_answer_id IS NULL) OR TRUE;
                 """);
 
@@ -1510,7 +1510,7 @@ public class PracticeOnDemandPostgreSqlIntegrationTests : IAsyncLifetime
             await rawContext.Database.ExecuteSqlRawAsync("DROP INDEX IF EXISTS uq_practice_answers_session_question_main;");
             await rawContext.Database.ExecuteSqlRawAsync("""
                 CREATE UNIQUE INDEX uq_practice_answers_session_question_main
-                ON practice_answers (session_id, question_id)
+                ON practice_answers (session_id, question_id, question_item_id) NULLS NOT DISTINCT
                 WHERE is_follow_up = false AND parent_answer_id IS NULL AND TRUE;
                 """);
 
@@ -1519,24 +1519,37 @@ public class PracticeOnDemandPostgreSqlIntegrationTests : IAsyncLifetime
             exMainAndTrue.Which.Message.Should().Contain("[FAIL CLOSED]");
             exMainAndTrue.Which.Message.Should().Contain("phải có đúng 2 điều kiện nối bằng AND");
 
-            // Case 6: Index main có 3 cột (session_id, question_id, student_id) thay vì đúng 2 cột
+            // Case 6: Index main chỉ có 2 cột (session_id, question_id) hoặc sai danh sách cột thay vì đúng 3 cột (session_id, question_id, question_item_id)
             await rawContext.Database.ExecuteSqlRawAsync("DROP INDEX IF EXISTS uq_practice_answers_session_question_main;");
             await rawContext.Database.ExecuteSqlRawAsync("""
                 CREATE UNIQUE INDEX uq_practice_answers_session_question_main
-                ON practice_answers (session_id, question_id, student_id)
+                ON practice_answers (session_id, question_id)
                 WHERE is_follow_up = false AND parent_answer_id IS NULL;
                 """);
 
             var actMainIdx = async () => await PostgresSchemaReconciler.VerifyPracticeAnswersUniqueConstraintsAsync(rawContext);
             var exMainIdx = await actMainIdx.Should().ThrowAsync<InvalidOperationException>();
             exMainIdx.Which.Message.Should().Contain("[FAIL CLOSED]");
-            exMainIdx.Which.Message.Should().Contain("phải có đúng 2 key columns");
+            exMainIdx.Which.Message.Should().Contain("phải có đúng 3 key columns");
+
+            // Case 6B (CT-1): Index main có đủ 3 cột nhưng thiếu NULLS NOT DISTINCT
+            await rawContext.Database.ExecuteSqlRawAsync("DROP INDEX IF EXISTS uq_practice_answers_session_question_main;");
+            await rawContext.Database.ExecuteSqlRawAsync("""
+                CREATE UNIQUE INDEX uq_practice_answers_session_question_main
+                ON practice_answers (session_id, question_id, question_item_id)
+                WHERE is_follow_up = false AND parent_answer_id IS NULL;
+                """);
+
+            var actMainNullsDistinct = async () => await PostgresSchemaReconciler.VerifyPracticeAnswersUniqueConstraintsAsync(rawContext);
+            var exMainNullsDistinct = await actMainNullsDistinct.Should().ThrowAsync<InvalidOperationException>();
+            exMainNullsDistinct.Which.Message.Should().Contain("[FAIL CLOSED]");
+            exMainNullsDistinct.Which.Message.Should().Contain("NULLS NOT DISTINCT");
 
             // Khôi phục index main đúng
             await rawContext.Database.ExecuteSqlRawAsync("DROP INDEX IF EXISTS uq_practice_answers_session_question_main;");
             await rawContext.Database.ExecuteSqlRawAsync("""
                 CREATE UNIQUE INDEX uq_practice_answers_session_question_main
-                ON practice_answers (session_id, question_id)
+                ON practice_answers (session_id, question_id, question_item_id) NULLS NOT DISTINCT
                 WHERE is_follow_up = false AND parent_answer_id IS NULL;
                 """);
 
@@ -1576,7 +1589,7 @@ public class PracticeOnDemandPostgreSqlIntegrationTests : IAsyncLifetime
 
                 DROP INDEX IF EXISTS uq_practice_answers_session_question_main;
                 CREATE UNIQUE INDEX IF NOT EXISTS uq_practice_answers_session_question_main
-                ON practice_answers (session_id, question_id)
+                ON practice_answers (session_id, question_id, question_item_id) NULLS NOT DISTINCT
                 WHERE is_follow_up = false AND parent_answer_id IS NULL;
 
                 DROP INDEX IF EXISTS uq_practice_answers_session_parent;

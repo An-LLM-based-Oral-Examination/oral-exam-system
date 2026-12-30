@@ -3,7 +3,6 @@ using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams.Common;
-using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Commands.RoleplayAudio;
@@ -26,7 +25,8 @@ public sealed class RoleplayActionHandler(IApplicationDbContext db, IStorageServ
         var claim = await DecideAsync(request, null, false, ct);
         if (!claim.IsSuccess || request.Action != RoleplayAction.Audio) return claim;
         var row = await db.ExamQuestionSubmissions.AsNoTracking()
-            .SingleAsync(x => x.TicketId == request.TicketId && x.Id == request.TargetId, ct);
+            .SingleOrDefaultAsync(x => x.TicketId == request.TicketId && x.Id == request.TargetId, ct);
+        if (row is null) return Result<RoleplayActionResponse>.Failure(Unavailable);
         var key = row.GeneratedFollowUpAudioObjectKey;
         try
         {
@@ -40,6 +40,8 @@ public sealed class RoleplayActionHandler(IApplicationDbContext db, IStorageServ
             }
             var audio = await RoleplaySpeech.ReadAsync(storage, request.TicketId, row.Id, key, ct);
             var release = await DecideAsync(request, key, true, ct);
+            if (!release.IsSuccess)
+                await RoleplaySpeech.QueueUnusedAsync(db, request.TicketId, row.Id, key, DateTime.UtcNow, ct);
             return release.IsSuccess
                 ? Result<RoleplayActionResponse>.Success(new("NOT_PLAYED", audio.AudioBase64, audio.ContentType))
                 : release;
@@ -48,6 +50,7 @@ public sealed class RoleplayActionHandler(IApplicationDbContext db, IStorageServ
             ex is IOException or InvalidDataException or OperationCanceledException or HttpRequestException
                 or TimeoutException or InvalidOperationException)
         {
+            await RoleplaySpeech.QueueUnusedAsync(db, request.TicketId, row.Id, key, DateTime.UtcNow, ct);
             return Result<RoleplayActionResponse>.Failure(Unavailable);
         }
     }
@@ -118,7 +121,8 @@ public sealed class RoleplayActionHandler(IApplicationDbContext db, IStorageServ
                     && row.GeneratedFollowUpAudioObjectKey != null:
                     row.RoleplayPlaybackState = "PLAYING";
                     break;
-                case RoleplayAction.Completed when row.RoleplayPlaybackState is "PLAYING" or "COMPLETED":
+                case RoleplayAction.Completed when row.RoleplayPlaybackState is "PLAYING" or "COMPLETED"
+                    && row.GeneratedFollowUpAudioObjectKey != null:
                     row.RoleplayPlaybackState = "COMPLETED";
                     break;
                 default:

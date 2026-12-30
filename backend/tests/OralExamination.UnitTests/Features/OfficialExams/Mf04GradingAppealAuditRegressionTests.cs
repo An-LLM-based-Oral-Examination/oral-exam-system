@@ -502,7 +502,7 @@ public sealed class Mf04GradingAppealAuditRegressionTests
         updatedUntouched.Status.Should().Be(ExamTicketStatus.Locked);
         updatedUntouched.LecturerAudit.Should().NotBeNull();
         updatedUntouched.LecturerAudit!.AuditedScore.Should().Be(0m);
-        updatedUntouched.LecturerAudit.OverrideReason.Should().StartWith("[ABSENT]");
+        updatedUntouched.LecturerAudit.OverrideReason.Should().StartWith("[UNSTARTED_AFTER_CHECKIN]");
     }
 
     [Fact(DisplayName = "MF04-GA-06: OfficialExamScoreAggregator giữ full decimal precision tới bước tổng vé cho câu có follow-up được chỉnh tay")]

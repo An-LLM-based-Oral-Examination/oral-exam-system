@@ -1,11 +1,12 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { ExaminationOfficerShiftMonitorPage } from '../ExaminationOfficerShiftMonitorPage'
 import { proctorService } from '@/services/proctor.service'
 import { officialExamService } from '@/services/officialExam.service'
 
-vi.mock('@/services/examRecovery.service', () => ({ readRecovery: async () => [] }))
+const { readRecovery } = vi.hoisted(() => ({ readRecovery: vi.fn() }))
+vi.mock('@/services/examRecovery.service', () => ({ readRecovery }))
 vi.mock('@/services/proctor.service', () => ({
   proctorService: { getShiftAttendance: vi.fn(), suspendTicket: vi.fn() },
 }))
@@ -44,6 +45,7 @@ const attendance = (status: 'IN_PROGRESS' | 'SUBMITTED') => ({
     fullName: 'Sinh viên refresh',
     isOccupied: true,
     isCheckedIn: true,
+    examStartedAt: '2026-12-27T02:01:10.000Z',
     status,
     isSuspended: false,
     suspensionReason: null,
@@ -57,8 +59,13 @@ const attendance = (status: 'IN_PROGRESS' | 'SUBMITTED') => ({
 })
 
 describe('ExaminationOfficerShiftMonitorPage refreshes submission state', () => {
-  beforeEach(() => {
+  afterEach(() => {
     vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  beforeEach(() => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
     vi.clearAllMocks()
     vi.mocked(officialExamService.getAntiCheatLogs).mockResolvedValue([])
     vi.mocked(officialExamService.getKioskEnvironmentPolicy).mockRejectedValue(new Error('Unavailable'))
@@ -67,7 +74,11 @@ describe('ExaminationOfficerShiftMonitorPage refreshes submission state', () => 
       .mockResolvedValue(attendance('SUBMITTED'))
   })
 
-  it('refreshes within 3 seconds and updates the submitted counter without a manual reload', async () => {
+  it.each([0, 1])('checks receipts after 3 seconds with %i pending answers', async (pendingCount) => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const row = { ticketId: 'ticket-refresh', incidents: [], lastSyncAt: null, pendingCount: 0 }
+    readRecovery.mockResolvedValueOnce([{ ...row, status: 'IN_PROGRESS' }])
+      .mockResolvedValue([{ ...row, status: 'SUBMITTED', pendingCount }])
     render(
       <MemoryRouter initialEntries={['/examination-officer/monitor/shift-refresh']}>
         <Routes>
@@ -76,14 +87,20 @@ describe('ExaminationOfficerShiftMonitorPage refreshes submission state', () => 
       </MemoryRouter>,
     )
 
-    expect(await screen.findByText('Đang thi')).toBeInTheDocument()
-    expect(screen.getByText('Đang thi')).toBeInTheDocument()
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 3_200)) })
-    await waitFor(() => expect(screen.getByText('Đã nộp bài')).toBeInTheDocument())
+    expect(await screen.findByText('PEN401 refresh')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /^Đang thi 1/ })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /^Đã nộp bài 0/ })).toBeInTheDocument()
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000) })
     expect(proctorService.getShiftAttendance).toHaveBeenCalledTimes(2)
+    expect(readRecovery).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('button', { name: pendingCount ? /^Đã nộp bài 0/ : /^Đã nộp bài 1/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Đang thi 0/ })).toBeInTheDocument()
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000) })
+    expect(readRecovery).toHaveBeenCalledTimes(2)
   }, 10_000)
 
   it('refreshes immediately when the page regains focus', async () => {
+    readRecovery.mockResolvedValue([])
     render(
       <MemoryRouter initialEntries={['/examination-officer/monitor/shift-refresh']}>
         <Routes>
@@ -91,8 +108,8 @@ describe('ExaminationOfficerShiftMonitorPage refreshes submission state', () => 
         </Routes>
       </MemoryRouter>,
     )
-    await screen.findByText('Đang thi')
-    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+    expect(await screen.findByText('PEN401 refresh')).toBeInTheDocument()
+    await screen.findByRole('button', { name: /^Đang thi 1/ })
     await act(async () => { window.dispatchEvent(new Event('focus')) })
     await waitFor(() => expect(proctorService.getShiftAttendance).toHaveBeenCalledTimes(2))
   })

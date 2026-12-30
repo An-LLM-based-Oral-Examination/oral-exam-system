@@ -214,7 +214,8 @@ public class PostgresSchemaReconcilerTests
             "20261226100000_ResultSections",
             "20261226110000_RemovePracticeSections",
             "20261228100000_AppealAnswerScores",
-            "20261228160000_TimeBasedRoleplay");
+            "20261229114254_AddEnglishPracticeBankAndMockBlueprints",
+            "20261230120000_TimeBasedRoleplay");
         postSql.Should().Contain("INSERT INTO question_review_request_items");
         postSql.Should().Contain("ON CONFLICT DO NOTHING;");
         postSql.Should().NotContain("__EFMigrationsHistory");
@@ -257,6 +258,7 @@ public class PostgresSchemaReconcilerTests
             await PostgresSchemaReconciler.VerifyPracticeAnswersUniqueConstraintsAsync(db);
             await PostgresSchemaReconciler.VerifyOfficialExamSchemaInvariantsAsync(db);
             await PostgresSchemaReconciler.VerifyPracticeLiveVoiceSchemaInvariantsAsync(db);
+            await PostgresSchemaReconciler.VerifyEnglishPracticeBankSchemaInvariantsAsync(db);
         };
 
         // Assert
@@ -296,7 +298,11 @@ public class PostgresSchemaReconcilerTests
         reconcilerSource.Should().NotBeNullOrWhiteSpace();
         migrationSource.Should().NotBeNullOrWhiteSpace();
 
-        reconcilerSource.Should().Contain("57 bảng 3NF");
+        reconcilerSource.Should().Contain("60 bảng 3NF");
+        reconcilerSource.Should().Contain("VerifyEnglishPracticeBankSchemaInvariantsAsync");
+        reconcilerSource.Should().Contain("\"practice_question_items\"");
+        reconcilerSource.Should().Contain("\"in_class_shift_type_allocations\"");
+        reconcilerSource.Should().Contain("\"in_class_shift_selected_questions\"");
         reconcilerSource.Should().Contain("\"pronunciation_assessments\"");
         reconcilerSource.Should().Contain("\"kiosk_emergency_exit_challenges\"");
         reconcilerSource.Should().Contain("(\"kiosk_emergency_exit_challenges\", \"ux_kiosk_exit_challenges_hash\", true)");

@@ -22,5 +22,6 @@ public sealed record CreateInClassShiftCommand(
     int ExamDurationMinutes = 20,
     IReadOnlyList<string>? SelectedDifficulties = null,
     IReadOnlyList<Guid>? SelectedCloIds = null,
-    IReadOnlyList<ResultSectionInput>? Sections = null
+    IReadOnlyList<ResultSectionInput>? Sections = null,
+    IReadOnlyList<InClassShiftTypeAllocationInput>? TypeAllocations = null
 ) : IRequest<Result<InClassExamShiftResponse>>;

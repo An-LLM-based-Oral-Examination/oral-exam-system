@@ -10,24 +10,31 @@ using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Commands.ImportExamRoster;
 
-public sealed class PreviewExamRosterImportQueryHandler(IApplicationDbContext context)
+public sealed class PreviewExamRosterImportQueryHandler(
+    IApplicationDbContext context,
+    TimeProvider? clock = null)
     : IRequestHandler<PreviewExamRosterImportQuery, Result<BulkExamTicketImportPreview>>
 {
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+
     public async Task<Result<BulkExamTicketImportPreview>> Handle(
         PreviewExamRosterImportQuery request,
         CancellationToken cancellationToken)
     {
         var validation = await BulkExamRosterImport.ValidateAsync(context, request.ActorUserId, request.ShiftId,
-            request.Rows, cancellationToken);
+            request.Rows, cancellationToken, _clock);
         return validation.IsSuccess
             ? Result<BulkExamTicketImportPreview>.Success(validation.Value.Preview)
             : Result<BulkExamTicketImportPreview>.Failure(validation.Error);
     }
 }
 
-public sealed class CommitExamRosterImportCommandHandler(IApplicationDbContext context)
+public sealed class CommitExamRosterImportCommandHandler(
+    IApplicationDbContext context,
+    TimeProvider? clock = null)
     : IRequestHandler<CommitExamRosterImportCommand, Result<BulkExamTicketImportCommitResult>>
 {
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     public async Task<Result<BulkExamTicketImportCommitResult>> Handle(
         CommitExamRosterImportCommand request,
         CancellationToken cancellationToken)
@@ -62,13 +69,18 @@ public sealed class CommitExamRosterImportCommandHandler(IApplicationDbContext c
         CancellationToken cancellationToken)
     {
         var validation = await BulkExamRosterImport.ValidateAsync(context, request.ActorUserId, request.ShiftId,
-            request.Rows, cancellationToken);
+            request.Rows, cancellationToken, _clock);
         if (!validation.IsSuccess)
             return Result<BulkExamTicketImportCommitResult>.Failure(validation.Error);
         if (!validation.Value.Preview.CanCommit)
         {
             if (!string.IsNullOrWhiteSpace(validation.Value.ShiftDurationError))
                 return Result<BulkExamTicketImportCommitResult>.Failure(validation.Value.ShiftDurationError);
+
+            var studentConflictIssue = validation.Value.Preview.Issues
+                .FirstOrDefault(issue => issue.Message.Contains("STUDENT_SHIFT_TIME_CONFLICT", StringComparison.Ordinal));
+            if (studentConflictIssue is not null)
+                return Result<BulkExamTicketImportCommitResult>.Failure($"CONFLICT: {studentConflictIssue.Message}");
 
             return Result<BulkExamTicketImportCommitResult>.Failure("CONFLICT: Dữ liệu import không còn hợp lệ; hãy xem preview và sửa toàn bộ lỗi trước khi xác nhận.");
         }
@@ -216,8 +228,10 @@ internal static class BulkExamRosterImport
         Guid actorUserId,
         Guid shiftId,
         IReadOnlyList<BulkExamTicketImportRow> inputRows,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TimeProvider? clock = null)
     {
+        var nowUtc = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
         var actor = await context.Users.AsNoTracking()
             .FirstOrDefaultAsync(user => user.Id == actorUserId && user.IsActive, cancellationToken);
         if (actor is null || actor.Role != UserRole.ExaminationOfficer)
@@ -237,17 +251,14 @@ internal static class BulkExamRosterImport
             context,
             shift.Session.SemesterId,
             shift.Session.CourseId,
-            cancellationToken);
+            cancellationToken,
+            clock);
         if (semesterOpenError is not null)
             return Result<ValidationState>.Failure(semesterOpenError);
 
-        if (shift.IsExamPublished
-            || shift.PublishedAt.HasValue
-            || !string.Equals(shift.Status, ExamShiftWindow.Scheduled, StringComparison.OrdinalIgnoreCase))
-            return Result<ValidationState>.Failure("CONFLICT: Ca thi đã mở đề hoặc không còn ở trạng thái Đã lên lịch, không thể nhập thêm thí sinh.");
-
-        if (shift.EndTime != default && OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime) <= DateTime.UtcNow)
-            return Result<ValidationState>.Failure("CONFLICT: Ca thi đã quá giờ kết thúc dự kiến, không thể nhập thêm thí sinh.");
+        var shiftLockError = OfficialExamSchedulingHelper.ValidatePreStartEditableShift(shift, nowUtc, "Ca thi");
+        if (shiftLockError is not null)
+            return Result<ValidationState>.Failure(shiftLockError);
 
         var issues = new List<BulkExamTicketImportIssue>();
         if (inputRows.Count is 0 or > MaxRows)
@@ -312,6 +323,22 @@ internal static class BulkExamRosterImport
         if (existingTickets.Count + normalized.Count > shift.MaxSeats)
             issues.Add(new(null,
                 $"Import vượt sức chứa ca thi: đã có {existingTickets.Count} vé, tệp có {normalized.Count} dòng, tối đa {shift.MaxSeats}."));
+        var matchedActiveStudentIds = students
+            .Where(u => u.IsActive && u.Role == UserRole.Student)
+            .Select(u => u.Id)
+            .Distinct()
+            .ToList();
+        var busyWindowsByStudentId = shift.StartTime != default && shift.EndTime != default && matchedActiveStudentIds.Count > 0
+            ? await OfficialExamSchedulingHelper.LoadStudentsBusyWindowsAsync(
+                context,
+                matchedActiveStudentIds,
+                shift.SessionId,
+                shift.StartTime,
+                shift.EndTime,
+                excludeTicketId: null,
+                cancellationToken)
+            : new Dictionary<Guid, List<OfficialExamSchedulingHelper.StudentBusyExamWindow>>();
+
         var validRows = new List<ValidatedRow>();
         foreach (var row in normalized)
         {
@@ -329,6 +356,13 @@ internal static class BulkExamRosterImport
             if (otherSessionStudentIds.Contains(student.Id))
             {
                 issues.Add(new(row.SourceRow, "Sinh viên đã được gán vé ở một ca thi khác trong cùng kỳ thi."));
+                rowHasIssue = true;
+            }
+            if (busyWindowsByStudentId.TryGetValue(student.Id, out var busyList) && busyList.Count > 0)
+            {
+                var c = busyList[0];
+                issues.Add(new(row.SourceRow,
+                    $"STUDENT_SHIFT_TIME_CONFLICT: Sinh viên '{row.StudentCode}' đã có lịch thi môn {c.CourseCode} tại {c.RoomLab} ({OfficialExamSchedulingHelper.FormatVietnamTimeRange(c.StartTimeUtc, c.EffectiveEndUtc)}) trùng khung giờ."));
                 rowHasIssue = true;
             }
             if (existingTickets.Any(ticket => ticket.SeatNumber == row.SeatNumber))

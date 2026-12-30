@@ -156,6 +156,10 @@ public sealed class PublishSessionGradesCommandHandler(
 
         var nowUtc = _clock.GetUtcNow().UtcDateTime;
         var shiftsToPublish = new List<RealExamSessionShift>(shifts.Count);
+        var pending05AByTicket = await OfficialExamReconciliation05AHelper.GetPendingRequiredAuditIdsAsync(
+            _context,
+            allTickets.Select(t => t.Id).ToList(),
+            ct);
 
         // Atomic all-or-nothing readiness validation across every unpublished active shift in the session
         // (shifts already 100% published early via ConfirmEarlyPartialPublish are skipped without touching their locked rows).
@@ -192,6 +196,16 @@ public sealed class PublishSessionGradesCommandHandler(
             {
                 return Result<PublishSessionGradesResponseDto>.Failure(
                     $"CONFLICT: SHIFT_NOT_ENDED: Phòng {shift.RoomLab} ({shift.ShiftName}) chưa kết thúc giờ thi.");
+            }
+
+            var unresolved05ATickets = tickets.Where(t => pending05AByTicket.ContainsKey(t.Id)).ToList();
+            if (unresolved05ATickets.Count > 0)
+            {
+                var affected = unresolved05ATickets
+                    .Select(t => $"{t.Student?.StudentCode ?? t.StudentId.ToString("N")[..8]} ({t.Id})")
+                    .ToList();
+                return Result<PublishSessionGradesResponseDto>.Failure(
+                    $"CONFLICT: UNRESOLVED_05A_RECONCILIATION — Phòng {shift.RoomLab} ({shift.ShiftName}) còn {unresolved05ATickets.Count} hồ sơ bất thường 05-A chưa đối soát: {string.Join(", ", affected)}.");
             }
 
             if (tickets.Any(t => !OfficialExamTicketScoreHelper.HasCompleteScore(t)))

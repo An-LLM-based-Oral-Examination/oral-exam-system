@@ -159,10 +159,7 @@ public sealed class GetExamShiftsQueryHandler(
                 sh.EnableKeyboardLockdown,
                 sh.EnableFocusMonitoring,
                 sh.PolicyVersion,
-                AssignedTicketsCount = sh.StudentExamTickets.Count(),
-                MaxCompensatedDeadline = sh.StudentExamTickets
-                    .Where(t => t.CompensatedSeconds > 0 && t.ExamDeadlineUtc != null)
-                    .Max(t => t.ExamDeadlineUtc)
+                AssignedTicketsCount = sh.StudentExamTickets.Count()
             })
             .ToListAsync(cancellationToken);
 
@@ -369,9 +366,7 @@ public sealed class GetExamShiftsQueryHandler(
                 }
             }
 
-            DateTime? extendedEndTime = sh.MaxCompensatedDeadline.HasValue && sh.MaxCompensatedDeadline.Value > sh.EndTime
-                ? sh.MaxCompensatedDeadline.Value
-                : sh.EndTime;
+            DateTime? extendedEndTime = sh.EndTime;
 
             var (pendingHours, isOverdueSla) = OfficialExamOperationalStageHelper.ComputeShiftPendingSla(
                 sh.Status,

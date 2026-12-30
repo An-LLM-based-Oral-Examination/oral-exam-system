@@ -66,8 +66,11 @@ public sealed class BatchSubmitQuestionsForReviewCommandHandler
 
         var practiceQuestions = await _context.PracticeQuestions
             .Include(q => q.Clo)
+            .Include(q => q.QuestionType)
+            .Include(q => q.Items)
             .Include(q => q.Rubric)
                 .ThenInclude(r => r.Criteria)
+            .AsSplitQuery()
             .Where(q => distinctIds.Contains(q.Id) && q.CourseId == request.CourseId && !q.IsDeleted)
             .ToListAsync(cancellationToken);
 
@@ -118,6 +121,12 @@ public sealed class BatchSubmitQuestionsForReviewCommandHandler
             if (validationError != null)
             {
                 return Result<BatchSubmitQuestionsForReviewResponseDto>.Failure(validationError);
+            }
+
+            var practiceErr = PracticeQuestionAuthoringHelper.ValidatePersistedPracticeQuestionBeforeApprove(pq);
+            if (practiceErr != null)
+            {
+                return Result<BatchSubmitQuestionsForReviewResponseDto>.Failure(practiceErr);
             }
         }
 

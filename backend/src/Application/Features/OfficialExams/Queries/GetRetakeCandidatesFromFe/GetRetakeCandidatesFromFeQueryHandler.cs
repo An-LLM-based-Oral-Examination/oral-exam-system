@@ -175,11 +175,26 @@ public sealed class GetRetakeCandidatesFromFeQueryHandler(IApplicationDbContext 
             .ThenBy(c => c.StudentId)
             .ToList();
 
+        var unpublishedFeTicketCount = await context.StudentExamTickets
+            .AsNoTracking()
+            .CountAsync(
+                t => t.Shift.SessionId == feSession.Id
+                    && t.Shift.Status.ToLower() != ExamShiftWindow.Cancelled
+                    && t.Status != ExamTicketStatus.Published
+                    && t.GradesPublishedAt == null,
+                cancellationToken);
+
+        var warningMessage = unpublishedFeTicketCount > 0
+            ? $"Đợt thi lần 1 ({feSession.Title}) hiện vẫn còn {unpublishedFeTicketCount} vé thi chưa công bố điểm. Danh sách dưới đây chỉ tính các thí sinh đã có điểm công bố."
+            : null;
+
         return Result<RetakeCandidatesFromFeResponse>.Success(
             new RetakeCandidatesFromFeResponse(
                 reSession.Id,
                 feSession.Id,
                 feSession.Title,
-                candidates));
+                candidates,
+                unpublishedFeTicketCount,
+                warningMessage));
     }
 }
