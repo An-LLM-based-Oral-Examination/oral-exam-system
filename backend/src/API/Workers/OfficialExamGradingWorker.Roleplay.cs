@@ -4,7 +4,6 @@ using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Application.Features.OfficialExams.Common;
-using OralExamination.Application.Features.OfficialExams.Queries.GetOfficialExamSubmissionStatus;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 using OralExamination.Infrastructure.Persistence;
@@ -28,7 +27,7 @@ public sealed partial class OfficialExamGradingWorker
         }
 
         var turns = await Conversation(context, root).AsNoTracking().ToListAsync(ct);
-        if (root.Ticket.PendingAnswerCount != 0 || !await HasConversationReceiptsAsync(context, root.Ticket.StudentId, turns, ct)
+        if (!await RoleplayGrading.CanGradeAsync(context, root.Ticket, turns, ct)
             || turns.Any(t => t.FollowUpGenerationStatus == OfficialExamRules.FollowUpStatusProcessing &&
                 t.FollowUpGenerationStartedAt > DateTime.UtcNow.AddSeconds(-OfficialExamRules.FollowUpInFlightLeaseExtensionSeconds)))
         {
@@ -86,33 +85,6 @@ public sealed partial class OfficialExamGradingWorker
     private static IOrderedQueryable<ExamQuestionSubmission> Conversation(OralExamDbContext context, ExamQuestionSubmission root) =>
         context.ExamQuestionSubmissions.Where(t => t.TicketId == root.TicketId &&
             t.ExamQuestionId == root.ExamQuestionId && t.QuestionItemId == root.QuestionItemId).OrderBy(t => t.FollowUpIndex);
-
-    private static async Task<bool> HasConversationReceiptsAsync(OralExamDbContext context, Guid studentId,
-        IReadOnlyList<ExamQuestionSubmission> turns, CancellationToken ct)
-    {
-        if (turns.Count == 0) return false;
-        var root = turns[0];
-        // The V3 manifest reports evidence. Verify the dialogue chain separately.
-        var status = await new GetOfficialExamSubmissionStatusQueryHandler(context).Handle(new(studentId, root.TicketId), ct);
-        if (!status.IsSuccess || status.Value.Status != ExamTicketStatus.Submitted ||
-            status.Value.RequiredAnswers is not { } receipts) return false;
-        var received = receipts.Where(r => r.QuestionId == root.ExamQuestionId && r.QuestionItemId == root.QuestionItemId)
-            .OrderBy(r => r.FollowUpIndex).ToArray();
-        if (received.Length != turns.Count) return false;
-        for (var index = 0; index < turns.Count; index++)
-        {
-            var turn = turns[index];
-            var receipt = received[index];
-            if (turn.FollowUpIndex != index || turn.IsFollowUp != (index > 0) ||
-                turn.ParentSubmissionId != (index == 0 ? (Guid?)null : turns[index - 1].Id) ||
-                turn.RoleplayResponseMode != root.RoleplayResponseMode || !turn.RecordingFinalized ||
-                receipt.FollowUpIndex != index || receipt.State != "RECEIVED" || receipt.AnswerKind != "AUDIO" ||
-                receipt.SubmissionId != turn.Id || receipt.Sha256 is not { Length: 64 } ||
-                !string.Equals(receipt.Sha256, turn.AudioHashSha256, StringComparison.OrdinalIgnoreCase))
-                return false;
-        }
-        return true;
-    }
 
     private static async Task<(List<RoleplayGradingTurn> Audio, List<RoleplayAudioObservation> Earlier)>
         ReadConversationAudioAsync(IServiceProvider services, IRoleplayGradingService grader, AiGradingRequest request,
@@ -172,8 +144,8 @@ public sealed partial class OfficialExamGradingWorker
     {
         var ticket = await context.StudentExamTickets.AsNoTracking().FirstAsync(t => t.Id == root.TicketId, ct);
         var current = await Conversation(context, root).ToListAsync(ct);
-        if (ticket.PendingAnswerCount != 0 || current.Count != evidence.Count ||
-            !await HasConversationReceiptsAsync(context, ticket.StudentId, current, ct) ||
+        if (current.Count != evidence.Count ||
+            !await RoleplayGrading.CanGradeAsync(context, ticket, current, ct) ||
             current.Zip(evidence).Any(p => p.First.Id != p.Second.Id || p.First.AudioHashSha256 != p.Second.AudioHashSha256 ||
                 p.First.GeneratedFollowUpPrompt != p.Second.GeneratedFollowUpPrompt ||
                 p.First.FollowUpGenerationStatus != p.Second.FollowUpGenerationStatus)) return false;

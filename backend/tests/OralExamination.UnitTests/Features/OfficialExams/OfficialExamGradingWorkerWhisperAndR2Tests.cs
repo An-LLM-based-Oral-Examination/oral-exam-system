@@ -406,7 +406,14 @@ public sealed class OfficialExamGradingWorkerWhisperAndR2Tests
         await db.SaveChangesAsync();
         await worker.ProcessAsync(task, CancellationToken.None);
         Assert.Empty(storage.Invocations);
-        root.Ticket.SubmittedAt = DateTime.UtcNow;
+        var early = firstLength == 3;
+        if (early)
+        {
+            root.Ticket.Status = ExamTicketStatus.InProgress;
+            root.Ticket.FinishedRoleplayQuestionIds = [root.ExamQuestionId];
+            root.Ticket.PendingAnswerCount = 1; // Other questions may still be uploading.
+        }
+        else root.Ticket.SubmittedAt = DateTime.UtcNow;
         await db.SaveChangesAsync();
         await worker.ProcessAsync(task, CancellationToken.None);
         Assert.Empty(storage.Invocations);
@@ -440,7 +447,7 @@ public sealed class OfficialExamGradingWorkerWhisperAndR2Tests
         Assert.Null(answers[1].AiScore);
         Assert.Equal("Thank you.", answers[1].TranscriptWhisper);
         Assert.Equal(OfficialExamRules.FollowUpStatusSkippedSystemError, answers[1].FollowUpGenerationStatus);
-        Assert.Equal(ExamTicketStatus.AiGraded, (await db.StudentExamTickets.SingleAsync()).Status);
+        Assert.Equal(early ? ExamTicketStatus.InProgress : ExamTicketStatus.AiGraded, (await db.StudentExamTickets.SingleAsync()).Status);
         answers[1].AiScore = 1m;
         answers[1].FinalScore = 9m;
         answers[0].FinalScore = 7m;
