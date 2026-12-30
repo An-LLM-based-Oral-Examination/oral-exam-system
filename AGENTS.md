@@ -2,8 +2,8 @@
 
 > **Dự án:** Hệ Thống Luyện Thi & Đánh Giá Vấn Đáp Bằng LLM (SEP490 — **FA26SE166**, Đại học FPT TP.HCM)  
 > **Vị thế tệp này (`< 24 KB` Always-On SSOT):** Nguồn luật tự thân trên Git để **4 thành viên và AI Coding Agent** nạp trọn vẹn 100% quy tắc (không bị cắt cụt ngữ cảnh) và thi công nhất quán theo điều phối của Team Leader.  
-> **Hiện trạng `develop` (`833e52aa` + gói nâng cấp Đợt 2–4 trên working tree):** Đã merge `PR #114–#128`, Đợt 1 + `FIX-SYNC`, `CT-2`, `CT-6..CT-9` nền; đã thi công xong Đợt 2–3 (`CT-1, 3, 4, 5` với `Migration #34` nâng CSDL `57 → 60` bảng 3NF, `34` migrations) cùng gói Khảo thí khóa phòng tại `StartTime`, chống trùng lịch 2 môn & hủy cả phòng lỗi hệ thống (`cancel-system-fault`, bỏ `KT-12`) — .NET 8 (`37` Controllers, `3` Hubs, `8` Workers), React 19 Vite + Router v7 + Tailwind v4, PG16 · `oral-exam-desktop-kiosk` @ **`18dbdb6`** (`v0.3.0`, sau PR #23, Windows 10/11 x64 BYOD, Electron 45 + `Oes.WindowsAgent`, do **Nguyễn Trọng Tốt** phụ trách).  
-> **Kế hoạch 4 Đợt:** [`docs/KE_HOACH_CHIA_VIEC_VA_DAC_TA_NANG_CAP_2026_12_26.md`](./docs/KE_HOACH_CHIA_VIEC_VA_DAC_TA_NANG_CAP_2026_12_26.md). Ngôn ngữ giao tiếp & tài liệu: **100% Tiếng Việt**.
+> **Hiện trạng `develop` (`a28ea889`+ — đã hoàn tất toàn bộ BE Đợt 1–4, Migration `#34` `60` bảng 3NF & Full-stack `MF-05`):** Đã merge `PR #114–#128`, hoàn tất toàn bộ Backend Đợt 1–4 (`FIX-SYNC`, `CT-1..CT-9` với `Migration #34` nâng CSDL `57 → 60` bảng 3NF, `34` migrations), Full-stack `MF-05` (`CT-5, CT-7`), cùng gói Khảo thí khóa phòng tại `StartTime`, chống trùng lịch 2 môn, hủy cả phòng lỗi hệ thống (`cancel-system-fault`, bỏ `KT-12`) & 5 gói Runtime `MF-04` (`CT-6`) — .NET 8 (`37` Controllers, `3` Hubs, `8` Workers), React 19 Vite + Router v7 + Tailwind v4, PG16 · `oral-exam-desktop-kiosk` @ **`18dbdb6`** (`v0.3.0`, sau PR #23, Windows 10/11 x64 BYOD, Electron 45 + `Oes.WindowsAgent`, do **Nguyễn Trọng Tốt** phụ trách).  
+> **Bàn giao đồng bộ toàn nhóm & Kế hoạch 4 Đợt:** [`docs/BAN_GIAO_DONG_BO_TOAN_NHOM_2026_12_30.md`](./docs/BAN_GIAO_DONG_BO_TOAN_NHOM_2026_12_30.md) · [`docs/KE_HOACH_CHIA_VIEC_VA_DAC_TA_NANG_CAP_2026_12_26.md`](./docs/KE_HOACH_CHIA_VIEC_VA_DAC_TA_NANG_CAP_2026_12_26.md). Ngôn ngữ giao tiếp & tài liệu: **100% Tiếng Việt**.
 
 ---
 
@@ -11,7 +11,7 @@
 
 Mọi AI Agent (Antigravity, Codex, Cursor, Claude Code, Copilot...) khi mở repo `05_Source_Code` **BẮT BUỘC** tuân thủ **5 bước** sau trước khi sửa mã nguồn:
 
-0. **Làm mới ngữ cảnh (`Context Supersession Guard`):** Mọi ghi chú/bộ nhớ cũ (`V3_RECOVERY_7_PHASES.md`, cộng trần `300s` cũ, `sendtoTot.md`, `IsSampleSet`, `practice_questions` phẳng cho Tiếng Anh, ép `AI_ROLEPLAY MaxReRecordings = 0` PR #118, Web Kiosk `OfficialExamPage.tsx`, `GRANT_RECORDING`, khóa cả đợt thi lúc `00:00`, hủy vé lẻ `KT-12 reschedule-makeup`, hay `PERSONAL = REALTIME`) trái với tệp này, [`PHIEU_CHOT_THONG_NHAT_MF04_GUI_TOT_2026_12_29.md`](../PHIEU_CHOT_THONG_NHAT_MF04_GUI_TOT_2026_12_29.md) hoặc Mục `0.1` của [`docs/KE_HOACH_CHIA_VIEC_VA_DAC_TA_NANG_CAP_2026_12_26.md`](./docs/KE_HOACH_CHIA_VIEC_VA_DAC_TA_NANG_CAP_2026_12_26.md) đều đã **`SUPERSEDED`**. Tuyệt đối không trộn lẫn hay khôi phục logic cũ.
+0. **Làm mới ngữ cảnh (`Context Supersession Guard`):** Mọi ghi chú/bộ nhớ cũ (`V3_RECOVERY_7_PHASES.md`, cộng trần `300s` cũ, `sendtoTot.md`, `IsSampleSet`, `practice_questions` phẳng cho Tiếng Anh, ép `AI_ROLEPLAY MaxReRecordings = 0` PR #118, Web Kiosk `OfficialExamPage.tsx`, `GRANT_RECORDING`, khóa cả đợt thi lúc `00:00`, hủy vé lẻ `KT-12 reschedule-makeup`, hay `PERSONAL = REALTIME`) trái với tệp này, [`docs/BAN_GIAO_DONG_BO_TOAN_NHOM_2026_12_30.md`](./docs/BAN_GIAO_DONG_BO_TOAN_NHOM_2026_12_30.md) hoặc Mục `0.1` của [`docs/KE_HOACH_CHIA_VIEC_VA_DAC_TA_NANG_CAP_2026_12_26.md`](./docs/KE_HOACH_CHIA_VIEC_VA_DAC_TA_NANG_CAP_2026_12_26.md) đều đã **`SUPERSEDED`**. Tuyệt đối không trộn lẫn hay khôi phục logic cũ.
 1. **Nhận diện thành viên & mã việc:** Đối chiếu người dùng thuộc 1 trong 4 thành viên (**Thành, Tốt, Hải, Hoàng**) và mã việc (`P0-1..P2-1, P0-6`, `CT-1..CT-9`, `KT-01..KT-16`). Nếu chưa rõ và chưa có trong bộ nhớ phiên, hỏi **đúng 1 câu duy nhất** (ưu tiên công cụ hộp thoại `ask_question` nếu Agent hỗ trợ, cấm xả danh sách nhiều câu hỏi) trước khi sửa tệp. Với thay đổi chạm $\ge 3$ tệp logic hoặc vùng rủi ro lõi (DB 3NF/Migration, Auth/RBAC, OneWayLock, Quota, Queue/Timer), trình bày **Compact Impact Gate ($\le 5$ dòng)** và thẩm định độc lập (`red-team-auditor` nếu có) trước khi chốt.
 2. **Đọc đặc tả & giữ cứng 7 Chốt Quyết Định của Leader:** Đọc [`docs/KE_HOACH_CHIA_VIEC_VA_DAC_TA_NANG_CAP_2026_12_26.md`](./docs/KE_HOACH_CHIA_VIEC_VA_DAC_TA_NANG_CAP_2026_12_26.md), kèm [`backend/AGENTS.md`](./backend/AGENTS.md) / [`frontend/AGENTS.md`](./frontend/AGENTS.md):
    1. **Đợt 1 (`0` Migration):** Vá 12 mục (`P0-1..P2-1, P0-6`) trên `57` bảng; gỡ code/UI/seeder Đề mẫu (`is_sample_set = false` giữ nguyên cột, không xóa).
@@ -63,7 +63,7 @@ Mọi AI Agent (Antigravity, Codex, Cursor, Claude Code, Copilot...) khi mở re
 
 ---
 
-## 🏗️ 4. KIẾN TRÚC 2 CLIENT, BACKEND 4 TẦNG & HIỆN TRẠNG `develop` (`833e52aa`)
+## 🏗️ 4. KIẾN TRÚC 2 CLIENT, BACKEND 4 TẦNG & HIỆN TRẠNG `develop` (`a28ea889`+)
 
 * **2 Phân hệ Client (kết nối chung `.NET 8 API` Port `5000`):**
   1. **Web SPA (`frontend/src/*` — React 19 Vite, Port `3000` / dev `:5173`):** 6 roles RBAC, 3 Hubs (`/hubs/practice`, `/hubs/in-class-shift`, `/hubs/anti-cheat`); tuyến `/exam` (`ExamHistoryPage.tsx`) hướng dẫn vào Desktop Kiosk + tra cứu điểm/phúc khảo (Web Kiosk runtime cũ đã gỡ ở PR #117). Xem [`frontend/AGENTS.md`](./frontend/AGENTS.md).
@@ -87,4 +87,4 @@ Mọi AI Agent (Antigravity, Codex, Cursor, Claude Code, Copilot...) khi mở re
   # Frontend Lint + TypeCheck + Vitest + Build
   Set-Location frontend; npm run lint; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; npx tsc -b; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; npx vitest run; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; npm run build; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; Set-Location ..
   ```
-* **Tài liệu chính thức trên Git:** [`docs/KE_HOACH_CHIA_VIEC_VA_DAC_TA_NANG_CAP_2026_12_26.md`](./docs/KE_HOACH_CHIA_VIEC_VA_DAC_TA_NANG_CAP_2026_12_26.md) · [`backend/AGENTS.md`](./backend/AGENTS.md) · [`frontend/AGENTS.md`](./frontend/AGENTS.md) · [`backend/ENT_SE_DISTRIBUTION_PLAN.md`](./backend/ENT_SE_DISTRIBUTION_PLAN.md) · [`docs/Task QuangThanh.md`](./docs/Task%20QuangThanh.md).
+* **Tài liệu chính thức trên Git:** [`docs/BAN_GIAO_DONG_BO_TOAN_NHOM_2026_12_30.md`](./docs/BAN_GIAO_DONG_BO_TOAN_NHOM_2026_12_30.md) · [`docs/KE_HOACH_CHIA_VIEC_VA_DAC_TA_NANG_CAP_2026_12_26.md`](./docs/KE_HOACH_CHIA_VIEC_VA_DAC_TA_NANG_CAP_2026_12_26.md) · [`backend/AGENTS.md`](./backend/AGENTS.md) · [`frontend/AGENTS.md`](./frontend/AGENTS.md) · [`backend/ENT_SE_DISTRIBUTION_PLAN.md`](./backend/ENT_SE_DISTRIBUTION_PLAN.md) · [`docs/Task QuangThanh.md`](./docs/Task%20QuangThanh.md).
