@@ -21,6 +21,33 @@ public sealed record RecoveryRequest(Guid ActorId, Guid TargetId, SyncReport? Re
 
 public static partial class RecoveryGate
 {
+    // Run inside the existing ticket decision lock. An automatic deadline always wins.
+    public static async Task<bool> HasUnfinishedDialogueAsync(IApplicationDbContext db, StudentExamTicket ticket,
+        Guid setId, DateTime now, CancellationToken ct, Guid? sectionId = null, Guid? slotId = null)
+    {
+        if (ticket.ResumeState is "SEALED_SYNC" or "SYNC_ONLY" || ticket.ExamDeadlineUtc <= now) return false;
+        var turns = await (from s in db.ExamQuestionSubmissions.AsNoTracking()
+            join q in db.ExamSetQuestions on s.ExamQuestionId equals q.ExamQuestionId
+            where s.TicketId == ticket.Id && s.RoleplayResponseMode != null && q.ExamSetId == setId &&
+                q.StructureSlot != null && (!sectionId.HasValue || q.StructureSlot.SectionId == sectionId) &&
+                (!slotId.HasValue || q.StructureSlotId == slotId)
+            select new { s.ExamQuestionId, q.StructureSlotId, q.StructureSlot!.SectionId }).Distinct().ToListAsync(ct);
+        return turns.Any(turn => !ticket.FinishedRoleplayQuestionIds.Contains(turn.ExamQuestionId) &&
+            !ticket.SectionStates.Any(part => part.SectionId == turn.SectionId &&
+                (part.Status != TicketSectionStatus.InProgress || part.DeadlineUtc <= now)) &&
+            !ticket.SlotStates.Any(slot => slot.SlotId == turn.StructureSlotId &&
+                (slot.Status != TicketSlotStatus.InProgress || slot.DeadlineUtc <= now)));
+    }
+
+    // Transport grace never extends the editing window.
+    internal static string? AnswerDeadlineError(StudentExamTicket ticket, TicketSectionState? section,
+        TicketSlotState? slot, DateTime nowUtc)
+    {
+        bool Expired(DateTime? end) => end.HasValue && nowUtc > TicketSectionClockHelper.AsUtc(end.Value);
+        if (Expired(ticket.ExamDeadlineUtc) || Expired(section?.DeadlineUtc)) return OfficialExamErrors.SectionLocked;
+        return Expired(slot?.DeadlineUtc) ? OfficialExamErrors.SlotLocked : null;
+    }
+
     // The server must already possess exactly this text. No client timestamp extends the editing window.
     public static bool CanFinalizeSavedDraft(StudentExamTicket ticket, ExamQuestionSubmission? saved,
         string? text, int? version, TicketSectionState? section, TicketSlotState? slot, DateTime now)
@@ -187,7 +214,7 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
         var causes = evidence.Where(l => l.EntityName == CauseEvidence).ToLookup(l => l.EntityId, l => l.Action);
         var devices = evidence.Where(l => l.EntityName == DeviceEvidence).ToLookup(l => l.EntityId, l => l.Action);
         return Result<object>.Success(tickets.Select(t => new {
-            ticketId = t.Id, t.ResumeState, t.ExamDeadlineUtc, t.SeatNumber, t.StudentId, t.Status, pendingCount = t.PendingAnswerCount, t.LastSyncAt,
+            ticketId = t.Id, t.ResumeState, t.ExamDeadlineUtc, t.CompensatedSeconds, t.SeatNumber, t.StudentId, t.Status, pendingCount = t.PendingAnswerCount, t.LastSyncAt,
             hasUnverifiedIncidents = eo && incidents.Any(i => i.TicketId == t.Id && i.Status == "OPEN" &&
                 i.Kind is "SESSION_INTERRUPTED" or "SYNC_TIMEOUT" or "UPLOAD_PENDING" or "NO_VALID_RECORDING"),
             incidents = incidents.Where(i => i.TicketId == t.Id && (!eo || i.Status != "OPEN" ||

@@ -82,13 +82,14 @@ describe('GradeVerificationPage (Public MF-04 QR PKI Verification)', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByText(/Chứng thư hợp lệ & toàn vẹn 100%/)).toBeInTheDocument()
+      expect(screen.getByText('Xác thực thành công')).toBeInTheDocument()
     })
     expect(screen.getByText(/SE990001/)).toBeInTheDocument()
     expect(screen.getByText('8.50')).toBeInTheDocument()
     expect(screen.getByText('Hợp lệ')).toBeInTheDocument()
     expect(screen.getByText('Đã khóa')).toBeInTheDocument()
-    expect(screen.getByText(/Dấu vân tay chứng thư: THUMB123456/)).toBeInTheDocument()
+    await userEvent.click(screen.getByText('Thông tin kỹ thuật'))
+    expect(screen.getByText(/Dấu vân tay chứng thư: THUMB123456/)).toBeVisible()
     expect(screen.queryByText('VALID')).not.toBeInTheDocument()
     expect(screen.queryByText('LOCKED')).not.toBeInTheDocument()
     expect(screen.queryByText(/Thumbprint:/)).not.toBeInTheDocument()
@@ -160,31 +161,31 @@ describe('GradeVerificationPage (Public MF-04 QR PKI Verification)', () => {
     })
   })
 
-  it('hides student PII table, shows privacy notice when isPiiRedacted=true, and preserves return location on login link', async () => {
+  it.each(['VALID', 'TAMPERED'])('protects private grades and preserves the login return path for %s', async (status) => {
     const user = userEvent.setup()
     vi.spyOn(apiClient, 'get').mockResolvedValue(
       buildOkResponse({
-        status: 'VALID',
+        status,
         university: 'Trường Đại học FPT - Phân hiệu TP.HCM',
         digitalSignatureIssuer: 'FPTU Examination Board SHA-256 Cryptographic Seal',
         certificateHash: VALID_HASH,
         certificateThumbprint: null,
         certificateSignedAt: '2026-11-25T08:00:00Z',
-        isTampered: false,
+        isTampered: status === 'TAMPERED',
         shiftId: 'shift-1',
-        shiftName: 'Ca 1 - 402',
-        roomLab: '402',
+        shiftName: 'Ca 1 - Phòng 402',
+        roomLab: 'Phòng 402',
         sessionTitle: 'ENT001 · FA26',
         courseCode: 'ENT001',
         courseName: 'Entrepreneurship',
         semesterCode: 'FA26',
         examDate: '2026-11-25',
-        shiftStartTime: '2026-11-25T07:00:00Z',
-        shiftEndTime: '2026-11-25T08:00:00Z',
+        shiftStartTime: '2026-11-25T16:25:00Z',
+        shiftEndTime: '2026-11-25T17:25:00Z',
         proctorName: '',
         totalStudents: 24,
-        lockedTicketsCount: 24,
-        isFullyLocked: true,
+        lockedTicketsCount: status === 'VALID' ? 24 : 23,
+        isFullyLocked: status === 'VALID',
         isPiiRedacted: true,
         verifiedAtUtc: '2026-11-25T08:10:00Z',
         studentScores: [],
@@ -201,9 +202,22 @@ describe('GradeVerificationPage (Public MF-04 QR PKI Verification)', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByText(/Đã bảo vệ PII/)).toBeInTheDocument()
+      expect(screen.getByText('Đã ẩn thông tin cá nhân')).toBeInTheDocument()
     })
-    expect(screen.getByText(/24 \/ 24 thí sinh đã khóa cứng/)).toBeInTheDocument()
+    expect(screen.getByText('Phòng 402')).toBeVisible()
+    expect(screen.getByText('Ca 1')).toBeVisible()
+    expect(screen.queryByText(/Giám thị/)).not.toBeInTheDocument()
+    expect(screen.getByText('23:25 – 00:25 ngày 26/11/2026 (60 phút)')).toBeVisible()
+    if (status === 'TAMPERED') {
+      expect(screen.getByText('Cảnh báo dữ liệu bị thay đổi')).toBeVisible()
+      expect(screen.queryByText(/Xác thực thành công|đã được xác thực toàn vẹn/i)).not.toBeInTheDocument()
+      expect(screen.getByText(/23\/24 thí sinh · Chưa khóa đủ/)).toBeVisible()
+    } else {
+      expect(screen.getByText('Đã khóa điểm 24/24 thí sinh')).toBeVisible()
+      await user.click(screen.getByText('Thông tin kỹ thuật'))
+      await user.click(screen.getByRole('button', { name: 'Sao chép mã xác thực' }))
+      expect(await navigator.clipboard.readText()).toBe(VALID_HASH)
+    }
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
 
     const loginLink = screen.getByRole('link', { name: /Đăng nhập để xem bảng điểm theo phân quyền/i })
@@ -321,7 +335,7 @@ describe('GradeVerificationPage (Public MF-04 QR PKI Verification)', () => {
     await user.click(latestLink)
 
     await waitFor(() => {
-      expect(screen.getByText(/Chứng thư hợp lệ & toàn vẹn 100%/)).toBeInTheDocument()
+      expect(screen.getByText('Xác thực thành công')).toBeInTheDocument()
     })
     expect(screen.getByText('8.50')).toBeInTheDocument()
     expect(getSpy).toHaveBeenCalledWith(
@@ -376,6 +390,7 @@ describe('GradeVerificationPage (Public MF-04 QR PKI Verification)', () => {
     ).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /Xem chứng thư mới nhất/i })).not.toBeInTheDocument()
     expect(screen.queryByText(/Cập nhật thay thế lúc:/i)).not.toBeInTheDocument()
-    expect(screen.getByText(/Đã bảo vệ PII/)).toBeInTheDocument()
+    expect(screen.getByText('Đã ẩn thông tin cá nhân')).toBeInTheDocument()
+    expect(screen.queryByText(/đã được xác thực toàn vẹn/i)).not.toBeInTheDocument()
   })
 })

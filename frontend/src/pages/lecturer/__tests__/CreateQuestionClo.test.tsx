@@ -6,7 +6,9 @@ import { CreatePracticeQuestionForm, CreateQuestionPage } from '../CreateQuestio
 import { ROUTE_PATHS } from '@/routes/routePaths'
 import { courseService } from '@/services/course.service'
 import { courseCloService } from '@/services/courseClo.service'
+import { courseQuestionTypeService } from '@/services/courseQuestionType.service'
 import { questionService } from '@/services/question.service'
+import type { CourseQuestionTypeDto } from '@/types/mf04V3.types'
 
 let authRole = 'Instructor'
 vi.mock('@/hooks/useAuth', () => ({
@@ -16,6 +18,9 @@ vi.mock('@/services/course.service', () => ({ courseService: { getLecturerCourse
 vi.mock('@/services/courseClo.service', () => ({
   courseCloService: { list: vi.fn(), getManagedCourses: vi.fn() },
 }))
+vi.mock('@/services/courseQuestionType.service', () => ({
+  courseQuestionTypeService: { list: vi.fn() },
+}))
 vi.mock('@/services/question.service', () => ({
   questionService: {
     createPracticeQuestion: vi.fn(),
@@ -23,6 +28,8 @@ vi.mock('@/services/question.service', () => ({
     batchSubmitForReview: vi.fn(),
     generateFromClo: vi.fn(),
     uploadQuestionImage: vi.fn(),
+    uploadQuestionAudio: vi.fn(),
+    transcribeStimulusAudio: vi.fn(),
   },
 }))
 vi.mock('@/components/common/FilterDropMenu', () => ({
@@ -49,6 +56,33 @@ vi.mock('@/components/common/FilterDropMenu', () => ({
 
 const courseId = '22222222-2222-4222-8222-222222222222'
 const cloId = '33333333-3333-4333-8333-333333333333'
+const englishCourseId = '44444444-4444-4444-8444-444444444444'
+const englishQuestionTypes: CourseQuestionTypeDto[] = [
+  {
+    id: '55555555-5555-4555-8555-555555555555', courseId: englishCourseId,
+    code: 'READING', name: 'Reading passage', description: null, displayOrder: 1,
+    isActive: true, usageCount: 0, archetypeCode: 'STIMULUS_MULTI_ORAL',
+    createdBy: null, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z',
+  },
+  {
+    id: '66666666-6666-4666-8666-666666666666', courseId: englishCourseId,
+    code: 'STANDARD', name: 'Question and answer', description: null, displayOrder: 2,
+    isActive: true, usageCount: 0, archetypeCode: 'ORAL_STANDARD',
+    createdBy: null, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z',
+  },
+  {
+    id: '77777777-7777-4777-8777-777777777777', courseId: englishCourseId,
+    code: 'AI_ROLEPLAY', name: 'Roleplay', description: null, displayOrder: 3,
+    isActive: true, usageCount: 0, archetypeCode: 'AI_ROLEPLAY',
+    createdBy: null, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z',
+  },
+  {
+    id: '88888888-8888-4888-8888-888888888888', courseId: englishCourseId,
+    code: 'AUDIO_PROMPT', name: 'Audio prompt', description: null, displayOrder: 4,
+    isActive: true, usageCount: 0, archetypeCode: 'AUDIO_PROMPT_ORAL',
+    createdBy: null, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z',
+  },
+]
 
 describe('CreatePracticeQuestionForm CLO binding', () => {
   beforeEach(() => {
@@ -77,7 +111,31 @@ describe('CreatePracticeQuestionForm CLO binding', () => {
       id: cloId, courseId, cloCode: 'CLO1', description: 'Giải thích thuật toán',
       bloomLevel: 'Understand', orderIndex: 1, isActive: true, createdAt: '2026-11-17T00:00:00Z',
     }])
+    vi.mocked(courseQuestionTypeService.list).mockResolvedValue([])
     vi.mocked(questionService.createPracticeQuestion).mockResolvedValue({ questionId: 'question-1' })
+    vi.mocked(questionService.generateFromClo).mockResolvedValue({
+      courseId,
+      courseCode: 'PRF192',
+      source: 'flm_api',
+      generatedCount: 0,
+      questions: [],
+    })
+    vi.mocked(questionService.uploadQuestionAudio).mockResolvedValue({
+      audioObjectKey: 'questions/source/listening.mp3',
+      previewUrl: 'https://example.test/listening.mp3',
+      expiresAt: '2026-12-30T00:00:00Z',
+      contentType: 'audio/mpeg',
+      sizeBytes: 2048,
+    })
+    vi.mocked(questionService.transcribeStimulusAudio).mockResolvedValue({
+      courseId: englishCourseId,
+      audioObjectKey: 'questions/source/listening.mp3',
+      transcript: 'The original listening transcript.',
+      rawTranscript: 'The original listening transcript.',
+      provider: 'speech',
+      usedFallback: false,
+      confidenceScore: 0.98,
+    })
     vi.mocked(questionService.batchApprove).mockResolvedValue({
       approvedCount: 1,
       questionIds: ['approved-q-1'],
@@ -94,6 +152,177 @@ describe('CreatePracticeQuestionForm CLO binding', () => {
     const bankPicker = screen.getByRole('combobox', { name: 'Kho lưu câu hỏi' })
     expect(bankPicker).toHaveValue('practice')
     expect(screen.queryByRole('option', { name: /Kho Đề thi thật/i })).not.toBeInTheDocument()
+  })
+
+  it('limits English practice question types to active non-Part-4 archetypes and sends source metadata', async () => {
+    vi.mocked(courseService.getLecturerCourses).mockResolvedValue([
+      { id: englishCourseId, code: 'ENT104', name: 'English Preparation 2' },
+    ])
+    vi.mocked(courseCloService.list).mockResolvedValue([])
+    vi.mocked(courseQuestionTypeService.list).mockResolvedValue(englishQuestionTypes)
+    vi.mocked(questionService.generateFromClo).mockResolvedValue({
+      courseId: englishCourseId,
+      courseCode: 'ENT104',
+      source: 'flm_api',
+      generatedCount: 0,
+      questions: [],
+    })
+
+    render(<MemoryRouter><CreatePracticeQuestionForm /></MemoryRouter>)
+    fireEvent.click(screen.getByRole('button', { name: /Tạo bộ câu hỏi bằng AI/i }))
+
+    const questionTypePicker = await screen.findByLabelText('Chọn Loại câu hỏi luyện tập')
+    expect(await screen.findByRole('option', { name: /Question and answer/ })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /Roleplay/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /Audio prompt/ })).not.toBeInTheDocument()
+
+    fireEvent.change(questionTypePicker, { target: { value: englishQuestionTypes[1].id } })
+    fireEvent.change(screen.getByLabelText('Trình độ CEFR'), { target: { value: 'B1' } })
+    fireEvent.change(screen.getByLabelText('Chủ đề câu hỏi'), { target: { value: 'Healthy habits' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo bộ câu hỏi bằng AI' }))
+
+    await waitFor(() => expect(questionService.generateFromClo).toHaveBeenCalledWith(
+      expect.objectContaining({
+        targetBank: 'PRACTICE',
+        questionTypeId: englishQuestionTypes[1].id,
+        cefrLevel: 'B1',
+        topic: 'Healthy habits',
+        subItemCount: 1,
+        sourcePassage: null,
+        audioObjectKey: null,
+      }),
+    ))
+  })
+
+  it('requires review of the editable audio transcript before English listening generation', async () => {
+    vi.mocked(courseService.getLecturerCourses).mockResolvedValue([
+      { id: englishCourseId, code: 'ENT104', name: 'English Preparation 2' },
+    ])
+    vi.mocked(courseCloService.list).mockResolvedValue([])
+    vi.mocked(courseQuestionTypeService.list).mockResolvedValue(englishQuestionTypes)
+    vi.mocked(questionService.generateFromClo).mockResolvedValue({
+      courseId: englishCourseId,
+      courseCode: 'ENT104',
+      source: 'flm_api',
+      generatedCount: 0,
+      questions: [],
+    })
+
+    render(<MemoryRouter><CreatePracticeQuestionForm initialUsageScope="exam" /></MemoryRouter>)
+    fireEvent.click(screen.getByRole('button', { name: /Tạo bộ câu hỏi bằng AI/i }))
+    const officialQuestionTypePicker = await screen.findByLabelText('Chọn Loại câu hỏi thi thật')
+    await screen.findByRole('option', { name: /Audio prompt/ })
+    fireEvent.change(officialQuestionTypePicker, { target: { value: englishQuestionTypes[3].id } })
+    fireEvent.change(screen.getByLabelText('Trình độ CEFR'), { target: { value: 'A2' } })
+
+    const audioInput = screen.getByLabelText('Tải tệp âm thanh học liệu MP3 hoặc WAV')
+    fireEvent.change(audioInput, {
+      target: { files: [new File(['audio'], 'lesson.mp3', { type: 'audio/mpeg' })] },
+    })
+    expect(await screen.findByLabelText('Transcript học liệu nghe')).toHaveValue(
+      'The original listening transcript.',
+    )
+    expect(questionService.transcribeStimulusAudio).toHaveBeenCalledWith(
+      { courseId: englishCourseId, audioObjectKey: 'questions/source/listening.mp3' },
+      expect.any(AbortSignal),
+    )
+
+    fireEvent.change(screen.getByLabelText('Transcript học liệu nghe'), {
+      target: { value: 'The corrected listening transcript.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo bộ câu hỏi bằng AI' }))
+    expect(await screen.findByText('Rà soát bản gỡ băng và xác nhận trước khi sinh câu hỏi.')).toBeInTheDocument()
+    expect(questionService.generateFromClo).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByLabelText(/Tôi đã nghe và rà soát transcript/))
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo bộ câu hỏi bằng AI' }))
+    await waitFor(() => expect(questionService.generateFromClo).toHaveBeenCalledWith(
+      expect.objectContaining({
+        targetBank: 'OFFICIAL',
+        questionTypeId: englishQuestionTypes[3].id,
+        cefrLevel: 'A2',
+        audioObjectKey: 'questions/source/listening.mp3',
+        verifiedTranscript: 'The corrected listening transcript.',
+      }),
+    ))
+  })
+
+  it('passes generated question type, audio, config and child items to the practice create API', async () => {
+    vi.mocked(courseService.getLecturerCourses).mockResolvedValue([
+      { id: englishCourseId, code: 'ENT104', name: 'English Preparation 2' },
+    ])
+    vi.mocked(courseCloService.list).mockResolvedValue([])
+    vi.mocked(courseQuestionTypeService.list).mockResolvedValue(englishQuestionTypes)
+    vi.mocked(questionService.generateFromClo).mockResolvedValue({
+      courseId: englishCourseId,
+      courseCode: 'ENT104',
+      source: 'flm_api',
+      generatedCount: 1,
+      questions: [{
+        tempId: 'english-ai-1',
+        title: 'Listening for travel details',
+        content: 'Answer based on the verified recording.',
+        difficulty: 'medium',
+        bloomLevel: 'Understand',
+        source: 'flm_api',
+        usageScope: 'practice',
+        modelAnswer: 'The traveler bought a train ticket before arriving at the station.',
+        keyPoints: ['train ticket'],
+        hasFollowUp: false,
+        followUpPrompt: null,
+        questionTypeId: englishQuestionTypes[1].id,
+        archetypeCode: 'ORAL_STANDARD',
+        audioObjectKey: 'questions/source/english.mp3',
+        authoringConfigJson: '{"source":"verified-audio"}',
+        items: [{
+          id: 'generated-item-1',
+          orderIndex: 1,
+          promptText: 'What did the traveler buy?',
+          expectedAnswer: 'A train ticket',
+          scoringNotes: 'Accept equivalent wording.',
+          internalWeight: 1,
+          promptTtsAudioKey: null,
+        }],
+        rubric: {
+          name: 'Listening rubric',
+          totalMaxScore: 10,
+          criteria: [
+            { criterionName: 'Accuracy', description: '', maxScore: 5, weight: 0.5, bloomLevel: 'Understand', orderIndex: 1 },
+            { criterionName: 'Clarity', description: '', maxScore: 5, weight: 0.5, bloomLevel: 'Understand', orderIndex: 2 },
+          ],
+        },
+      }],
+    })
+
+    render(<MemoryRouter><CreatePracticeQuestionForm /></MemoryRouter>)
+    fireEvent.click(screen.getByRole('button', { name: /Tạo bộ câu hỏi bằng AI/i }))
+    await screen.findByRole('option', { name: /Question and answer/ })
+    fireEvent.change(
+      await screen.findByLabelText('Chọn Loại câu hỏi luyện tập'),
+      { target: { value: englishQuestionTypes[1].id } },
+    )
+    fireEvent.change(screen.getByLabelText('Trình độ CEFR'), { target: { value: 'B1' } })
+    fireEvent.change(screen.getByLabelText('Chủ đề câu hỏi'), { target: { value: 'Travel' } })
+    const generateButton = screen.getByRole('button', { name: 'Tạo bộ câu hỏi bằng AI' })
+    await waitFor(() => expect(generateButton).toBeEnabled())
+    fireEvent.click(generateButton)
+
+    expect(await screen.findByText('Listening for travel details')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Lưu 1 bản nháp đã chọn/i }))
+    await waitFor(() => expect(questionService.createPracticeQuestion).toHaveBeenCalledWith(
+      expect.objectContaining({
+        courseId: englishCourseId,
+        questionTypeId: englishQuestionTypes[1].id,
+        audioObjectKey: 'questions/source/english.mp3',
+        authoringConfigJson: '{"source":"verified-audio"}',
+        items: [expect.objectContaining({
+          orderIndex: 1,
+          promptText: 'What did the traveler buy?',
+          expectedAnswer: 'A train ticket',
+          internalWeight: 1,
+        })],
+      }),
+    ))
   })
 
   it('requires an active course CLO and sends its id when saving a manual practice question', async () => {

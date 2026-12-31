@@ -129,6 +129,10 @@ public sealed class SubmitOfficialExamCommandHandler(
             return Result<SubmitOfficialExamResponse>.Failure(OfficialExamErrors.ExamSetNotAssigned);
         }
 
+        if (shift?.EndTime > now &&
+            await RecoveryGate.HasUnfinishedDialogueAsync(context, ticket, ticket.SessionSet.ExamSetId, now, cancellationToken))
+            return Result<SubmitOfficialExamResponse>.Failure("CONFLICT: ROLEPLAY_IN_PROGRESS");
+
         var examSetQuestions = await context.ExamSetQuestions
             .AsNoTracking()
             .Include(x => x.StructureSlot)
@@ -374,6 +378,7 @@ public sealed class SubmitOfficialExamCommandHandler(
                 now,
                 SlotCompletionReason.ExamSubmitted);
 
+            await RoleplayGrading.OnSubmissionAsync(context, ticket.Submissions, now, cancellationToken);
             var perTurnRequiredAnswers = await OfficialExamReconciliation05AHelper.BuildManifestForTicketAsync(
                 context,
                 ticket,

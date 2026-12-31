@@ -7,6 +7,9 @@ namespace OralExamination.Application.Features.OfficialExams.Common;
 
 internal static class OfficialExamTicketScoreHelper
 {
+    public static bool IsScoreTarget(ExamQuestionSubmission submission) =>
+        !submission.IsFollowUp || submission.RoleplayResponseMode is null;
+
     public static bool IsSuspended(StudentExamTicket ticket) =>
         ticket.LecturerAudit?.OverrideReason?.StartsWith("[SUSPENDED", StringComparison.OrdinalIgnoreCase) == true;
 
@@ -176,6 +179,7 @@ internal static class OfficialExamTicketScoreHelper
         }
 
         var nonDraftSubmissions = ticket.Submissions
+            .Where(IsScoreTarget)
             .Where(submission => !string.Equals(submission.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
             .ToList();
 

@@ -204,6 +204,12 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
 
         if (slotState is not null)
         {
+            var reservationId = OfflineAudioCommandHandler.ReservationId(slotState.Id);
+            if (await context.AuditLogs.AsNoTracking().AnyAsync(a => a.Id == reservationId, cancellationToken))
+            {
+                return Result<ConsumeSlotAudioPlayResponse>.Failure(OfflineAudioCommandHandler.Conflict);
+            }
+
             var slotError = TicketSlotClockHelper.ValidateSlotAcceptsAnswer(
                 slotState,
                 nowUtc,

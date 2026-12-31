@@ -83,7 +83,8 @@ public sealed class RecordingCleanupWorker(
             {
                 // Kiểm tra tham chiếu NGAY trước khi xóa từng object (không dùng ảnh chụp cũ của cả lô).
                 var isReferenced = await db.ExamQuestionSubmissions.AsNoTracking()
-                        .AnyAsync(s => s.AudioObjectKey == item.ObjectKey, ct)
+                        .AnyAsync(s => s.AudioObjectKey == item.ObjectKey ||
+                            s.GeneratedFollowUpAudioObjectKey == item.ObjectKey, ct)
                     || await db.Set<RecordingTake>().AsNoTracking()
                         .AnyAsync(t => t.ObjectKey == item.ObjectKey, ct);
                 if (!isReferenced)

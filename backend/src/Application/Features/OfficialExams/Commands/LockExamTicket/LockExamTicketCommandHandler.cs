@@ -150,8 +150,14 @@ public sealed class LockExamTicketCommandHandler
                 }
 
                 var nonDraftSubmissions = ticket.Submissions
+                    .Where(OfficialExamTicketScoreHelper.IsScoreTarget)
                     .Where(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
                     .ToList();
+
+                if (ticket.Submissions.Any(s => s.RoleplayResponseMode != null &&
+                    OfficialExamTicketScoreHelper.IsUnconfirmedAiRoleplayOutageSubmission(s)))
+                    return Result<LockExamTicketResponseDto>.Failure(
+                        "UNPROCESSABLE: Giảng viên cần xác nhận điểm hội thoại gặp sự cố trước khi khóa.");
 
                 var hasInFlightGradingJob = nonDraftSubmissions.Any(s =>
                     s.GradingJob is not null

@@ -1006,6 +1006,15 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                         $"UNPROCESSABLE: ARCHETYPE_FOLLOW_UP_FORBIDDEN: Kiểu bài {archetypeCode} tại vị trí #{currentGlobalOrder} không hỗ trợ câu hỏi phụ (bắt buộc hasFollowUp = false, maxFollowUpQuestions = 0).");
                 }
 
+                // Free dialogue is explicitly enabled in RoleplayRulesJson. Keep the legacy
+                // scalar pair valid for the slot schema without using it as a turn budget.
+                if (archetypeCode == QuestionArchetype.AiRoleplay && slot.RoleplayRules?.ResponseMode != null)
+                {
+                    slot.HasFollowUp = true;
+                    slot.MaxFollowUpQuestions = OfficialExamRules.DefaultFollowUpQuestions;
+                    slot.MaxReRecordings = 0;
+                    slot.AllowRecordingPlayback = false;
+                }
                 if (!slot.HasFollowUp)
                 {
                     if (slot.MaxFollowUpQuestions != 0)

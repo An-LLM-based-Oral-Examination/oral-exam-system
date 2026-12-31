@@ -114,6 +114,11 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                         return Result<ExamTicketResponse>.Failure(OfficialExamErrors.Forbidden);
                     }
 
+                    // Final delivery may restrict a current binding, never acquire a new one.
+                    if (request.FinalDelivery && (!request.SealedRetry || !ticket.ExamStartedAt.HasValue ||
+                        ticket.Status != ExamTicketStatus.InProgress || string.IsNullOrWhiteSpace(ticket.DeviceId)))
+                        return Result<ExamTicketResponse>.Failure(OfficialExamErrors.TicketNotInProgress);
+
                     if (ticket.SeatNumber < OfficialExamRules.MinSeat || ticket.SeatNumber > OfficialExamRules.MaxSeat)
                     {
                         return Result<ExamTicketResponse>.Failure(OfficialExamErrors.SeatOutOfRange);
@@ -240,7 +245,10 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                                 // Only the original bound device may recover a sealed submission after expiry.
                                 var deadline = TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, ticket.Shift);
                                 var expiredRetry = request.SealedRetry && deadline.HasValue && nowUtc >= deadline.Value;
-                                ticket.ResumeState = canEnterSyncOnly ? "SYNC_ONLY" : expiredRetry ? "SEALED_SYNC" : "HOLD";
+                                if (request.FinalDelivery && !expiredRetry && !canEnterSyncOnly)
+                                    OfflineDelivery.RecordFinalHandoff(_context, ticket, nowUtc);
+                                ticket.ResumeState = canEnterSyncOnly ? "SYNC_ONLY"
+                                    : expiredRetry || request.FinalDelivery ? "SEALED_SYNC" : "HOLD";
                             }
                             await SaveTicketWithExamCodeAsync(ticket, ct);
 

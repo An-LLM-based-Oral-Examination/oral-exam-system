@@ -4,6 +4,9 @@ import { ErrorState } from '@/components/common/ErrorState'
 import { coloredCardTones, selectedCardBackgrounds } from '@/design/coloredCardTones'
 import { MicrophoneCheckPanel } from '@/components/common/MicrophoneCheckPanel'
 import { useMicrophoneCheck } from '@/hooks/useMicrophoneCheck'
+import { expandPracticeQuestions, practiceSteps } from '@/lib/practiceEnglish'
+import { courseQuestionTypeService } from '@/services/courseQuestionType.service'
+import type { CourseQuestionTypeDto } from '@/types/mf04V3.types'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
@@ -276,6 +279,24 @@ export function PracticePage() {
     () => courses.find((course) => course.id === selectedCourseId) ?? null,
     [courses, selectedCourseId],
   )
+  const englishCourseId = selectedCourse && isEnglishCourse(selectedCourse.code, selectedCourse.name, selectedCourse.academicProgramCode)
+    ? selectedCourse.id : null
+  const [types, setTypes] = useState<CourseQuestionTypeDto[]>([])
+  const [typeIds, setTypeIds] = useState<string[]>([])
+  const [catalogStatus, setCatalogStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  useEffect(() => {
+    if (!englishCourseId) return
+    const controller = new AbortController()
+    courseQuestionTypeService.list(englishCourseId, false, controller.signal).then(rows => {
+      if (controller.signal.aborted) return
+      setTypes(rows.filter(row => row.courseId === englishCourseId && row.isActive &&
+        ['ORAL_STANDARD', 'STIMULUS_MULTI_ORAL', 'TEXT_WRITING', 'ORAL_CLOZE_READ_ALOUD'].includes(row.archetypeCode ?? '')))
+      setCatalogStatus('ready')
+    }).catch(() => {
+      if (!controller.signal.aborted) setCatalogStatus('error')
+    })
+    return () => controller.abort()
+  }, [englishCourseId])
   const selectedCourseExamInputMode = normalizeExamInputMode(
     runtimeExamInputMode ?? selectedCourse?.examInputMode,
   )
@@ -290,7 +311,7 @@ export function PracticePage() {
       setIsLoadingScorecard(true)
       try {
         const detail = await practiceService.getSession(sessionId)
-        setScorecardMap((prev) => ({ ...prev, [sessionId]: detail }))
+        setScorecardMap((prev) => ({ ...prev, [sessionId]: practiceSteps(detail) }))
       } catch (err) {
         const message = userMessage(err, 'Không tải được chi tiết câu hỏi và nhận xét phiên luyện tập.')
         setScorecardError(message)
@@ -506,6 +527,7 @@ export function PracticePage() {
     try {
       const session = await practiceService.startSession({
         courseId: selectedCourse.id,
+        ...(englishCourseId && typeIds.length ? { questionTypeIds: typeIds } : {}),
         studentId: user.id,
         difficulty: feedbackMode === 'FULL_SESSION' ? 'progressive' : null,
         difficulties: feedbackMode === 'PER_QUESTION' ? selectedDifficulties : null,
@@ -539,7 +561,7 @@ export function PracticePage() {
           ...config,
           examInputMode: resolvedExamInputMode,
         },
-        questions: session.questions,
+        questions: expandPracticeQuestions(session.questions),
         drafts: [],
         currentQuestionIndex: 0,
         mainQuestionsCompleted: 0,
@@ -650,7 +672,13 @@ export function PracticePage() {
                     <FilterDropMenu
                       label="Chọn môn học"
                       value={selectedCourseId}
-                      onChange={setSelectedCourseId}
+                      onChange={courseId => {
+                        if (courseId === selectedCourseId) return
+                        setSelectedCourseId(courseId)
+                        setTypes([])
+                        setTypeIds([])
+                        setCatalogStatus('loading')
+                      }}
                       disabled={isLoadingData || courses.length === 0}
                       options={courses.map((course) => ({ value: course.id, label: `${course.code} · ${course.name}` }))}
                       emptyText={isLoadingData ? 'Đang tải môn học…' : 'Chưa có môn từ lớp đã tham gia'}
@@ -666,7 +694,25 @@ export function PracticePage() {
                     </p>
                   </div>
                 </div>
-                {selectedCourse && selectedCourseExamInputMode === 'VoiceOnly' && (
+                {englishCourseId && (
+                  <fieldset className="mt-3 space-y-2 text-sm" disabled={isStarting}>
+                    <legend className="font-bold">Loại câu luyện tập · Part 1–3</legend>
+                    <p role="status">{catalogStatus === 'loading' ? 'Đang tải loại câu…'
+                      : catalogStatus === 'error' ? 'Chưa tải được loại câu. Bạn vẫn có thể luyện tập không lọc.'
+                      : types.length ? 'Để trống để luyện tất cả loại câu.' : 'Chưa có loại câu để lọc.'}</p>
+                    <div className="flex flex-wrap gap-3">
+                      {types.map(type => (
+                        <label key={type.id} className="flex items-center gap-2">
+                          <input type="checkbox" checked={typeIds.includes(type.id)}
+                            onChange={event => setTypeIds(event.target.checked
+                              ? [...typeIds, type.id] : typeIds.filter(id => id !== type.id))} />
+                          {type.name}
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+                )}
+                {selectedCourse && !englishCourseId && selectedCourseExamInputMode === 'VoiceOnly' && (
                   <div
                     role="status"
                     className="mt-2.5 flex items-start gap-2 rounded-xl border border-[#9EB7D2] bg-[#E7F3FB] px-3 py-2 text-xs font-semibold leading-relaxed text-[#0F2854]"

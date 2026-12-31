@@ -115,6 +115,10 @@ function statusChip(status?: string | null) {
   return <span className={ds.mutedChip}>{formatShiftStatusLabel(status)}</span>
 }
 
+function preloadRoom() {
+  void import('./ProctorAttendancePage').catch(() => undefined)
+}
+
 function ctaLabel(status?: string | null) {
   if (isActiveStatus(status)) return 'Vào phòng thi'
   if (isScheduledStatus(status)) return 'Vào điểm danh'
@@ -349,15 +353,18 @@ export function ProctorShiftsPage() {
                     ) : null}
                   </div>
                   <Link
+                    onPointerEnter={preloadRoom}
+                    onFocus={preloadRoom}
+                    onPointerDown={preloadRoom}
                     to={`/proctor/attendance?shiftId=${encodeURIComponent(shift.id)}`}
                     aria-label={`${ctaLabel(shift.status)}: ${shift.shiftName}`}
                     className={cn(
                       isActiveStatus(shift.status) ? ds.primaryButton : ds.outlineButton,
-                      'mt-4 min-h-11 w-full px-3 text-sm whitespace-nowrap no-underline',
+                      'group mt-4 min-h-11 w-full px-3 text-sm whitespace-nowrap no-underline',
                     )}
                   >
                     {ctaLabel(shift.status)}
-                    <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
+                    <ArrowRight className="size-3.5 shrink-0 motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5" aria-hidden="true" />
                   </Link>
                 </li>
               ))}

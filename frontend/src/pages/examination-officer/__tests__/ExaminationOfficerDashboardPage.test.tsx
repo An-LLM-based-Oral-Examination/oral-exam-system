@@ -5,6 +5,7 @@ import { ExaminationOfficerDashboardPage } from '../ExaminationOfficerDashboardP
 import { officialExamService } from '@/services/officialExam.service'
 import { appealsService } from '@/services/appeals.service'
 import { deadLetterQueueService } from '@/services/deadLetterQueue.service'
+import { classService } from '@/services/class.service'
 
 vi.mock('@/hooks/useAuth', () => ({
   useAuth: () => ({
@@ -31,12 +32,51 @@ vi.mock('@/services/deadLetterQueue.service', () => ({
   },
 }))
 
+vi.mock('@/services/class.service', () => ({
+  classService: {
+    listSemesters: vi.fn(),
+  },
+}))
+
 describe('ExaminationOfficerDashboardPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(officialExamService.getSessions).mockResolvedValue([])
     vi.mocked(officialExamService.getShifts).mockResolvedValue([])
+    vi.mocked(appealsService.list).mockResolvedValue([])
     vi.mocked(deadLetterQueueService.listForExaminationOfficer).mockResolvedValue([])
+    vi.mocked(classService.listSemesters).mockResolvedValue([
+      {
+        id: 'semester-current',
+        code: 'FA26',
+        name: 'Fall 2026',
+        startDate: '2026-08-01',
+        endDate: '2026-12-31',
+        isActive: true,
+      },
+      {
+        id: 'semester-old',
+        code: 'SU26',
+        name: 'Summer 2026',
+        startDate: '2026-05-01',
+        endDate: '2026-07-31',
+        isActive: false,
+      },
+    ])
+  })
+
+  it('defaults the dashboard data to the active semester', async () => {
+    render(
+      <MemoryRouter>
+        <ExaminationOfficerDashboardPage />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => {
+      expect(officialExamService.getSessions).toHaveBeenCalledWith({ semesterId: 'semester-current' })
+      expect(officialExamService.getShifts).toHaveBeenCalledWith({ semesterId: 'semester-current' })
+      expect(appealsService.list).toHaveBeenCalledWith({ semesterId: 'semester-current' })
+    })
   })
 
   it('keeps the total appeal count distinct from officer actions and follows up only assigned appeals', async () => {

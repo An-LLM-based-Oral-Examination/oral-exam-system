@@ -6,6 +6,7 @@ import { ExaminationOfficerExamDetailPage } from '@/pages/examination-officer/Ex
 import { officialExamService } from '@/services/officialExam.service'
 import { examPreparationService } from '@/services/examPreparation.service'
 import { courseService } from '@/services/course.service'
+import { classService } from '@/services/class.service'
 
 vi.mock('@/services/officialExam.service', () => ({
   officialExamService: {
@@ -34,6 +35,12 @@ vi.mock('@/services/course.service', () => ({
   courseService: {
     getCourseLecturers: vi.fn(),
     getShiftStaffCandidates: vi.fn(),
+  },
+}))
+
+vi.mock('@/services/class.service', () => ({
+  classService: {
+    listSemesters: vi.fn(),
   },
 }))
 
@@ -87,6 +94,57 @@ describe('Wave 1 EO workflow fixes', () => {
       examiners: [],
       departmentHeadIds: [],
     })
+    vi.mocked(classService.listSemesters).mockResolvedValue([
+      {
+        id: 'sem-1',
+        code: 'FA26',
+        name: 'Fall 2026',
+        startDate: '2099-09-01',
+        endDate: '2099-12-31',
+        isActive: true,
+      },
+    ])
+  })
+
+  it('blocks malformed MSSVs and submits each normalized code once without claiming verification', async () => {
+    render(<CandidateRosterImportPanel sessionId="session-1" examAttemptType="FE" onRosterChanged={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('tab', { name: /Thêm thủ công/i }))
+    const input = screen.getByLabelText('Danh sách mã số sinh viên nhập thủ công')
+    const submit = screen.getByRole('button', { name: /Thêm theo MSSV/i })
+    expect(submit).toBeDisabled()
+    fireEvent.change(input, { target: { value: '???\nse180001\nSE180001' } })
+    expect(screen.getByText('Đã nhập 3')).toBeVisible()
+    expect(screen.getByText('1 MSSV đúng định dạng')).toBeVisible()
+    expect(screen.getByText(/1 mã sai định dạng/)).toBeVisible()
+    expect(screen.getByText(/Bỏ qua 1 lượt nhập trùng/)).toBeVisible()
+    expect(screen.getByText('Chưa xác minh tài khoản')).toBeVisible()
+    expect(submit).toBeDisabled()
+    fireEvent.click(submit)
+    expect(officialExamService.addSessionCandidates).not.toHaveBeenCalled()
+    fireEvent.change(input, { target: { value: 'se180001; SE180001, he123456' } })
+    expect(submit).toBeEnabled()
+    fireEvent.click(submit)
+    expect(officialExamService.addSessionCandidates).toHaveBeenCalledWith('session-1', {
+      studentCodes: ['SE180001', 'HE123456'],
+    })
+    await waitFor(() => expect(input).toHaveValue(''))
+  })
+
+  it('limits manual entry to 200 distinct codes and collapses long error lists', async () => {
+    render(<CandidateRosterImportPanel sessionId="session-1" examAttemptType="FE" onRosterChanged={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('tab', { name: /Thêm thủ công/i }))
+    const input = screen.getByLabelText('Danh sách mã số sinh viên nhập thủ công')
+    const submit = screen.getByRole('button', { name: /Thêm theo MSSV/i })
+    fireEvent.change(input, { target: { value: 'SE123 12345678 ??? BAD' } })
+    expect(screen.getByText('BAD')).not.toBeVisible()
+    fireEvent.click(screen.getByText('Xem thêm 1 mã'))
+    expect(screen.getByText('BAD')).toBeVisible()
+    const codes = Array.from({ length: 200 }, (_, index) => `SE${100000 + index}`).join(' ')
+    fireEvent.change(input, { target: { value: codes + ' se100000' } })
+    expect(submit).toBeEnabled()
+    fireEvent.change(input, { target: { value: codes + ' SE100200' } })
+    expect(screen.getByText(/Vượt giới hạn 200 MSSV/)).toBeVisible()
+    expect(submit).toBeDisabled()
   })
 
   it('CandidateRosterImportPanel supports manual student lookup selection and bulk MSSV entry', async () => {
@@ -221,6 +279,7 @@ describe('Wave 1 EO workflow fixes', () => {
     )
 
     expect(await screen.findByText(/Lab 101/)).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: /Thao tác khác tại/ }))
     const deleteButtons = screen.getAllByRole('button', { name: /Xóa phòng/i })
     // Only the scheduled unpublished shift has Xóa phòng (NOT the cancelled shift!)
     expect(deleteButtons).toHaveLength(1)
@@ -343,9 +402,10 @@ describe('Wave 1 EO workflow fixes', () => {
     )
 
     expect(await screen.findByText(/Phòng 101/)).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: /Thao tác khác tại/ }))
     expect(screen.getByRole('button', { name: /Xóa phòng/i })).toBeDisabled()
     const cancelBtn = screen.getByRole('button', { name: /Hủy phòng thi/i })
-    expect(cancelBtn).toBeEnabled()
+    await waitFor(() => expect(cancelBtn).toBeEnabled())
     fireEvent.click(cancelBtn)
     const cancelDialog = await screen.findByRole('dialog')
     const confirmCancelBtn = within(cancelDialog).getByRole('button', {

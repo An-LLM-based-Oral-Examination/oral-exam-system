@@ -148,7 +148,7 @@ describe('AuditEvidencePage word pronunciation review blocking', () => {
     expect(await screen.findByText(/Chỉ có thể chấm và chốt điểm/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Nhận dạng: customs/ })).toBeEnabled()
     expect(screen.queryByRole('button', { name: /Chấm điểm customs/ })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Chốt điểm' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Lưu xác nhận hậu kiểm' })).toBeDisabled()
   })
 
   it('preserves confirmation notice across reloadKey refreshes on the same shift and clears it when shift changes', async () => {

@@ -172,9 +172,13 @@ export interface ItemGroupRule {
   autoApproveClearMatches?: boolean
 }
 
+export type RoleplayResponseMode = 'TEXT_ONLY' | 'AUDIO_ONLY' | 'AUDIO_AND_TEXT'
+
 export interface RoleplayRules {
   minCues: number
   maxCues: number
+  /** A missing mode preserves the original blueprint's fixed follow-up limit. */
+  responseMode?: RoleplayResponseMode | null
 }
 
 interface SlotPresentationRules {

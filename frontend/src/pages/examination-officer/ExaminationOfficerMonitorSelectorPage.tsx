@@ -26,6 +26,10 @@ import {
 } from '@/components/examination-officer/eoFormatters'
 import { ExamCardsSkeleton } from '@/components/examination-officer/PortalVipPrimitives'
 import { userMessage } from '@/lib/userMessage'
+import {
+  getAcademicProgramFilterOptions,
+  matchesAcademicProgram,
+} from '@/components/examination-officer/academicProgramFilters'
 
 const SELECTOR_PAGE_SIZE = 12
 
@@ -101,6 +105,7 @@ function RoomSelector() {
   const [semesterFilter, setSemesterFilter] = useState<string>('ALL')
   const [shifts, setShifts] = useState<ExamShift[]>([])
   const [sessions, setSessions] = useState<OfficialExamSession[]>([])
+  const academicProgramFilter = searchParams.get('program')?.trim() || 'ALL'
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<MonitorTabValue>('ALL')
   const [pageNumber, setPageNumber] = useState(1)
@@ -255,12 +260,28 @@ function RoomSelector() {
     return shifts.filter((shift) => shiftMatchesSemester(shift, activeSemester, sessionsById))
   }, [activeSemester, sessionsById, shifts])
 
+  const academicProgramOptions = useMemo(
+    () => getAcademicProgramFilterOptions(sessions),
+    [sessions],
+  )
+
+  const programScopedShifts = useMemo(
+    () =>
+      semesterScopedShifts.filter((shift) => {
+        const session = sessionsById.get(shift.sessionId)
+        return session
+          ? matchesAcademicProgram(session, academicProgramFilter)
+          : academicProgramFilter === 'ALL'
+      }),
+    [academicProgramFilter, semesterScopedShifts, sessionsById],
+  )
+
   const tabCounts = useMemo(() => {
     let inProgress = 0
     let scheduled = 0
     let completed = 0
     let cancelled = 0
-    for (const shift of semesterScopedShifts) {
+    for (const shift of programScopedShifts) {
       const status = shift.status.trim().toLowerCase()
       if (status === 'in_progress') inProgress += 1
       else if (status === 'scheduled') scheduled += 1
@@ -272,13 +293,13 @@ function RoomSelector() {
       scheduled,
       completed,
       cancelled,
-      all: semesterScopedShifts.length,
+      all: programScopedShifts.length,
     }
-  }, [semesterScopedShifts])
+  }, [programScopedShifts])
 
   const filteredShifts = useMemo(() => {
     const term = search.trim().toLowerCase()
-    const matched = semesterScopedShifts.filter((shift) => {
+    const matched = programScopedShifts.filter((shift) => {
       const sessionTitle = sessionsById.get(shift.sessionId)?.title ?? ''
       const matchesStatus =
         statusFilter === 'ALL' || shift.status.trim().toLowerCase() === statusFilter
@@ -311,7 +332,7 @@ function RoomSelector() {
       }
       return startB - startA
     })
-  }, [referenceNowMs, search, semesterScopedShifts, sessionsById, statusFilter])
+  }, [programScopedShifts, referenceNowMs, search, sessionsById, statusFilter])
 
   const pageCount = Math.max(1, Math.ceil(filteredShifts.length / SELECTOR_PAGE_SIZE))
   const safePageNumber = Math.min(pageNumber, pageCount)
@@ -338,30 +359,35 @@ function RoomSelector() {
     )
   }
 
+  const handleAcademicProgramChange = (nextProgramId: string) => {
+    setPageNumber(1)
+    setSearchParams(
+      (previous) => {
+        const next = new URLSearchParams(previous)
+        if (nextProgramId === 'ALL') next.delete('program')
+        else next.set('program', nextProgramId)
+        return next
+      },
+      { replace: true },
+    )
+  }
+
   return (
     <div className={eoUi.page}>
-      <header className={eoUi.pageHeader}>
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className={eoUi.pageTitle}>Chọn ca thi để giám sát</h2>
-            <span className={eoUi.bannerPill}>{filteredShifts.length} ca</span>
-          </div>
-          <p className={eoUi.pageSubtitle}>
-            Theo dõi điểm danh, thiết bị dự thi và cảnh báo quy chế theo ca.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => void load()}
-          disabled={loading}
-          className={eoUi.bannerBtnOutline}
-        >
-          <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới
-        </button>
-      </header>
-
       <section className={eoUi.card}>
-        <div className="space-y-3 border-b-[1.5px] border-[#7EAAD6] bg-[#F4F9FD] px-4 py-3.5 sm:px-5">
+        <div className={cn(eoUi.cardHeader, 'space-y-3')}>
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className={eoUi.contentPageIconWrap}>
+                <ScanSearch className={eoUi.contentPageIcon} aria-hidden="true" />
+              </span>
+              <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+                <h2 className={eoUi.contentPageTitle}>Chọn ca thi để giám sát</h2>
+                <span className={eoUi.contentPagePill}>{filteredShifts.length} ca</span>
+              </div>
+            </div>
+            <p className={eoUi.contentPageSubtitle}>Theo dõi điểm danh, thiết bị dự thi và cảnh báo quy chế theo ca.</p>
+          </div>
           <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
             <div className="relative min-w-0 flex-1">
               <SearchField
@@ -388,7 +414,30 @@ function RoomSelector() {
                 buttonClassName={eoUi.filterButton}
               />
             ) : null}
+            {academicProgramOptions.length > 1 ? (
+              <FilterDropMenu
+                label="Lọc theo ngành"
+                value={academicProgramFilter}
+                options={academicProgramOptions}
+                onChange={handleAcademicProgramChange}
+                className="w-full shrink-0 sm:w-60"
+                matchTriggerWidth
+                followTrigger
+                wrapOptions
+                buttonClassName={eoUi.filterButton}
+              />
+            ) : null}
+            <button
+              type="button"
+              onClick={() => void load()}
+              disabled={loading}
+              className={eoUi.contentPageActionOutline}
+            >
+              <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới
+            </button>
           </div>
+        </div>
+        <div className="border-b border-[#CBD8E6] bg-white px-4 py-2 sm:px-5">
           <StatusTabs
             variant="tabs"
             label="Lọc trạng thái ca thi"
@@ -448,7 +497,7 @@ function RoomSelector() {
         ) : null}
 
         <div
-          key={`${statusFilter}-${semesterFilter}-${safePageNumber}`}
+          key={`${statusFilter}-${semesterFilter}-${academicProgramFilter}-${safePageNumber}`}
           className={cn(eoUi.cardGridWell, 'grid gap-3.5 md:grid-cols-2 xl:grid-cols-3')}
         >
           {loading && shifts.length === 0 ? (

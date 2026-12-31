@@ -193,6 +193,10 @@ public sealed class CompleteTicketSectionCommandHandler(
                 .FirstOrDefaultAsync(ss => ss.Id == ticket.SessionSetId.Value, cancellationToken);
         }
 
+        if (!isTimedOut && sessionSet is not null &&
+            await RecoveryGate.HasUnfinishedDialogueAsync(context, ticket, sessionSet.ExamSetId, nowUtc, cancellationToken, sectionId: request.SectionId))
+            return Result<CompleteTicketSectionResponse>.Failure("CONFLICT: ROLEPLAY_IN_PROGRESS");
+
         if (!isTimedOut && !request.ConfirmUnanswered && sessionSet is not null)
         {
             var sectionSetQuestions = await context.ExamSetQuestions
@@ -417,7 +421,9 @@ public sealed class CompleteTicketSectionCommandHandler(
             closedSectionIds,
             closedSlotIds,
             nowUtc,
-            cancellationToken);
+            cancellationToken,
+            deferWriting: ticket.LastSyncAt.HasValue && targetState.Status == TicketSectionStatus.TimedOut,
+            explicitSection: ticket.LastSyncAt.HasValue ? targetState.SectionId : null);
 
         await context.SaveChangesAsync(cancellationToken);
 

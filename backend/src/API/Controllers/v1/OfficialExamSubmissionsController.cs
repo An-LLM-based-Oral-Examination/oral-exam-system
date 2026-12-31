@@ -12,6 +12,7 @@ using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Application.Features.OfficialExams.Commands.CreateAudioUploadAuthorization;
 using OralExamination.Application.Features.OfficialExams.Commands.CreateQuestionAudioUploadAuthorization;
 using OralExamination.Application.Features.OfficialExams.Commands.GenerateOfficialExamFollowUp;
+using OralExamination.Application.Features.OfficialExams.Commands.RoleplayAudio;
 using OralExamination.Application.Features.OfficialExams.Commands.SealOfficialExamAudio;
 using OralExamination.Application.Features.OfficialExams.Commands.SubmitOfficialExam;
 using OralExamination.Application.Features.OfficialExams.Commands.SubmitOfficialQuestionAnswer;
@@ -30,6 +31,38 @@ public sealed class OfficialExamSubmissionsController(
     KioskSecurityOptions? kioskSecurityOptions = null) : ControllerBase
 {
     private readonly KioskSecurityOptions _kioskSecurityOptions = kioskSecurityOptions ?? new KioskSecurityOptions();
+
+    public sealed record PlaybackRequest(string PlaybackState);
+
+    [HttpPost("submissions/{submissionId:guid}/roleplay-audio")]
+    public Task<IActionResult> RoleplayAudio(Guid ticketId, Guid submissionId, CancellationToken ct)
+        => ConversationAction(ticketId, submissionId, RoleplayAction.Audio, ct);
+
+    [HttpPost("submissions/{submissionId:guid}/roleplay-playback")]
+    public Task<IActionResult> RoleplayPlayback(Guid ticketId, Guid submissionId, [FromBody] PlaybackRequest request, CancellationToken ct)
+        => ConversationAction(ticketId, submissionId, request.PlaybackState switch
+        {
+            "PLAYING" => RoleplayAction.Playing,
+            "COMPLETED" => RoleplayAction.Completed,
+            _ => RoleplayAction.Invalid
+        }, ct);
+
+    [HttpPost("questions/{questionId:guid}/finish-roleplay")]
+    public Task<IActionResult> FinishRoleplay(Guid ticketId, Guid questionId, CancellationToken ct)
+        => ConversationAction(ticketId, questionId, RoleplayAction.Finish, ct);
+
+    private async Task<IActionResult> ConversationAction(Guid ticketId, Guid targetId, RoleplayAction action, CancellationToken ct)
+    {
+        if (GetActorId() is not Guid actor) return Unauthorized();
+        if (CheckMinimumKioskVersion() is IActionResult error) return error;
+        if (action == RoleplayAction.Invalid) return BadRequest();
+        var result = await sender.Send(new RoleplayActionCommand(actor, ticketId, targetId, action,
+            ResolveDeviceId(), ResolveKioskSessionToken()), ct);
+        if (!result.IsSuccess) return OfficialExamProblem(result.Error);
+        if (action == RoleplayAction.Audio) Response.Headers.CacheControl = "no-store";
+        return Ok(result.Value);
+    }
+
     [HttpPost("audio-upload-authorizations")]
     public async Task<IActionResult> CreateAudioUploadAuthorization(
         Guid ticketId,
@@ -219,6 +252,7 @@ public sealed class OfficialExamSubmissionsController(
     public async Task<IActionResult> RequestNextFollowUp(
         Guid ticketId,
         Guid submissionId,
+        [FromQuery] int retryAttempt = 0,
         CancellationToken cancellationToken = default)
     {
         var actorId = GetActorId();
@@ -237,7 +271,8 @@ public sealed class OfficialExamSubmissionsController(
             ticketId,
             submissionId,
             ResolveDeviceId(),
-            ResolveKioskSessionToken()), cancellationToken);
+            ResolveKioskSessionToken(),
+            retryAttempt), cancellationToken);
 
         if (result.IsSuccess
             && string.Equals(result.Value.Outcome, OfficialExamFollowUpOutcome.SystemError, StringComparison.Ordinal)

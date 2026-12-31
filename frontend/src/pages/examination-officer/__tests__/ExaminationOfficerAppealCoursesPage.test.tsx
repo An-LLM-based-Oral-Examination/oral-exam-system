@@ -152,6 +152,43 @@ describe('ExaminationOfficerAppealCoursesPage', () => {
     expect(screen.getByRole('link', { name: /SWD392.*FA26/ })).toBeInTheDocument()
   })
 
+  it('filters appeal course groups by academic program without changing the course grouping', async () => {
+    vi.mocked(appealsService.list).mockResolvedValue([
+      {
+        ...makeAppeal('se-appeal', 'session-fa-1', 'SUBMITTED_TO_EXAM_OFFICE'),
+        academicProgramId: 'program-se',
+        academicProgramCode: 'SE',
+        academicProgramName: 'Software Engineering',
+      },
+      {
+        ...makeAppeal('ent-appeal', 'session-done', 'ASSIGNED_TO_LECTURER'),
+        academicProgramId: 'program-ent',
+        academicProgramCode: 'ENT',
+        academicProgramName: 'English Studies',
+      },
+    ])
+    vi.mocked(officialExamService.getSessions).mockResolvedValue([
+      makeSession('session-fa-1', 'course-swd', 'SWD392', 'Software Architecture', 'semester-fa'),
+      makeSession('session-done', 'course-prn', 'PRN231', 'English Preparation', 'semester-fa'),
+    ])
+
+    render(
+      <MemoryRouter>
+        <ExaminationOfficerAppealCoursesPage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByRole('link', { name: /SWD392/ })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /PRN231/ })).toBeInTheDocument()
+    const programFilter = screen.getByRole('button', { name: 'Lọc theo ngành' })
+    fireEvent.click(programFilter)
+    fireEvent.click(await screen.findByRole('option', { name: 'ENT · English Studies' }))
+
+    expect(screen.queryByRole('link', { name: /SWD392/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /PRN231/ })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /^Tất cả\s*1$/ })).toBeInTheDocument()
+  })
+
   it('labels a cancelled-only course accurately and keeps semester filtering available when semester lookup fails', async () => {
     vi.mocked(appealsService.list).mockResolvedValue([
       makeAppeal('cancelled-only', 'session-done', 'CANCELLED'),

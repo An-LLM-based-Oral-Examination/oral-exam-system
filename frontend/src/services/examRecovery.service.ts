@@ -15,7 +15,8 @@ const incident = z.object({
   reportedAt: z.string(),
   consumedAt: z.string().nullish(),
   compensationSeconds: z.number().nonnegative().nullish(),
-  cause: z.enum(['SYSTEM', 'PERSONAL', 'UNKNOWN']).nullish(),
+  recoveryMode: z.string().nullish(),
+  cause: z.enum(['SYSTEM', 'PERSONAL', 'UNKNOWN', 'ROOM_INFRASTRUCTURE']).nullish(),
   evidenceCode: z.string().nullish(),
   affectedCount: z.number().int().nonnegative().nullish(),
   status: z.enum([
@@ -43,6 +44,7 @@ const ticket = z.object({
   ticketId: z.string(),
   hasUnverifiedIncidents: z.boolean().optional(),
   examDeadlineUtc: z.string().nullish(),
+  compensatedSeconds: z.number().int().nonnegative().optional(),
   resumeState: z
     .enum(['ACTIVE', 'HOLD', 'BLOCKED', 'RESUME_READY', 'SYNC_ONLY', 'SEALED_SYNC'])
     .nullish(),

@@ -35,8 +35,12 @@ function normalizeAppeal(value: unknown): Appeal {
   const courseName = readNullableString(record, 'courseName')
   const semesterId = readNullableString(record, 'semesterId')
   const semesterCode = readNullableString(record, 'semesterCode')
+  const academicProgramId = readNullableString(record, 'academicProgramId')
+  const academicProgramCode = readNullableString(record, 'academicProgramCode')
+  const academicProgramName = readNullableString(record, 'academicProgramName')
   const initialExaminerUserId = readNullableString(record, 'initialExaminerUserId')
   const initialAuditorUserId = readNullableString(record, 'initialAuditorUserId')
+  const pendingHours = readNullableNumber(record, 'pendingHours')
   return {
     id: requiredString(record, 'id', 'Đơn phúc khảo thiếu mã đơn.'),
     ticketId: requiredString(record, 'ticketId', 'Đơn phúc khảo thiếu mã vé thi.'),
@@ -50,6 +54,9 @@ function normalizeAppeal(value: unknown): Appeal {
     ...(courseName !== null ? { courseName } : {}),
     ...(semesterId !== null ? { semesterId } : {}),
     ...(semesterCode !== null ? { semesterCode } : {}),
+    ...(academicProgramId !== null ? { academicProgramId } : {}),
+    ...(academicProgramCode !== null ? { academicProgramCode } : {}),
+    ...(academicProgramName !== null ? { academicProgramName } : {}),
     submissionId: readNullableString(record, 'submissionId'),
     paperStatus: readNullableString(record, 'paperStatus'),
     targetQuestionId: readNullableString(record, 'targetQuestionId'),
@@ -70,6 +77,8 @@ function normalizeAppeal(value: unknown): Appeal {
     createdAt: requiredDateString(record, 'createdAt', 'Đơn phúc khảo thiếu thời điểm tạo.'),
     updatedAt: requiredDateString(record, 'updatedAt', 'Đơn phúc khảo thiếu thời điểm cập nhật.'),
     resolvedAt: readNullableString(record, 'resolvedAt'),
+    ...(pendingHours !== null ? { pendingHours } : {}),
+    ...(readBoolean(record, 'isOverdueSla') ? { isOverdueSla: true } : {}),
   }
 }
 

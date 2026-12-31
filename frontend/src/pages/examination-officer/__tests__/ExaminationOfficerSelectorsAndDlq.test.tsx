@@ -157,8 +157,51 @@ describe('EO GradeSelector, MonitorSelector & DLQ UX upgrades', () => {
     fireEvent.click(screen.getByRole('tab', { name: /Tất cả/i }))
     const headings = (await screen.findAllByRole('heading', { level: 3 })).map((h) => h.textContent)
     expect(headings).toEqual(['Ca Chờ Công Bố', 'Ca Đang Diễn Ra', 'Ca Sắp Thi', 'Ca Đã Công Bố'])
-    expect(screen.getAllByText('Đang thi').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getAllByText('Đang thi').length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText('Đã công bố').length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('GradeSelector keeps work-focused tabs, filters other statuses from a secondary menu and shows compact shift details', async () => {
+    const longShiftName = 'PRN231 V4.1 Kiosk Live Shift 599089 — Ca thi kiểm tra dài'
+    mockGetShifts.mockResolvedValue([
+      makeShift({
+        id: 's-live-long',
+        shiftName: longShiftName,
+        roomLab: 'Lab K89',
+        startTime: '2026-11-20T08:00:00.000Z',
+        endTime: '2026-11-20T09:30:00.000Z',
+        status: 'in_progress',
+        assignedTicketsCount: 2,
+      }),
+      makeShift({
+        id: 's-scheduled',
+        shiftName: 'Ca đã lên lịch',
+        status: 'scheduled',
+      }),
+    ])
+
+    render(
+      <MemoryRouter>
+        <ExaminationOfficerGradeSelectorPage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByRole('heading', { name: longShiftName })).toBeInTheDocument()
+    expect(screen.getByText('Phòng Lab K89')).toBeInTheDocument()
+    expect(screen.getByText('2 thí sinh đã xếp')).toBeInTheDocument()
+    expect(screen.getAllByText(/20\/11\/2026/).length).toBeGreaterThan(0)
+    expect(screen.getByRole('tab', { name: /Chờ công bố/ })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /Chờ hậu kiểm/ })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /Đã công bố/ })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /Tất cả/ })).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: /Đang thi/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: /Đã lên lịch/ })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Trạng thái khác' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Đang thi · 1' }))
+
+    expect(screen.getByRole('heading', { name: longShiftName })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Ca đã lên lịch' })).not.toBeInTheDocument()
   })
 
   it('GradeSelector falls back to ALL semesters with notice when current semester has 0 shifts', async () => {
@@ -230,6 +273,47 @@ describe('EO GradeSelector, MonitorSelector & DLQ UX upgrades', () => {
     fireEvent.click(screen.getByRole('tab', { name: /Tất cả/i }))
     const headings = (await screen.findAllByRole('heading', { level: 3 })).map((h) => h.textContent)
     expect(headings).toEqual(['Ca Đang Giám Sát', 'Ca Lên Lịch Gần', 'Ca Lên Lịch Xa', 'Ca Hoàn Tất'])
+  })
+
+  it('MonitorSelector composes academic-program filtering with semester and status counts', async () => {
+    mockGetSessions.mockResolvedValue([
+      {
+        ...sessionsFixture[0],
+        academicProgramId: 'program-se',
+        academicProgramCode: 'SE',
+        academicProgramName: 'Software Engineering',
+      },
+      {
+        ...sessionsFixture[0],
+        id: 'sess-ent',
+        courseId: 'c2',
+        title: 'ENT104 · Thi thật',
+        academicProgramId: 'program-ent',
+        academicProgramCode: 'ENT',
+        academicProgramName: 'English Studies',
+      },
+    ])
+    mockGetShifts.mockResolvedValue([
+      makeShift({ id: 'shift-se', sessionId: 'sess-fa26', shiftName: 'Ca ngành SE' }),
+      makeShift({ id: 'shift-ent', sessionId: 'sess-ent', shiftName: 'Ca ngành ENT' }),
+    ])
+
+    render(
+      <MemoryRouter>
+        <ExaminationOfficerMonitorSelectorPage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Ca ngành SE')).toBeInTheDocument()
+    expect(screen.getByText('Ca ngành ENT')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('tab', { name: /Tất cả/ }))
+    const programFilter = screen.getByRole('button', { name: 'Lọc theo ngành' })
+    fireEvent.click(programFilter)
+    fireEvent.click(await screen.findByRole('option', { name: 'SE · Software Engineering' }))
+
+    expect(screen.getByText('Ca ngành SE')).toBeInTheDocument()
+    expect(screen.queryByText('Ca ngành ENT')).not.toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /Tất cả\s*1/ })).toBeInTheDocument()
   })
 
   it('DlqPage uses StatusTabs defaulting to pending and loads resolved/all on tab click', async () => {

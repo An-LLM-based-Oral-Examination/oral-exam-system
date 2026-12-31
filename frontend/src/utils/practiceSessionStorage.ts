@@ -7,6 +7,7 @@ import type {
   PracticeSessionConfig,
 } from '@/types/practice.types'
 import { normalizeExamInputMode } from '@/lib/examInputMode'
+import { resolvePracticeMode } from '@/lib/practiceEnglish'
 import { safeJsonParse } from '@/utils/json.utils'
 
 const STORAGE_PREFIX = 'mf01_practice_session:'
@@ -48,6 +49,17 @@ export interface StoredPracticeRuntime {
   draftAnswerMode?: 'voice' | 'text'
   showBuffer?: boolean
   bufferDeadlineTimestamp?: number | null
+}
+
+function restoredAnswerMode(
+  runtime: Pick<StoredPracticeRuntime, 'questions' | 'currentQuestionIndex' | 'draftAnswerMode'>,
+  examInputMode: ExamInputMode,
+) {
+  return resolvePracticeMode(
+    runtime.questions[runtime.currentQuestionIndex],
+    runtime.draftAnswerMode ?? 'voice',
+    examInputMode === 'VoiceOnly',
+  )
 }
 
 function storageKey(sessionId: string) {
@@ -129,8 +141,7 @@ export function savePracticeRuntime(runtime: StoredPracticeRuntime) {
         ...runtime.config,
         examInputMode: normalizedExamInputMode,
       },
-      draftAnswerMode:
-        normalizedExamInputMode === 'VoiceOnly' ? 'voice' : (runtime.draftAnswerMode ?? 'voice'),
+      draftAnswerMode: restoredAnswerMode(runtime, normalizedExamInputMode),
     }
     getSafeSessionStorage()?.setItem(
       storageKey(normalizedRuntime.sessionId),
@@ -161,7 +172,7 @@ export function loadPracticeRuntime(sessionId: string): StoredPracticeRuntime | 
       submittedAnswerIdsByQuestion: value.submittedAnswerIdsByQuestion ?? {},
       draftAnswerText: value.draftAnswerText ?? '',
       voiceBaselineTranscript: value.voiceBaselineTranscript ?? value.draftAnswerText ?? '',
-      draftAnswerMode: examInputMode === 'VoiceOnly' ? 'voice' : (value.draftAnswerMode ?? 'voice'),
+      draftAnswerMode: restoredAnswerMode(value, examInputMode),
       showBuffer: value.showBuffer ?? false,
       bufferDeadlineTimestamp: value.bufferDeadlineTimestamp ?? null,
     }

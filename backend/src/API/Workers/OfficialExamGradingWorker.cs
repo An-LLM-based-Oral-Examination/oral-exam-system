@@ -22,7 +22,7 @@ using OralExamination.Infrastructure.Services;
 
 namespace OralExamination.API.Workers;
 
-public sealed class OfficialExamGradingWorker : BackgroundService
+public sealed partial class OfficialExamGradingWorker : BackgroundService
 {
     private const decimal SuspiciousConfidenceThreshold = 0.70m;
     private const int MaxDeliveryAttempts = 5;
@@ -253,6 +253,13 @@ public sealed class OfficialExamGradingWorker : BackgroundService
             submission.Ticket,
             submission.ExamQuestionId,
             cancellationToken);
+
+        if (submission.RoleplayResponseMode is not null)
+        {
+            await GradeRoleplayAsync(context, scope.ServiceProvider, submission, job, claimedAttemptCount,
+                enforceProcessingLease, effectiveBlueprintRubric, effectiveScoringRuleNotes, cancellationToken);
+            return;
+        }
 
         var isAiRoleplaySkippedSystemError =
             string.Equals(slotQuestionArchetype, QuestionArchetype.AiRoleplay, StringComparison.OrdinalIgnoreCase)
@@ -1754,6 +1761,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
             .AnyAsync(item =>
                 item.TicketId == ticketId
                 && item.Id != completedSubmissionId
+                && (!item.IsFollowUp || item.RoleplayResponseMode == null)
                 && item.GradingStatus != "draft"
                 && item.GradingStatus != "ai_graded"
                 && item.GradingStatus != "audited",
@@ -1796,7 +1804,8 @@ public sealed class OfficialExamGradingWorker : BackgroundService
         PronunciationAssessmentSnapshot? pronunciationSnapshot = null,
         CancellationToken cancellationToken = default,
         bool requiresPronunciationReview = false,
-        bool skippedAnswer = false)
+        bool skippedAnswer = false,
+        IReadOnlyList<ExamQuestionSubmission>? roleplayTurns = null)
     {
         await context.ExecuteTicketDecisionAsync(
             ticketId,
@@ -1854,6 +1863,14 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                     && !trackedSubmission.AiScore.HasValue
                     && !IsSubmissionTerminal(trackedSubmission.GradingStatus))
                 {
+                    if (roleplayTurns is not null &&
+                        !await ApplyRoleplayEvidenceAsync(context, trackedSubmission, roleplayTurns, ct))
+                    {
+                        DeferConversation(trackedJob!, nowUtc);
+                        await context.SaveChangesAsync(ct);
+                        return true;
+                    }
+
                     if (audioVerifiedAt.HasValue)
                     {
                         trackedSubmission.AudioVerifiedAt ??= audioVerifiedAt;
@@ -3233,8 +3250,8 @@ public sealed class OfficialExamGradingWorker : BackgroundService
             maxBudget,
             retryDelays);
 
-    private static async Task<AiGradingResult> ExecuteGradingWithTransientRetryAsync(
-        Func<CancellationToken, Task<AiGradingResult>> gradeOperation,
+    private static async Task<T> ExecuteGradingWithTransientRetryAsync<T>(
+        Func<CancellationToken, Task<T>> gradeOperation,
         CancellationToken cancellationToken,
         TimeSpan? maxBudget = null,
         TimeSpan[]? retryDelays = null)
@@ -3327,6 +3344,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
 
     internal static bool IsPermanentNonRetryableFailure(Exception exception)
     {
+        if (exception is RoleplayAudioTooLargeException) return true;
         for (Exception? current = exception; current is not null; current = current.InnerException)
         {
             if (current.Message.Contains("AUDIO_INTEGRITY_MISMATCH", StringComparison.OrdinalIgnoreCase))
@@ -3393,6 +3411,11 @@ public sealed class OfficialExamGradingWorker : BackgroundService
         var permanentResolutionNotes = isAudioIntegrityMismatch
             ? "Lỗi vĩnh viễn sai lệch toàn vẹn âm thanh SHA-256 (AUDIO_INTEGRITY_MISMATCH); ngừng tự động thử lại, yêu cầu Khảo thí/Giám khảo hậu kiểm."
             : "Lỗi vĩnh viễn dữ liệu yêu cầu không hợp lệ (HTTP 400 BadRequest); ngừng tự động thử lại, yêu cầu Khảo thí kiểm tra.";
+        if (exception is RoleplayAudioTooLargeException)
+        {
+            permanentSuspiciousReason = "Một bản ghi hội thoại vượt giới hạn gửi chấm tự động. Cần hậu kiểm bản gốc.";
+            permanentResolutionNotes = "Giữ nguyên bản ghi hội thoại và chuyển hậu kiểm. Gửi lại cùng tệp sẽ tiếp tục vượt giới hạn.";
+        }
         var submission = await context.ExamQuestionSubmissions
             .AsSingleQuery()
             .FirstOrDefaultAsync(item => item.Id == task.SubmissionId, cancellationToken);
@@ -3446,6 +3469,13 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                 && !submission.IsSuspicious;
 
             submission.GradingStatus = "failed";
+
+            if (submission.RoleplayResponseMode is not null)
+            {
+                submission.IsSuspicious = true;
+                submission.SuspiciousReason = MergeSuspiciousReasons(submission.SuspiciousReason,
+                    "Chưa thể chấm đủ bằng chứng hội thoại. Giảng viên cần đối chiếu bản ghi gốc.");
+            }
 
             job.Status = "failed";
             job.LockedUntil = null;

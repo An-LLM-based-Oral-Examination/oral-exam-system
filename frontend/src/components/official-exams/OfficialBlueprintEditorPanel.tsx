@@ -14,6 +14,7 @@ import { rulesError } from '@/lib/paperPresentation'
 import { BlueprintSectionRubricEditor } from './BlueprintSectionRubricEditor'
 import { SlotRulesEditor } from './SlotRulesEditor'
 import type { BlueprintRubricDto, ItemGroupRule, RoleplayRules } from '@/types/mf04V3.types'
+import { roleplayResponseLabels } from '@/lib/roleplayResponse'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { BlueprintSections } from './BlueprintSections'
@@ -82,6 +83,7 @@ import type { BloomLevel, QuestionDifficulty } from '@/types/rubric.types'
 interface OfficialBlueprintEditorPanelProps {
   selectedVersion?: string | null
   onDismiss?: () => void
+  onRubricView?: (close: (() => void) | null) => void
   onSavingChange?: (saving: boolean) => void
   courseId: string
   courseCode: string
@@ -290,6 +292,10 @@ function makeId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 }
 
+function newConversationRules(): RoleplayRules {
+  return { minCues: 0, maxCues: 5, responseMode: 'AUDIO_AND_TEXT' }
+}
+
 function createEmptySlot(
   defaultQuestionTypeId = '',
   maxPoints = 2.5,
@@ -341,7 +347,7 @@ function createEmptySlot(
               { code: 'BOTH', label: 'Reading and Listening', count: 2, weight: 2 },
             ]
           : [],
-    roleplayRules: archetype === 'AI_ROLEPLAY' ? { minCues: 2, maxCues: 5 } : null,
+    roleplayRules: archetype === 'AI_ROLEPLAY' ? newConversationRules() : null,
     minSubItems: String(defaultMinSub),
     maxSubItems: String(archetype === 'ORAL_CLOZE_READ_ALOUD' ? defaultMinSub : defaultMaxSub),
     contextSourceLocalId: '',
@@ -549,7 +555,7 @@ function BlueprintQuestionDetail({
   const writing = type === 'TEXT_WRITING'
   const response = writing
     ? 'Bài viết văn bản · Không ghi âm'
-    : [
+    : slot.roleplayRules?.responseMode ? 'Hội thoại tự động bằng giọng nói' : [
         requiresMandatoryVoiceOnly(type, grading)
           ? 'Bắt buộc ghi âm'
           : slot.inputMode === 'VoiceWithTranscriptEdit'
@@ -568,7 +574,8 @@ function BlueprintQuestionDetail({
         : 'Ẩn ngữ liệu khi trả lời'),
     type === 'ORAL_REPRODUCTION' && 'Ẩn bài viết nguồn khi trình bày',
     type === 'AUDIO_PROMPT_ORAL' && 'Chỉ phát âm thanh câu hỏi',
-    !writing &&
+    slot.roleplayRules?.responseMode && 'AI · ' + roleplayResponseLabels[slot.roleplayRules.responseMode],
+    !writing && !slot.roleplayRules?.responseMode &&
       slot.hasFollowUp &&
       (slot.maxFollowUpQuestions
         ? 'Tối đa ' + slot.maxFollowUpQuestions + ' câu hỏi phụ'
@@ -694,7 +701,7 @@ function BlueprintSummary({
                 <span className={ARCHETYPE_BADGE_CLASSES[slotMeta.badgeTone]}>
                   {slotMeta.shortLabel}
                 </span>
-                {slotArch !== 'TEXT_WRITING' && (
+                {slotArch !== 'TEXT_WRITING' && !slot.roleplayRules?.responseMode && (
                   <span className={ds.mutedChip}>
                     Ghi lại {slot.maxReRecordings ?? 1} lần ·{' '}
                     {slot.allowRecordingPlayback === false ? 'Không nghe lại' : 'Được nghe lại'}
@@ -725,7 +732,10 @@ function BlueprintSummary({
                         : `Sửa nhận diện ${slot.transcriptBufferSeconds ?? 60}s`}
                   </span>
                 )}
-                {slotArch !== 'TEXT_WRITING' && slot.hasFollowUp && (
+                {slot.roleplayRules?.responseMode && (
+                  <span className={ds.infoChip}>AI · {roleplayResponseLabels[slot.roleplayRules.responseMode]}</span>
+                )}
+                {slotArch !== 'TEXT_WRITING' && !slot.roleplayRules?.responseMode && slot.hasFollowUp && (
                   <span className={ds.infoChip}>
                     Câu hỏi phụ tối đa {slot.maxFollowUpQuestions}
                   </span>
@@ -744,6 +754,7 @@ export function OfficialBlueprintEditorPanel({
   academicProgramCode,
   selectedVersion,
   onDismiss,
+  onRubricView,
   onSavingChange,
   startInOverview = false,
   onOpenClosTab,
@@ -751,6 +762,8 @@ export function OfficialBlueprintEditorPanel({
   onChanged,
   onDirtyChange,
 }: OfficialBlueprintEditorPanelProps) {
+  const rubricWorkspace = useRef<HTMLDivElement>(null)
+  const [showRubric, setShowRubric] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [activeBlueprint, setActiveBlueprint] = useState<OfficialBlueprintDto | null>(null)
@@ -1383,7 +1396,7 @@ export function OfficialBlueprintEditorPanel({
             } else if (archetype === 'AI_ROLEPLAY') {
               next.hasFollowUp = true
               next.maxFollowUpQuestions = '2'
-              next.roleplayRules = { minCues: 2, maxCues: 5 }
+              next.roleplayRules = newConversationRules()
             }
 
             if (archetype === 'ORAL_CLOZE_READ_ALOUD') {
@@ -1619,7 +1632,7 @@ export function OfficialBlueprintEditorPanel({
       }
     }
 
-    const fixedRecording = archetype === 'TEXT_WRITING'
+    const fixedRecording = archetype === 'TEXT_WRITING' || (archetype === 'AI_ROLEPLAY' && !!slot.roleplayRules?.responseMode)
     const maxReRecordings = fixedRecording ? 0 : Number(slot.maxReRecordings)
     if (
       !fixedRecording &&
@@ -1696,10 +1709,12 @@ export function OfficialBlueprintEditorPanel({
       bufferSeconds = parsedBuf
     }
 
-    const effectiveHasFollowUp = meta.forbidsFollowUp ? false : slot.hasFollowUp
+    const freeConversation = archetype === 'AI_ROLEPLAY' && !!slot.roleplayRules?.responseMode
+    const effectiveHasFollowUp = freeConversation || (!meta.forbidsFollowUp && slot.hasFollowUp)
     let maxFollowUp = 0
     if (effectiveHasFollowUp) {
-      const parsedFollowUp = Number(slot.maxFollowUpQuestions)
+      // The legacy slot schema retains a bounded value. New conversations use responseMode.
+      const parsedFollowUp = freeConversation ? 2 : Number(slot.maxFollowUpQuestions)
       if (!Number.isInteger(parsedFollowUp) || parsedFollowUp < 1 || parsedFollowUp > 5) {
         return {
           message: `Số câu hỏi phụ tối đa phải từ 1 đến 5.`,
@@ -1733,7 +1748,7 @@ export function OfficialBlueprintEditorPanel({
       contextSourceGlobalOrderIndex,
       gradingMode: effectiveGradingMode,
       maxReRecordings,
-      allowRecordingPlayback: archetype !== 'TEXT_WRITING' && slot.allowRecordingPlayback,
+      allowRecordingPlayback: !fixedRecording && slot.allowRecordingPlayback,
       maxAudioPlays,
       allowNotepad: meta.supportsNotepad ? slot.allowNotepad : false,
       keepStimulusVisible: meta.supportsKeepStimulusVisible
@@ -2359,7 +2374,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
             difficulty: 'hard',
             hasFollowUp: true,
             maxFollowUpQuestions: '2',
-            roleplayRules: { minCues: 2, maxCues: 5 },
+            roleplayRules: newConversationRules(),
             maxReRecordings: '0',
             allowRecordingPlayback: true,
             rubric: buildInteractiveSpeakingBlueprintRubric(),
@@ -2419,23 +2434,23 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
       {pendingDiscardAction && (
         <FormDialog
           title="Bỏ các thay đổi chưa lưu?"
-          eyebrow="Cảnh báo mất dữ liệu"
           icon={AlertTriangle}
-          size="md"
-          nested={Boolean(previewVersion)}
+          size="sm"
+          nested
+          bodyClassName="bg-white px-5 py-4"
           onClose={() => setPendingDiscardAction(null)}
           footer={
-            <div className="flex items-center justify-end gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#DCE8F2] bg-[#F8FBFD] px-5 py-3">
               <button
                 type="button"
-                className={ds.outlineButton}
+                className={ds.primaryButton}
                 onClick={() => setPendingDiscardAction(null)}
               >
                 Tiếp tục chỉnh sửa
               </button>
               <button
                 type="button"
-                className={ds.primaryButton}
+                className={ds.outlineButton}
                 onClick={() => {
                   const action = pendingDiscardAction
                   setPendingDiscardAction(null)
@@ -2448,8 +2463,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
           }
         >
           <p className="text-sm text-[#1E3A5F]">
-            Khung đề hiện tại đang có chỉnh sửa chưa lưu. Nếu tiếp tục, các thay đổi vừa nhập sẽ bị
-            xóa.
+            Các chỉnh sửa trong khung đề sẽ bị mất.
           </p>
         </FormDialog>
       )}
@@ -2638,13 +2652,15 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
           />
         </div>
       ) : (
+        <>
+        <div ref={rubricWorkspace} className={showRubric ? 'min-h-0 flex-1' : 'hidden'} />
         <form
           onSubmit={(e) => {
             e.preventDefault()
-            void handleSave()
+            if (!showRubric) void handleSave()
           }}
           className={cn(
-            'flex min-h-0 flex-col',
+            showRubric ? 'hidden' : 'flex min-h-0 flex-col',
             '[&_[placeholder]]:placeholder:font-normal [&_[placeholder]]:placeholder:text-slate-500',
             onDismiss
               ? 'flex-1 overflow-y-auto lg:overflow-hidden [@media(max-height:560px)]:overflow-y-auto'
@@ -3101,15 +3117,11 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                           </div>{' '}
                           {renderFieldError(`sec-duration-${section.localId}`)}
                         </div>
-                        <p className={cn(
-                          'flex items-start gap-1.5 text-xs leading-5 sm:col-span-2 sm:mt-1',
-                          section.hasStrictSlotTimers ? 'text-amber-800' : 'text-[#49698C]',
-                        )}>
-                          <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
-                          {section.hasStrictSlotTimers
-                            ? 'Các lượt thi mới dùng chung thời gian của phần. Khi lưu, hệ thống sẽ bỏ cấu hình tính giờ riêng từng câu.'
-                            : 'Các câu dùng chung thời gian của phần. Sinh viên có thể chuyển câu và trả lời ngay.'}
-                        </p>
+                        {section.hasStrictSlotTimers && (
+                          <p className="text-xs text-amber-800 sm:col-span-2">
+                            Khi lưu, các lượt thi mới sẽ dùng chung thời gian của phần.
+                          </p>
+                        )}
                       </div>
 
                       {isVisible && section.slots.some(
@@ -3119,6 +3131,11 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                       ) && (
                         <div className="border-t border-[#DCE8F2] pt-2.5">
                           <BlueprintSectionRubricEditor
+                            workspace={rubricWorkspace}
+                            onWorkspaceChange={(close) => {
+                              setShowRubric(Boolean(close))
+                              onRubricView?.(close)
+                            }}
                             courseId={courseId}
                             sectionLocalId={section.localId}
                             sectionTitle={section.title}
@@ -3310,7 +3327,9 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                         const isMandatoryVoiceOnly =
                           !isTextWriting &&
                           requiresMandatoryVoiceOnly(archetype, effectiveSlotGradingMode)
+                        const freeConversation = archetype === 'AI_ROLEPLAY' && !!slot.roleplayRules?.responseMode
                         const showFollowUpControl =
+                          !freeConversation &&
                           !archMeta.forbidsFollowUp &&
                           (archMeta.supportsFollowUp || slot.hasFollowUp)
                         const showGradingModeSelect =
@@ -3372,12 +3391,6 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                                 <h3 className="text-lg font-bold text-[#0F2854]">
                                   Câu {currentGlobalOrder}
                                 </h3>
-                                <p
-                                  className="truncate text-xs font-medium text-[#486281]"
-                                  title={section.title}
-                                >
-                                  {formatSectionHeading(sectionIndex + 1, section.title)}
-                                </p>
                               </div>
 
                               <div className="flex items-center gap-2">
@@ -3466,7 +3479,6 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                                         ...questionTypes.map((t) => ({
                                           value: t.id,
                                           label: t.name,
-                                          description: t.code || undefined,
                                         })),
                                       ]}
                                       onChange={(v) =>
@@ -3749,7 +3761,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                                               type="number"
                                               min={key === 'count' ? currentPassages : 1}
                                               max={20}
-                                              className={cn(ds.field, compactNumberClass)}
+                                              className={cn(ds.field, compactNumberClass, 'w-24')}
                                               value={inputValue}
                                               placeholder="Đề cũ"
                                               onChange={(event) => {
@@ -4307,6 +4319,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                                             </div>
                                           </div>
                                         )}
+                                        {!freeConversation && <>
                                         {!isMandatoryVoiceOnly ? (
                                           <div>
                                             <label
@@ -4367,7 +4380,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                                                   'slot-re-recordings-' + slot.localId,
                                               )}
                                             >
-                                              Số lần ghi âm lại mỗi{' '}
+                                              {'Số lần ghi âm lại mỗi '}
                                               {archetype === 'ORAL_CLOZE_READ_ALOUD' ? 'từ' : archetype === 'AI_ROLEPLAY' ? 'lượt hội thoại' : 'câu'}
                                             </label>
                                             <input
@@ -4465,6 +4478,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                                           </div>{' '}
                                           {renderFieldError(`slot-buffer-${slot.localId}`)}
                                         </div>
+                                        </>}
                                       </div>
                                       {showFollowUpControl && (
                                         <div className="grid grid-cols-2 items-start gap-3 border-t border-[#D6E4F0] pt-3">
@@ -4551,7 +4565,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                                         'border-t border-[#D6E4F0] pt-3',
                                     )}
                                   >
-                                    {!isTextWriting && (
+                                    {!isTextWriting && !freeConversation && (
                                       <FilterSwitch
                                         formField
                                         checked={slot.allowRecordingPlayback}
@@ -4813,6 +4827,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
             </button>
           </div>
         </form>
+        </>
       )}
 
       {previewVersion && (
@@ -4986,7 +5001,9 @@ export function CourseBlueprintList(props: OfficialBlueprintEditorPanelProps) {
     ? versions.filter((v) => groupOf(v) === groupOf(view)).sort((a, b) => b.version - a.version)
     : []
   const [saving, setSaving] = useState(false)
+  const closeRubric = useRef<(() => void) | null>(null)
   function dismiss() {
+    if (closeRubric.current) return closeRubric.current()
     if (!saving) {
       if (dirty) setDiscard(true)
       else close()
@@ -5018,7 +5035,6 @@ export function CourseBlueprintList(props: OfficialBlueprintEditorPanelProps) {
             ? undefined
             : activeCount + '/' + blueprints.length + ' đang dùng'
         }
-        hint="Thiết lập cấu trúc, thời lượng và phân bổ điểm cho đề thi."
         action={
           <div className="flex flex-wrap items-center gap-2">
             {catalog.visibilitySwitch}
@@ -5240,7 +5256,7 @@ export function CourseBlueprintList(props: OfficialBlueprintEditorPanelProps) {
               : ' · Khung đề thi')
           }
           icon={Layers}
-          size="2xl"
+          size="6xl"
           spacing="custom"
           maxHeight="h-[92dvh] max-h-[92dvh]"
           bodyClassName="flex flex-col overflow-hidden p-0"
@@ -5252,6 +5268,7 @@ export function CourseBlueprintList(props: OfficialBlueprintEditorPanelProps) {
             startInOverview={false}
             selectedVersion={editor}
             onDismiss={dismiss}
+            onRubricView={(close) => { closeRubric.current = close }}
             onSavingChange={setSaving}
             onDirtyChange={track}
             onChanged={() => {

@@ -38,9 +38,7 @@ public static class DependencyInjection
         services.AddSingleton(new OralExamination.Application.Features.OfficialExams.Common.KioskSecurityOptions
         {
             MinimumSupportedVersion = minimumKioskVersion,
-            RequiredVersion = string.IsNullOrWhiteSpace(requiredKioskVersion)
-                ? OralExamination.Application.Features.OfficialExams.Common.KioskSecurityOptions.DefaultRequiredVersion
-                : requiredKioskVersion,
+            RequiredVersion = requiredKioskVersion,
             EnforceMinimumVersion = true,
             EmergencyExitLifetimeSeconds = emergencyExitLifetimeSeconds,
             RequireCheckInPhoto = requireCheckInPhoto
@@ -162,6 +160,10 @@ public static class DependencyInjection
                 client => client.Timeout = System.Threading.Timeout.InfiniteTimeSpan)
             .AddHttpMessageHandler(sp => new ExternalDependencyHttpHandler(sp.GetRequiredService<ExternalDependencyResilience>(), ExternalDependency.OpenAi));
         services.AddTransient<IAiGradingService, OralExamination.Infrastructure.Services.DualModelGradingOrchestrator>();
+        services.AddTransient<IRoleplayDialogueService>(sp =>
+            sp.GetRequiredService<OralExamination.Infrastructure.Services.GeminiAiGradingService>());
+        services.AddTransient<IRoleplayGradingService>(sp =>
+            sp.GetRequiredService<OralExamination.Infrastructure.Services.GeminiAiGradingService>());
         services.AddTransient<IAudioNativeGradingService, OralExamination.Infrastructure.Services.DualModelGradingOrchestrator>();
         services.AddHttpClient<OralExamination.Infrastructure.Services.CloudflareWhisperService>(
                 client => client.Timeout = System.Threading.Timeout.InfiniteTimeSpan)

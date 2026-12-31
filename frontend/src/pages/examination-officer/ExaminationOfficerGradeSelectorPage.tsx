@@ -1,7 +1,7 @@
 import { toast } from '@/components/common/toastStore'
 import { ErrorState } from '@/components/common/ErrorState'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, FileBarChart2, RefreshCw, Users } from 'lucide-react'
+import { ArrowRight, CalendarDays, FileBarChart2, RefreshCw, Users } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { classService } from '@/services/class.service'
 import { officialExamService } from '@/services/officialExam.service'
@@ -13,11 +13,16 @@ import { pickCurrentSemester, sortSemestersNewestFirst } from '@/lib/semester'
 import { courseCodeTone } from '@/lib/courseCodeTone'
 import { EmptyState } from '@/components/common/EmptyState'
 import { FilterDropMenu, type FilterDropMenuOption } from '@/components/common/FilterDropMenu'
+import {
+  getAcademicProgramFilterOptions,
+  matchesAcademicProgram,
+} from '@/components/examination-officer/academicProgramFilters'
 import { ListPagination } from '@/components/common/ListPagination'
 import { SearchField } from '@/components/common/SearchField'
 import { StatusTabs } from '@/components/common/StatusTabs'
 import { formatEoTimeRange, formatRoomLabLabel } from '@/components/examination-officer/eoFormatters'
 import { eoUi } from '@/components/examination-officer/eoUi'
+import { OverdueSlaBadge } from '@/components/examination-officer/OverdueSlaBadge'
 import { ExamCardsSkeleton } from '@/components/examination-officer/PortalVipPrimitives'
 import { userMessage } from '@/lib/userMessage'
 
@@ -114,6 +119,7 @@ export function ExaminationOfficerGradeSelectorPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [semesters, setSemesters] = useState<SemesterOption[]>([])
   const [semesterFilter, setSemesterFilter] = useState<string>('ALL')
+  const [academicProgramFilter, setAcademicProgramFilter] = useState('ALL')
   const [shifts, setShifts] = useState<ExamShift[]>([])
   const [sessions, setSessions] = useState<OfficialExamSession[]>([])
   const [search, setSearch] = useState('')
@@ -277,10 +283,26 @@ export function ExaminationOfficerGradeSelectorPage() {
     [semesters],
   )
 
+  const academicProgramOptions = useMemo(
+    () => getAcademicProgramFilterOptions(sessions),
+    [sessions],
+  )
+
   const semesterScopedShifts = useMemo(() => {
     if (!activeSemester) return shifts
     return shifts.filter((shift) => shiftMatchesSemester(shift, activeSemester, sessionsById))
   }, [activeSemester, sessionsById, shifts])
+
+  const programScopedShifts = useMemo(
+    () =>
+      semesterScopedShifts.filter((shift) => {
+        const session = sessionsById.get(shift.sessionId)
+        return session
+          ? matchesAcademicProgram(session, academicProgramFilter)
+          : academicProgramFilter === 'ALL'
+      }),
+    [academicProgramFilter, semesterScopedShifts, sessionsById],
+  )
 
   const tabCounts = useMemo<GradeTabCounts>(() => {
     const counts: GradeTabCounts = {
@@ -291,17 +313,35 @@ export function ExaminationOfficerGradeSelectorPage() {
       published: 0,
       cancelled: 0,
       other: 0,
-      all: semesterScopedShifts.length,
+      all: programScopedShifts.length,
     }
-    for (const shift of semesterScopedShifts) {
+    for (const shift of programScopedShifts) {
       counts[getGradeCategory(shift)] += 1
     }
     return counts
-  }, [semesterScopedShifts])
+  }, [programScopedShifts])
+
+  const secondaryStatusOptions = useMemo<FilterDropMenuOption[]>(
+    () =>
+      [
+        { value: 'in_progress', label: `Đang thi · ${tabCounts.in_progress}`, count: tabCounts.in_progress },
+        { value: 'scheduled', label: `Đã lên lịch · ${tabCounts.scheduled}`, count: tabCounts.scheduled },
+        { value: 'cancelled', label: `Đã hủy · ${tabCounts.cancelled}`, count: tabCounts.cancelled },
+        { value: 'other', label: `Trạng thái khác · ${tabCounts.other}`, count: tabCounts.other },
+      ]
+        .filter((option) => option.count > 0)
+        .map(({ value, label }) => ({ value, label })),
+    [tabCounts],
+  )
+  const isSecondaryStatusSelected =
+    statusFilter === 'in_progress' ||
+    statusFilter === 'scheduled' ||
+    statusFilter === 'cancelled' ||
+    statusFilter === 'other'
 
   const filteredShifts = useMemo(() => {
     const term = search.trim().toLowerCase()
-    const matched = semesterScopedShifts.filter((shift) => {
+    const matched = programScopedShifts.filter((shift) => {
       const sessionTitle = sessionsById.get(shift.sessionId)?.title ?? ''
       const matchesStatus =
         statusFilter === 'ALL'
@@ -332,7 +372,7 @@ export function ExaminationOfficerGradeSelectorPage() {
       }
       return startB - startA
     })
-  }, [referenceNowMs, search, semesterScopedShifts, sessionsById, statusFilter])
+  }, [programScopedShifts, referenceNowMs, search, sessionsById, statusFilter])
 
   const pageCount = Math.max(1, Math.ceil(filteredShifts.length / SELECTOR_PAGE_SIZE))
   const safePageNumber = Math.min(pageNumber, pageCount)
@@ -361,28 +401,20 @@ export function ExaminationOfficerGradeSelectorPage() {
 
   return (
     <div className={eoUi.page}>
-      <header className={eoUi.pageHeader}>
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className={eoUi.pageTitle}>Chọn ca thi để công bố điểm</h2>
-            <span className={eoUi.bannerPill}>{filteredShifts.length} ca</span>
-          </div>
-          <p className={eoUi.pageSubtitle}>
-            Kiểm tra hậu kiểm, khóa điểm chính thức và xuất biên bản.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => void load()}
-          disabled={loading}
-          className={cn(eoUi.bannerBtnOutline, 'shrink-0')}
-        >
-          <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới
-        </button>
-      </header>
-
       <section className={eoUi.card}>
-        <div className="space-y-3 border-b-[1.5px] border-[#7EAAD6] bg-[#F4F9FD] px-4 py-3.5 sm:px-5">
+        <div className={cn(eoUi.cardHeader, 'space-y-3')}>
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className={eoUi.contentPageIconWrap}>
+                <FileBarChart2 className={eoUi.contentPageIcon} aria-hidden="true" />
+              </span>
+              <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+                <h2 className={eoUi.contentPageTitle}>Chọn ca thi để công bố điểm</h2>
+                <span className={eoUi.contentPagePill}>{filteredShifts.length} ca</span>
+              </div>
+            </div>
+            <p className={eoUi.contentPageSubtitle}>Kiểm tra hậu kiểm, khóa điểm chính thức và xuất biên bản.</p>
+          </div>
           <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
             <div className="relative min-w-0 flex-1">
               <SearchField
@@ -409,71 +441,87 @@ export function ExaminationOfficerGradeSelectorPage() {
                 buttonClassName={eoUi.filterButton}
               />
             ) : null}
+            {academicProgramOptions.length > 1 ? (
+              <FilterDropMenu
+                label="Lọc theo ngành"
+                value={academicProgramFilter}
+                options={academicProgramOptions}
+                onChange={(nextProgramId) => {
+                  setAcademicProgramFilter(nextProgramId)
+                  setPageNumber(1)
+                }}
+                className="w-full shrink-0 sm:w-60"
+                matchTriggerWidth
+                followTrigger
+                wrapOptions
+                buttonClassName={eoUi.filterButton}
+              />
+            ) : null}
+            <button
+              type="button"
+              onClick={() => void load()}
+              disabled={loading}
+              className={cn(eoUi.contentPageActionOutline, 'shrink-0')}
+            >
+              <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới
+            </button>
           </div>
-          <StatusTabs
-            variant="tabs"
-            label="Lọc trạng thái công bố điểm"
-            value={statusFilter}
-            onChange={(nextStatus) => {
-              userPickedTabRef.current = true
-              setStatusFilter(nextStatus)
-              setPageNumber(1)
-            }}
-            options={[
-              {
-                value: 'ready_to_publish',
-                label: 'Chờ công bố',
-                count: tabCounts.ready_to_publish,
-                dotClass: 'bg-amber-500',
-              },
-              {
-                value: 'post_review',
-                label: 'Chờ hậu kiểm',
-                count: tabCounts.post_review,
-                dotClass: 'bg-sky-600',
-              },
-              {
-                value: 'in_progress',
-                label: 'Đang thi',
-                count: tabCounts.in_progress,
-                dotClass: 'bg-[#1C4D8D]',
-              },
-              {
-                value: 'scheduled',
-                label: 'Đã lên lịch',
-                count: tabCounts.scheduled,
-                dotClass: 'bg-slate-500',
-              },
-              {
-                value: 'published',
-                label: 'Đã công bố',
-                count: tabCounts.published,
-                dotClass: 'bg-emerald-600',
-              },
-              {
-                value: 'cancelled',
-                label: 'Đã hủy',
-                count: tabCounts.cancelled,
-                dotClass: 'bg-rose-600',
-              },
-              ...(tabCounts.other > 0
-                ? [
-                    {
-                      value: 'other' as const,
-                      label: 'Trạng thái khác',
-                      count: tabCounts.other,
-                      dotClass: 'bg-slate-400',
-                    },
-                  ]
-                : []),
-              {
-                value: 'ALL',
-                label: 'Tất cả',
-                count: tabCounts.all,
-                dotClass: 'bg-[#1C4D8D]',
-              },
-            ]}
-          />
+        </div>
+        <div className="flex flex-wrap items-center gap-2 border-b border-[#CBD8E6] bg-white px-4 py-2 sm:px-5">
+          <div className="min-w-0 flex-1">
+            <StatusTabs
+              variant="tabs"
+              label="Lọc trạng thái công bố điểm"
+              value={isSecondaryStatusSelected ? 'ALL' : statusFilter}
+              onChange={(nextStatus) => {
+                userPickedTabRef.current = true
+                setStatusFilter(nextStatus)
+                setPageNumber(1)
+              }}
+              options={[
+                {
+                  value: 'ready_to_publish',
+                  label: 'Chờ công bố',
+                  count: tabCounts.ready_to_publish,
+                  dotClass: 'bg-amber-500',
+                },
+                {
+                  value: 'post_review',
+                  label: 'Chờ hậu kiểm',
+                  count: tabCounts.post_review,
+                  dotClass: 'bg-sky-600',
+                },
+                {
+                  value: 'published',
+                  label: 'Đã công bố',
+                  count: tabCounts.published,
+                  dotClass: 'bg-emerald-600',
+                },
+                {
+                  value: 'ALL',
+                  label: 'Tất cả',
+                  count: tabCounts.all,
+                  dotClass: 'bg-[#1C4D8D]',
+                },
+              ]}
+            />
+          </div>
+          {secondaryStatusOptions.length > 0 ? (
+            <FilterDropMenu
+              label="Trạng thái khác"
+              value={isSecondaryStatusSelected ? statusFilter : ''}
+              options={secondaryStatusOptions}
+              onChange={(nextStatus) => {
+                userPickedTabRef.current = true
+                setStatusFilter(nextStatus as GradeCategory)
+                setPageNumber(1)
+              }}
+              className="w-full shrink-0 sm:w-52"
+              buttonClassName={eoUi.filterButton}
+              matchTriggerWidth
+              followTrigger
+            />
+          ) : null}
         </div>
 
 
@@ -527,8 +575,8 @@ export function ExaminationOfficerGradeSelectorPage() {
                   <div className={eoUi.softCardAccentLine} />
                 </div>
                 <div className="relative z-10 flex min-w-0 flex-1 flex-col p-4">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
+                  <div className="flex min-w-0 items-center justify-between gap-2">
+                    <div className="min-w-0 flex-1">
                       {courseCode ? (
                         <span
                           className={cn(
@@ -539,27 +587,40 @@ export function ExaminationOfficerGradeSelectorPage() {
                           {courseCode}
                         </span>
                       ) : null}
-                      <h3 className="mt-2 truncate text-[15px] font-bold text-[#0F2854]">
-                        {shift.shiftName || shift.id}
-                      </h3>
-                      {sessionTitle ? (
-                        <p className="mt-0.5 truncate text-xs font-semibold text-[#1C4D8D]">
-                          {sessionTitle}
-                        </p>
-                      ) : null}
                     </div>
                     <span className={`${pubBadge.className} shrink-0`}>{pubBadge.label}</span>
                   </div>
-                  <p className="mt-3 text-xs text-[#416084] tabular-nums">
-                    <strong className="font-semibold text-[#0F2854]">
-                      {formatRoomLabLabel(shift.roomLab)}
-                    </strong>{' '}
-                    · {formatEoTimeRange(shift.startTime, shift.endTime)}
-                  </p>
-                  <div className="mt-2 flex items-center gap-1.5 text-xs font-medium text-[#416084]">
-                    <Users className="size-3.5 shrink-0 text-[#0E6B84]" aria-hidden="true" />
-                    <span className="tabular-nums">{assignedCount} thí sinh đã xếp</span>
+                  <h3
+                    className="mt-2 min-h-10 line-clamp-2 text-[15px] leading-5 font-bold text-[#0F2854]"
+                    title={shift.shiftName || shift.id}
+                  >
+                    {shift.shiftName || shift.id}
+                  </h3>
+                  {sessionTitle ? (
+                    <p className="mt-0.5 truncate text-xs font-medium text-[#526D8F]" title={sessionTitle}>
+                      {sessionTitle}
+                    </p>
+                  ) : null}
+                  <OverdueSlaBadge
+                    isOverdue={shift.isOverdueSla}
+                    pendingHours={shift.pendingHours}
+                    className="mt-2 self-start"
+                  />
+                  <div className="mt-3 flex min-w-0 items-center justify-between gap-2 text-xs text-[#416084]">
+                    <p className="min-w-0 truncate">
+                      <strong className="font-semibold text-[#0F2854]">
+                        {formatRoomLabLabel(shift.roomLab)}
+                      </strong>
+                    </p>
+                    <div className="flex shrink-0 items-center gap-1.5 font-medium">
+                      <Users className="size-3.5 text-[#0E6B84]" aria-hidden="true" />
+                      <span className="tabular-nums">{assignedCount} thí sinh đã xếp</span>
+                    </div>
                   </div>
+                  <p className="mt-1.5 flex items-center gap-1.5 text-xs text-[#416084] tabular-nums">
+                    <CalendarDays className="size-3.5 shrink-0 text-[#0E6B84]" aria-hidden="true" />
+                    <span>{formatEoTimeRange(shift.startTime, shift.endTime)}</span>
+                  </p>
                   <div className="mt-auto pt-3">
                     <Link
                       to={`/examination-officer/grades/${shift.id}`}

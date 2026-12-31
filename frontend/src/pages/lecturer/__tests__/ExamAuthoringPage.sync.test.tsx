@@ -205,4 +205,63 @@ describe('ExamAuthoringPage DRAFT vs NEEDS_REVISION sync', () => {
       ).toBeInTheDocument(),
     )
   })
+
+  it('shows outdated blueprint assignments as closed instead of overdue after the active blueprint changes', async () => {
+    vi.mocked(examPreparationService.list).mockResolvedValue([
+      {
+        id: 'prep-1',
+        sessionId: 'session-1',
+        title: 'Đợt thi PRN231',
+        courseId: 'c-1',
+        courseCode: 'PRN231',
+        semesterId: 'semester-1',
+        semesterCode: 'FA26',
+        examStructureId: 'bp-v1',
+        activeCourseBlueprintId: 'bp-v2',
+        activeCourseBlueprintVersion: 2,
+        isUsingOutdatedBlueprint: true,
+        status: 'IN_PROGRESS',
+        requiredSetCount: 1,
+        approvedSetCount: 0,
+        handedOverSetCount: 0,
+        deadline: '2020-01-01T00:00:00Z',
+        requestedAt: '2019-12-01T00:00:00Z',
+        handedOverAt: null,
+        notes: null,
+        assignments: [
+          {
+            id: 'assignment-old',
+            lecturerId: 'lec-1',
+            lecturerName: 'Giảng viên 1',
+            structureId: 'bp-v1',
+            sessionId: 'session-1',
+            courseId: 'c-1',
+            setCount: 1,
+            deadline: '2020-01-01T00:00:00Z',
+            notes: null,
+            assignedAt: '2019-12-01T00:00:00Z',
+            blueprint: { name: 'Khung v1', version: 1 },
+            draft: 0,
+            pending: 0,
+            needsRevision: 0,
+            rejected: 0,
+            approved: 0,
+            handedOver: 0,
+          },
+        ],
+      },
+    ] as never)
+
+    render(
+      <MemoryRouter initialEntries={['/lecturer/exam-authoring']}>
+        <Routes>
+          <Route path="/lecturer/exam-authoring" element={<ExamAuthoringPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByRole('heading', { name: 'Đã đóng' })).toBeInTheDocument()
+    expect(screen.getByText('Đợt thi PRN231')).toBeInTheDocument()
+    expect(screen.queryByText(/quá hạn/i)).toBeNull()
+  })
 })

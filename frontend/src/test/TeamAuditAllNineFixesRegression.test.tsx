@@ -61,7 +61,7 @@ describe('TeamAudit all 9 fixes FE regressions', () => {
     expect(attendanceRoles).not.toContain('Student')
   })
 
-  it('Fix #3: releases close block after shiftEnd + 120s grace for stale sync tickets but keeps open incidents/HOLD blocked', () => {
+  it('Fix #3: releases close block after shiftEnd + 120s grace for sync, HOLD and open incidents', () => {
     const shiftEnd = '2026-12-22T09:00:00Z'
     const endMs = Date.parse(shiftEnd)
     const staleRow = buildTicket()
@@ -71,14 +71,27 @@ describe('TeamAudit all 9 fixes FE regressions', () => {
     expect(isRecoveryTicketBlockingClose(staleRow, shiftEnd, endMs + 120_001)).toBe(false)
     expect(getShiftCloseBlockReason([staleRow], shiftEnd, endMs + 120_001)).toBe('')
 
-    // Compensated deadline > shiftEnd must still block until examDeadlineUtc + 120s
+    // A ticket deadline cannot extend the shift. Only use it if the shift end is unavailable.
     const compensatedRow = buildTicket({ examDeadlineUtc: '2026-12-22T09:05:00Z' })
-    expect(isRecoveryTicketBlockingClose(compensatedRow, shiftEnd, endMs + 360_000)).toBe(true)
-    expect(isRecoveryTicketBlockingClose(compensatedRow, shiftEnd, endMs + 420_001)).toBe(false)
+    expect(isRecoveryTicketBlockingClose(compensatedRow, shiftEnd, endMs + 120_001)).toBe(false)
+    expect(isRecoveryTicketBlockingClose(compensatedRow, null, endMs + 420_000)).toBe(true)
+    expect(isRecoveryTicketBlockingClose(compensatedRow, null, endMs + 420_001)).toBe(false)
 
-    // HOLD or OPEN incident still blocks even hours after shift end
+    const beforeFirstSync = buildTicket({
+      lastSyncAt: null,
+      pendingCount: 0,
+      compensatedSeconds: 180,
+      examDeadlineUtc: '2026-12-22T09:03:00Z',
+    })
+    expect(isRecoveryTicketBlockingClose(beforeFirstSync, shiftEnd, endMs)).toBe(true)
+    expect(isRecoveryTicketBlockingClose(beforeFirstSync, shiftEnd, endMs + 120_000)).toBe(true)
+    expect(isRecoveryTicketBlockingClose(beforeFirstSync, shiftEnd, endMs + 120_001)).toBe(false)
+    expect(isRecoveryTicketBlockingClose({ ...beforeFirstSync, status: 'SUBMITTED' }, shiftEnd, endMs)).toBe(false)
+    expect(isRecoveryTicketBlockingClose({ ...compensatedRow, compensatedSeconds: 0 }, shiftEnd, endMs + 120_001)).toBe(false)
+
     const holdRow = buildTicket({ resumeState: 'HOLD' })
-    expect(isRecoveryTicketBlockingClose(holdRow, shiftEnd, endMs + 7_200_000)).toBe(true)
+    expect(isRecoveryTicketBlockingClose(holdRow, shiftEnd, endMs + 120_000)).toBe(true)
+    expect(isRecoveryTicketBlockingClose(holdRow, shiftEnd, endMs + 120_001)).toBe(false)
 
     const openIncidentRow = buildTicket({
       incidents: [
@@ -92,7 +105,8 @@ describe('TeamAudit all 9 fixes FE regressions', () => {
         },
       ],
     })
-    expect(isRecoveryTicketBlockingClose(openIncidentRow, shiftEnd, endMs + 7_200_000)).toBe(true)
+    expect(isRecoveryTicketBlockingClose(openIncidentRow, shiftEnd, endMs + 120_000)).toBe(true)
+    expect(isRecoveryTicketBlockingClose(openIncidentRow, shiftEnd, endMs + 120_001)).toBe(false)
   })
 
   it('Fix #9c: rejects weak passwords missing any of the 5 criteria on ChangePasswordPage', () => {

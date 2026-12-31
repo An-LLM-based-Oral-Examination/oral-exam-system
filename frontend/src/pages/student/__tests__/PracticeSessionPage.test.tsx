@@ -6,7 +6,8 @@ import { practiceService } from '@/services/practice.service'
 import { storageService } from '@/services/storage.service'
 import { toast } from '@/components/common/toastStore'
 import { clearPracticeRuntimes, loadPracticeRuntime, savePracticeRuntime } from '@/utils/practiceSessionStorage'
-import type { PracticeAnswerDetail, PracticeSessionDetail } from '@/types/practice.types'
+import { expandPracticeQuestions } from '@/lib/practiceEnglish'
+import type { PracticeAnswerDetail, PracticeQuestion, PracticeSessionDetail } from '@/types/practice.types'
 import type { PracticeGradingError, PracticeHubStatus } from '@/hooks/useSignalR'
 
 const STUDENT_ID = '00000000-0000-4000-8000-000000000002'
@@ -323,7 +324,7 @@ describe('PracticeSessionPage M3 fixes', () => {
     fireEvent.click(screen.getByRole('button', { name: /Bắt đầu ghi âm/i }))
     await waitFor(() => expect(mockRecorderState.startRecording).toHaveBeenCalledTimes(1))
 
-    fireEvent.click(screen.getByRole('button', { name: /Dừng ghi âm/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /Dừng ghi âm/i }))
 
     const confirmBtn = await screen.findByRole('button', { name: /Xác nhận nộp ngay/i })
     expect(confirmBtn).toBeEnabled()
@@ -352,7 +353,7 @@ describe('PracticeSessionPage M3 fixes', () => {
       mockRecorderState.onSegment?.(new Blob([new Uint8Array(2500)], { type: 'audio/webm' }), 1)
     })
 
-    fireEvent.click(screen.getByRole('button', { name: /Dừng ghi âm/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /Dừng ghi âm/i }))
 
     const bufferTextarea = await screen.findByLabelText(/Bản trả lời của bạn/i)
     expect((bufferTextarea as HTMLTextAreaElement).value).toBe(
@@ -379,7 +380,7 @@ describe('PracticeSessionPage M3 fixes', () => {
       mockRecorderState.onSegment?.(new Blob([new Uint8Array(2500)], { type: 'audio/webm' }), 0)
     })
 
-    fireEvent.click(screen.getByRole('button', { name: /Dừng ghi âm/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /Dừng ghi âm/i }))
 
     const bufferTextarea = await screen.findByLabelText(/Bản trả lời của bạn/i)
     expect((bufferTextarea as HTMLTextAreaElement).value).toBe(
@@ -406,7 +407,7 @@ describe('PracticeSessionPage M3 fixes', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Bắt đầu ghi âm/i }))
     await waitFor(() => expect(mockRecorderState.startRecording).toHaveBeenCalledTimes(1))
-    fireEvent.click(screen.getByRole('button', { name: /Dừng ghi âm/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /Dừng ghi âm/i }))
 
     await waitFor(() => {
       expect(storageService.uploadPracticeAudio).toHaveBeenCalled()
@@ -1174,7 +1175,7 @@ describe('PracticeSessionPage M3 fixes', () => {
     act(() => {
       mockRecorderState.onSegment?.(new Blob([new Uint8Array(2500)], { type: 'audio/webm' }), 0)
     })
-    fireEvent.click(screen.getByRole('button', { name: /Dừng ghi âm/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /Dừng ghi âm/i }))
 
     await waitFor(() => {
       expect(storageService.uploadPracticeAudio).toHaveBeenCalledWith(
@@ -1300,7 +1301,7 @@ describe('PracticeSessionPage M3 fixes', () => {
     // While transcribing, clicking outer backdrop must NOT open stop confirmation
     fireEvent.click(screen.getByRole('button', { name: /Bắt đầu ghi âm/i }))
     await waitFor(() => expect(mockRecorderState.startRecording).toHaveBeenCalledTimes(1))
-    fireEvent.click(screen.getByRole('button', { name: /Dừng ghi âm/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /Dừng ghi âm/i }))
     await waitFor(() => expect(storageService.uploadPracticeAudio).toHaveBeenCalledTimes(1))
 
     fireEvent.mouseDown(outerBackdrop)
@@ -1584,5 +1585,132 @@ describe('PracticeSessionPage M3 fixes', () => {
       'Nội dung ghi âm nháp của câu 1 chưa nộp.',
     )
     expect(transcriptInput.closest('.hidden')).toBeNull()
+  })
+
+  describe('CT-3 Tiếng Anh', () => {
+    const ITEM_1 = '66666666-6666-4666-8666-666666666661'
+    const ITEM_2 = '66666666-6666-4666-8666-666666666662'
+    const items = [
+      { id: ITEM_1, orderIndex: 1, promptText: 'Ý thứ nhất', internalWeight: 1 },
+      { id: ITEM_2, orderIndex: 2, promptText: 'Ý thứ hai', internalWeight: 1 },
+    ]
+
+    function setupEnglish(archetypeCode: string, extra: Partial<PracticeQuestion> = {}, voiceOnly = false) {
+      setupRuntime()
+      const base = loadPracticeRuntime(SESSION_ID)!
+      const parent = {
+        ...base.questions[0],
+        content: 'Ngữ liệu tiếng Anh',
+        archetypeCode,
+        ...extra,
+      } as PracticeQuestion
+      savePracticeRuntime({
+        ...base,
+        config: { ...base.config, courseCode: 'ENT104' },
+        questions: expandPracticeQuestions([parent]),
+        draftAnswerMode: 'text',
+      })
+      vi.mocked(practiceService.getSession).mockResolvedValue({
+        ...buildSessionDetail(),
+        courseCode: 'ENT104',
+        ...(voiceOnly ? { examInputMode: 'VoiceOnly' } : {}),
+        questions: [parent],
+      } as PracticeSessionDetail)
+    }
+
+    it.each([false, true])('nộp Điền khuyết cả đoạn bằng văn bản (VoiceOnly: %s)', async (voiceOnly) => {
+      setupEnglish('ORAL_CLOZE_READ_ALOUD', { items }, voiceOnly)
+      renderPracticeSession()
+      fireEvent.change(await screen.findByLabelText('Ô trống 1'), { target: { value: 'cat' } })
+      fireEvent.change(screen.getByLabelText('Ô trống 2'), { target: { value: 'dog' } })
+      fireEvent.click(screen.getByRole('button', { name: /Gửi câu trả lời/i }))
+      await waitFor(() =>
+        expect(practiceService.submitAnswer).toHaveBeenCalledWith(
+          SESSION_ID,
+          expect.objectContaining({
+            questionId: QUESTION_ID,
+            questionItemId: null,
+            inputModality: 'TEXT',
+            answerText: '(1) cat; (2) dog',
+          }),
+        ),
+      )
+    })
+
+    it('ép bài viết luận dùng văn bản', async () => {
+      setupEnglish('TEXT_WRITING', {}, true)
+      renderPracticeSession()
+      fireEvent.change(await screen.findByLabelText(/Nhập câu trả lời bằng văn bản/i), {
+        target: { value: 'This is a short essay about cities.' },
+      })
+      expect(screen.queryByRole('button', { name: /Bắt đầu ghi âm/i })).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: /Gửi câu trả lời/i }))
+      await waitFor(() =>
+        expect(practiceService.submitAnswer).toHaveBeenCalledWith(
+          SESSION_ID,
+          expect.objectContaining({ questionId: QUESTION_ID, questionItemId: null, inputModality: 'TEXT' }),
+        ),
+      )
+    })
+
+    it('nộp ý con bằng giọng nói với đúng ID câu cha và ID ý, rồi sang ý kế tiếp', async () => {
+      setupEnglish('STIMULUS_MULTI_ORAL', { items })
+      vi.mocked(storageService.uploadPracticeAudio).mockResolvedValue({ transcript: 'Yes, I do.' })
+      renderPracticeSession()
+      expect(await screen.findByText('Ý thứ nhất')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: /Bắt đầu ghi âm/i }))
+      await waitFor(() => expect(mockRecorderState.startRecording).toHaveBeenCalledTimes(1))
+      fireEvent.click(await screen.findByRole('button', { name: /Dừng ghi âm/i }))
+      fireEvent.click(await screen.findByRole('button', { name: /Xác nhận nộp ngay/i }))
+      await waitFor(() =>
+        expect(practiceService.submitAnswer).toHaveBeenCalledWith(
+          SESSION_ID,
+          expect.objectContaining({ questionId: QUESTION_ID, questionItemId: ITEM_1, inputModality: 'VOICE' }),
+        ),
+      )
+
+      // Có điểm ý 1 thì sang ý 2 của cùng ngữ liệu, không xin câu mới từ máy chủ.
+      const detail = await practiceService.getSession(SESSION_ID)
+      vi.mocked(practiceService.getSession).mockResolvedValue({
+        ...detail,
+        answers: [
+          {
+            answerId: ANSWER_ID,
+            questionId: QUESTION_ID,
+            questionItemId: ITEM_1,
+            inputModality: 'VOICE',
+            answerText: 'Yes, I do.',
+            isFollowUp: false,
+            parentAnswerId: null,
+            status: 'graded',
+            totalScore: 9,
+            feedback: 'Tốt.',
+            confidenceScore: 0.95,
+            isSuspicious: false,
+            criteriaScores: [],
+          } as unknown as PracticeAnswerDetail,
+        ],
+      })
+      fireEvent.click(await screen.findByRole('button', { name: /Câu chính tiếp theo/i }, { timeout: 8_000 }))
+      expect(await screen.findByText('Ý thứ hai')).toBeInTheDocument()
+      expect(practiceService.getNextQuestion).not.toHaveBeenCalled()
+    }, 15_000)
+
+    it('cho tải lại audio bài nghe khi link hết hạn', async () => {
+      const audioPreviewUrl = 'https://media.example.com/a.mp3?X-Amz-Signature=old'
+      setupEnglish('STIMULUS_MULTI_ORAL', { items, audioPreviewUrl })
+      renderPracticeSession()
+      const audio = await screen.findByLabelText('Audio bài nghe')
+      expect(audio).toHaveAttribute('src', audioPreviewUrl)
+      const fresh = audioPreviewUrl.replace('old', 'new')
+      const detail = await practiceService.getSession(SESSION_ID)
+      vi.mocked(practiceService.getSession).mockResolvedValue({
+        ...detail,
+        questions: detail.questions.map((question) => ({ ...question, audioPreviewUrl: fresh })),
+      })
+      fireEvent.error(audio)
+      fireEvent.click(await screen.findByRole('button', { name: 'Tải lại audio' }))
+      await waitFor(() => expect(screen.getByLabelText('Audio bài nghe')).toHaveAttribute('src', fresh))
+    })
   })
 })

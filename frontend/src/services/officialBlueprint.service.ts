@@ -101,6 +101,12 @@ function normalizeBlueprintRubric(value: unknown): BlueprintRubricDto | null {
   }
 }
 
+function readResponseMode(value: unknown) {
+  if (value == null) return null
+  if (value === 'TEXT_ONLY' || value === 'AUDIO_ONLY' || value === 'AUDIO_AND_TEXT') return value
+  throw new Error('Không nhận diện được chế độ phản hồi của AI trong khung đề.')
+}
+
 function normalizeBlueprintSlot(value: unknown): OfficialBlueprintSlotDto {
   const record = requireRecord(value, 'Dữ liệu vị trí câu hỏi trong khung đề không hợp lệ.')
   const rawItemGroups = Array.isArray(record.itemGroups) ? record.itemGroups : null
@@ -149,6 +155,7 @@ function normalizeBlueprintSlot(value: unknown): OfficialBlueprintSlotDto {
         ? {
             minCues: readNumber(record.roleplayRules as Record<string, unknown>, 'minCues') ?? 0,
             maxCues: readNumber(record.roleplayRules as Record<string, unknown>, 'maxCues') ?? 10,
+            responseMode: readResponseMode(field(record.roleplayRules as Record<string, unknown>, 'responseMode')),
           }
         : null,
     questionTypeName: readString(record, 'questionTypeName') ?? '',

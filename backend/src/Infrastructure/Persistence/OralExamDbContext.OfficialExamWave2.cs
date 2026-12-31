@@ -177,12 +177,13 @@ public partial class OralExamDbContext
         {
             entity.ToTable("exam_question_submissions", t =>
             {
+                t.HasCheckConstraint("ck_exam_question_submissions_roleplay", "(roleplay_response_mode IS NULL OR roleplay_response_mode IN ('TEXT_ONLY','AUDIO_ONLY','AUDIO_AND_TEXT')) AND roleplay_playback_state IN ('NOT_PLAYED','PLAYING','COMPLETED')");
                 t.HasCheckConstraint(
                     "ck_exam_question_submissions_follow_up_index",
-                    "follow_up_index >= 0 AND follow_up_index <= 5");
+                    "follow_up_index >= 0 AND (follow_up_index <= 5 OR roleplay_response_mode IS NOT NULL)");
                 t.HasCheckConstraint(
                     "ck_exam_question_submissions_follow_up_consistency",
-                    "(is_follow_up = false AND parent_submission_id IS NULL AND follow_up_index = 0 AND follow_up_prompt IS NULL) OR (is_follow_up = true AND parent_submission_id IS NOT NULL AND follow_up_index >= 1 AND follow_up_index <= 5 AND follow_up_prompt IS NOT NULL AND btrim(follow_up_prompt) <> '')");
+                    "(is_follow_up = false AND parent_submission_id IS NULL AND follow_up_index = 0 AND follow_up_prompt IS NULL) OR (is_follow_up = true AND parent_submission_id IS NOT NULL AND follow_up_index >= 1 AND follow_up_prompt IS NOT NULL AND btrim(follow_up_prompt) <> '')");
                 t.HasCheckConstraint(
                     "ck_exam_question_submissions_transcript_edit_ratio",
                     "transcript_edit_ratio IS NULL OR (transcript_edit_ratio >= 0 AND transcript_edit_ratio <= 1)");
@@ -191,13 +192,20 @@ public partial class OralExamDbContext
                     "follow_up_generation_status IS NULL OR follow_up_generation_status IN ('PROCESSING', 'GENERATED', 'SKIPPED_SYSTEM_ERROR', 'SKIPPED_NO_FOLLOWUP')");
                 t.HasCheckConstraint(
                     "ck_exam_question_submissions_follow_up_compensated_seconds",
-                    "follow_up_compensated_seconds >= 0 AND follow_up_compensated_seconds <= 27");
+                    "follow_up_compensated_seconds >= 0 AND (roleplay_response_mode IS NOT NULL OR follow_up_compensated_seconds <= 27)");
             });
 
             entity.Property(e => e.IsFollowUp).HasColumnName("is_follow_up").HasDefaultValue(false).IsRequired();
             entity.Property(e => e.ParentSubmissionId).HasColumnName("parent_submission_id");
             entity.Property(e => e.FollowUpIndex).HasColumnName("follow_up_index").HasDefaultValue(0).IsRequired();
             entity.Property(e => e.FollowUpPrompt).HasColumnName("follow_up_prompt");
+            entity.Property(e => e.RoleplayResponseMode).HasColumnName("roleplay_response_mode").HasMaxLength(16);
+            entity.Property(e => e.GeneratedFollowUpAudioObjectKey).HasColumnName("generated_follow_up_audio_object_key").HasMaxLength(512);
+            entity.Property(e => e.RoleplayRetryAttempts).HasColumnName("roleplay_retry_attempts").HasDefaultValue(0);
+            entity.Property(e => e.PendingRoleplayPrompt).HasColumnName("pending_roleplay_prompt");
+            entity.Property(e => e.RoleplaySpeakSlowly).HasColumnName("roleplay_speak_slowly").HasDefaultValue(false);
+            entity.Property(e => e.RoleplayPlaybackState).HasColumnName("roleplay_playback_state").HasMaxLength(16).HasDefaultValue("NOT_PLAYED");
+            entity.Property(e => e.RoleplayAudioAttemptedAt).HasColumnName("roleplay_audio_attempted_at");
             entity.Property(e => e.GeneratedFollowUpPrompt).HasColumnName("generated_follow_up_prompt");
             entity.Property(e => e.FollowUpGenerationStatus).HasColumnName("follow_up_generation_status").HasMaxLength(32);
             entity.Property(e => e.FollowUpCorrelationId).HasColumnName("follow_up_correlation_id");

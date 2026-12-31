@@ -40,6 +40,8 @@ import {
 import { EmptyState } from '@/components/common/EmptyState'
 import { toast } from '@/components/common/toastStore'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
+import { courseQuestionTypeService } from '@/services/courseQuestionType.service'
+import type { CourseQuestionTypeDto } from '@/types/mf04V3.types'
 import { EditQuestionDraftDialog } from '@/components/question/EditQuestionDraftDialog'
 import { QuestionDetailContent } from '@/components/question/QuestionDetailContent'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
@@ -375,6 +377,23 @@ export function QuestionStudioPage() {
     const course = id ? courseById.get(id) : undefined
     return isLanguageCourse(code || course?.code, program ?? course?.academicProgramCode)
   }
+  const [courseTypes, setCourseTypes] = useState<{ courseId: string; items: CourseQuestionTypeDto[] } | null>(null)
+  const filterCourseId = filters.courseId
+  useEffect(() => {
+    if (!filterCourseId) return
+    const controller = new AbortController()
+    void courseQuestionTypeService
+      .list(filterCourseId, false, controller.signal)
+      .then((items) => {
+        if (!controller.signal.aborted) setCourseTypes({ courseId: filterCourseId, items })
+      })
+      .catch(() => {
+        /* chỉ ẩn bộ lọc loại câu nếu API lỗi */
+      })
+    return () => controller.abort()
+  }, [filterCourseId])
+  const questionTypeOptions = filterCourseId && courseTypes?.courseId === filterCourseId ? courseTypes.items : []
+
   const needsCoursesForBank = workspace === 'bank' && !filters.courseId
   const bankCourses = needsCoursesForBank && coursesReady ? courses : null
 
@@ -509,6 +528,7 @@ export function QuestionStudioPage() {
           submittedBy: user.id,
           courseId: filters.courseId,
           bloomLevel: filters.bloomLevel,
+          questionTypeId: filters.questionTypeId,
           search: appliedSearch.trim() || undefined,
           pageNumber: 1,
           pageSize: 1,
@@ -548,6 +568,7 @@ export function QuestionStudioPage() {
     appliedSearch,
     filters.bloomLevel,
     filters.courseId,
+    filters.questionTypeId,
     filters.usageScope,
     reloadKey,
     user?.id,
@@ -592,6 +613,8 @@ export function QuestionStudioPage() {
       ...current,
       [key]: value || undefined,
       ...(key === 'courseId' && languageCourse(value) ? { bloomLevel: undefined, difficulty: undefined } : {}),
+      // Loại câu thuộc riêng từng môn nên bỏ lọc khi đổi môn.
+      ...(key === 'courseId' ? { questionTypeId: undefined } : {}),
     }))
     setSelectedIds(new Set())
     setSelectedReviewIds(new Set())
@@ -1131,6 +1154,20 @@ export function QuestionStudioPage() {
                 emptyText={isDepartmentWorkspace ? 'Chưa có môn trong kỳ hiện tại' : 'Chưa có môn phân công'}
                 className={cn(ds.filterCourse, 'w-full min-w-0 sm:w-56')}
               />
+              {questionTypeOptions.length > 0 && (
+                <FilterDropMenu
+                  label="Lọc theo loại câu"
+                  value={filters.questionTypeId ?? ''}
+                  onChange={(value) => updateFilter('questionTypeId', value)}
+                  options={[
+                    { value: '', label: 'Tất cả loại câu' },
+                    ...questionTypeOptions.map((type) => ({ value: type.id, label: type.name })),
+                  ]}
+                  className={cn(ds.filterFlow, 'min-w-0')}
+                  menuMinWidth={ds.filterMenuMinWidth}
+                  wrapOptions
+                />
+              )}
               {!languageCourse(filters.courseId) && (
                 <FilterDropMenu
                   label="Lọc theo bậc Bloom"
@@ -1407,6 +1444,12 @@ export function QuestionStudioPage() {
                         <span className="inline-flex items-center rounded-full border border-[#9EB7D2] bg-[#E7F3FB] px-2 py-0.5 text-xs font-bold text-[#1C4D8D]">
                           {question.questionTypeName}
                         </span>
+                      )}
+                      {(question.itemCount ?? 0) > 0 && (
+                        <span className="text-xs font-semibold text-[#416084]">{question.itemCount} ý</span>
+                      )}
+                      {question.hasAudio && (
+                        <span className="text-xs font-semibold text-[#416084]">Có bài nghe</span>
                       )}
                       <StatusBadge status={question.approvalStatus} />
                       {workspace === 'review' ? (

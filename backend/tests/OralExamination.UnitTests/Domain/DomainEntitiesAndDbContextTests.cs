@@ -364,10 +364,10 @@ public class DomainEntitiesAndDbContextTests
         var examSubmissionType = model.FindEntityType(typeof(ExamQuestionSubmission))!;
         examSubmissionType.GetCheckConstraints()
             .FirstOrDefault(c => c.Name == "ck_exam_question_submissions_follow_up_index")?.Sql
-            .Should().Be("follow_up_index >= 0 AND follow_up_index <= 5");
+            .Should().Be("follow_up_index >= 0 AND (follow_up_index <= 5 OR roleplay_response_mode IS NOT NULL)");
         examSubmissionType.GetCheckConstraints()
             .FirstOrDefault(c => c.Name == "ck_exam_question_submissions_follow_up_consistency")?.Sql
-            .Should().Be("(is_follow_up = false AND parent_submission_id IS NULL AND follow_up_index = 0 AND follow_up_prompt IS NULL) OR (is_follow_up = true AND parent_submission_id IS NOT NULL AND follow_up_index >= 1 AND follow_up_index <= 5 AND follow_up_prompt IS NOT NULL AND btrim(follow_up_prompt) <> '')");
+            .Should().Be("(is_follow_up = false AND parent_submission_id IS NULL AND follow_up_index = 0 AND follow_up_prompt IS NULL) OR (is_follow_up = true AND parent_submission_id IS NOT NULL AND follow_up_index >= 1 AND follow_up_prompt IS NOT NULL AND btrim(follow_up_prompt) <> '')");
         examSubmissionType.GetCheckConstraints()
             .FirstOrDefault(c => c.Name == "ck_exam_question_submissions_transcript_edit_ratio")?.Sql
             .Should().Be("transcript_edit_ratio IS NULL OR (transcript_edit_ratio >= 0 AND transcript_edit_ratio <= 1)");
@@ -376,7 +376,12 @@ public class DomainEntitiesAndDbContextTests
         var allCheckConstraints = model.GetEntityTypes()
             .SelectMany(e => e.GetCheckConstraints())
             .ToList();
-        allCheckConstraints.Count.Should().Be(136, "the model includes the CT-1 English practice bank, input modality, and in-class allocation constraints");
+        allCheckConstraints.Count.Should().Be(137, "the model includes the time-based roleplay constraint");
+        var roleplay = model.FindEntityType(typeof(ExamQuestionSubmission))!.GetCheckConstraints()
+            .Single(c => c.Name == "ck_exam_question_submissions_roleplay");
+        roleplay.Sql.Should().Contain("roleplay_response_mode IS NULL")
+            .And.Contain("'TEXT_ONLY','AUDIO_ONLY','AUDIO_AND_TEXT'")
+            .And.Contain("'NOT_PLAYED','PLAYING','COMPLETED'");
         model.FindEntityType(typeof(PracticeSession))!.GetCheckConstraints()
             .Single(c => c.Name == "ck_practice_sessions_mode").Sql.Should().Contain("'live_voice'");
         model.FindEntityType(typeof(PracticeSession))!.GetCheckConstraints()

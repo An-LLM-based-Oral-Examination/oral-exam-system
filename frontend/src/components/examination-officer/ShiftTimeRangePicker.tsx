@@ -7,6 +7,7 @@ import {
   computeDurationMinutes,
   formatLocalDateTimeInput,
   getLocalTodayDate,
+  getBlueprintDurationError,
   shiftEndPreservingDuration,
   toVietnamDateYmd,
 } from './shiftStaffHelpers'
@@ -34,6 +35,7 @@ export interface ShiftTimeRangePickerProps {
   hasPapers?: boolean
   minDurationMinutes?: number | null
   recommendedDurationMinutes?: number | null
+  requiredDurationMinutes?: number | null
   semesterBounds?: {
     startDate?: string
     endDate?: string
@@ -80,6 +82,7 @@ export function ShiftTimeRangePicker({
   hasPapers = false,
   minDurationMinutes = null,
   recommendedDurationMinutes = null,
+  requiredDurationMinutes = null,
   semesterBounds,
   disabled = false,
   onChange,
@@ -105,6 +108,12 @@ export function ShiftTimeRangePicker({
     recommendedDurationMinutes > 0
       ? Math.ceil(recommendedDurationMinutes)
       : null
+  const validRequiredDuration =
+    typeof requiredDurationMinutes === 'number' &&
+    Number.isFinite(requiredDurationMinutes) &&
+    requiredDurationMinutes > 0
+      ? Math.ceil(requiredDurationMinutes)
+      : null
 
   const currentDuration = useMemo(() => {
     const minutes = computeDurationMinutes(startTime, endTime)
@@ -125,6 +134,11 @@ export function ShiftTimeRangePicker({
       return list
     }
     const mins = Math.floor((endDate.getTime() - startDate.getTime()) / 60_000)
+    const requiredDurationError = getBlueprintDurationError(
+      startTime,
+      endTime,
+      validRequiredDuration,
+    )
     const originalStartDate = originalStartTime ? new Date(originalStartTime) : null
     const originalEndDate = originalEndTime ? new Date(originalEndTime) : null
     const isKeepingOriginalSchedule =
@@ -140,10 +154,23 @@ export function ShiftTimeRangePicker({
         tone: 'danger',
         text: `Độ dài ca thi (${mins} phút) phải tối thiểu ${validMinDuration} phút.`,
       })
+    } else if (requiredDurationError) {
+      list.push({
+        tone: 'danger',
+        text: requiredDurationError,
+      })
     } else if (validRecommendedDuration !== null && mins < validRecommendedDuration) {
       list.push({
         tone: 'warning',
-        text: `Khung đề hiện tại của môn là ${validRecommendedDuration} phút — bạn vẫn có thể ${mode === 'edit' ? 'lưu ca' : 'tạo ca'} ${mins} phút nếu Trưởng BM sẽ chỉnh khung đề; cần khớp thời lượng trước khi mở đề thi.`,
+        text: `Ca thi hiện có ${mins} phút, ngắn hơn khung đề tham chiếu ${validRecommendedDuration} phút. Có thể tiếp tục thiết lập ở bước này; cần khớp thời lượng trước khi gắn đề. Nên chừa ít nhất 15 phút đệm.`,
+      })
+    } else if (
+      validRecommendedDuration !== null &&
+      mins < validRecommendedDuration + 15
+    ) {
+      list.push({
+        tone: 'warning',
+        text: `Ca thi khớp Khung đề ${validRecommendedDuration} phút nhưng chỉ còn ${mins - validRecommendedDuration} phút đệm. Khuyến nghị dành ít nhất 15 phút đệm (tổng thời lượng ca từ ${validRecommendedDuration + 15} phút).`,
       })
     }
     if (mode === 'edit') {
@@ -185,7 +212,7 @@ export function ShiftTimeRangePicker({
         } else if (endDate.getTime() > referenceNowMs) {
           list.push({
             tone: 'warning',
-            text: 'Ca thi đã qua giờ dự kiến nhưng chưa hết giờ — bạn có thể giữ nguyên giờ bắt đầu để cập nhật thông tin hoặc gia hạn giờ kết thúc.',
+            text: 'Phòng đã qua giờ bắt đầu dự kiến. Hãy dời sang một khung giờ mới trong tương lai để tiếp tục chỉnh sửa.',
           })
         }
       }
@@ -216,6 +243,7 @@ export function ShiftTimeRangePicker({
     hasPapers,
     validMinDuration,
     validRecommendedDuration,
+    validRequiredDuration,
     mode,
     originalEndTime,
     originalStartTime,
@@ -298,12 +326,16 @@ export function ShiftTimeRangePicker({
 
   const durationPresets = useMemo(() => {
     const base: number[] = [...DURATION_PRESETS]
-    if (validMinDuration !== null && !base.includes(validMinDuration)) {
-      base.push(validMinDuration)
+    for (const requiredDuration of [validMinDuration, validRequiredDuration]) {
+      if (requiredDuration !== null && !base.includes(requiredDuration)) {
+        base.push(requiredDuration)
+      }
+    }
+    if (base.length > DURATION_PRESETS.length) {
       base.sort((a, b) => a - b)
     }
     return base
-  }, [validMinDuration])
+  }, [validMinDuration, validRequiredDuration])
 
   return (
     <div className="space-y-2.5">
@@ -389,6 +421,8 @@ export function ShiftTimeRangePicker({
         <span className="font-semibold text-[#64748B]">Thời lượng:</span>
         {durationPresets.map((minutes) => {
           const belowBlueprint = validMinDuration !== null && minutes < validMinDuration
+          const belowRequiredBlueprint =
+            validRequiredDuration !== null && minutes < validRequiredDuration
           const shortensWithPapers =
             mode === 'edit' &&
             hasPapers &&
@@ -399,10 +433,12 @@ export function ShiftTimeRangePicker({
             <button
               key={minutes}
               type="button"
-              disabled={disabled || belowBlueprint || shortensWithPapers}
+              disabled={disabled || belowBlueprint || belowRequiredBlueprint || shortensWithPapers}
               title={
                 belowBlueprint
                   ? `Độ dài ca thi phải tối thiểu ${validMinDuration} phút`
+                  : belowRequiredBlueprint
+                    ? `Độ dài ca thi phải đạt tối thiểu ${validRequiredDuration} phút theo Khung đề đã gắn`
                   : shortensWithPapers
                     ? 'Phòng đã cấp đề, không thể rút ngắn giờ kết thúc.'
                     : undefined

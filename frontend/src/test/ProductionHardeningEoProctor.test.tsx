@@ -292,11 +292,18 @@ describe('ProductionHardeningEoProctor (#76)', () => {
 
       fireEvent.click(screen.getByRole('button', { name: /Trang sau/i }))
       expect(await screen.findByText(/Trang 2\/3/)).toBeInTheDocument()
+      const candidatePicker = screen.getByRole('button', {
+        name: 'Chọn nhanh từ thí sinh chưa xếp phòng',
+      })
+      fireEvent.click(candidatePicker)
       expect(await screen.findByRole('option', { name: /SE170051/ })).toBeInTheDocument()
+      fireEvent.keyDown(window, { key: 'Escape' })
 
       fireEvent.click(screen.getByRole('button', { name: /Trang sau/i }))
       expect(await screen.findByText(/Trang 3\/3/)).toBeInTheDocument()
+      fireEvent.click(candidatePicker)
       expect(await screen.findByRole('option', { name: /SE170115/ })).toBeInTheDocument()
+      fireEvent.keyDown(window, { key: 'Escape' })
 
       const searchInput = screen.getByLabelText('Tìm thí sinh chưa xếp phòng')
       const callsBeforeSearch = mockGetSessionCandidates.mock.calls.length
@@ -312,6 +319,7 @@ describe('ProductionHardeningEoProctor (#76)', () => {
           pageSize: 50,
         })
       })
+      fireEvent.click(candidatePicker)
       expect(await screen.findByRole('option', { name: /SE170115/ })).toBeInTheDocument()
     })
   })
@@ -412,9 +420,18 @@ describe('ProductionHardeningEoProctor (#76)', () => {
       expect(
         await screen.findByText(/0 thí sinh mới cần thêm/i),
       ).toBeInTheDocument()
-      expect(screen.getByText(/Xem trước 50\/120 dòng · Trang 1\/3/)).toBeInTheDocument()
+      const pagination = within(screen.getByRole('navigation', {
+        name: 'Phân trang xem trước danh sách thí sinh',
+      }))
+      for (const [page, first, last] of [[1, 1, 50], [2, 51, 100], [3, 101, 120]]) {
+        if (page > 1) fireEvent.click(pagination.getByRole('button', { name: `Trang ${page}` }))
+        expect(screen.getByText(`Xem ${last - first + 1}/120 dòng phù hợp · Trang ${page}/3`)).toBeInTheDocument()
+        expect(screen.getByText(`Thí sinh ${first}`)).toBeInTheDocument()
+        expect(screen.getByText(`Thí sinh ${last}`)).toBeInTheDocument()
+        expect(screen.queryByText(`Thí sinh ${last + 1}`)).not.toBeInTheDocument()
+      }
 
-      const commitButton = screen.getByRole('button', { name: /Xác nhận lưu 0 thí sinh mới/i })
+      const commitButton = screen.getByRole('button', { name: /Không có thí sinh mới/i })
       expect(commitButton).toBeDisabled()
       expect(mockCommitCandidateImport).not.toHaveBeenCalled()
     })

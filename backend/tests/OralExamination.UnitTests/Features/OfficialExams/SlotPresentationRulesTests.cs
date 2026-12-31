@@ -6,6 +6,36 @@ namespace OralExamination.UnitTests.Features.OfficialExams;
 
 public class SlotPresentationRulesTests
 {
+    [Theory]
+    [InlineData("TEXT_ONLY")]
+    [InlineData("AUDIO_ONLY")]
+    [InlineData("AUDIO_AND_TEXT")]
+    public void ConversationModeRoundTripsAndOnlyAffectsRoleplay(string responseMode)
+    {
+        var rules = new RoleplayRules(0, 5, responseMode);
+        Assert.Null(SlotPresentationRules.Validate("CUSTOM", 0, 0, null, rules, "AI_ROLEPLAY"));
+        Assert.NotNull(SlotPresentationRules.Validate("CUSTOM", 0, 0, null, rules, "ORAL_STANDARD"));
+        var slot = new ExamStructureSlot
+        {
+            QuestionType = new CourseQuestionType { ArchetypeCode = "AI_ROLEPLAY" },
+            HasFollowUp = true,
+            MaxFollowUpQuestions = 2,
+            RoleplayRulesJson = SlotPresentationRules.Serialize(rules)
+        };
+        var item = new ExamSetQuestion { StructureSlot = slot };
+        var config = OfficialExamHandedOverSetResolver.ResolveSlotConfig(item);
+        Assert.Equal(responseMode, config.RoleplayResponseMode);
+        Assert.Equal(int.MaxValue, config.MaxFollowUpQuestions);
+        slot.QuestionType.ArchetypeCode = "ORAL_STANDARD";
+        Assert.Equal(2, OfficialExamHandedOverSetResolver.ResolveSlotConfig(item).MaxFollowUpQuestions);
+        slot.QuestionType.ArchetypeCode = "AI_ROLEPLAY";
+        slot.RoleplayRulesJson = """{"minCues":0,"maxCues":5}""";
+        config = OfficialExamHandedOverSetResolver.ResolveSlotConfig(item);
+        Assert.Null(config.RoleplayResponseMode);
+        Assert.Equal(2, config.MaxFollowUpQuestions);
+        Assert.NotNull(SlotPresentationRules.Validate("AI_ROLEPLAY", 0, 0, null, new(0, 5, "UNKNOWN")));
+    }
+
     private static readonly ItemGroupRule[] Groups = [new("LISTEN","Listening",3,1),new("BOTH","Reading and Listening",2,2)];
 
     [Fact]

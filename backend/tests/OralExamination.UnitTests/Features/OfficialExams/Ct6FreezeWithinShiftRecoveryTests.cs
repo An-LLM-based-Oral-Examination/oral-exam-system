@@ -326,8 +326,11 @@ public sealed class Ct6FreezeWithinShiftRecoveryTests
         return (officer, proctor, examiner, student, shift, ticket, sec1, sec2, secState1, secState2, slotState1, question, item, deviceId, token);
     }
 
-    [Fact(DisplayName = "CT-6.1: Lỗi hệ thống khi Phần 1 còn 2 phút, chờ duyệt 10 phút -> giữ đủ 2 phút Phần 1 và nguyên vẹn 20 phút Phần 2 trong lòng Shift.EndTime")]
-    public async Task SystemFault_TenMinuteApprovalWait_PreservesFullTwoMinutesOnPart1_AndFullTwentyMinutesOnPart2_InsideFixedShiftEnd()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(10)]
+    // CT-6.1: Lỗi hệ thống khi Phần 1 còn 2 phút, chờ duyệt 10 phút -> giữ đủ 2 phút Phần 1 và nguyên vẹn 20 phút Phần 2 trong lòng Shift.EndTime
+    public async Task SystemFault_TenMinuteApprovalWait_PreservesFullTwoMinutesOnPart1_AndFullTwentyMinutesOnPart2_InsideFixedShiftEnd(int credited)
     {
         await using var db = CreateDb();
         var shiftStart = new DateTime(2026, 12, 28, 8, 0, 0, DateTimeKind.Utc);
@@ -336,6 +339,19 @@ public sealed class Ct6FreezeWithinShiftRecoveryTests
 
         // Lỗi xảy ra lúc 08:08:00 (Phần 1 còn đúng 120s: 08:08 -> 08:10)
         var faultAt = shiftStart.AddMinutes(8);
+        if (credited > 0)
+        {
+            s.Ticket.CompensatedSeconds = credited;
+            s.Ticket.ExamDeadlineUtc = s.Ticket.ExamDeadlineUtc!.Value.AddSeconds(credited);
+            s.SectionState1.DeadlineUtc = s.SectionState1.DeadlineUtc!.Value.AddSeconds(credited);
+            s.StrictSlot1.DeadlineUtc = s.StrictSlot1.DeadlineUtc!.Value.AddSeconds(credited);
+            db.AuditLogs.Add(new AuditLog
+            {
+                EntityName = "ExamSystemFault", Action = "ROLEPLAY_CLOCK_CREDIT", EntityId = s.Ticket.Id,
+                CreatedAt = faultAt.AddSeconds(credited), UserId = s.Student.Id,
+                NewValues = JsonSerializer.Serialize(new { Start = faultAt, End = faultAt.AddSeconds(credited) })
+            });
+        }
         s.Ticket.LastSyncAt = faultAt;
         s.Ticket.ResumeState = "HOLD";
         db.AuditLogs.Add(new AuditLog
@@ -379,7 +395,7 @@ public sealed class Ct6FreezeWithinShiftRecoveryTests
         resumeJson.GetProperty("recoveryMode").GetString().Should().Be("FREEZE");
         resumeJson.GetProperty("frozenRemainingSeconds").GetInt32().Should().Be(120);
         resumeJson.GetProperty("frozenRemainingSlotSeconds").GetInt32().Should().Be(120);
-        resumeJson.GetProperty("compensationSeconds").GetInt32().Should().Be(600);
+        resumeJson.GetProperty("compensationSeconds").GetInt32().Should().Be(600 - credited);
         resumeJson.GetProperty("compensatedSeconds").GetInt32().Should().Be(600);
 
         s.SectionState1.DeadlineUtc.Should().Be(shiftStart.AddMinutes(20)); // 08:20:00 (đủ 2 phút!)
@@ -692,7 +708,7 @@ public sealed class Ct6FreezeWithinShiftRecoveryTests
             {
                 ControllerContext = new ControllerContext { HttpContext = ctx }
             };
-            var actionRes = await controller.RequestNextFollowUp(s.Ticket.Id, sub.Id, CancellationToken.None);
+            var actionRes = await controller.RequestNextFollowUp(s.Ticket.Id, sub.Id, cancellationToken: CancellationToken.None);
             var ok = actionRes.Should().BeOfType<OkObjectResult>().Subject;
             ctx.Response.StatusCode = ok.StatusCode ?? StatusCodes.Status200OK;
         }, NullLogger<OralExamination.API.Middlewares.ExamServiceFaultMiddleware>.Instance, clock);

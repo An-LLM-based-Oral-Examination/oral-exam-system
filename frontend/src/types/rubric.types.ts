@@ -29,6 +29,9 @@ export type QuestionSource = 'manual' | 'flm_api'
 
 export type UsageScope = 'practice' | 'exam' | 'official_exam'
 
+export type TargetQuestionBank = 'PRACTICE' | 'OFFICIAL'
+export type CefrLevel = 'A1' | 'A2' | 'B1' | 'B2'
+
 export interface DifficultyDistribution {
   easy: number
   medium: number
@@ -237,6 +240,12 @@ export interface GeneratedQuestionDraft {
   hasFollowUp: boolean
   followUpPrompt: string | null
   rubric: RubricDraft
+  questionTypeId?: string | null
+  archetypeCode?: QuestionArchetype | null
+  cefrLevel?: CefrLevel | null
+  audioObjectKey?: string | null
+  authoringConfigJson?: string | null
+  items?: ExamQuestionItemDto[]
 }
 
 export interface GenerateQuestionsFromFlmRequest {
@@ -248,6 +257,30 @@ export interface GenerateQuestionsFromFlmRequest {
   targetBloomLevels: BloomLevel[]
   difficultyDistribution: DifficultyDistribution
   requesterUserId?: string
+  targetBank?: TargetQuestionBank
+  questionTypeId?: string
+  cefrLevel?: CefrLevel
+  topic?: string | null
+  subItemCount?: number | null
+  sourcePassage?: string | null
+  audioObjectKey?: string | null
+  verifiedTranscript?: string | null
+  imageObjectKey?: string | null
+}
+
+export interface TranscribeStimulusAudioRequest {
+  courseId: string
+  audioObjectKey: string
+}
+
+export interface TranscribeStimulusAudioResponse {
+  courseId: string
+  audioObjectKey: string
+  transcript: string
+  rawTranscript: string
+  provider: string
+  usedFallback: boolean
+  confidenceScore: number | null
 }
 
 export interface GenerateQuestionsFromFlmResponse {

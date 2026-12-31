@@ -546,7 +546,8 @@ public sealed class SwarmAuditDbAndLocksRegressionTests
     {
         await using var db = CreateDb(withOneWayLock: false);
         var officer = new User { Id = Guid.NewGuid(), Email = "eo@st.test", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = today.AddDays(-60), EndDate = today.AddDays(60), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN", SemesterId = semester.Id, IsActive = true };
         var mockStructure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = officer.Id, Name = "Mock Struct", StructureKind = ExamStructureKind.Mock, TotalQuestions = 5, DurationMinutes = 30, IsActive = true };
         var officialStructure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = officer.Id, Name = "Official Struct", StructureKind = ExamStructureKind.Official, TotalQuestions = 2, DurationMinutes = 20, IsActive = true };
@@ -556,20 +557,20 @@ public sealed class SwarmAuditDbAndLocksRegressionTests
 
         var createHandler = new CreateOfficialExamSessionCommandHandler(db, new CreateOfficialExamSessionCommandValidator());
         var createWithMock = await createHandler.Handle(new CreateOfficialExamSessionCommand(
-            officer.Id, course.Id, mockStructure.Id, "FE Mock Reject", new DateOnly(2026, 11, 20),
+            officer.Id, course.Id, mockStructure.Id, "FE Mock Reject", today.AddDays(15),
             false, OfficialExamRules.DefaultFollowUpQuestions, ExamInputMode.VoiceOnly, 60, OfficialExamAttemptType.FinalExam, semester.Id), default);
         createWithMock.IsSuccess.Should().BeFalse();
         createWithMock.Error.Should().Be(OfficialExamErrors.StructureNotFound);
 
         var createWithOfficial = await createHandler.Handle(new CreateOfficialExamSessionCommand(
-            officer.Id, course.Id, officialStructure.Id, "FE Official Valid", new DateOnly(2026, 11, 20),
+            officer.Id, course.Id, officialStructure.Id, "FE Official Valid", today.AddDays(15),
             false, OfficialExamRules.DefaultFollowUpQuestions, ExamInputMode.VoiceOnly, 60, OfficialExamAttemptType.FinalExam, semester.Id), default);
         createWithOfficial.IsSuccess.Should().BeTrue(createWithOfficial.Error);
 
         var updateHandler = new UpdateOfficialExamSessionCommandHandler(db);
         var updateWithMock = await updateHandler.Handle(new UpdateOfficialExamSessionCommand(
             officer.Id, officer.Role, createWithOfficial.Value.Id, mockStructure.Id, "Try Mock",
-            new DateOnly(2026, 11, 21), ExamInputMode.VoiceOnly, 60), default);
+            today.AddDays(16), ExamInputMode.VoiceOnly, 60), default);
         updateWithMock.IsSuccess.Should().BeFalse();
         updateWithMock.Error.Should().Contain(OfficialExamErrors.StructureNotFound);
     }

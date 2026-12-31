@@ -449,14 +449,29 @@ export function ExamAuthoringPage() {
     ...(resource?.bankAssignments ?? []),
   ]
   const remaining = (a: CourseAuthoringAssignmentDto) => Math.max(0, a.setCount - a.approved - a.pending)
+  const preparationFor = (a: CourseAuthoringAssignmentDto) =>
+    a.sessionId
+      ? (resource?.preparations ?? []).find((preparation) => preparation.sessionId === a.sessionId)
+      : undefined
+  const isClosedRequest = (a: CourseAuthoringAssignmentDto) => {
+    const preparation = preparationFor(a)
+    if (!preparation) return false
+    return preparation.status === 'HANDED_OVER' || Boolean(
+      preparation.isUsingOutdatedBlueprint ||
+      (preparation.activeCourseBlueprintId && a.structureId &&
+        preparation.activeCourseBlueprintId !== a.structureId) ||
+      (preparation.activeCourseBlueprintVersion != null && a.structureVersion != null &&
+        preparation.activeCourseBlueprintVersion !== a.structureVersion),
+    )
+  }
   const acceptsPapers = (a: CourseAuthoringAssignmentDto) => remaining(a) > 0 &&
     Boolean(a.structureId) && Date.parse(a.deadline) > now &&
-    !(resource?.preparations ?? []).some((p) => p.sessionId === a.sessionId && p.status === 'HANDED_OVER')
+    !isClosedRequest(a)
   const todo = requests.filter(acceptsPapers).sort((a, b) => Date.parse(a.deadline) - Date.parse(b.deadline))
   const selectedCreateRequest = todo.find((request) => request.id === createRequestId)
   const isDueSoon = (a: CourseAuthoringAssignmentDto) => Date.parse(a.deadline) - now <= 72 * 3600000
   const dueSoonCount = todo.filter(isDueSoon).length
-  const overdueRequests = requests.filter((request) => remaining(request) > 0 && Date.parse(request.deadline) <= now)
+  const overdueRequests = requests.filter((request) => remaining(request) > 0 && !isClosedRequest(request) && Date.parse(request.deadline) <= now)
   const expectedQuestions = (item: ExamSetBankItemDto) => {
     if (item.expectedQuestionCount !== undefined) return item.expectedQuestionCount
     const blueprint = courseBlueprints[item.courseId]?.find(v => v.id === item.structureId)
@@ -486,6 +501,7 @@ export function ExamAuthoringPage() {
   function statusOfRequest(request: CourseAuthoringAssignmentDto): keyof typeof requestStates {
     if (request.approved >= request.setCount) return 'COMPLETE'
     if (remaining(request) === 0) return 'PENDING'
+    if (isClosedRequest(request)) return 'CLOSED'
     if (Date.parse(request.deadline) <= now) return 'OVERDUE'
     if (!acceptsPapers(request)) return 'CLOSED'
     if ((authoredByRequest.get(request.id) ?? 0) >= request.setCount) return 'READY'

@@ -37,6 +37,9 @@ public sealed class GetOfficialExamSubmissionStatusQueryHandler(IApplicationDbCo
             .Where(x => !string.Equals(x.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
             .ToList();
 
+        // Evidence is per turn, but a timed conversation has a single score.
+        var gradedItems = submittedSubmissions.Where(s => !s.IsFollowUp || s.RoleplayResponseMode == null).ToList();
+
         // Do not expose paper identifiers or requiredAnswers before the exam has been submitted.
         string? version = null;
         IReadOnlyList<RequiredAnswerReceipt>? manifest = null;
@@ -56,9 +59,9 @@ public sealed class GetOfficialExamSubmissionStatusQueryHandler(IApplicationDbCo
             ticket.Status,
             ticket.SubmittedAt,
             submittedSubmissions.Count,
-            submittedSubmissions.Count(x => x.GradingStatus is "pending" or "transcribing" or "transcribed"),
-            submittedSubmissions.Count(x => x.GradingStatus is "ai_graded" or "audited"),
-            submittedSubmissions.Count(x => x.GradingStatus == "failed"),
+            gradedItems.Count(x => x.GradingStatus is "pending" or "transcribing" or "transcribed"),
+            gradedItems.Count(x => x.GradingStatus is "ai_graded" or "audited"),
+            gradedItems.Count(x => x.GradingStatus == "failed"),
             version,
             manifest,
             TicketConfiguration.StorageNamespace(ticket)));

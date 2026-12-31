@@ -15,10 +15,26 @@ import {
   formatSuspensionReason,
   getShiftAuditTone,
   getSessionStatusMeta,
+  getOperationalStageMeta,
   getShiftStatusMeta,
   getTicketStatusMeta,
+  isSemesterOpenForSetup,
   RECOMMENDED_MAX_ROOMS_PER_SHIFT,
 } from '../eoFormatters'
+
+describe('isSemesterOpenForSetup', () => {
+  const semester = { isActive: true, endDate: '2026-12-27' }
+
+  it('keeps an active semester open through its end date in Vietnam time', () => {
+    expect(isSemesterOpenForSetup(semester, new Date('2026-12-27T16:59:00.000Z'))).toBe(true)
+    expect(isSemesterOpenForSetup(semester, new Date('2026-12-27T17:00:00.000Z'))).toBe(false)
+  })
+
+  it('treats inactive or invalidly dated semesters as closed for setup', () => {
+    expect(isSemesterOpenForSetup({ ...semester, isActive: false }, new Date('2026-12-20T00:00:00Z'))).toBe(false)
+    expect(isSemesterOpenForSetup({ isActive: true, endDate: '' }, new Date('2026-12-20T00:00:00Z'))).toBe(false)
+  })
+})
 
 describe('buildShiftRoomRecommendation', () => {
   it('handles 0 students cleanly with default 24 seats', () => {
@@ -149,6 +165,8 @@ describe('EO Vietnamese display formatters', () => {
     expect(getSessionStatusMeta('concluded').label).toBe('Đã kết thúc')
     expect(getSessionStatusMeta('grading').label).toBe('Đang chấm bài')
     expect(getSessionStatusMeta('auditing').label).toBe('Đang hậu kiểm')
+    expect(getOperationalStageMeta('AWAITING_AUDIT').label).toBe('Chờ hậu kiểm')
+    expect(getOperationalStageMeta('CONCLUDED').label).toBe('Đã hoàn tất')
     expect(formatSuspensionReason('[SUSPENDED - Blur=4] Rời cửa sổ nhiều lần')).toBe(
       'Đình chỉ (4 lần rời màn hình): Rời cửa sổ nhiều lần',
     )

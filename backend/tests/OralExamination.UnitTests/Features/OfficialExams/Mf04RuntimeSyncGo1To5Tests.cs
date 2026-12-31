@@ -225,6 +225,7 @@ public sealed class Mf04RuntimeSyncGo1To5Tests
         var clock = new MutableTimeProvider(new DateTimeOffset(start.AddMinutes(-16), TimeSpan.Zero));
         var attend = new UpdateTicketAttendanceCommandHandler(fx.Db, clock);
 
+        TicketConfiguration.AttendanceTime(fx.Ticket).Should().BeNull();
         // T1: -16m -> 409 ATTENDANCE_WINDOW_NOT_OPEN
         var tooEarly = await attend.Handle(new(fx.Proctor.Id, fx.Ticket.Id, IsPresent: true), default);
         tooEarly.IsSuccess.Should().BeFalse();
@@ -236,6 +237,7 @@ public sealed class Mf04RuntimeSyncGo1To5Tests
         openOk.IsSuccess.Should().BeTrue(openOk.Error);
         fx.Ticket.Status.Should().Be(ExamTicketStatus.InProgress);
         var originalCheckedInAt = fx.Ticket.CheckedInAt;
+        TicketConfiguration.AttendanceTime(fx.Ticket).Should().Be(start.AddMinutes(-15));
 
         // T3a: Repeat IsPresent = true at +2m preserves original CheckedInAt
         clock.Set(start.AddMinutes(2));

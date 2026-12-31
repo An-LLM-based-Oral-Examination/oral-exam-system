@@ -32,7 +32,7 @@ internal static class AppealGradeApplicationHelper
             .Include(s => s.AiEvaluations)
                 .ThenInclude(e => e.Details)
                     .ThenInclude(d => d.Criterion)
-            .Where(s => s.TicketId == appeal.TicketId)
+            .Where(s => s.TicketId == appeal.TicketId && (!s.IsFollowUp || s.RoleplayResponseMode == null))
             .ToListAsync(cancellationToken);
 
         if (appeal.SubmissionId.HasValue)

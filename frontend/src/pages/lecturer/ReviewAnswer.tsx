@@ -1,4 +1,4 @@
-import { Bot, UserRound } from 'lucide-react'
+import { Bot, CircleCheck, CircleMinus, Clock, TriangleAlert, UserRound } from 'lucide-react'
 import { readPresentation } from '@/lib/paperPresentation'
 import { ItemGroupLabel } from '@/components/question/ItemGroupLabel'
 import { groupLabel } from '@/lib/paperPresentation'
@@ -7,6 +7,7 @@ import { ReviewContext } from '@/components/question/ReviewContext'
 import { ExamPrompt } from '@/components/question/ExamPrompt'
 import { drawerButtons } from '@/design/drawerButtons'
 import { WordReadingReview } from './WordReadingReview'
+import { RoleplayReview } from './RoleplayReview'
 import {
   formatConfidence,
   formatSubmissionTabLabel,
@@ -29,7 +30,8 @@ import {
 } from 'lucide-react'
 import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
-import { countWords, resolveSubItemMaxPointsFromGroup } from '@/lib/mf04V4Archetypes'
+import { ListeningPrompt } from './ListeningPrompt'
+import { countWords, parseAuthoringConfig, resolveSubItemMaxPointsFromGroup } from '@/lib/mf04V4Archetypes'
 import type {
   AuditEvidenceItem,
   AuditMainSubmissionItem,
@@ -54,12 +56,34 @@ import {
 import { StatusTabs } from '@/components/common/StatusTabs'
 import { useReviewNavigationRef } from './useReviewNavigationRef'
 export { CONFIDENCE_THRESHOLD }
+function ItemStatus({ part }: { part: AuditMainSubmissionItem }) {
+  const [Icon, label, color] = part.answerStatus === 'UNRECORDED' || part.answerStatus === 'MISSING'
+    ? [CircleMinus, 'Bỏ trống', 'text-[#526D8F]'] as const
+    : part.answerStatus === 'PROCESSING'
+      ? [Clock, 'Đang chấm', 'text-[#1C4D8D]'] as const
+      : submissionNeedsAttention(part)
+        ? [TriangleAlert, 'Cần kiểm tra', 'text-[#A32232]'] as const
+        : [CircleCheck, 'Đã trả lời', 'text-[#086445]'] as const
+
+  return (
+    <span title={label} className={cn('inline-flex rounded-full bg-white p-0.5', color)}>
+      <Icon size={14} aria-hidden="true" />
+      <span className="sr-only">{label}</span>
+    </span>
+  )
+}
+
 function cleanComment(text?: string | null) {
   return (
     text
       ?.trim()
       .replace(/^Đạt\s+\d+(?:[.,]\d+)?\s*\/\s*\d+(?:[.,]\d+)?\s*(?:điểm|đ)\s*[—–-]\s*/iu, '') ?? ''
   )
+}
+
+// Older Roleplay evaluations appended one evidence line per recording.
+function rubricSummary(text?: string | null) {
+  return text?.split(/\r?\n/).filter(line => !/^\s*\[Lượt \d+\]/u.test(line)).join('\n').trim()
 }
 
 function conciseFeedback(text?: string | null, comments: (string | null | undefined)[] = []) {
@@ -82,7 +106,17 @@ function filterFollowUpsForSubmission(
   mainCount: number,
 ): AuditFollowUpEvidenceItem[] {
   if (activeSub?.answerStatus === 'MISSING' || allFollowUps.length === 0) return []
-  if (!activeSub || mainCount <= 1) return allFollowUps
+  if (!activeSub) return allFollowUps
+  if (activeSub.archetypeCode === 'AI_ROLEPLAY' && activeSub.roleplayResponseMode) {
+    const ids = new Set([activeSub.submissionId])
+    return [...allFollowUps].sort((a, b) => a.followUpIndex - b.followUpIndex).filter(turn => {
+      if (turn.examQuestionId && turn.examQuestionId !== activeSub.examQuestionId) return false
+      if (turn.parentSubmissionId ? !ids.has(turn.parentSubmissionId) : turn.examQuestionId !== activeSub.examQuestionId) return false
+      ids.add(turn.submissionId)
+      return true
+    })
+  }
+  if (mainCount <= 1) return allFollowUps
   const hasAnyLinkage = allFollowUps.some((fu) =>
     Boolean(fu.parentSubmissionId || fu.examQuestionId),
   )
@@ -290,9 +324,15 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
     total = total == null || points == null ? null : total + points
   }
   const image = props.parentQuestion?.questionImageUrl ? props.parentQuestion : parts.find(item => item.questionImageUrl)
+  const recording = props.parentQuestion?.questionAudioUrl || parts.find(part => part.questionAudioUrl)?.questionAudioUrl
+  const material = Boolean(recording) || activeSub.archetypeCode === 'STIMULUS_MULTI_ORAL'
   const prompt = props.parentQuestion?.questionContent || parts.find(item => item.questionContent)?.questionContent
   return (
-    <div className="space-y-4">
+    <div className="review-material space-y-4" onPlayCapture={event => {
+      event.currentTarget.querySelectorAll('audio').forEach(audio => {
+        if (audio !== event.target && !audio.paused) audio.pause()
+      })
+    }}>
       <div>
         <div className="flex items-center gap-2">
           <BookOpen className="size-4 text-[#1C4D8D]" aria-hidden="true" />
@@ -302,8 +342,17 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
           {image && <QuestionImage imageUrl={image.questionImageUrl} imageAlt={image.questionImageDescription}
             triggerLabel="Xem ảnh" className="ml-auto" />}
         </div>
-        {prompt && <div className="mt-2 text-[15px] font-semibold leading-relaxed whitespace-pre-wrap wrap-anywhere text-[#111827]"><ExamPrompt type={activeSub.archetypeCode} config={activeSub.reviewConfigJson} text={prompt} /></div>}
-        <ReviewContext key={activeSub.examQuestionId} row={activeSub} scope="question" />
+        {recording && <ListeningPrompt key={'audio-' + activeSub.examQuestionId} src={recording} />}
+        {prompt && !material && <div className="mt-2 whitespace-pre-wrap wrap-anywhere"><ExamPrompt type={activeSub.archetypeCode} config={activeSub.reviewConfigJson} text={prompt} /></div>}
+        {prompt && material && (
+          <details key={activeSub.examQuestionId} className="mt-2 rounded-xl border border-[#B7CBE0] bg-[#F4FAFF] px-3 py-2">
+            <summary className="cursor-pointer text-sm font-bold text-[#1C4D8D]">{recording ? 'Transcript bài nghe' : 'Bài đọc'}</summary>
+            <div className="mt-2 text-[15px] leading-relaxed whitespace-pre-wrap wrap-anywhere text-[#111827]">
+              <ExamPrompt type={activeSub.archetypeCode} config={activeSub.reviewConfigJson} text={prompt} />
+            </div>
+          </details>
+        )}
+        <ReviewContext key={'context-' + activeSub.examQuestionId} row={{ ...activeSub, questionAudioUrl: null }} scope="question" />
       </div>
       {parts.length > 1 && (
         <div className="sticky top-[var(--review-navigation-height,0px)] z-10 isolate flex border-y border-[#9EB7D2] bg-white py-2">
@@ -315,7 +364,7 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
                 <>
                   Ý {part.questionItemOrderIndex ?? index + 1}
 
-                  {part.answerStatus !== 'UNRECORDED' && <ConfidenceBadge score={part.confidenceScore} />}
+                  {material ? <ItemStatus part={part} /> : <ConfidenceBadge score={part.confidenceScore} />}
                   {part.submissionId === targetId && 'Phúc khảo'}
                 </>
               ),
@@ -323,9 +372,9 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
           />
         </div>
       )}
-      <section key={item.submissionId} aria-label={'Ý ' + number} className="space-y-4">
-        {parts.length === 1 && item.confidenceScore != null && <span className={item.confidenceScore < CONFIDENCE_THRESHOLD ? ds.dangerChip : ds.successChip}>
-            Độ tin cậy AI · {formatConfidence(item.confidenceScore)}
+      <section key={item.submissionId} aria-label={'Ý ' + number} className="space-y-4 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1 motion-safe:duration-200">
+        {(material || parts.length === 1) && item.confidenceScore != null && <span className={item.confidenceScore < CONFIDENCE_THRESHOLD ? ds.dangerChip : ds.successChip}>
+            AI tin cậy {formatConfidence(item.confidenceScore)}
         </span>}
         <div className="flex flex-wrap items-center gap-2 empty:hidden">
           {(group || (item.questionItemPrompt && item.questionItemPrompt.trim() !== prompt?.trim())) && (
@@ -409,6 +458,7 @@ function SubmissionAnswer({
     : (activeCandidate?.dualModelGrading ?? null)
   const resolvedDualModel = resolveDualModelGrading(activeDualModelGrading, activeCotTrace)
   const roleplay = activeSub?.archetypeCode === 'AI_ROLEPLAY'
+  const conversation = roleplay && activeSub.roleplayResponseMode
   const activeWrittenAnswerText = activeSub?.writtenAnswerText ?? null
   const reviewSectionClass = embedded
     ? undefined
@@ -420,6 +470,9 @@ function SubmissionAnswer({
     'text-[15px] font-medium leading-[1.75] whitespace-pre-wrap wrap-anywhere text-[#182230]'
   const feedbackTextClass = 'text-sm font-medium leading-relaxed wrap-anywhere text-[#243044]'
   const activeIsTextWriting = isTextWritingSubmission(activeSub, activeAudioUrl)
+  const { minWords, maxWords } = parseAuthoringConfig(activeSub?.reviewConfigJson)
+  const wordLimit = minWords && maxWords ? ' / ' + minWords + '–' + maxWords
+    : minWords ? ' / tối thiểu ' + minWords : maxWords ? ' / tối đa ' + maxWords : ''
   const activeSubLabel = activeSub
     ? formatSubmissionTabLabel(activeSub, Math.max(0, mainSubmissions.indexOf(activeSub)))
     : null
@@ -455,14 +508,8 @@ function SubmissionAnswer({
     timelineSelection.scopeKey === activeTimelineScopeKey ? timelineSelection.markerIndex : null
   const selectedTimelineMarker =
     selectedMarkerIndex !== null ? (activeTimelineMarkers[selectedMarkerIndex] ?? null) : null
-  const activeWaveformSeekRequest: WaveformSeekRequest | null =
-    waveformSeekState?.scopeKey === activeTimelineScopeKey
-      ? {
-          timeSec: waveformSeekState.timeSec,
-          nonce: waveformSeekState.nonce,
-          autoPlay: waveformSeekState.autoPlay,
-        }
-      : null
+  const activeWaveformSeekRequest =
+    waveformSeekState?.scopeKey === activeTimelineScopeKey ? waveformSeekState : null
   const activeTranscriptHighlightTone = resolveTranscriptHighlightTone(selectedTimelineMarker)
   const rubricMarkerIndexByCriterion = buildRubricMarkerLookup(activeTimelineMarkers)
 
@@ -535,7 +582,7 @@ function SubmissionAnswer({
       : activeMaxPoints
   if (embedded && activeSub?.answerStatus === 'UNRECORDED' && !activeFollowUps.length && !activeAudioUrl) {
     return <div className="space-y-3">
-      {!grouped && activeQuestionContent && <div className="whitespace-pre-wrap"><ExamPrompt type={activeSub?.archetypeCode} config={activeSub?.reviewConfigJson} text={activeQuestionContent} /></div>}
+      {!grouped && activeQuestionContent && <div className="whitespace-pre-wrap"><ExamPrompt type={activeSub?.archetypeCode} config={activeIsTextWriting && embedded ? undefined : activeSub?.reviewConfigJson} text={activeQuestionContent} /></div>}
       {!grouped && <ReviewContext row={activeSub} />}
       <p className="text-sm font-semibold text-[#526D8F]">Bỏ trống</p>
     </div>
@@ -734,7 +781,7 @@ function SubmissionAnswer({
               className={cn(
                 'mt-1.5',
                 embedded
-                  ? questionTextClass
+                  ? cn(questionTextClass, activeIsTextWriting && 'font-normal')
                   : 'text-sm leading-relaxed whitespace-pre-wrap text-[#1E3A5F]',
               )}
             >
@@ -779,18 +826,23 @@ function SubmissionAnswer({
           embedded ? 'space-y-4 border-t border-[#9EB7D2] pt-4' : 'grid gap-4 xl:grid-cols-2'
         }
       >
-        {activeIsTextWriting ? (
+        {conversation && !unrecorded ? (
+          <RoleplayReview key={activeTimelineScopeKey} ticketId={activeCandidate.ticketId}
+            first={activeSub} turns={turns} studentLabel={studentLabel} aiLabel={aiLabel}
+            maximum={activeMaxPoints} seek={activeWaveformSeekRequest}
+            onSeekHandled={handleWaveformSeekHandled} />
+        ) : activeIsTextWriting ? (
           <section className={reviewSectionClass}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <FileText className="size-4 text-[#14765e]" />
-                <h3 className={reviewHeadingClass}>Câu trả lời <span className="text-sm font-semibold text-[#365579]">({countWords(activeWrittenAnswerText?.trim() || activeTranscript || '')} từ)</span></h3>
+                <h3 className={reviewHeadingClass}>Câu trả lời <span className="text-sm font-semibold text-[#365579]">({countWords(activeWrittenAnswerText?.trim() || activeTranscript || '')}{wordLimit} từ)</span></h3>
               </div>
             </div>
             <div
               className={
                 embedded
-                  ? 'mt-2 text-sm'
+                  ? 'mt-2 rounded-xl border border-[#B7CBE0] bg-[#F4FAFF] p-3 text-sm'
                   : 'mt-3 max-h-72 overflow-y-auto rounded-xl border border-[#9EB7D2] bg-[#F8FBFD] p-3'
               }
             >
@@ -897,7 +949,7 @@ function SubmissionAnswer({
           </div>
         )}
 
-        {roleplay && followUpView}
+        {roleplay && (!conversation || unrecorded) && followUpView}
         {embedded && !resolvedDualModel && !feedback && activeCriterionDetails.length === 0 ? (
           <p className="border-t border-[#9EB7D2] pt-4 text-sm font-medium text-[#526D8F]">
             {processing ? 'AI đang xử lý câu trả lời.' : 'Chưa có nhận xét của AI.'}
@@ -912,9 +964,7 @@ function SubmissionAnswer({
                 {embedded ? 'Nhận xét của AI' : 'Phân tích AI theo tiêu chí'}
               </h3>
             </div>
-            {embedded && resolvedDualModel ? (
-              <JudgeScoreSummary key={activeSub?.submissionId} summary={resolvedDualModel} maxPoints={activeMaxPoints} />
-            ) : resolvedDualModel && (
+            {!embedded && resolvedDualModel && (
               <DualModelScoreCard
                 summary={resolvedDualModel}
                 maxPoints={activeMaxPoints}
@@ -950,7 +1000,7 @@ function SubmissionAnswer({
                       const scale = !embedded ? 1 : activeMaxPoints != null && activeMaxPoints > 0
                         ? activeMaxPoints / 10 : null
                       const earned = criterion.auditedScore ?? criterion.aiScore
-                      const comment = cleanComment(criterion.comment).replace(
+                      const comment = cleanComment(conversation ? rubricSummary(criterion.aiComment ?? criterion.comment) : criterion.comment).replace(
                         'đáp ứng tốt tiêu chí "' + criterion.criterionName + '"',
                         'đáp ứng tốt tiêu chí',
                       )
@@ -1014,10 +1064,13 @@ function SubmissionAnswer({
                                 </button>
                               ) : null}
                             </div>
+                            {conversation && criterion.aiComment != null && criterion.comment && criterion.comment !== criterion.aiComment && (
+                              <p className="mt-1 text-sm">Giảng viên · {criterion.comment}</p>
+                            )}
                             {comment && (
                               <p
                                 className={cn(
-                                  'mt-0.5 text-[13px] leading-normal',
+                                  'mt-0.5 text-[13px] leading-normal wrap-anywhere',
                                   embedded ? 'font-medium text-[#344054]' : 'text-[#365679]',
                                 )}
                               >
@@ -1056,6 +1109,9 @@ function SubmissionAnswer({
                   </tbody>
                 </table>
               </div>
+            )}
+            {embedded && resolvedDualModel && (
+              <JudgeScoreSummary key={activeSub?.submissionId} summary={resolvedDualModel} maxPoints={activeMaxPoints} />
             )}
           </section>
         )}

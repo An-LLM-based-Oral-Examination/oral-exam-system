@@ -679,7 +679,7 @@ describe('RequestSemesterPreparationDialog', () => {
     expect(examPreparationService.request).not.toHaveBeenCalled()
   })
 
-  it('Package A: sorts semesters newest-first and defaults to pickCurrentSemester when defaultSemesterId is omitted', async () => {
+  it('filters inactive or closed semesters from setup and defaults to the available active semester', async () => {
     const oldSem = {
       id: 'sem-old',
       code: 'SP25',
@@ -716,15 +716,40 @@ describe('RequestSemesterPreparationDialog', () => {
       />,
     )
 
-    const semesterSelect = screen.getByLabelText(/Học kỳ \*/) as HTMLSelectElement
-    expect(semesterSelect.value).toBe('sem-current')
-    const optionValues = Array.from(semesterSelect.querySelectorAll('option')).map(
-      (opt) => opt.value,
-    )
-    expect(optionValues).toEqual(['sem-future', 'sem-old', 'sem-current'])
+    const semesterMenu = screen.getByRole('button', { name: 'Học kỳ' })
+    expect(semesterMenu).toHaveTextContent('Current Active Semester (CURRENT)')
+    fireEvent.click(semesterMenu)
+    const optionLabels = screen.getAllByRole('option').map((option) => option.textContent?.trim())
+    expect(optionLabels).toEqual(['Current Active Semester (CURRENT)'])
     await waitFor(() =>
       expect(officialExamService.getEligibleCourses).toHaveBeenCalledWith('sem-current'),
     )
+  })
+
+  it('shows a clear empty state when there are no active semesters available for setup', () => {
+    render(
+      <RequestSemesterPreparationDialog
+        open
+        semesters={[
+          {
+            id: 'sem-closed',
+            code: 'SP25',
+            name: 'Spring 2025',
+            startDate: '2025-01-01',
+            endDate: '2025-04-30',
+            isActive: false,
+          },
+        ]}
+        sessions={[]}
+        preparations={[]}
+        onClose={vi.fn()}
+        onCompleted={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByText('Chưa thể gửi yêu cầu chuẩn bị đề')).toBeInTheDocument()
+    expect(screen.queryByLabelText(/Học kỳ \*/)).not.toBeInTheDocument()
+    expect(officialExamService.getEligibleCourses).not.toHaveBeenCalled()
   })
 
   it('handles skipExisting concurrency fallback via getSessions and refreshes parent when session created before partial request failure', async () => {

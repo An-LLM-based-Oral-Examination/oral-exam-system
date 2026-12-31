@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  Copy,
   History,
   LoaderCircle,
   LockKeyhole,
@@ -24,12 +25,86 @@ import {
 } from '@/services/gradeVerification.service'
 import { ds } from '@/design/system'
 import { toast } from '@/components/common/toastStore'
+import { formatRoomLabLabel } from '@/components/examination-officer/eoFormatters'
 import { NETWORK_ERROR_TOAST, userMessage } from '@/lib/userMessage'
+
+const timeZone = 'Asia/Ho_Chi_Minh'
 
 function formatDateTime(value: string | null | undefined): string {
   if (!value) return '—'
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : formatViDateTime(date)
+  return Number.isNaN(date.getTime()) ? '—' : formatViDateTime(date, {
+    timeZone, day: '2-digit', month: '2-digit', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  })
+}
+
+function CertificateInfo({ result }: { result: GradeCertificateVerification }) {
+  const start = new Date(result.shiftStartTime)
+  const end = new Date(result.shiftEndTime)
+  const day = new Intl.DateTimeFormat('vi-VN', { timeZone, day: '2-digit', month: '2-digit', year: 'numeric' })
+  const clock = new Intl.DateTimeFormat('vi-VN', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  const startDay = Number.isFinite(start.getTime()) ? day.format(start) : '—'
+  const minutes = Math.round((end.getTime() - start.getTime()) / 60000)
+  const schedule = minutes > 0
+    ? `${clock.format(start)} – ${clock.format(end)}${day.format(end) === startDay ? '' : ' ngày ' + day.format(end)} (${minutes} phút)`
+    : '—'
+  const room = formatRoomLabLabel(result.roomLab)
+  const suffix = ` - ${room}`
+  const shiftName = result.shiftName?.trim()
+  const fields = [
+    ['Đơn vị phát hành', result.university],
+    ['Kỳ thi', result.sessionTitle],
+    ['Ca thi', result.roomLab && shiftName?.endsWith(suffix) ? shiftName.slice(0, -suffix.length) : shiftName],
+    ['Phòng thi', room],
+    ['Ngày thi', startDay],
+    ['Khung giờ (giờ Việt Nam)', schedule],
+    ['Thời điểm ký', formatDateTime(result.certificateSignedAt)],
+    ['Thời điểm xác thực', formatDateTime(result.verifiedAtUtc)],
+  ]
+  if (!result.isPiiRedacted && result.proctorName?.trim()) fields.push(['Giám thị', result.proctorName])
+
+  async function copyHash() {
+    try {
+      await navigator.clipboard.writeText(result.certificateHash)
+      toast.success('Đã sao chép mã xác thực.')
+    } catch {
+      toast.warning('Không thể sao chép tự động. Vui lòng chọn mã và sao chép thủ công.')
+    }
+  }
+
+  return (
+    <section className="space-y-4 rounded-2xl border border-[#9EB7D2] bg-white p-5 text-sm text-[#0F2854] shadow-xs">
+      <h3 className="text-base font-bold">Thông tin biên bản</h3>
+      <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
+        {fields.map(([label, value]) => (
+          <div key={label} className="min-w-0">
+            <dt className="text-xs font-medium text-[#526D8F]">{label}</dt>
+            <dd className="mt-0.5 font-semibold break-words">{value || '—'}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="flex items-center gap-2 font-semibold">
+        {result.isFullyLocked ? <LockKeyhole className="size-4" aria-hidden="true" /> : <AlertTriangle className="size-4" aria-hidden="true" />}
+        Đã khóa điểm {result.lockedTicketsCount}/{result.totalStudents} thí sinh{!result.isFullyLocked && result.totalStudents > 0 ? ' · Chưa khóa đủ' : ''}
+      </p>
+      <details className="space-y-2 border-t border-[#CBD8E6] pt-3">
+        <summary className="cursor-pointer font-semibold text-[#1C4D8D]">Thông tin kỹ thuật</summary>
+        <p>Đơn vị ký số: {formatSignatureIssuer(result.digitalSignatureIssuer)}</p>
+        {result.certificateThumbprint && (
+          <p className="break-all">Dấu vân tay chứng thư: {result.certificateThumbprint}</p>
+        )}
+        <div className="flex items-center gap-2">
+          Mã băm SHA-256
+          <button type="button" aria-label="Sao chép mã xác thực" title="Sao chép mã xác thực"
+            className="rounded-lg p-2 hover:bg-blue-50" onClick={copyHash}>
+            <Copy className="size-4" aria-hidden="true" />
+          </button>
+        </div>
+        <code className="block select-all break-all rounded-xl bg-[#F4FBFD] px-3 py-2 text-xs">{result.certificateHash}</code>
+      </details>
+    </section>
+  )
 }
 
 function formatCertificateStatusLabel(status: string | null | undefined, isTampered: boolean): string {
@@ -45,7 +120,7 @@ function formatSignatureIssuer(issuer: string | null | undefined): string {
   const trimmed = (issuer ?? '').trim()
   if (!trimmed) return '—'
   if (/FPTU Examination Board/i.test(trimmed)) {
-    return 'Hội đồng Khảo thí ĐH FPT · Niêm phong số X.509 & SHA-256'
+    return trimmed.replace(/FPTU Examination Board/i, 'Hội đồng Khảo thí ĐH FPT · Niêm phong số').replace(/ Cryptographic Seal$/i, '')
   }
   return trimmed
 }
@@ -266,7 +341,7 @@ export function GradeVerificationPage() {
                         ? 'Cảnh báo dữ liệu bị thay đổi'
                         : isResultSuperseded
                           ? 'Chứng thư cũ — Đã cập nhật sau phúc khảo'
-                          : 'Chứng thư hợp lệ & toàn vẹn 100%'}
+                          : 'Xác thực thành công'}
                     </p>
                     <h2 className="text-lg font-extrabold">
                       {result.courseCode} · {result.courseName} ({result.semesterCode})
@@ -319,70 +394,22 @@ export function GradeVerificationPage() {
               ) : null}
             </div>
 
-            <div className="grid gap-4 rounded-2xl border border-[#9EB7D2] bg-white p-6 shadow-xs sm:grid-cols-2">
-              <div>
-                <p className="text-xs font-bold text-[#1E3A5F] uppercase">Đơn vị phát hành</p>
-                <p className="mt-1 font-semibold text-[#0F2854]">{result.university || '—'}</p>
-                <p className="text-xs text-[#1E3A5F]">
-                  {formatSignatureIssuer(result.digitalSignatureIssuer)}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs font-bold text-[#1E3A5F] uppercase">Kỳ thi & Ca thi</p>
-                <p className="mt-1 font-semibold text-[#0F2854]">
-                  {result.sessionTitle} · {result.shiftName}
-                </p>
-                <p className="text-xs text-[#1E3A5F]">
-                  Phòng {result.roomLab} · Giám thị: {result.proctorName || '—'}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs font-bold text-[#1E3A5F] uppercase">Thời điểm ký & xác thực</p>
-                <p className="mt-1 text-sm text-[#0F2854]">
-                  Ký lúc: <strong>{formatDateTime(result.certificateSignedAt)}</strong>
-                </p>
-                <p className="text-xs text-[#1E3A5F]">
-                  Đối chiếu lúc: {formatDateTime(result.verifiedAtUtc)}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs font-bold text-[#1E3A5F] uppercase">Trạng thái khóa một chiều</p>
-                <p className="mt-1 flex items-center gap-1.5 text-sm font-semibold text-[#0F2854]">
-                  <LockKeyhole className="size-4 text-[#0f765b]" aria-hidden="true" />
-                  {result.lockedTicketsCount} / {result.totalStudents} thí sinh đã khóa cứng
-                </p>
-                {result.certificateThumbprint ? (
-                  <p className="mt-1 truncate font-mono text-xs text-[#1E3A5F]">
-                    Dấu vân tay chứng thư: {result.certificateThumbprint}
-                  </p>
-                ) : null}
-              </div>
-              <div className="sm:col-span-2">
-                <p className="text-xs font-bold text-[#1E3A5F] uppercase">Mã băm SHA-256 đã xác minh</p>
-                <code className="mt-1 block rounded-xl bg-[#F4FBFD] px-3 py-2 font-mono text-xs break-all text-[#0F2854]">
-                  {result.certificateHash}
-                </code>
-              </div>
-            </div>
+            <CertificateInfo key={result.certificateHash} result={result} />
 
             <div className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-xs">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#CBD8E6] px-6 py-4">
                 <h3 className="text-sm font-bold text-[#0F2854]">
                   {result.isPiiRedacted && result.studentScores.length === 0
-                    ? `Bảo mật danh sách điểm niêm phong (${result.totalStudents} thí sinh)`
+                    ? 'Bảng điểm được bảo mật'
                     : `Bảng điểm đã niêm phong (${result.studentScores.length} thí sinh)`}
                 </h3>
                 {result.isPiiRedacted ? (
-                  <span className={ds.infoChip}>Đã bảo vệ PII</span>
+                  <span className={ds.infoChip}>Đã ẩn thông tin cá nhân</span>
                 ) : null}
               </div>
               {result.isPiiRedacted && result.studentScores.length === 0 ? (
                 <div className="space-y-3 px-6 py-5 text-sm text-[#1E3A5F]">
-                  <p>
-                    Chứng thư số SHA-256 và trạng thái khóa một chiều ({result.lockedTicketsCount}/
-                    {result.totalStudents} bài thi) đã được xác thực toàn vẹn. Danh sách họ tên, MSSV
-                    và điểm chi tiết được ẩn ở chế độ tra cứu công khai để bảo vệ thông tin cá nhân thí sinh.
-                  </p>
+                  <p>Họ tên, MSSV và điểm thi chỉ hiển thị cho người có quyền xem.</p>
                   {!currentUser ? (
                     <Link
                       to="/login"

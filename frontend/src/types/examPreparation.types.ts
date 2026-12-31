@@ -120,6 +120,7 @@ export interface ExamPreparation {
   blueprintVersion?: number | null
   blueprintDurationMinutes?: number | null
   hasShiftDurationMismatch?: boolean
+  bufferWarning?: string | null
   reusePercent?: number
   approvedSetCount: number
   handedOverSetCount: number

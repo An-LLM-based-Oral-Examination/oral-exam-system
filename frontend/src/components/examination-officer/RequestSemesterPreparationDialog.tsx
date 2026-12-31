@@ -12,8 +12,8 @@ import type {
   OfficialExamSession,
   SemesterEligibleExamCourse,
 } from '@/types/officialExam.types'
-import { distributionDescription } from '@/lib/examDistribution'
 import { DialogFooter, FormDialog } from '@/design/overlays'
+import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { cn } from '@/lib/utils'
 import { eoUi } from './eoUi'
 import { EmptyState } from '@/components/common/EmptyState'
@@ -23,6 +23,7 @@ import { userMessage } from '@/lib/userMessage'
 import {
   computeDefaultRequiredExamSets,
   formatPreparationStatusLabel,
+  isSemesterOpenForSetup,
   resolveDefaultExamDate,
   STANDARD_STUDENTS_PER_ROOM,
 } from './eoFormatters'
@@ -59,15 +60,45 @@ function defaultDeadlineLocal(): string {
 
 export function RequestSemesterPreparationDialog(props: RequestSemesterPreparationDialogProps) {
   const sortedSemesters = useMemo(
-    () => sortSemestersNewestFirst(props.semesters),
+    () =>
+      sortSemestersNewestFirst(
+        props.semesters.filter((semester) => isSemesterOpenForSetup(semester)),
+      ),
     [props.semesters],
   )
   if (!props.open) return null
+  if (sortedSemesters.length === 0) {
+    return (
+      <FormDialog
+        open
+        align="center"
+        size="md"
+        variant="calm"
+        icon={FileCheck2}
+        eyebrow="CHUẨN BỊ ĐỀ THI"
+        title="Không có học kỳ đang mở"
+        onClose={props.onClose}
+        footer={
+          <DialogFooter variant="calm">
+            <button type="button" className={eoUi.btnOutline} onClick={props.onClose}>
+              Đóng
+            </button>
+          </DialogFooter>
+        }
+      >
+        <EmptyState
+          compact
+          icon={FileCheck2}
+          title="Chưa thể gửi yêu cầu chuẩn bị đề"
+          description="Chỉ có thể gửi yêu cầu cho học kỳ đang hoạt động và chưa qua ngày kết thúc."
+        />
+      </FormDialog>
+    )
+  }
   const initialSemesterId =
-    props.defaultSemesterId ||
+    sortedSemesters.find((semester) => semester.id === props.defaultSemesterId)?.id ||
     pickCurrentSemester(sortedSemesters)?.id ||
-    sortedSemesters[0]?.id ||
-    ''
+    sortedSemesters[0].id
   return (
     <RequestSemesterPreparationContent
       key={initialSemesterId}
@@ -466,12 +497,6 @@ function RequestSemesterPreparationContent({
         onSubmit={(event) => void handleSubmit(event)}
         className="space-y-4"
       >
-        <p className={cn(eoUi.insetBox, 'px-3.5 py-2.5 text-xs text-[#1E3A5F]')}>
-          Bạn có thể gửi yêu cầu chuẩn bị đề sớm cho Trưởng Bộ môn ngay cả khi chưa xếp ca thi. Với
-          các môn chưa mở đợt thi, hệ thống sẽ tự khởi tạo đợt thi ở trạng thái đã lên lịch trước
-          khi gửi yêu cầu; lịch phòng và ca thi có thể bổ sung sau ở Bước 2.
-        </p>
-
         {error ? (
           <div
             role="alert"
@@ -482,47 +507,48 @@ function RequestSemesterPreparationContent({
         ) : null}
 
         <div className="grid gap-3 sm:grid-cols-3">
-          <label htmlFor="semester-prep-semester" className="grid gap-1.5 text-xs font-semibold text-[#334155]">
-            Học kỳ *
-            <select
+          <div className="grid min-w-0 gap-1.5 text-xs font-semibold text-[#334155]">
+            <span>Học kỳ *</span>
+            <FilterDropMenu
               id="semester-prep-semester"
+              label="Học kỳ"
               value={semesterId}
               disabled={busy}
-              onChange={(event) => {
-                const nextId = event.target.value
+              options={semesters.map((semester) => ({
+                value: semester.id,
+                label: `${semester.name} (${semester.code})`,
+              }))}
+              onChange={(nextId) => {
                 setSemesterId(nextId)
                 setDeselectedIds([])
                 setSetCountDraft(null)
                 setRowSetCountDrafts({})
               }}
-              className={eoUi.selectField}
-            >
-              {semesters.map((semester) => (
-                <option key={semester.id} value={semester.id}>
-                  {semester.name} ({semester.code})
-                </option>
-              ))}
-            </select>
-          </label>
+              buttonClassName="h-10"
+              wrapOptions
+            />
+          </div>
 
-          <label htmlFor="semester-prep-attempt" className="grid gap-1.5 text-xs font-semibold text-[#334155]">
-            Đợt thi *
-            <select
+          <div className="grid min-w-0 gap-1.5 text-xs font-semibold text-[#334155]">
+            <span>Đợt thi *</span>
+            <FilterDropMenu
               id="semester-prep-attempt"
+              label="Đợt thi"
               value={attemptType}
               disabled={busy}
-              onChange={(event) => {
-                setAttemptType(event.target.value === 'RE' ? 'RE' : 'FE')
+              options={[
+                { value: 'FE', label: 'Thi lần 1' },
+                { value: 'RE', label: 'Thi lại' },
+              ]}
+              onChange={(nextType) => {
+                setAttemptType(nextType === 'RE' ? 'RE' : 'FE')
                 setDeselectedIds([])
                 setSetCountDraft(null)
                 setRowSetCountDrafts({})
               }}
-              className={eoUi.selectField}
-            >
-              <option value="FE">Thi lần 1</option>
-              <option value="RE">Thi lại</option>
-            </select>
-          </label>
+              buttonClassName="h-10"
+            />
+          </div>
 
           {!hasMixedDistributionModes ? (
             <label htmlFor="semester-prep-sets" className="grid gap-1.5 text-xs font-semibold text-[#334155]">
@@ -647,11 +673,6 @@ function RequestSemesterPreparationContent({
                             {row.courseName}
                           </span>
                         </div>
-                        {row.examDistributionMode ? (
-                          <p className="mt-0.5 text-[11px] font-normal text-[#526D8F]">
-                            {distributionDescription(row.examDistributionMode)}
-                          </p>
-                        ) : null}
                       </div>
                     </label>
                     <div className="flex shrink-0 items-center gap-2">

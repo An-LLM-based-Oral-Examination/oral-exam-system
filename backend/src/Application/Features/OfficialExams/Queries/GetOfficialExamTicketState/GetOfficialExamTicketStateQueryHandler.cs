@@ -124,10 +124,14 @@ public sealed class GetOfficialExamTicketStateQueryHandler(
             && ticket.ExamStartedAt.HasValue
             && string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal);
 
-        var followUps = canExposeFollowUps
+        // During sealed recovery only acknowledge verified turns. Never return prompts, audio paths or transcripts.
+        var receiptsOnly = sessionTokenSatisfied && !isKioskLocked && isExamPublished && isShiftInProgress &&
+            hasReachedShiftStart && ticket.ExamStartedAt.HasValue && ticket.Status == ExamTicketStatus.InProgress &&
+            ticket.ResumeState is "SEALED_SYNC" or "SYNC_ONLY";
+        var followUps = canExposeFollowUps || receiptsOnly
             ? await context.ExamQuestionSubmissions
                 .AsNoTracking()
-                .Where(s => s.TicketId == ticket.Id && (s.IsFollowUp || s.GeneratedFollowUpPrompt != null || (s.AudioVerifiedAt != null && (s.RecordingFinalized || s.SelectedTakeNumber == null))))
+                .Where(s => s.TicketId == ticket.Id && (!receiptsOnly || (s.RoleplayResponseMode != null && s.AudioVerifiedAt != null && s.AudioHashSha256 != null)) && (s.IsFollowUp || s.GeneratedFollowUpPrompt != null || (s.AudioVerifiedAt != null && (s.RecordingFinalized || s.SelectedTakeNumber == null))))
                 .OrderBy(s => s.SubmittedAt)
                 .ThenBy(s => s.FollowUpIndex)
                 .Select(s => new WorkstationFollowUpItemDto(
@@ -135,12 +139,18 @@ public sealed class GetOfficialExamTicketStateQueryHandler(
                     s.ParentSubmissionId,
                     s.ExamQuestionId,
                     s.FollowUpIndex,
-                    s.FollowUpPrompt,
-                    s.GeneratedFollowUpPrompt,
-                    s.TranscriptWhisper,
-                    s.AudioObjectKey ?? s.AudioR2Url,
+                    s.RoleplayResponseMode == null ? s.FollowUpPrompt : null,
+                    receiptsOnly ? null : s.RoleplayResponseMode == null ? s.GeneratedFollowUpPrompt :
+                        s.RoleplayResponseMode == "AUDIO_ONLY" || ticket.FinishedRoleplayQuestionIds.Contains(s.ExamQuestionId) ||
+                        context.ExamQuestionSubmissions.Any(later => later.TicketId == s.TicketId &&
+                            later.ExamQuestionId == s.ExamQuestionId && later.FollowUpIndex > s.FollowUpIndex)
+                            ? null : s.GeneratedFollowUpPrompt,
+                    s.RoleplayResponseMode == null ? s.TranscriptWhisper : null,
+                    receiptsOnly ? null : s.AudioObjectKey ?? s.AudioR2Url,
                     s.AudioHashSha256,
-                    s.QuestionItemId))
+                    s.QuestionItemId, s.RoleplayResponseMode, s.FollowUpGenerationStatus, s.RoleplayPlaybackState,
+                    s.RoleplayResponseMode == null ? null : s.SubmittedAt,
+                    ticket.FinishedRoleplayQuestionIds.Contains(s.ExamQuestionId), s.RoleplayRetryAttempts))
                 .ToListAsync(cancellationToken)
             : [];
 
@@ -248,6 +258,7 @@ public sealed class GetOfficialExamTicketStateQueryHandler(
             FrozenRemainingSeconds: ticketStateFrozenRemainingSeconds,
             FrozenRemainingSlotSeconds: ticketStateFrozenRemainingSlotSeconds,
             ShiftEndTimeUtc: shiftEndTimeUtc,
-            StorageNamespace: TicketConfiguration.StorageNamespace(ticket)));
+            StorageNamespace: TicketConfiguration.StorageNamespace(ticket),
+            CheckedInAt: TicketConfiguration.AttendanceTime(ticket)));
     }
 }

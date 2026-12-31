@@ -115,6 +115,8 @@ export interface ShiftStaffCandidate {
   userId: string
   fullName: string
   detail?: string
+  teachingClassOverlapCount?: number
+  hasTeachingClassOverlap?: boolean
 }
 
 export interface ShiftStaffCandidatePool {

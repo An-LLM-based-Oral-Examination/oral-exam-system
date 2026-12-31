@@ -4,6 +4,7 @@ import type {
   KioskQuestionItemDto,
   KioskWritingDraftStateDto,
   QuestionArchetype,
+  RoleplayResponseMode,
   RubricBandDescriptor,
   SlotGradingMode,
 } from '@/types/mf04V3.types'
@@ -70,6 +71,7 @@ export interface DualModelGradingSummary {
 }
 
 export interface AuditCriterionEvidenceItem {
+  aiComment?: string | null
   criterionId: string
   criterionName: string
   maxScore: number
@@ -81,14 +83,14 @@ export interface AuditCriterionEvidenceItem {
 
 export interface PronunciationPhonemeIssueEvidence {
   phoneme: string
-  accuracyScore: number
+  accuracyScore: number | null
 }
 
 export interface PronunciationWordEvidence {
   word: string
   offsetMs: number
   durationMs: number
-  accuracyScore: number
+  accuracyScore: number | null
   errorType: string
   phonemeIssues?: PronunciationPhonemeIssueEvidence[] | null
   suspectedMissingEnding?: boolean
@@ -106,11 +108,11 @@ export interface PronunciationAssessmentEvidence {
   provider: string
   assessmentMode: 'SCRIPTED' | 'UNSCRIPTED' | string
   locale: string
-  accuracyScore: number
-  fluencyScore: number
+  accuracyScore: number | null
+  fluencyScore: number | null
   prosodyScore: number | null
   completenessScore: number | null
-  pronunciationScore: number
+  pronunciationScore: number | null
   speechRateWpm: number | null
   pauseCount: number
   mispronouncedWordCount: number
@@ -119,7 +121,14 @@ export interface PronunciationAssessmentEvidence {
   assessedAt: string
 }
 
-export interface AuditMainSubmissionItem {
+interface AuditRoleplayReply {
+  roleplayResponseMode?: RoleplayResponseMode | null
+  roleplayReplyText?: string | null
+  roleplayHasOriginalAudio?: boolean
+  followUpGenerationStatus?: string | null
+}
+
+export interface AuditMainSubmissionItem extends AuditRoleplayReply {
   reviewConfigJson?: string | null
   questionAudioUrl?: string | null
   itemAudioUrl?: string | null
@@ -130,6 +139,9 @@ export interface AuditMainSubmissionItem {
   sourceWriting?: string | null
   requiresPronunciationReview?: boolean
   answerStatus?: string | null
+  gradingStatus?: string | null
+  followUpGenerationStatus?: string | null
+  gradingFailureCode?: string | null
   submissionId: string
   examQuestionId: string
   orderIndex: number
@@ -173,10 +185,15 @@ export interface AuditMainSubmissionItem {
   clozeFullCreditAccuracyThreshold?: number | null
 }
 
-export interface AuditFollowUpEvidenceItem {
+export interface AuditFollowUpEvidenceItem extends AuditRoleplayReply {
   submissionId: string
   parentSubmissionId?: string | null
   examQuestionId?: string | null
+  gradingStatus?: string | null
+  followUpGenerationStatus?: string | null
+  gradingFailureCode?: string | null
+  isSuspicious?: boolean
+  suspiciousReason?: string | null
   followUpIndex: number
   followUpPrompt: string | null
   transcriptWhisper: string | null
@@ -309,6 +326,41 @@ export interface PublishGradesResponse {
 /** Kept for backwards compatibility; the backend derives the actor from the access token. */
 export interface PublishGradesRequest {
   lecturerId?: string
+  confirmEarlyPartialPublish?: boolean
+}
+
+export interface PublishSessionGradesResponse {
+  sessionId: string
+  publishedShiftCount: number
+  totalPublishedTickets: number
+  publishedAt: string
+  sessionStatus: string
+  message: string
+}
+
+export interface UnpublishExamShiftResponse {
+  success: boolean
+  shiftId: string
+  isExamPublished: boolean
+  message: string
+}
+
+export interface RetakeCandidateFromFe {
+  studentId: string
+  studentCode: string
+  fullName: string
+  email: string
+  feScore: number | null
+  retakeReason: string
+}
+
+export interface RetakeCandidatesFromFeResponse {
+  reSessionId: string
+  feSessionId: string | null
+  feSessionTitle: string | null
+  candidates: RetakeCandidateFromFe[]
+  unpublishedFeTicketCount?: number
+  warningMessage?: string | null
 }
 
 export interface PublishExamShiftResponse {
@@ -326,6 +378,9 @@ export interface OfficialExamSession {
   courseCode?: string | null
   courseName?: string | null
   semesterId?: string | null
+  academicProgramId?: string | null
+  academicProgramCode?: string | null
+  academicProgramName?: string | null
   examAttemptType?: ExamAttemptType
   examStructureId?: string | null
   title: string
@@ -345,11 +400,15 @@ export interface OfficialExamSession {
   activeShiftCount?: number
   blueprintDurationMinutes?: number | null
   hasShiftDurationMismatch?: boolean
+  operationalStage?: string | null
+  pendingHours?: number | null
+  isOverdueSla?: boolean
 }
 
 export interface GetOfficialExamSessionsParams {
   courseId?: string
   semesterId?: string
+  academicProgramId?: string
   examAttemptType?: ExamAttemptType
   status?: string
 }
@@ -433,6 +492,7 @@ export interface DeleteExamShiftOptions {
 export interface ExamShift {
   originalStartTime?: string | null
   originalEndTime?: string | null
+  bufferWarning?: string | null
   id: string
   sessionId: string
   shiftName: string
@@ -460,6 +520,9 @@ export interface ExamShift {
   enableKeyboardLockdown?: boolean
   enableFocusMonitoring?: boolean
   policyVersion?: number
+  examinerTeachingOverlapCount?: number
+  pendingHours?: number | null
+  isOverdueSla?: boolean
 }
 
 export type CheckInPhotoPolicy =
@@ -479,6 +542,8 @@ export interface KioskEnvironmentPolicy {
 
 export interface GetExamShiftsParams {
   sessionId?: string
+  semesterId?: string
+  academicProgramId?: string
   proctorUserId?: string
   examinerUserId?: string
   status?: string
@@ -977,6 +1042,8 @@ export interface CandidateImportPreviewResponse {
   rows: CandidateImportPreviewRow[]
   willRevokeTicketCount?: number
   preservedTicketCount?: number
+  unenrolledWarningCodes?: string[]
+  passedInFeCodes?: string[]
 }
 
 export interface CandidateImportCommitResponse {
@@ -1046,6 +1113,8 @@ export interface AddSessionCandidatesResponse {
   totalCandidateCount: number
   recommendedTotalRooms: number
   addedAt: string
+  unenrolledWarningCodes?: string[]
+  passedInFeCodes?: string[]
 }
 
 export interface OfficialExamEnrollmentEstimate {
@@ -1256,6 +1325,7 @@ export interface UnlockTicketDeviceRequest {
   reason: string
   dataReconciliationConfirmed?: boolean
   requireDeviceChange?: boolean
+  forceDeadDeviceReplacement?: boolean
 }
 
 export interface UnlockTicketDeviceResponse {
@@ -1268,6 +1338,10 @@ export interface UnlockTicketDeviceResponse {
   unlockedBy: string
   unlockedAt: string
   reason: string
+  deadDeviceReplaced?: boolean
+  freezeApplied?: boolean
+  reconciliation05ARequired?: boolean
+  recoveryIncidentId?: string | null
 }
 
 export interface IssueKioskEmergencyExitChallengeRequest {
@@ -1297,6 +1371,8 @@ export interface OfficialExamShiftStaffMember {
   role: string
   detail: string | null
   isCourseAssigned: boolean
+  teachingClassOverlapCount?: number
+  hasTeachingClassOverlap?: boolean
 }
 
 export interface OfficialExamShiftStaffResponse {
@@ -1336,6 +1412,7 @@ export interface ShiftOverviewSummary {
   canFinalizeGrading: boolean
   canPublishGrades: boolean
   noAnswerCount?: number
+  pending05AReconciliationCount?: number
 }
 
 export interface ShiftOverviewStudent {
@@ -1363,6 +1440,7 @@ export interface ShiftOverviewStudent {
   checkInPhotoCapturedAtUtc?: string | null
   hasNoAnswers?: boolean
   answeredSubmissionCount?: number
+  hasPending05AReconciliation?: boolean
 }
 
 export interface ShiftAuditLogItem {
@@ -1401,6 +1479,9 @@ export interface ShiftOverview {
   examinerUserId: string | null
   examinerName: string | null
   examinerEmail: string | null
+  examinerTeachingOverlapCount?: number
+  pendingHours?: number | null
+  isOverdueSla?: boolean
   examOfficerName: string | null
   summary: ShiftOverviewSummary
   students: ShiftOverviewStudent[]
@@ -1441,4 +1522,28 @@ export interface FinalizeShiftGradingResponse {
   totalTickets: number
   finalizedAt: string
   message: string
+}
+
+export type TicketReconciliationDecision = 'GRADE_AS_IS' | 'FORCE_ZERO'
+
+export interface ResolveTicketReconciliationRequest {
+  resolutionDecision: TicketReconciliationDecision
+  reason: string
+}
+
+export interface ResolveTicketReconciliationResponse {
+  ticketId: string
+  shiftId: string
+  resolutionDecision: TicketReconciliationDecision
+  ticketStatus: string
+  resolvedAuditCount: number
+  resolvedAtUtc: string
+  reason: string
+}
+
+export interface ConfirmTicketAuditRequest {
+  auditedScore?: number | null
+  overrideReason?: string | null
+  submissionId?: string | null
+  acceptedPronunciationIds?: string[]
 }

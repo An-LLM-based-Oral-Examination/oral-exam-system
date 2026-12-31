@@ -37,6 +37,7 @@ public sealed class OfficialExamFourStepHttpPipelineRbacTests : IDisposable
     private readonly HttpClient _client;
     private readonly Dictionary<string, User> _users = new();
     private readonly User _otherHead;
+    private readonly DateTime _examDayUtc = DateTime.UtcNow.Date.AddDays(1);
     private readonly Semester _semester;
     private readonly Course _ownedCourse;
     private readonly OfficialExamSession _session;
@@ -103,13 +104,14 @@ public sealed class OfficialExamFourStepHttpPipelineRbacTests : IDisposable
         };
         db.Users.Add(_otherHead);
 
+        var examDate = DateOnly.FromDateTime(_examDayUtc);
         _semester = new Semester
         {
             Id = Guid.NewGuid(),
             Code = "FA26",
             Name = "Fall 2026",
-            StartDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-30)),
-            EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(30)),
+            StartDate = examDate.AddDays(-30),
+            EndDate = examDate.AddDays(30),
             IsActive = true
         };
 
@@ -139,7 +141,7 @@ public sealed class OfficialExamFourStepHttpPipelineRbacTests : IDisposable
             CourseId = _ownedCourse.Id,
             SemesterId = _semester.Id,
             Title = "Kỳ thi FA26 - DBI202",
-            ExamDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1)),
+            ExamDate = examDate,
             Status = "scheduled"
         };
 
@@ -281,8 +283,8 @@ public sealed class OfficialExamFourStepHttpPipelineRbacTests : IDisposable
             new
             {
                 shiftGroupName = "Ca 1",
-                startTime = DateTime.UtcNow.AddDays(1).Date.AddMinutes(30).ToString("O"),
-                endTime = DateTime.UtcNow.AddDays(1).Date.AddHours(2).AddMinutes(30).ToString("O"),
+                startTime = _examDayUtc.AddMinutes(30).ToString("O"),
+                endTime = _examDayUtc.AddHours(2).AddMinutes(30).ToString("O"),
                 rooms = new[]
                 {
                     new { roomLab = "LAB-301", maxSeats = 24, proctorUserId = _users[UserRole.Proctor].Id, examinerUserId = _users[UserRole.Lecturer].Id },
@@ -301,8 +303,8 @@ public sealed class OfficialExamFourStepHttpPipelineRbacTests : IDisposable
             new
             {
                 shiftGroupName = "Ca Trùng",
-                startTime = DateTime.UtcNow.AddDays(1).Date.AddHours(1).ToString("O"),
-                endTime = DateTime.UtcNow.AddDays(1).Date.AddHours(3).ToString("O"),
+                startTime = _examDayUtc.AddHours(1).ToString("O"),
+                endTime = _examDayUtc.AddHours(3).ToString("O"),
                 rooms = new[] { new { roomLab = "LAB-301", maxSeats = 24, proctorUserId = p3Id, examinerUserId = l3Id } }
             });
         conflictShiftResp.StatusCode.Should().Be(HttpStatusCode.Conflict);

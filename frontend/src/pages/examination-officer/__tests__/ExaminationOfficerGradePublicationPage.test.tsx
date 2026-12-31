@@ -1,10 +1,15 @@
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExaminationOfficerGradePublicationPage } from '../ExaminationOfficerGradePublicationPage'
 import { officialExamService } from '@/services/officialExam.service'
 import { proctorService } from '@/services/proctor.service'
-import type { AuditEvidenceItem, ExamShift } from '@/types/officialExam.types'
+import type {
+  AuditEvidenceItem,
+  AuditFollowUpEvidenceItem,
+  AuditMainSubmissionItem,
+  ExamShift,
+} from '@/types/officialExam.types'
 
 vi.mock('@/services/proctor.service', () => ({
   proctorService: {
@@ -17,7 +22,10 @@ vi.mock('@/services/officialExam.service', () => ({
     getAuditEvidence: vi.fn(),
     getShifts: vi.fn(),
     getShiftOverview: vi.fn(),
+    resolveTicketReconciliation: vi.fn(),
     publishGrades: vi.fn(),
+    publishSessionGrades: vi.fn(),
+    exportSessionExcel: vi.fn(),
     markAbsentTickets: vi.fn(),
     unsuspendTicket: vi.fn(),
     reassignShiftStaff: vi.fn(),
@@ -30,7 +38,9 @@ vi.mock('@/services/officialExam.service', () => ({
 const getAuditEvidence = vi.mocked(officialExamService.getAuditEvidence)
 const getShifts = vi.mocked(officialExamService.getShifts)
 const getShiftOverview = vi.mocked(officialExamService.getShiftOverview)
+const resolveTicketReconciliation = vi.mocked(officialExamService.resolveTicketReconciliation)
 const publishGrades = vi.mocked(officialExamService.publishGrades)
+const publishSessionGrades = vi.mocked(officialExamService.publishSessionGrades)
 const markAbsentTickets = vi.mocked(officialExamService.markAbsentTickets)
 const unsuspendTicket = vi.mocked(officialExamService.unsuspendTicket)
 const suspendTicket = vi.mocked(proctorService.suspendTicket)
@@ -70,6 +80,59 @@ const auditedItem: AuditEvidenceItem = {
   isLocked: true,
 }
 
+function createRoleplayMainSubmission(
+  overrides: Partial<AuditMainSubmissionItem> = {},
+): AuditMainSubmissionItem {
+  return {
+    submissionId: 'roleplay-main-1',
+    examQuestionId: 'roleplay-question-1',
+    orderIndex: 1,
+    questionTitle: 'AI Roleplay',
+    questionContent: null,
+    questionImageUrl: null,
+    questionImageDescription: null,
+    audioR2Url: null,
+    audioHashSha256: null,
+    transcriptWhisper: null,
+    timestampsWhisper: null,
+    aiScore: null,
+    confidenceScore: null,
+    isSuspicious: true,
+    suspiciousReason: 'AI system interruption',
+    finalScore: null,
+    cotTrace: null,
+    sectionId: null,
+    sectionOrderIndex: null,
+    sectionTitle: null,
+    questionTypeName: 'AI Roleplay',
+    maxPoints: 10,
+    weightedAiScore: null,
+    weightedFinalScore: null,
+    archetypeCode: 'AI_ROLEPLAY',
+    ...overrides,
+  }
+}
+
+function createRoleplayFollowUpEvidence(
+  overrides: Partial<AuditFollowUpEvidenceItem> = {},
+): AuditFollowUpEvidenceItem {
+  return {
+    submissionId: 'roleplay-followup-1',
+    parentSubmissionId: 'roleplay-main-1',
+    examQuestionId: 'roleplay-question-1',
+    followUpIndex: 1,
+    followUpPrompt: 'Could you explain your choice?',
+    transcriptWhisper: null,
+    timestampsWhisper: null,
+    audioR2Url: null,
+    audioHashSha256: null,
+    aiScore: null,
+    finalScore: null,
+    cotTrace: null,
+    ...overrides,
+  }
+}
+
 function renderGradePage() {
   return render(
     <MemoryRouter initialEntries={['/examination-officer/grades/shift-grade-1']}>
@@ -88,12 +151,29 @@ describe('ExaminationOfficerGradePublicationPage', () => {
     vi.clearAllMocks()
     getShifts.mockResolvedValue([baseShift])
     getShiftOverview.mockResolvedValue(null as never)
+    resolveTicketReconciliation.mockResolvedValue({
+      ticketId: 'ticket-05a',
+      shiftId: 'shift-grade-1',
+      resolutionDecision: 'GRADE_AS_IS',
+      ticketStatus: 'AUDITED',
+      resolvedAuditCount: 1,
+      resolvedAtUtc: '2026-11-20T12:00:00.000Z',
+      reason: 'Đã đối chiếu biên nhận bài làm đầy đủ.',
+    })
     getAuditEvidence.mockResolvedValue([auditedItem])
     publishGrades.mockResolvedValue({
       shiftId: 'shift-grade-1',
       totalPublished: 1,
       publishedAt: '2026-11-20T12:00:00.000Z',
       message: 'Đã công bố điểm toàn ca.',
+    })
+    publishSessionGrades.mockResolvedValue({
+      sessionId: 'session-1',
+      publishedShiftCount: 1,
+      totalPublishedTickets: 1,
+      publishedAt: '2026-11-20T12:00:00.000Z',
+      sessionStatus: 'CONCLUDED',
+      message: 'Đã công bố điểm toàn đợt thi.',
     })
     markAbsentTickets.mockResolvedValue({
       shiftId: 'shift-grade-1',
@@ -125,6 +205,245 @@ describe('ExaminationOfficerGradePublicationPage', () => {
     expect(publishGrades).not.toHaveBeenCalled()
   })
 
+  it('resolves a pending 05-A ticket before publication using the selected decision and reason', async () => {
+    getShiftOverview.mockResolvedValue({
+      shiftId: 'shift-grade-1',
+      sessionId: 'session-1',
+      semesterCode: 'FA26',
+      semesterName: 'Fall 2026',
+      courseId: 'course-1',
+      courseCode: 'PRN231',
+      courseName: 'Backend',
+      examAttemptType: 'FE',
+      shiftName: 'Ca 1 - Sáng',
+      roomLab: 'LAB-301',
+      maxSeats: 24,
+      startTime: '2026-11-20T08:00:00.000Z',
+      endTime: '2026-11-20T09:30:00.000Z',
+      status: 'completed',
+      isExamPublished: false,
+      publishedAt: null,
+      isGradesPublished: false,
+      gradesPublishedAt: null,
+      certificateHash: null,
+      proctorUserId: 'proctor-1',
+      proctorName: 'Giám thị A',
+      proctorEmail: null,
+      examinerUserId: 'examiner-1',
+      examinerName: 'Giám khảo A',
+      examinerEmail: null,
+      examOfficerName: null,
+      summary: {
+        totalTickets: 1,
+        scheduledCount: 0,
+        inProgressCount: 0,
+        submittedCount: 0,
+        aiGradedCount: 0,
+        auditedCount: 1,
+        violationLockedCount: 0,
+        finalizedCount: 0,
+        publishedCount: 0,
+        absentCount: 0,
+        suspendedCount: 0,
+        canReassignStaff: false,
+        canMarkAbsent: false,
+        canFinalizeGrading: false,
+        canPublishGrades: false,
+        pending05AReconciliationCount: 1,
+      },
+      students: [
+        {
+          ticketId: 'ticket-05a',
+          studentId: 'student-1',
+          studentCode: 'SE170001',
+          fullName: 'Nguyễn Văn A',
+          seatNumber: 1,
+          status: 'AUDITED',
+          isLocked: false,
+          isViolationLocked: false,
+          isSuspended: false,
+          isAbsent: false,
+          examSetCode: null,
+          deviceId: 'BYOD-1',
+          deviceUnlockCount: 0,
+          violationCount: 0,
+          aiScore: 7,
+          finalScore: 7,
+          auditedByName: null,
+          overrideReason: null,
+          submittedAt: null,
+          gradesPublishedAt: null,
+          hasPending05AReconciliation: true,
+        },
+      ],
+      recentAuditLogs: [],
+    })
+
+    renderGradePage()
+
+    expect(await screen.findByText(/Đối soát hồ sơ bài làm 05-A · 1 vé đang chờ/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Đối soát 05-A' }))
+    fireEvent.click(screen.getByRole('radio', { name: /Ghi nhận 0 điểm/ }))
+    fireEvent.change(screen.getByLabelText(/Lý do đối soát/), {
+      target: { value: 'Đã xác minh hồ sơ thiếu bằng chứng hợp lệ.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận đối soát' }))
+
+    await waitFor(() =>
+      expect(resolveTicketReconciliation).toHaveBeenCalledWith('ticket-05a', {
+        resolutionDecision: 'FORCE_ZERO',
+        reason: 'Đã xác minh hồ sơ thiếu bằng chứng hợp lệ.',
+      }),
+    )
+  })
+
+  it('asks the examiner to confirm recorded roleplay turns after an AI interruption', async () => {
+    getAuditEvidence.mockResolvedValue([
+      {
+        ...auditedItem,
+        status: 'AI_GRADED',
+        mainSubmissions: [
+          createRoleplayMainSubmission({
+            gradingStatus: 'ai_graded',
+            followUpGenerationStatus: 'SKIPPED_SYSTEM_ERROR',
+            transcriptWhisper: 'I would choose the first option.',
+          }),
+        ],
+        followUpItems: [
+          createRoleplayFollowUpEvidence({
+            audioHashSha256: 'a'.repeat(64),
+            transcriptWhisper: 'The reason is the travel time.',
+          }),
+        ],
+      },
+    ])
+
+    renderGradePage()
+
+    expect(
+      await screen.findByText(
+        'AI gián đoạn · Giám khảo cần xác nhận 2 lượt nói đã ghi nhận',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/xem xét xếp thi bù/)).not.toBeInTheDocument()
+  })
+
+  it('suggests makeup review when an AI roleplay failure has no spoken turns', async () => {
+    getAuditEvidence.mockResolvedValue([
+      {
+        ...auditedItem,
+        status: 'AI_GRADED',
+        mainSubmissions: [
+          createRoleplayMainSubmission({
+            gradingStatus: 'failed',
+            gradingFailureCode: 'AI_ROLEPLAY_ZERO_TURNS_REQUIRES_RESCHEDULE',
+          }),
+        ],
+        followUpItems: [],
+      },
+    ])
+
+    renderGradePage()
+
+    expect(
+      await screen.findByText('AI gặp sự cố trước lượt nói · chờ Giám khảo xác nhận'),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /xếp thi bù/i })).not.toBeInTheDocument()
+  })
+
+  it('shows processing until grading of captured roleplay turns reaches a terminal state', async () => {
+    getAuditEvidence.mockResolvedValue([
+      {
+        ...auditedItem,
+        status: 'SUBMITTED',
+        mainSubmissions: [
+          createRoleplayMainSubmission({
+            gradingStatus: 'pending',
+            followUpGenerationStatus: 'SKIPPED_SYSTEM_ERROR',
+            audioHashSha256: 'a'.repeat(64),
+          }),
+        ],
+      },
+    ])
+
+    renderGradePage()
+
+    expect(
+      await screen.findByText('Đang xử lý các lượt nói đã ghi nhận sau sự cố AI.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/Giám khảo cần xác nhận/)).not.toBeInTheDocument()
+  })
+
+  it('shows a neutral examiner confirmation when outage turn evidence is unavailable without the zero-turn failure code', async () => {
+    getAuditEvidence.mockResolvedValue([
+      {
+        ...auditedItem,
+        status: 'AI_GRADED',
+        mainSubmissions: [
+          createRoleplayMainSubmission({
+            gradingStatus: 'ai_graded',
+            followUpGenerationStatus: 'SKIPPED_SYSTEM_ERROR',
+          }),
+        ],
+        followUpItems: [],
+      },
+    ])
+
+    renderGradePage()
+
+    expect(
+      await screen.findByText('AI gián đoạn · Giám khảo cần xác nhận bài Roleplay'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/xem xét xếp thi bù/)).not.toBeInTheDocument()
+  })
+
+  it('keeps the interruption in processing while a related follow-up submission is pending', async () => {
+    getAuditEvidence.mockResolvedValue([
+      {
+        ...auditedItem,
+        status: 'AI_GRADED',
+        mainSubmissions: [
+          createRoleplayMainSubmission({
+            gradingStatus: 'ai_graded',
+            followUpGenerationStatus: 'SKIPPED_SYSTEM_ERROR',
+          }),
+        ],
+        followUpItems: [
+          createRoleplayFollowUpEvidence({
+            gradingStatus: 'pending',
+            audioHashSha256: 'a'.repeat(64),
+          }),
+        ],
+      },
+    ])
+
+    renderGradePage()
+
+    expect(
+      await screen.findByText('Đang xử lý các lượt nói đã ghi nhận sau sự cố AI.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/Giám khảo cần xác nhận/)).not.toBeInTheDocument()
+  })
+
+  it('hides roleplay interruption guidance after the ticket has been audited', async () => {
+    getAuditEvidence.mockResolvedValue([
+      {
+        ...auditedItem,
+        status: 'AUDITED',
+        mainSubmissions: [
+          createRoleplayMainSubmission({
+            followUpGenerationStatus: 'SKIPPED_SYSTEM_ERROR',
+          }),
+        ],
+      },
+    ])
+
+    renderGradePage()
+
+    expect(screen.queryByText(/AI gặp sự cố trước lượt nói/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/AI gián đoạn · Giám khảo cần xác nhận/)).not.toBeInTheDocument()
+  })
+
   it('publishes via ConfirmDialog (zero window.confirm) and preserves ĐÃ CÔNG BỐ across F5 remount', async () => {
     const confirmSpy = vi.spyOn(window, 'confirm')
     const firstRender = renderGradePage()
@@ -148,7 +467,7 @@ describe('ExaminationOfficerGradePublicationPage', () => {
     expect(await screen.findByRole('alertdialog')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Xác nhận công bố điểm' }))
-    await waitFor(() => expect(publishGrades).toHaveBeenCalledWith('shift-grade-1'))
+    await waitFor(() => expect(publishGrades).toHaveBeenCalledWith('shift-grade-1', {}))
     expect((await screen.findAllByText('Đã công bố')).length).toBeGreaterThan(0)
     expect(screen.queryByRole('button', { name: 'Công bố điểm' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Xuất Excel' })).toBeEnabled()
@@ -163,6 +482,48 @@ describe('ExaminationOfficerGradePublicationPage', () => {
     expect(screen.queryByRole('button', { name: 'Công bố điểm' })).not.toBeInTheDocument()
 
     confirmSpy.mockRestore()
+  })
+
+  it('requires an explicit checkbox before an early partial room publication and sends the backend confirmation flag', async () => {
+    getShifts.mockResolvedValue([
+      baseShift,
+      {
+        ...baseShift,
+        id: 'shift-grade-2',
+        shiftName: 'Ca 2',
+        status: 'scheduled',
+        startTime: '2099-11-20T13:00:00.000Z',
+        endTime: '2099-11-20T14:30:00.000Z',
+      },
+    ])
+
+    renderGradePage()
+    const publishRoomButton = await screen.findByRole('button', { name: 'Công bố điểm' })
+    await waitFor(() => expect(publishRoomButton).toBeEnabled())
+    fireEvent.click(publishRoomButton)
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận công bố điểm' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('xác nhận rõ việc công bố riêng ca này')
+    expect(publishGrades).not.toHaveBeenCalled()
+
+    fireEvent.click(within(dialog).getByRole('checkbox'))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận công bố điểm' }))
+    await waitFor(() =>
+      expect(publishGrades).toHaveBeenCalledWith('shift-grade-1', {
+        confirmEarlyPartialPublish: true,
+      }),
+    )
+  })
+
+  it('offers atomic whole-session publication from the grade page', async () => {
+    renderGradePage()
+    const publishSessionButton = await screen.findByRole('button', { name: /Công bố toàn đợt \(1 ca\)/ })
+    await waitFor(() => expect(publishSessionButton).toBeEnabled())
+    fireEvent.click(publishSessionButton)
+    const dialog = await screen.findByRole('alertdialog')
+    expect(within(dialog).getByText(/tất cả hoặc không ca nào/)).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận công bố toàn đợt' }))
+    await waitFor(() => expect(publishSessionGrades).toHaveBeenCalledWith('session-1'))
   })
 
   it('blocks publish when an unresolved suspicious submission has not been audited yet', async () => {

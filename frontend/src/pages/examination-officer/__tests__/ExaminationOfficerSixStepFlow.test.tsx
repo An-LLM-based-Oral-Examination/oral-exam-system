@@ -207,22 +207,22 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
       />,
     )
 
-    fireEvent.change(screen.getByLabelText('Giám thị phòng 1'), { target: { value: 'p1' } })
-    fireEvent.change(screen.getByLabelText('Giám khảo phòng 1'), { target: { value: 'e1' } })
-    fireEvent.change(screen.getByLabelText('Giám thị phòng 2'), { target: { value: 'p1' } })
-    fireEvent.change(screen.getByLabelText('Giám khảo phòng 2'), { target: { value: 'e2' } })
-    fireEvent.click(screen.getByRole('button', { name: /Tạo Ca 1 và 2 phòng/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Giám thị phòng 1' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Giám thị 1' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Giám khảo phòng 1' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Giám khảo 1' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Giám thị phòng 2' }))
+    expect(await screen.findByRole('option', { name: /Giám thị 1/ })).toBeDisabled()
+    fireEvent.click(screen.getByRole('option', { name: /Giám thị 2/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Giám khảo phòng 2' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Giám khảo 2' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(/đã được phân công ở phòng khác/)
-    expect(officialExamService.batchOpenShifts).not.toHaveBeenCalled()
-
-    fireEvent.change(screen.getByLabelText('Giám thị phòng 2'), { target: { value: 'p2' } })
     fireEvent.click(screen.getByRole('checkbox', { name: /Cho phép nhiều màn hình/ }))
     fireEvent.click(screen.getByRole('checkbox', { name: /Kiểm tra trùng thiết bị trong ca/ }))
     fireEvent.click(screen.getByRole('checkbox', { name: /Khóa phím Windows và tổ hợp chuyển ứng dụng/ }))
     expect(screen.getByRole('checkbox', { name: /Giám sát mất focus/ })).toBeChecked()
     fireEvent.click(screen.getByRole('checkbox', { name: /Giám sát mất focus/ }))
-    fireEvent.click(screen.getByRole('button', { name: /Tạo Ca 1 và 2 phòng/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Tạo .*và 2 phòng/ }))
 
     await waitFor(() =>
       expect(officialExamService.batchOpenShifts).toHaveBeenCalledWith(

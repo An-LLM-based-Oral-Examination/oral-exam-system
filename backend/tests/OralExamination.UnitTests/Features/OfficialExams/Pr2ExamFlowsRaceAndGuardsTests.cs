@@ -485,10 +485,11 @@ public sealed class Pr2ExamFlowsRaceAndGuardsTests
         var officer = new User { Id = Guid.NewGuid(), Email = "eo.cap@fpt.edu.vn", FullName = "EO Cap", Role = UserRole.ExaminationOfficer, IsActive = true };
         var proctor = new User { Id = Guid.NewGuid(), Email = "pr.cap@fpt.edu.vn", FullName = "Proctor Cap", Role = UserRole.Proctor, IsActive = true };
         var examiner = new User { Id = Guid.NewGuid(), Email = "ex.cap@fpt.edu.vn", FullName = "Examiner Cap", Role = UserRole.Lecturer, IsActive = true };
-        var examDay = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1));
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = examDay.AddDays(-30), EndDate = examDay.AddDays(30) };
+        var examDayUtc = DateTime.UtcNow.Date.AddDays(1);
+        var examDate = DateOnly.FromDateTime(examDayUtc);
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = examDate.AddDays(-30), EndDate = examDate.AddDays(30) };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "SWD", SemesterId = semester.Id, IsActive = true };
-        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = semester.Id, Title = "FE SWD", ExamDate = examDay, Status = "scheduled" };
+        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = semester.Id, Title = "FE SWD", ExamDate = examDate, Status = "scheduled" };
 
         db.Users.AddRange(officer, proctor, examiner);
         db.Semesters.Add(semester);
@@ -504,7 +505,7 @@ public sealed class Pr2ExamFlowsRaceAndGuardsTests
         await db.SaveChangesAsync();
 
         var openHandler = new BatchOpenExamShiftsCommandHandler(db);
-        var start = DateTime.UtcNow.Date.AddDays(1).AddHours(1);
+        var start = examDayUtc.AddHours(1);
         var end = start.AddHours(2);
 
         var reject41 = await openHandler.Handle(new BatchOpenExamShiftsCommand(

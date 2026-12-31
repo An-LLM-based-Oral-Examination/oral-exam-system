@@ -8,6 +8,7 @@ import { RefreshCw, Ellipsis, ShieldAlert } from 'lucide-react'
 import { MonitoringEventList } from './room/StudentInspector'
 import type { ExamAntiCheatLog } from '@/types/officialExam.types'
 import { Button } from '@/components/common/Button'
+import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { TextareaField } from '@/components/common/TextareaField'
 import { toast } from '@/components/common/toastStore'
 import { userMessage } from '@/lib/userMessage'
@@ -182,11 +183,12 @@ function syncOnly(row: RecoveryTicket) {
   return row.resumeState === 'SYNC_ONLY' || row.resumeState === 'SEALED_SYNC'
 }
 const outstanding = hasOutstandingRecoveryIncident
+const receiptStatuses = new Set(['SUBMITTED', 'AI_GRADED', 'AUDITED', 'PUBLISHED'])
 function received(row: RecoveryTicket) {
   return (
     !outstanding(row) &&
     row.pendingCount === 0 &&
-    ['SUBMITTED', 'AI_GRADED', 'AUDITED', 'PUBLISHED'].includes(row.status)
+    receiptStatuses.has(row.status)
   )
 }
 
@@ -315,7 +317,10 @@ function Incident({
         <RecoveryCause cause={item.cause} evidenceCode={item.evidenceCode} />
       )}
       {item.status === 'DENIED' && <p>Vé đã khóa. Sinh viên không thể vào lại.</p>}
-      {interrupted && item.status === 'RESUMED' && item.compensationSeconds != null && (
+      {interrupted && item.status === 'RESUMED' && item.recoveryMode === 'FREEZE' && (
+        <p className="text-xs text-slate-600">Đã đóng băng giờ từ {formatTime(item.detectedAt)} trong giới hạn ca thi.</p>
+      )}
+      {interrupted && item.status === 'RESUMED' && !item.recoveryMode && item.compensationSeconds != null && (
         <p>
           Đã bù {Math.floor(item.compensationSeconds / 60)} phút {item.compensationSeconds % 60}{' '}
           giây
@@ -582,6 +587,13 @@ export function ExamRecoveryPanel({
   const notified = useRef<Set<string> | null>(null)
   const seenUrgentIncidentIdsRef = useRef<Set<string>>(new Set())
   const onMutatedRef = useRef(onMutated)
+  // Recheck receipts when the attendance poll sees a submission. A new
+  // array with unchanged tickets must not restart the recovery timer.
+  const submittedTickets = seats
+    .filter((seat) => seat.ticketId && receiptStatuses.has(seat.status?.toUpperCase() ?? ''))
+    .map((seat) => seat.ticketId)
+    .sort()
+    .join(',')
   useEffect(() => {
     onMutatedRef.current = onMutated
   }, [onMutated])
@@ -707,7 +719,7 @@ export function ExamRecoveryPanel({
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [shiftId, shiftEndTimeUtc, live, revision, onBlock, officer, snapshotOnly, issueMode, reloadKey])
+  }, [shiftId, shiftEndTimeUtc, live, revision, onBlock, officer, snapshotOnly, issueMode, reloadKey, submittedTickets])
   if (snapshotOnly || (issueMode && !focusTicket)) return null
   const byTicket = new Map(seats.map((s) => [s.ticketId, s]))
   const pending = rows.filter((r) => r.pendingCount > 0).length
@@ -892,20 +904,45 @@ export function ExamRecoveryPanel({
                   setQuery(event.target.value)
                 }}
               />
-              <select
-                aria-label="Lọc tình trạng nhận bài"
-                value={filter}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-2"
-                onChange={(event) => {
-                  setSelected(undefined)
-                  setFilter(event.target.value)
-                }}
-              >
-                <option value="all">Tất cả ({rows.length})</option>
-                <option value="attention">Cần chú ý ({rows.filter(needsAttention).length})</option>
-                <option value="pending">Đang đồng bộ ({pending})</option>
-                <option value="received">Đã nộp bài ({rows.filter(received).length})</option>
-              </select>
+              {officer ? (
+                <FilterDropMenu
+                  label="Lọc tình trạng nhận bài"
+                  value={filter}
+                  options={[
+                    { value: 'all', label: `Tất cả (${rows.length})` },
+                    {
+                      value: 'attention',
+                      label: `Cần chú ý (${rows.filter(needsAttention).length})`,
+                    },
+                    { value: 'pending', label: `Đang đồng bộ (${pending})` },
+                    {
+                      value: 'received',
+                      label: `Đã nộp bài (${rows.filter(received).length})`,
+                    },
+                  ]}
+                  className="min-w-[11rem]"
+                  buttonClassName="h-10"
+                  onChange={(nextFilter) => {
+                    setSelected(undefined)
+                    setFilter(nextFilter)
+                  }}
+                />
+              ) : (
+                <select
+                  aria-label="Lọc tình trạng nhận bài"
+                  value={filter}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2"
+                  onChange={(event) => {
+                    setSelected(undefined)
+                    setFilter(event.target.value)
+                  }}
+                >
+                  <option value="all">Tất cả ({rows.length})</option>
+                  <option value="attention">Cần chú ý ({rows.filter(needsAttention).length})</option>
+                  <option value="pending">Đang đồng bộ ({pending})</option>
+                  <option value="received">Đã nộp bài ({rows.filter(received).length})</option>
+                </select>
+              )}
             </div>
           )}
           <div
