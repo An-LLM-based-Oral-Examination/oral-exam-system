@@ -91,11 +91,12 @@ function push(message: string, tone: ToastTone, durationMs?: number) {
     id,
     window.setTimeout(() => dismissToast(id), duration),
   )
+  return id
 }
 
 export const toast = {
   success(message: string, durationMs?: number) {
-    push(message, 'success', durationMs)
+    return push(message, 'success', durationMs)
   },
   info(message: string, durationMs?: number) {
     push(message, 'info', durationMs)

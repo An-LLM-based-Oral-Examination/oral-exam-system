@@ -1739,7 +1739,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
       }
       if (next === 0 && !didAutoSubmit.current) {
         didAutoSubmit.current = true
-        void finalizeExam('timeout')
+        void finalizeExamRef.current('timeout')
       }
     }
     const handleWakeResync = () => {
@@ -1771,7 +1771,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
       document.removeEventListener('visibilitychange', handleWakeResync)
       window.removeEventListener('focus', handleWakeResync)
     }
-  }, [finalizeExam, phase, session.expiresAt])
+  }, [phase, session.expiresAt])
 
   useEffect(() => {
     if (!isRecording) return

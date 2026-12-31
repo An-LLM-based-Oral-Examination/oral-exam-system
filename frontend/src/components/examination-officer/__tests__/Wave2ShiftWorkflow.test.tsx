@@ -1,4 +1,5 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { ToastHost } from '@/components/common/toast'
+import { onTestFinished, describe, expect, it, vi, beforeEach } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { officialExamService } from '@/services/officialExam.service'
@@ -996,6 +997,7 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
       addedAt: '2026-12-29T08:00:00.000Z',
     })
 
+    render(<ToastHost />)
     render(
       <CandidateRosterImportPanel
         sessionId="session-re"
@@ -1067,6 +1069,9 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
     ['Fall 2026', '', 'Fall 2026'],
     ['', '', 'Chưa xác định học kỳ'],
   ])('uses semester metadata in the shift dialog for name "%s" and code "%s"', async (name, code, expected) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    vi.setSystemTime(new Date('2026-10-15T03:00:00Z'))
     const semesterId = '00000000-0000-0000-0000-000000000007'
     vi.mocked(classService.listSemesters).mockResolvedValue([
       { id: semesterId, name, code, startDate: '2026-09-01', endDate: '2026-12-31', isActive: true },

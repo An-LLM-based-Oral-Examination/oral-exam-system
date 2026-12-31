@@ -1178,6 +1178,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
 
       <StatusToast
         notice={notice}
+        noticeScope={routeShiftId}
         error={error}
         onDismiss={() => {
           setError('')
