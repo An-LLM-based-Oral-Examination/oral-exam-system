@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using OralExamination.Application.Features.Practice.DTOs;
 
 namespace OralExamination.Application.Features.Practice.Commands.NextQuestion;
 
@@ -19,4 +20,11 @@ public sealed class NextQuestionDto
     public List<string> RubricCriteria { get; set; } = new();
     public string? ImageUrl { get; set; }
     public string? ImageDescription { get; set; }
+    public Guid? QuestionTypeId { get; set; }
+    public string? QuestionTypeCode { get; set; }
+    public string? QuestionTypeName { get; set; }
+    public string? ArchetypeCode { get; set; }
+    public string? AudioPreviewUrl { get; set; }
+    public string? AuthoringConfigJson { get; set; }
+    public List<PracticeStudentQuestionItemDto> Items { get; set; } = new();
 }

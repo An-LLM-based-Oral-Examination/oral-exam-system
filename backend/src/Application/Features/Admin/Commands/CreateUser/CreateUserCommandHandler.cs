@@ -87,12 +87,12 @@ public sealed partial class CreateUserCommandHandler(
             if (!string.IsNullOrWhiteSpace(request.Username))
             {
                 return Result<AdminUserItemDto>.Failure(
-                    "VALIDATION: Tài khoản sinh viên tự động sinh tên đăng nhập từ họ tên và MSSV, không được nhập Username thủ công.");
+                    "VALIDATION: Tài khoản sinh viên tự động tạo tên đăng nhập từ họ tên và MSSV, không cần nhập tên đăng nhập thủ công.");
             }
 
             if (string.IsNullOrWhiteSpace(request.StudentCode))
             {
-                return Result<AdminUserItemDto>.Failure("VALIDATION: Mã sinh viên là bắt buộc đối với vai trò student.");
+                return Result<AdminUserItemDto>.Failure("VALIDATION: Mã sinh viên là bắt buộc đối với vai trò Sinh viên.");
             }
 
             studentCode = request.StudentCode.Trim().ToUpperInvariant();

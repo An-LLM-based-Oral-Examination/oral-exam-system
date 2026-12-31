@@ -335,6 +335,7 @@ export type BankCurationBand = 'RED_80_PLUS' | 'YELLOW_70_79' | 'CLEAR'
 export type BankCurationDecision = 'CURATED_INTO_BANK' | 'EXCLUDED_FROM_BANK'
 interface BankCurationDetails {
   hasAudio?: boolean
+  audioObjectKey?: string | null
   items?: { id: string; orderIndex: number; promptText: string }[]
 }
 export interface BankCurationSimilarityMatch extends BankCurationDetails {

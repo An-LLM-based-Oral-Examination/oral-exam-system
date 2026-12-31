@@ -25,9 +25,19 @@ public sealed class StartPracticeSessionCommandValidator : AbstractValidator<Sta
 
         RuleFor(v => v.Difficulty)
             .NotEmpty().WithMessage("Độ khó không được để trống.")
+            .When(v => (v.Difficulties == null || !v.Difficulties.Any()) && (v.QuestionTypeIds == null || !v.QuestionTypeIds.Any()));
+
+        RuleFor(v => v.Difficulty)
             .Must(d => !string.IsNullOrWhiteSpace(d) && AllowedDifficulties.Contains(d.Trim().ToLowerInvariant()))
             .WithMessage("Độ khó không hợp lệ. Chỉ chấp nhận các giá trị: easy, medium, hard, progressive.")
-            .When(v => v.Difficulties == null || !v.Difficulties.Any());
+            .When(v => !string.IsNullOrWhiteSpace(v.Difficulty) && (v.Difficulties == null || !v.Difficulties.Any()));
+
+        When(v => v.QuestionTypeIds != null && v.QuestionTypeIds.Any(), () =>
+        {
+            RuleForEach(v => v.QuestionTypeIds)
+                .NotEqual(Guid.Empty)
+                .WithMessage("VALIDATION: INVALID_QUESTION_TYPE: QuestionTypeId không được là Guid.Empty.");
+        });
 
         When(v => v.Difficulties != null && v.Difficulties.Any(), () =>
         {

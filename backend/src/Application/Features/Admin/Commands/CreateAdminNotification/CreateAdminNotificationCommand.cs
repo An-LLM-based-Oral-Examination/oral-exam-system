@@ -117,7 +117,7 @@ public sealed class CreateAdminNotificationCommandHandler(IApplicationDbContext 
         else
         {
             return Result<DispatchAdminNotificationResultDto>.Failure(
-                "VALIDATION: Phạm vi gửi thông báo chỉ chấp nhận USER, ROLE hoặc ALL_ACTIVE.");
+                "VALIDATION: Phạm vi gửi thông báo chỉ hỗ trợ gửi theo tài khoản cụ thể, theo vai trò hoặc toàn bộ tài khoản đang hoạt động.");
         }
 
         if (recipientIds.Count == 0)

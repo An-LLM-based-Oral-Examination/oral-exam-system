@@ -33,6 +33,7 @@ import { useUrlQueryState } from '@/hooks/useUrlQueryState'
 import {
   extractProblemDetails,
   mapProblemFieldErrors,
+  omitRedundantFieldProblem,
   type NormalizedProblem,
 } from '@/lib/problemDetails'
 import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
@@ -308,17 +309,16 @@ export function AdminUsersPage() {
       }
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Không thể tạo tài khoản người dùng.')
-      setCreateFieldErrors(
-        mapProblemFieldErrors(err, CREATE_FIELDS, {
-          email: 'email',
-          fullName: 'fullName',
-          password: 'password',
-          role: 'role',
-          studentCode: 'studentCode',
-          username: 'username',
-        }),
-      )
-      setCreateDialogProblem(parsed)
+      const mapped = mapProblemFieldErrors(err, CREATE_FIELDS, {
+        email: 'email',
+        fullName: 'fullName',
+        password: 'password',
+        role: 'role',
+        studentCode: 'studentCode',
+        username: 'username',
+      })
+      setCreateFieldErrors(mapped)
+      setCreateDialogProblem(omitRedundantFieldProblem(parsed, mapped))
     } finally {
       mutationPendingRef.current = false
       setIsCreatingUser(false)
@@ -408,15 +408,14 @@ export function AdminUsersPage() {
       await loadUsers({ silent: true })
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Không thể cập nhật thông tin tài khoản.')
-      setEditProfileFieldErrors(
-        mapProblemFieldErrors(err, EDIT_PROFILE_FIELDS, {
-          email: 'email',
-          fullName: 'fullName',
-          username: 'username',
-          studentCode: 'studentCode',
-        }),
-      )
-      setEditProfileProblem(parsed)
+      const mapped = mapProblemFieldErrors(err, EDIT_PROFILE_FIELDS, {
+        email: 'email',
+        fullName: 'fullName',
+        username: 'username',
+        studentCode: 'studentCode',
+      })
+      setEditProfileFieldErrors(mapped)
+      setEditProfileProblem(omitRedundantFieldProblem(parsed, mapped))
     } finally {
       mutationPendingRef.current = false
       setIsUpdatingProfile(false)
@@ -480,7 +479,7 @@ export function AdminUsersPage() {
       if (mapped.studentCode) {
         setNextRoleStudentCodeError(mapped.studentCode)
       }
-      setRoleDialogProblem(parsed)
+      setRoleDialogProblem(omitRedundantFieldProblem(parsed, mapped))
     } finally {
       mutationPendingRef.current = false
       setIsUpdatingRole(false)
@@ -550,8 +549,9 @@ export function AdminUsersPage() {
       void loadUsers()
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Không thể cấp lại mật khẩu tạm thời.')
-      setResetFieldErrors(mapProblemFieldErrors(err, RESET_FIELDS))
-      setResetDialogProblem(parsed)
+      const mapped = mapProblemFieldErrors(err, RESET_FIELDS)
+      setResetFieldErrors(mapped)
+      setResetDialogProblem(omitRedundantFieldProblem(parsed, mapped))
     } finally {
       mutationPendingRef.current = false
       setIsResettingPwd(false)

@@ -133,6 +133,14 @@ public sealed class SaveWritingDraftCommandHandler(
             return Result<SaveWritingDraftResponse>.Failure(shiftWindowError);
         }
 
+        var shiftEndUtc = ticket.Shift.EndTime != default
+            ? TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime)
+            : (DateTime?)null;
+        if (shiftEndUtc.HasValue && nowUtc > shiftEndUtc.Value && emptyApproval == null)
+        {
+            return Result<SaveWritingDraftResponse>.Failure(OfficialExamErrors.SectionLocked);
+        }
+
         if (!ticket.SessionSetId.HasValue || ticket.SessionSet is null)
         {
             return Result<SaveWritingDraftResponse>.Failure(OfficialExamErrors.ExamSetNotAssigned);

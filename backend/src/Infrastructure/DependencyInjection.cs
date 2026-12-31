@@ -34,10 +34,13 @@ public static class DependencyInjection
         if (emergencyExitLifetimeSeconds is < 30 or > 300)
             throw new InvalidOperationException("KioskSecurity:EmergencyExitLifetimeSeconds must be between 30 and 300.");
         var requireCheckInPhoto = configuration.GetValue<bool>("OfficialExam:RequireCheckInPhoto", false);
+        var requiredKioskVersion = configuration["KioskSecurity:RequiredVersion"]?.Trim();
         services.AddSingleton(new OralExamination.Application.Features.OfficialExams.Common.KioskSecurityOptions
         {
             MinimumSupportedVersion = minimumKioskVersion,
-            RequiredVersion = configuration["KioskSecurity:RequiredVersion"]?.Trim() ?? string.Empty,
+            RequiredVersion = string.IsNullOrWhiteSpace(requiredKioskVersion)
+                ? OralExamination.Application.Features.OfficialExams.Common.KioskSecurityOptions.DefaultRequiredVersion
+                : requiredKioskVersion,
             EnforceMinimumVersion = true,
             EmergencyExitLifetimeSeconds = emergencyExitLifetimeSeconds,
             RequireCheckInPhoto = requireCheckInPhoto
@@ -184,6 +187,7 @@ public static class DependencyInjection
         services.AddSingleton<IStorageService, OralExamination.Infrastructure.Services.CloudflareR2StorageService>();
         services.AddScoped<IOfficialExamDataResetService, OralExamination.Infrastructure.Services.OfficialExamDataResetService>();
         services.AddSingleton<IInClassGradingCompletionTracker, OralExamination.Infrastructure.Channels.InClassGradingCompletionTracker>();
+        services.AddSingleton<IInClassShiftSecurityMonitor, OralExamination.Infrastructure.Services.InClassShiftSecurityMonitor>();
         services.AddSingleton<IGradingQueueChannel, OralExamination.Infrastructure.Channels.BoundedGradingQueueChannel>();
         services.AddSingleton<IRuntimeMetricsTracker, RuntimeMetricsTracker>();
         services.AddSingleton<IOfficialExamGradingQueue, OralExamination.Infrastructure.Channels.BoundedOfficialExamGradingQueue>();

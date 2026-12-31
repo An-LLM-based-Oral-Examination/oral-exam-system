@@ -396,11 +396,11 @@ export function AdminAuditLogsPage() {
               className="flex flex-col gap-2 border-t border-[#A8CBE8] pt-3 sm:flex-row sm:items-center"
             >
               <input
-                aria-label="Nhập chính xác mã thực thể"
+                aria-label="Nhập chính xác mã đối tượng"
                 type="text"
                 value={customEntity}
                 onChange={(event) => setCustomEntity(event.target.value)}
-                placeholder="Mã thực thể (vd: users)"
+                placeholder="Nhập mã đối tượng tra cứu"
                 className={cn(adminUi.input, 'flex-1 font-mono placeholder:font-sans')}
               />
               <input
@@ -408,7 +408,7 @@ export function AdminAuditLogsPage() {
                 type="text"
                 value={customAction}
                 onChange={(event) => setCustomAction(event.target.value)}
-                placeholder="Mã hành động (vd: USER_CREATED)"
+                placeholder="Nhập mã hành động tra cứu"
                 className={cn(
                   adminUi.input,
                   'flex-1 font-mono uppercase placeholder:font-sans placeholder:normal-case',

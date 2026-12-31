@@ -23,6 +23,7 @@ public sealed class GetStudentInClassSubmissionQueryHandler(
             .AsNoTracking()
             .Include(s => s.Shift)
             .Include(s => s.Student)
+            .Include(s => s.QuestionItem)
             .Where(s => s.ShiftId == request.ShiftId && s.StudentId == request.StudentId);
 
         if (request.QuestionId.HasValue && request.QuestionId.Value != Guid.Empty)
@@ -33,6 +34,11 @@ public sealed class GetStudentInClassSubmissionQueryHandler(
         if (request.FollowUpIndex.HasValue)
         {
             query = query.Where(s => s.FollowUpIndex == request.FollowUpIndex.Value);
+        }
+
+        if (request.QuestionItemId.HasValue && request.QuestionItemId.Value != Guid.Empty)
+        {
+            query = query.Where(s => s.QuestionItemId == request.QuestionItemId.Value);
         }
 
         var submission = await query
@@ -68,8 +74,17 @@ public sealed class GetStudentInClassSubmissionQueryHandler(
 
         var qInfo = await context.PracticeQuestions
             .AsNoTracking()
+            .Include(q => q.QuestionType)
             .Where(q => q.Id == submission.QuestionId)
-            .Select(q => new { q.Title, q.Content })
+            .Select(q => new
+            {
+                q.Title,
+                q.Content,
+                q.QuestionTypeId,
+                QuestionTypeCode = q.QuestionType != null ? q.QuestionType.Code : null,
+                QuestionTypeName = q.QuestionType != null ? q.QuestionType.Name : null,
+                ArchetypeCode = q.QuestionType != null ? q.QuestionType.ArchetypeCode : null
+            })
             .FirstOrDefaultAsync(cancellationToken);
 
         bool canViewScores = submission.Shift is not null
@@ -113,7 +128,16 @@ public sealed class GetStudentInClassSubmissionQueryHandler(
             submission.FollowUpIndex,
             submission.FollowUpPrompt,
             canViewScores ? submission.AiConfidenceScore : null,
-            submission.Student?.StudentCode
+            submission.Student?.StudentCode,
+            submission.QuestionItemId,
+            submission.QuestionItem?.OrderIndex,
+            submission.ClozeAudio != null ? null : submission.QuestionItem?.PromptText,
+            submission.InputModality,
+            qInfo?.QuestionTypeId,
+            qInfo?.QuestionTypeCode,
+            qInfo?.QuestionTypeName,
+            qInfo?.ArchetypeCode,
+            submission.ClozeAudio != null
         )
         {
             Section = section,

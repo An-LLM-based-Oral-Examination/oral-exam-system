@@ -169,6 +169,32 @@ public sealed class DesktopKioskAuthAndSubmissionTests
     }
 
     [Fact]
+    public async Task KioskPasswordLogin_EnforcesExactRequiredVersion_AtLoginGate()
+    {
+        var sender = new Mock<ISender>(MockBehavior.Strict);
+        var controller = CreateAuthController(
+            sender.Object,
+            ValidDeviceId,
+            "desktop-kiosk-0.2.0",
+            kioskSecurityOptions: new KioskSecurityOptions
+            {
+                EnforceMinimumVersion = true,
+                MinimumSupportedVersion = "0.1.0",
+                RequiredVersion = "0.3.0"
+            });
+
+        var actionResult = await controller.KioskPasswordLogin(
+            new PasswordLoginRequest("sv01", "PassWord#123"),
+            CancellationToken.None);
+
+        var objectResult = actionResult.Should().BeOfType<ObjectResult>().Subject;
+        objectResult.StatusCode.Should().Be(StatusCodes.Status426UpgradeRequired);
+        var problem = objectResult.Value.Should().BeOfType<ProblemDetails>().Subject;
+        problem.Extensions["errorCode"].Should().Be("KIOSK_UPGRADE_REQUIRED");
+        problem.Extensions["minimumSupportedVersion"].Should().Be("0.3.0");
+    }
+
+    [Fact]
     public async Task KioskRefreshToken_DoesNotReadBrowserCookie_PreventsCookieToJsonDowngrade()
     {
         var sender = new Mock<ISender>(MockBehavior.Strict);

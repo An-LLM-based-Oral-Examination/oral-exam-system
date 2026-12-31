@@ -238,13 +238,18 @@ describe('AdminAuditLogsPage', () => {
     // Verify all 6 R4 presets in action FilterDropMenu
     fireEvent.click(screen.getByRole('button', { name: 'Hành động' }))
     const expectedNewPresets = [
-      'USERS_BULK_IMPORTED — Import tài khoản hàng loạt',
-      'USER_UPDATED — Cập nhật hồ sơ tài khoản',
-      'ACADEMIC_PROGRAM_CREATED — Tạo chương trình ĐT',
-      'ACADEMIC_PROGRAM_UPDATED — Cập nhật chương trình ĐT',
-      'ACADEMIC_PROGRAM_DEPARTMENT_HEAD_ASSIGNED — Gán Trưởng BM ngành',
-      'SEMESTER_COURSE_OFFERINGS_SYNCED — Đồng bộ môn mở theo kỳ',
-      'COURSE_DEPARTMENT_HEAD_ASSIGNED — Gán Trưởng BM môn học',
+      'Nhập tài khoản hàng loạt',
+      'Cập nhật hồ sơ tài khoản',
+      'Tạo chương trình ĐT',
+      'Cập nhật chương trình ĐT',
+      'Gán Trưởng BM ngành',
+      'Đồng bộ môn mở theo kỳ',
+      'Gán Trưởng BM môn học',
+      'Tạo chuẩn đầu ra (CLO)',
+      'Cập nhật chuẩn đầu ra (CLO)',
+      'Xóa chuẩn đầu ra (CLO)',
+      'Đánh dấu xử lý bài chấm lỗi',
+      'Dọn dữ liệu thi thật',
     ]
     for (const label of expectedNewPresets) {
       expect(await screen.findByRole('option', { name: label })).toBeInTheDocument()

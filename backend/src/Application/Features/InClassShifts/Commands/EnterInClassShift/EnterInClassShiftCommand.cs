@@ -8,5 +8,7 @@ namespace OralExamination.Application.Features.InClassShifts.Commands.EnterInCla
 public sealed record EnterInClassShiftCommand(
     Guid StudentId,
     Guid ShiftId,
-    string OtpCode
+    string OtpCode,
+    string? DeviceId = null,
+    string? ClientIpAddress = null
 ) : IRequest<Result<JoinInClassShiftResponse>>;

@@ -409,7 +409,7 @@ public class CreateDraftQuestionCommandHandlerTests
             lecturer.Id,
             usageScope: usageScope,
             cloId: null,
-            questionTypeId: usageScope == "official_exam" ? ResolveDefaultQuestionTypeId(context, course.Id) : null) with
+            questionTypeId: ResolveDefaultQuestionTypeId(context, course.Id)) with
         {
             Difficulty = "",
             BloomLevel = ""

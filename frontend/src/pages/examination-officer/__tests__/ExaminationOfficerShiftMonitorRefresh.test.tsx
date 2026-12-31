@@ -61,6 +61,7 @@ describe('ExaminationOfficerShiftMonitorPage refreshes submission state', () => 
     vi.useRealTimers()
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
     vi.clearAllMocks()
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
     vi.mocked(officialExamService.getAntiCheatLogs).mockResolvedValue([])
     vi.mocked(officialExamService.getKioskEnvironmentPolicy).mockRejectedValue(new Error('Unavailable'))
     vi.mocked(proctorService.getShiftAttendance)
@@ -77,11 +78,15 @@ describe('ExaminationOfficerShiftMonitorPage refreshes submission state', () => 
       </MemoryRouter>,
     )
 
-    expect(await screen.findByText('Đang thi')).toBeInTheDocument()
+    expect(await screen.findByText('PEN401 refresh')).toBeInTheDocument()
     expect(screen.getByText('Đang thi')).toBeInTheDocument()
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 3_200)) })
-    await waitFor(() => expect(screen.getByText('Đã nộp bài')).toBeInTheDocument())
-    expect(proctorService.getShiftAttendance).toHaveBeenCalledTimes(2)
+    await waitFor(
+      () => {
+        expect(proctorService.getShiftAttendance).toHaveBeenCalledTimes(2)
+        expect(screen.getByText('Đã nộp bài')).toBeInTheDocument()
+      },
+      { timeout: 6_000 },
+    )
   }, 10_000)
 
   it('refreshes immediately when the page regains focus', async () => {
@@ -92,7 +97,8 @@ describe('ExaminationOfficerShiftMonitorPage refreshes submission state', () => 
         </Routes>
       </MemoryRouter>,
     )
-    await screen.findByText('Đang thi')
+    expect(await screen.findByText('PEN401 refresh')).toBeInTheDocument()
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
     await act(async () => { window.dispatchEvent(new Event('focus')) })
     await waitFor(() => expect(proctorService.getShiftAttendance).toHaveBeenCalledTimes(2))
   })

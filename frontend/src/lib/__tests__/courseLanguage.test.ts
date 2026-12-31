@@ -43,6 +43,10 @@ describe('isLanguageCourse', () => {
 
   it('keeps mf04V4Archetypes.isEnglishCourseCode in parity with isLanguageCourse across ENT/PEN/ENG and program codes', () => {
     const cases: Array<[string | null | undefined, string | null | undefined, boolean]> = [
+      ['COM101', 'PEN27', true],
+      ['COM101', 'ENT27', true],
+      ['COM101', 'ENT_SE', false],
+      ['ENTERPRISE101', 'SE', false],
       ['ENT403', null, true],
       ['PEN401', null, true],
       ['ENG102', null, true],

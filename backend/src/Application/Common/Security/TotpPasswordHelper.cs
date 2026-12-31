@@ -14,6 +14,7 @@ public static class TotpPasswordHelper
     public const int DefaultStepSeconds = 300; // 5 phút
     public const int DefaultGracePeriodSeconds = 45; // 45 giây gia hạn đồng bộ toàn MF-05
     public const int DefaultDigits = 6; // 6 chữ số
+    public const string RedactedPlainCode = "[REDACTED]"; // 10 ký tự khớp HasMaxLength(10), không lưu OTP rõ xuống DB
 
     /// <summary>
     /// Sinh chuỗi khóa bí mật ngẫu nhiên bảo mật cao (CSPRNG) dạng Hex string.
@@ -168,5 +169,56 @@ public static class TotpPasswordHelper
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Đối chiếu hằng thời gian mã OTP ứng viên với chuỗi băm PBKDF2-SHA256
+    /// theo định dạng "pbkdf2-sha256.{iterations}.{saltBase64}.{keyBase64}".
+    /// </summary>
+    public static bool VerifyPbkdf2Hash(string? candidateOtp, string? passwordHash)
+    {
+        if (string.IsNullOrWhiteSpace(candidateOtp) || string.IsNullOrWhiteSpace(passwordHash))
+        {
+            return false;
+        }
+
+        var normalizedCandidate = candidateOtp.Trim();
+        var parts = passwordHash.Split('.');
+        if (parts.Length != 4
+            || !string.Equals(parts[0], "pbkdf2-sha256", StringComparison.Ordinal)
+            || !int.TryParse(
+                parts[1],
+                System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var iterations)
+            || iterations <= 0)
+        {
+            return false;
+        }
+
+        byte[] salt;
+        byte[] expected;
+        try
+        {
+            salt = Convert.FromBase64String(parts[2]);
+            expected = Convert.FromBase64String(parts[3]);
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+
+        if (salt.Length == 0 || expected.Length == 0)
+        {
+            return false;
+        }
+
+        var actual = Rfc2898DeriveBytes.Pbkdf2(
+            normalizedCandidate,
+            salt,
+            iterations,
+            HashAlgorithmName.SHA256,
+            expected.Length);
+        return CryptographicOperations.FixedTimeEquals(actual, expected);
     }
 }

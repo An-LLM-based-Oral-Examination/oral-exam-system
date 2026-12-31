@@ -102,7 +102,7 @@ public sealed class TicketCheckInPhotoTests
             Session = session,
             ShiftName = "Ca 1",
             RoomLab = "AL-R201",
-            StartTime = DateTime.UtcNow.AddMinutes(-15),
+            StartTime = DateTime.UtcNow.AddMinutes(-5),
             EndTime = DateTime.UtcNow.AddMinutes(45),
             Status = "in_progress",
             IsExamPublished = true,

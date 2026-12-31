@@ -1,4 +1,5 @@
 import { EmptyState } from '@/components/common/EmptyState'
+import { clarifyToastText } from '@/lib/userMessage'
 import { usePageLoadFailure } from '@/components/common/usePageRefresh'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -479,7 +480,7 @@ export function AdminOverviewPage() {
                 </div>
 
                 {dlqError && !dlqFlows ? (
-                  <EmptyState compact title="Chưa thể hiển thị dữ liệu" />
+                  <EmptyState compact title={clarifyToastText(dlqError.detail) || 'Chưa thể hiển thị dữ liệu'} />
                 ) : dlqFlows ? (
                   <div className="flex flex-wrap gap-2 text-xs font-semibold text-[#1E3A5F] tabular-nums">
                     <span className="rounded-lg border-[1.5px] border-[#7EAAD6] bg-white px-2.5 py-1 shadow-2xs">

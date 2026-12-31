@@ -252,7 +252,7 @@ public sealed class Mf04RuntimeProctorAuditRegressionTests
 
         var lobbyRes = await handler.Handle(new(student.Id, "10.0.0.1", nowUtc, DeviceA, SessionTokenA), default);
         lobbyRes.IsSuccess.Should().BeTrue(lobbyRes.Error);
-        lobbyRes.Value.MediaPreCache.Should().HaveCount(1, "Desktop Kiosk v2.0 needs mediaPreCache in Lobby");
+        lobbyRes.Value.MediaPreCache.Should().BeEmpty("Gói 1 P0-2: pre-start Lobby MUST NOT leak mediaPreCache URLs");
         var lobbyQ = lobbyRes.Value.Questions.Should().ContainSingle().Subject;
         lobbyQ.QuestionId.Should().Be(question.Id);
         lobbyQ.Title.Should().Be("Nội dung đang chờ bắt đầu");
@@ -270,6 +270,7 @@ public sealed class Mf04RuntimeProctorAuditRegressionTests
 
         var startedRes = await handler.Handle(new(student.Id, "10.0.0.1", nowUtc.AddSeconds(2), DeviceA, SessionTokenA), default);
         startedRes.IsSuccess.Should().BeTrue(startedRes.Error);
+        startedRes.Value.MediaPreCache.Should().HaveCount(1);
         var startedQ = startedRes.Value.Questions.Should().ContainSingle().Subject;
         startedQ.Title.Should().Be("Tiêu đề đề thi bí mật");
         startedQ.Content.Should().Be("Nội dung đề thi bí mật cần che ở Lobby");
@@ -446,7 +447,7 @@ public sealed class Mf04RuntimeProctorAuditRegressionTests
         ticket.DeviceUnlockCount = 0;
         ticket.ExamStartedAt = nowUtc.AddMinutes(-2);
         await db.SaveChangesAsync();
-        var attendanceHandler = new UpdateTicketAttendanceCommandHandler(db);
+        var attendanceHandler = new UpdateTicketAttendanceCommandHandler(db, new FixedTimeProvider(nowUtc));
         var blockedUndo = await attendanceHandler.Handle(new(proctor.Id, ticket.Id, IsPresent: false), default);
         blockedUndo.IsSuccess.Should().BeFalse();
         blockedUndo.Error.Should().StartWith("CONFLICT:");

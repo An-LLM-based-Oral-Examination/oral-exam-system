@@ -1,4 +1,5 @@
 import { readResultSection } from '@/lib/resultSection'
+import { sanitizeSafeMediaUrl } from '@/lib/mf04V4Archetypes'
 import { apiClient } from '@/services/api.client'
 import type {
   ActiveTotpPassword,
@@ -6,21 +7,94 @@ import type {
   FinalizeInClassGradesResponse,
   GradeInClassAnswerRequest,
   GradeInClassSubmissionRequest,
+  InClassApprovedBasketQuestion,
+  InClassAssignedQuestionItem,
   InClassCloPoolStat,
   InClassDifficulty,
   InClassDifficultyCounts,
   InClassNextFollowUp,
+  InClassParticipantHoldState,
+  InClassPoolQuestionTypeStats,
   InClassQuestionAnswer,
   InClassQuestionPoolMode,
+  InClassSecurityAlert,
+  InClassSecurityAlertType,
+  InClassSecurityEventType,
   InClassShift,
   InClassShiftPoolStats,
+  InClassShiftTypeAllocationDto,
   InClassSubmission,
+  InputModality,
   LecturerClassOption,
   EnterInClassExamResult,
   StudentExamQuestion,
   StudentExamResult,
   SubmitStudentInClassAnswerResponse,
 } from '@/types/inClassShift.types'
+
+const IN_CLASS_DEVICE_ID_STORAGE_KEY = 'oes_in_class_device_id'
+let memoryFallbackInClassDeviceId: string | null = null
+let inClassDeviceStorageUnavailable = false
+
+function generateFallbackHexId(): string {
+  const bytes = new Uint8Array(16)
+  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes)
+  } else {
+    let seed = Date.now()
+    for (let idx = 0; idx < bytes.length; idx += 1) {
+      seed = (seed * 1664525 + 1013904223 + idx * 97) >>> 0
+      bytes[idx] = seed & 0xff
+    }
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
+}
+
+export function getOrCreateInClassDeviceId(): string {
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const existing = localStorage.getItem(IN_CLASS_DEVICE_ID_STORAGE_KEY)?.trim()
+      if (existing) {
+        memoryFallbackInClassDeviceId = existing
+        inClassDeviceStorageUnavailable = false
+        return existing
+      }
+      if (inClassDeviceStorageUnavailable && memoryFallbackInClassDeviceId) {
+        return memoryFallbackInClassDeviceId
+      }
+    } catch {
+      inClassDeviceStorageUnavailable = true
+      if (memoryFallbackInClassDeviceId) {
+        return memoryFallbackInClassDeviceId
+      }
+    }
+  } else if (memoryFallbackInClassDeviceId) {
+    return memoryFallbackInClassDeviceId
+  }
+
+  const generated =
+    typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID()
+      : generateFallbackHexId()
+
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(IN_CLASS_DEVICE_ID_STORAGE_KEY, generated)
+      inClassDeviceStorageUnavailable = false
+      memoryFallbackInClassDeviceId = null
+    } catch {
+      inClassDeviceStorageUnavailable = true
+      memoryFallbackInClassDeviceId = generated
+    }
+  } else {
+    memoryFallbackInClassDeviceId = generated
+  }
+
+  return generated
+}
 
 const CANONICAL_DIFFICULTIES: readonly InClassDifficulty[] = ['easy', 'medium', 'hard']
 
@@ -77,9 +151,57 @@ function readStringArray(raw: Record<string, unknown>, ...keys: string[]): strin
 
 function normalizePoolMode(rawMode: string): InClassQuestionPoolMode {
   const upper = rawMode.trim().toUpperCase()
+  if (upper === 'QUESTION_TYPES') return 'QUESTION_TYPES'
   if (upper === 'SELECTED_CLOS') return 'SELECTED_CLOS'
   if (upper === 'SELECTED_POOL') return 'SELECTED_POOL'
   return 'ALL_COURSE_BANK'
+}
+
+function normalizeInputModality(raw: unknown): InputModality | null {
+  if (typeof raw !== 'string') return null
+  const upper = raw.trim().toUpperCase()
+  if (upper === 'TEXT') return 'TEXT'
+  if (upper === 'VOICE') return 'VOICE'
+  return null
+}
+
+function normalizeTypeAllocations(raw: unknown): InClassShiftTypeAllocationDto[] {
+  const arr = parseRawArray(raw)
+  const list: InClassShiftTypeAllocationDto[] = []
+  for (const item of arr) {
+    if (!isRecord(item)) continue
+    const questionTypeId = readString(item, 'questionTypeId', 'QuestionTypeId', 'id', 'Id')
+    if (!questionTypeId) continue
+    const questionCount = Math.max(1, Math.round(readNumber(item, 'questionCount', 'QuestionCount') || 1))
+    list.push({
+      questionTypeId,
+      questionTypeCode: readString(item, 'questionTypeCode', 'QuestionTypeCode', 'code', 'Code') || null,
+      questionTypeName: readString(item, 'questionTypeName', 'QuestionTypeName', 'name', 'Name') || 'Loại câu hỏi',
+      archetypeCode: readString(item, 'archetypeCode', 'ArchetypeCode') || 'ORAL_STANDARD',
+      questionCount,
+    })
+  }
+  return list
+}
+
+function normalizeAssignedQuestionItems(raw: unknown): InClassAssignedQuestionItem[] {
+  const arr = parseRawArray(raw)
+  const items: InClassAssignedQuestionItem[] = []
+  arr.forEach((item, index) => {
+    if (!isRecord(item)) return
+    const id = readString(item, 'id', 'Id', 'questionItemId', 'QuestionItemId')
+    if (!id) return
+    const orderIndex = readNumber(item, 'orderIndex', 'OrderIndex') || index + 1
+    const promptText = readString(item, 'promptText', 'PromptText')
+    const weight = readNullableNumber(item, 'internalWeight', 'InternalWeight')
+    items.push({
+      id,
+      orderIndex,
+      promptText,
+      internalWeight: weight != null && weight > 0 ? weight : 1,
+    })
+  })
+  return items.sort((a, b) => a.orderIndex - b.orderIndex)
 }
 
 function normalizeDifficultyCounts(raw: unknown): InClassDifficultyCounts {
@@ -197,13 +319,15 @@ function normalizeShift(raw: unknown, fallbackClass?: LecturerClassOption): InCl
   const durationMinutes = readNumber(raw, 'durationMinutes') || durationFromRange(startTime, endTime)
   const rawPoolMode = readString(raw, 'questionPoolMode', 'QuestionPoolMode')
   const selectedCloCodes = readStringArray(raw, 'selectedCloCodes', 'SelectedCloCodes', 'cloCodes')
+  const typeAllocations = normalizeTypeAllocations(raw.typeAllocations ?? raw.TypeAllocations)
+  const selectedQuestionIds = readStringArray(raw, 'selectedQuestionIds', 'SelectedQuestionIds')
   return {
     id,
     classId: readString(raw, 'classId') || fallbackClass?.id || '',
     className:
       readString(raw, 'className', 'classCode') || fallbackClass?.name || 'Lớp học phần',
     courseCode: readString(raw, 'courseCode', 'classCode') || fallbackClass?.courseCode || '',
-    englishStt: raw.englishStt === true,
+    englishStt: (raw.englishStt ?? raw.EnglishStt) === true,
     courseName: readString(raw, 'courseName', 'CourseName') || fallbackClass?.courseName || '',
     title: readString(raw, 'shiftName', 'title') || 'Ca thi trên lớp',
     description: readString(raw, 'description'),
@@ -223,6 +347,9 @@ function normalizeShift(raw: unknown, fallbackClass?: LecturerClassOption): InCl
     selectedDifficulties: readDifficulties(raw),
     selectedCloIds: readStringArray(raw, 'selectedCloIds', 'SelectedCloIds', 'cloIds'),
     ...(selectedCloCodes.length > 0 ? { selectedCloCodes } : {}),
+    ...(Array.isArray(raw.blueprint) ? { blueprint: raw.blueprint } : {}),
+    ...(typeAllocations.length > 0 ? { typeAllocations } : {}),
+    ...(selectedQuestionIds.length > 0 ? { selectedQuestionIds } : {}),
     passwordRotationSeconds: readNumber(raw, 'passwordRotationSeconds') || 300,
     gracePeriodSeconds: readNumber(raw, 'gracePeriodSeconds') || 45,
     joinedCount:
@@ -243,51 +370,242 @@ function normalizeShift(raw: unknown, fallbackClass?: LecturerClassOption): InCl
   }
 }
 
+function sanitizePrivateAudioUrl(rawUrl: string): string | null {
+  const safe = sanitizeSafeMediaUrl(rawUrl)
+  if (!safe) return null
+  if (/^https?:\/\//i.test(safe)) {
+    try {
+      const parsed = new URL(safe)
+      const host = parsed.hostname.toLowerCase()
+      if (host === 'r2.dev' || host.endsWith('.r2.dev')) {
+        let hasSignature = false
+        parsed.searchParams.forEach((value, key) => {
+          const lower = key.toLowerCase()
+          if ((lower === 'x-amz-signature' || lower === 'signature') && value.trim().length > 0) {
+            hasSignature = true
+          }
+        })
+        if (!hasSignature) return null
+      }
+    } catch {
+      return null
+    }
+  }
+  return safe
+}
+
+function parseAssignedQuestionItem(item: Record<string, unknown>): StudentExamQuestion | null {
+  const questionId = readString(item, 'questionId', 'QuestionId')
+  if (!questionId) return null
+  const questionTypeId = readString(item, 'questionTypeId', 'QuestionTypeId')
+  const questionTypeCode = readString(item, 'questionTypeCode', 'QuestionTypeCode')
+  const questionTypeName = readString(item, 'questionTypeName', 'QuestionTypeName')
+  const archetypeCode = readString(item, 'archetypeCode', 'ArchetypeCode')
+  const rawAudioPreviewUrl = readString(item, 'audioPreviewUrl', 'AudioPreviewUrl')
+  const audioPreviewUrl = rawAudioPreviewUrl ? sanitizePrivateAudioUrl(rawAudioPreviewUrl) : null
+  const authoringConfigJson = readString(item, 'authoringConfigJson', 'AuthoringConfigJson')
+  const items = normalizeAssignedQuestionItems(item.items ?? item.Items)
+  return {
+    questionId,
+    ...(typeof item.partOrder === 'number' ? {
+      partTitle: String(item.partTitle), partOrder: item.partOrder,
+      startSeconds: Number(item.startSeconds), endSeconds: Number(item.endSeconds),
+    } : {}),
+    title: readString(item, 'title', 'Title') || 'Câu hỏi',
+    content: readString(item, 'content', 'Content'),
+    imageUrl: readString(item, 'imageUrl', 'ImageUrl') || null,
+    imageDescription: readString(item, 'imageDescription', 'ImageDescription') || null,
+    ...(questionTypeId ? { questionTypeId } : {}),
+    ...(questionTypeCode ? { questionTypeCode } : {}),
+    ...(questionTypeName ? { questionTypeName } : {}),
+    ...(archetypeCode ? { archetypeCode } : {}),
+    ...(audioPreviewUrl ? { audioPreviewUrl } : {}),
+    ...(authoringConfigJson ? { authoringConfigJson } : {}),
+    ...(items.length > 0 ? { items } : {}),
+  }
+}
+
 function parseAssignedQuestions(data: Record<string, unknown>): StudentExamQuestion[] {
-  const assigned = unwrapList(data.assignedQuestions)
+  const assigned = unwrapList(data.assignedQuestions ?? data.AssignedQuestions)
   const questions = assigned
     .filter(isRecord)
-    .map((item) => ({
-      questionId: readString(item, 'questionId'),
-      title: readString(item, 'title') || 'Câu hỏi',
-      content: readString(item, 'content'),
-      imageUrl: readString(item, 'imageUrl', 'ImageUrl') || null,
-      imageDescription: readString(item, 'imageDescription', 'ImageDescription') || null,
-    }))
-    .filter((item) => item.questionId)
+    .map(parseAssignedQuestionItem)
+    .filter((item): item is StudentExamQuestion => Boolean(item))
   if (questions.length > 0) return questions
-  const single = data.assignedQuestion
+  const single = data.assignedQuestion ?? data.AssignedQuestion
   if (!isRecord(single)) return []
-  const questionId = readString(single, 'questionId')
-  if (!questionId) return []
-  return [
-    {
-      questionId,
-      title: readString(single, 'title') || 'Câu hỏi',
-      content: readString(single, 'content'),
-      imageUrl: readString(single, 'imageUrl', 'ImageUrl') || null,
-      imageDescription: readString(single, 'imageDescription', 'ImageDescription') || null,
-    },
-  ]
+  const parsed = parseAssignedQuestionItem(single)
+  return parsed ? [parsed] : []
+}
+
+function parseWritingDrafts(value: unknown): Record<string, string> {
+  if (!isRecord(value)) return {}
+  return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
 }
 
 function parseEnterResult(data: unknown, fallbackDurationMinutes: number): EnterInClassExamResult {
   const record = isRecord(data) ? data : {}
-  const joinedAt = readString(record, 'joinedAt') || new Date().toISOString()
-  const remainingSeconds = Math.max(0, readNumber(record, 'remainingSeconds'))
-  const examEndsAtRaw = readString(record, 'examEndsAt')
+  const joinedAt = readString(record, 'joinedAt', 'JoinedAt') || new Date().toISOString()
+  const remainingSeconds = Math.max(0, readNumber(record, 'remainingSeconds', 'RemainingSeconds'))
+  const examEndsAtRaw = readString(record, 'examEndsAt', 'ExamEndsAt')
   const examEndsAt =
     examEndsAtRaw ||
     new Date(
       Date.parse(joinedAt) + Math.max(1, fallbackDurationMinutes) * 60 * 1000,
     ).toISOString()
+  const isOnHold = readBool(record, 'isOnHold', 'IsOnHold')
+  const holdReason = readString(record, 'holdReason', 'HoldReason') || null
   return {
     questions: parseAssignedQuestions(record),
+    writingDrafts: parseWritingDrafts(record.writingDrafts ?? record.WritingDrafts),
+    partClockStart: readString(record, 'partClockStart', 'PartClockStart') || undefined,
     joinedAt,
     examEndsAt,
     remainingSeconds,
-    timedOut: Boolean(record.timedOut),
-    status: readString(record, 'status') || 'JOINED',
+    timedOut: readBool(record, 'timedOut', 'TimedOut'),
+    status: readString(record, 'status', 'Status') || 'JOINED',
+    isOnHold,
+    holdReason,
+  }
+}
+
+function normalizeSecurityAlertType(rawType: string): InClassSecurityAlertType | null {
+  const normalized = rawType.trim().toUpperCase()
+  if (normalized === 'FOCUS_LOSS' || normalized === 'TAB_SWITCH') return 'FOCUS_LOSS'
+  if (normalized === 'OTP_BRUTE_FORCE') return 'OTP_BRUTE_FORCE'
+  if (normalized === 'RESUME_DEVICE_MISMATCH') return 'RESUME_DEVICE_MISMATCH'
+  return null
+}
+
+function buildDefaultSecurityAlertMessage(
+  alertType: InClassSecurityAlertType,
+  occurrenceCount: number,
+  awayDurationSeconds: number | null,
+): string {
+  if (alertType === 'OTP_BRUTE_FORCE') {
+    return `Nhập sai mã vào phòng ${occurrenceCount} lần liên tiếp.`
+  }
+  if (alertType === 'RESUME_DEVICE_MISMATCH') {
+    return 'Phát hiện đăng nhập tiếp tục bài làm từ thiết bị khác.'
+  }
+  if (awayDurationSeconds != null && awayDurationSeconds > 10) {
+    return `Rời màn hình làm bài ${awayDurationSeconds} giây (${occurrenceCount} lần).`
+  }
+  return `Rời màn hình làm bài ${occurrenceCount} lần.`
+}
+
+export function normalizeInClassSecurityAlert(
+  raw: unknown,
+  fallbackShiftId = '',
+): InClassSecurityAlert | null {
+  if (!isRecord(raw)) return null
+  const alertType = normalizeSecurityAlertType(
+    readString(raw, 'alertType', 'AlertType', 'eventType', 'EventType'),
+  )
+  if (!alertType) return null
+  const shiftId = readString(raw, 'shiftId', 'ShiftId') || fallbackShiftId
+  const studentId = readString(raw, 'studentId', 'StudentId')
+  const occurredAtUtc =
+    readString(raw, 'occurredAtUtc', 'OccurredAtUtc', 'createdAt', 'CreatedAt') ||
+    new Date().toISOString()
+  const alertId =
+    readString(raw, 'alertId', 'AlertId', 'id', 'Id') ||
+    `${shiftId}:${studentId}:${alertType}:${occurredAtUtc}`
+  const severityRaw = readString(raw, 'severity', 'Severity').toLowerCase()
+  const severity: 'warning' | 'high' =
+    severityRaw === 'high'
+      ? 'high'
+      : severityRaw === 'warning'
+        ? 'warning'
+        : alertType === 'FOCUS_LOSS'
+          ? 'warning'
+          : 'high'
+  const occurrenceCount = Math.max(
+    1,
+    readNumber(raw, 'occurrenceCount', 'OccurrenceCount', 'focusLossCount', 'FocusLossCount') || 1,
+  )
+  const awayDurationSeconds = readNullableNumber(
+    raw,
+    'awayDurationSeconds',
+    'AwayDurationSeconds',
+  )
+  const message =
+    readString(raw, 'message', 'Message') ||
+    buildDefaultSecurityAlertMessage(alertType, occurrenceCount, awayDurationSeconds)
+  return {
+    alertId,
+    shiftId,
+    studentId,
+    studentCode: readString(raw, 'studentCode', 'StudentCode') || null,
+    studentName:
+      readString(raw, 'studentName', 'StudentName', 'fullName', 'FullName') || null,
+    alertType,
+    severity,
+    message,
+    occurrenceCount,
+    awayDurationSeconds,
+    deviceId: readString(raw, 'deviceId', 'DeviceId') || null,
+    ipAddress: readString(raw, 'ipAddress', 'IpAddress') || null,
+    occurredAtUtc,
+  }
+}
+
+function parseSecurityAlertList(payload: unknown, fallbackShiftId: string): InClassSecurityAlert[] {
+  let candidateList: unknown[] = []
+  if (Array.isArray(payload)) {
+    candidateList = payload
+  } else if (isRecord(payload)) {
+    for (const key of [
+      'securityAlerts',
+      'SecurityAlerts',
+      'alerts',
+      'Alerts',
+      'items',
+      'Items',
+      'data',
+      'Data',
+    ]) {
+      const candidate = payload[key]
+      if (Array.isArray(candidate)) {
+        candidateList = candidate
+        break
+      }
+    }
+  }
+
+  const byId = new Map<string, InClassSecurityAlert>()
+  for (const rawItem of candidateList) {
+    const parsed = normalizeInClassSecurityAlert(rawItem, fallbackShiftId)
+    if (!parsed) continue
+    byId.set(parsed.alertId, parsed)
+  }
+
+  return [...byId.values()].sort((left, right) => {
+    const leftMs = Date.parse(left.occurredAtUtc)
+    const rightMs = Date.parse(right.occurredAtUtc)
+    if (Number.isFinite(leftMs) && Number.isFinite(rightMs) && leftMs !== rightMs) {
+      return rightMs - leftMs
+    }
+    return 0
+  })
+}
+
+export function normalizeInClassParticipantHoldState(
+  raw: unknown,
+  fallbackShiftId = '',
+  fallbackStudentId = '',
+): InClassParticipantHoldState | null {
+  if (!isRecord(raw)) return null
+  const shiftId = readString(raw, 'shiftId', 'ShiftId') || fallbackShiftId
+  const studentId = readString(raw, 'studentId', 'StudentId') || fallbackStudentId
+  if (!shiftId && !studentId) return null
+  return {
+    shiftId,
+    studentId,
+    isOnHold: readBool(raw, 'isOnHold', 'IsOnHold'),
+    reason: readString(raw, 'reason', 'Reason', 'holdReason', 'HoldReason') || null,
+    updatedByUserId: readString(raw, 'updatedByUserId', 'UpdatedByUserId') || null,
+    updatedAtUtc: readString(raw, 'updatedAtUtc', 'UpdatedAtUtc') || null,
   }
 }
 
@@ -296,12 +614,12 @@ interface ParsedSubmissionAnswerRow extends InClassQuestionAnswer {
 }
 
 function answerFromBeRow(raw: Record<string, unknown>, index: number): ParsedSubmissionAnswerRow {
-  const statusRaw = readString(raw, 'status').toUpperCase()
-  const transcript = readString(raw, 'transcript', 'transcriptText') || null
-  const notes = readString(raw, 'lecturerNotes', 'lecturerComment') || null
+  const statusRaw = readString(raw, 'status', 'Status').toUpperCase()
+  const transcript = readString(raw, 'transcript', 'Transcript', 'transcriptText', 'TranscriptText') || null
+  const notes = readString(raw, 'lecturerNotes', 'LecturerNotes', 'lecturerComment', 'LecturerComment') || null
   const audited = statusRaw === 'AUDITED' || Boolean(notes)
-  const aiScore = readNullableNumber(raw, 'aiScore')
-  const finalScore = readNullableNumber(raw, 'finalScore', 'lecturerScore')
+  const aiScore = readNullableNumber(raw, 'aiScore', 'AiScore')
+  const finalScore = readNullableNumber(raw, 'finalScore', 'FinalScore', 'lecturerScore', 'LecturerScore')
   const lecturerScore = audited ? finalScore : null
   let status: InClassQuestionAnswer['status'] = 'PENDING'
   if (audited && (lecturerScore != null || aiScore != null)) {
@@ -311,24 +629,44 @@ function answerFromBeRow(raw: Record<string, unknown>, index: number): ParsedSub
   } else if (transcript || statusRaw === 'SUBMITTED' || statusRaw === 'GRADING') {
     status = 'GRADING'
   }
-  const isFollowUp = readBool(raw, 'isFollowUp')
-  const followUpIndex = readNumber(raw, 'followUpIndex') || (isFollowUp ? 1 : 0)
-  const parentSubmissionId = readString(raw, 'parentSubmissionId') || null
-  const rawGeneratedFollowUpPrompt = readString(raw, 'followUpPrompt') || null
+  const isFollowUp = readBool(raw, 'isFollowUp', 'IsFollowUp')
+  const followUpIndex = readNumber(raw, 'followUpIndex', 'FollowUpIndex') || (isFollowUp ? 1 : 0)
+  const parentSubmissionId = readString(raw, 'parentSubmissionId', 'ParentSubmissionId') || null
+  const rawGeneratedFollowUpPrompt = readString(raw, 'followUpPrompt', 'FollowUpPrompt') || null
+  const questionItemId = readString(raw, 'questionItemId', 'QuestionItemId') || null
+  const questionItemOrderIndex = readNullableNumber(raw, 'questionItemOrderIndex', 'QuestionItemOrderIndex')
+  const questionItemPromptText = readString(raw, 'questionItemPromptText', 'QuestionItemPromptText') || null
+  const inputModality = normalizeInputModality(raw.inputModality ?? raw.InputModality)
+  const questionTypeId = readString(raw, 'questionTypeId', 'QuestionTypeId') || null
+  const questionTypeCode = readString(raw, 'questionTypeCode', 'QuestionTypeCode') || null
+  const questionTypeName = readString(raw, 'questionTypeName', 'QuestionTypeName') || null
+  const archetypeCode = readString(raw, 'archetypeCode', 'ArchetypeCode') || null
   return {
-    answerId: readString(raw, 'id', 'answerId', 'submissionId') || `answer-${index + 1}`,
-    questionId: readString(raw, 'questionId') || `q-${index + 1}`,
-    orderIndex: readNumber(raw, 'orderIndex') || index + 1,
-    title: readString(raw, 'questionTitle', 'title') || `Câu ${index + 1}`,
-    content: readString(raw, 'questionContent', 'content') || null,
+    answerId: readString(raw, 'id', 'Id', 'answerId', 'AnswerId', 'submissionId', 'SubmissionId') || `answer-${index + 1}`,
+    questionId: readString(raw, 'questionId', 'QuestionId') || `q-${index + 1}`,
+    ...(questionItemId ? { questionItemId } : {}),
+    ...(questionItemOrderIndex != null ? { questionItemOrderIndex } : {}),
+    ...(questionItemPromptText ? { questionItemPromptText } : {}),
+    ...(inputModality ? { inputModality } : {}),
+    ...(questionTypeId ? { questionTypeId } : {}),
+    ...(questionTypeCode ? { questionTypeCode } : {}),
+    ...(questionTypeName ? { questionTypeName } : {}),
+    ...(archetypeCode ? { archetypeCode } : {}),
+    orderIndex: readNumber(raw, 'orderIndex', 'OrderIndex') || index + 1,
+    title: readString(raw, 'questionTitle', 'QuestionTitle', 'title', 'Title') || `Câu ${index + 1}`,
+    content: readString(raw, 'questionContent', 'QuestionContent', 'content', 'Content') || null,
     isFollowUp,
     followUpIndex,
     parentSubmissionId,
     followUpPrompt: null,
     rawGeneratedFollowUpPrompt,
+    aiConfidenceScore: readNullableNumber(raw, 'aiConfidenceScore', 'AiConfidenceScore'),
+    partOrder: readNullableNumber(raw, 'sectionOrderIndex', 'SectionOrderIndex') ?? undefined,
+    partTitle: readString(raw, 'sectionTitle', 'SectionTitle') || undefined,
     status,
     transcript,
-    aiFeedback: readString(raw, 'aiFeedback') || null,
+    hasClozeAudio: raw.hasClozeAudio === true,
+    aiFeedback: readString(raw, 'aiFeedback', 'AiFeedback') || null,
     aiScore,
     lecturerScore,
     lecturerComment: notes,
@@ -370,12 +708,36 @@ function average(values: Array<number | null | undefined>) {
   return nums.reduce((sum, value) => sum + value, 0) / nums.length
 }
 
+function weightedAverage(
+  entries: Array<{ score: number | null | undefined; weight?: number }>,
+): number | null {
+  let totalWeight = 0
+  let weightedSum = 0
+  let count = 0
+  for (const entry of entries) {
+    if (typeof entry.score !== 'number' || !Number.isFinite(entry.score)) continue
+    const w =
+      typeof entry.weight === 'number' && Number.isFinite(entry.weight) && entry.weight > 0
+        ? entry.weight
+        : 1
+    totalWeight += w
+    weightedSum += entry.score * w
+    count += 1
+  }
+  if (count === 0 || totalWeight <= 0) return null
+  return Math.round((weightedSum / totalWeight) * 100) / 100
+}
+
 function groupStudents(
   submissionRows: unknown[],
   participantRows: unknown[],
   shiftId: string,
   shiftLocked = false,
+  blueprint: InClassShift['blueprint'] = [],
 ): InClassSubmission[] {
+  const slots = blueprint.flatMap((part, index) =>
+    Array.from({ length: part.questionCount ?? part.questionTypeIds.length }, () => ({ partTitle: part.title, partOrder: index + 1 })),
+  )
   const byStudent = new Map<
     string,
     {
@@ -386,6 +748,11 @@ function groupStudents(
       submittedAt: string | null
       suspensionReason?: string
       participantStatus: string
+      isOnHold: boolean
+      holdReason: string | null
+      totalAiScore: number | null
+      totalFinalScore: number | null
+      itemWeights: Map<string, number>
       answers: ParsedSubmissionAnswerRow[]
       assigned: InClassQuestionAnswer[]
     }
@@ -401,6 +768,11 @@ function groupStudents(
         joinedAt: new Date().toISOString(),
         submittedAt: null,
         participantStatus: '',
+        isOnHold: false,
+        holdReason: null,
+        totalAiScore: null,
+        totalFinalScore: null,
+        itemWeights: new Map(),
         answers: [],
         assigned: [],
       }
@@ -411,53 +783,120 @@ function groupStudents(
 
   participantRows.forEach((raw) => {
     if (!isRecord(raw)) return
-    const studentId = readString(raw, 'studentId')
+    const studentId = readString(raw, 'studentId', 'StudentId')
     if (!studentId) return
     const row = ensure(studentId)
-    row.name = readString(raw, 'studentName', 'fullName') || row.name
-    row.code = readString(raw, 'studentCode') || row.code
-    row.email = readString(raw, 'studentEmail', 'email') || row.email
-    row.joinedAt = readString(raw, 'joinedAt') || row.joinedAt
-    row.suspensionReason = readString(raw, 'suspensionReason')
-    row.participantStatus = readString(raw, 'status').toUpperCase()
-    unwrapList(raw.assignedQuestions).forEach((item, index) => {
+    row.name = readString(raw, 'studentName', 'StudentName', 'fullName', 'FullName') || row.name
+    row.code = readString(raw, 'studentCode', 'StudentCode') || row.code
+    row.email = readString(raw, 'studentEmail', 'StudentEmail', 'email', 'Email') || row.email
+    row.joinedAt = readString(raw, 'joinedAt', 'JoinedAt') || row.joinedAt
+    row.participantStatus = readString(raw, 'status', 'Status').toUpperCase()
+    row.suspensionReason = readString(raw, 'suspensionReason', 'SuspensionReason')
+    row.isOnHold = readBool(raw, 'isOnHold', 'IsOnHold')
+    row.holdReason = readString(raw, 'holdReason', 'HoldReason') || null
+    const participantAi = readNullableNumber(raw, 'totalAiScore', 'TotalAiScore')
+    if (participantAi != null) row.totalAiScore = participantAi
+    const participantFinal = readNullableNumber(raw, 'totalFinalScore', 'TotalFinalScore')
+    if (participantFinal != null) row.totalFinalScore = participantFinal
+    unwrapList(raw.assignedQuestions ?? raw.AssignedQuestions).forEach((item, index) => {
       if (!isRecord(item)) return
-      const questionId = readString(item, 'questionId', 'id')
+      const questionId = readString(item, 'questionId', 'QuestionId', 'id', 'Id')
       if (!questionId) return
-      row.assigned.push({
-        answerId: `pending-${studentId}-${questionId}`,
-        questionId,
-        orderIndex: index + 1,
-        mainOrderIndex: index + 1,
-        title: readString(item, 'title') || `Câu ${index + 1}`,
-        content: readString(item, 'content') || null,
-        isFollowUp: false,
-        followUpIndex: 0,
-        status: 'PENDING',
-      })
+      const title = readString(item, 'title', 'Title') || `Câu ${index + 1}`
+      const content = readString(item, 'content', 'Content') || null
+      const questionTypeId = readString(item, 'questionTypeId', 'QuestionTypeId') || null
+      const questionTypeCode = readString(item, 'questionTypeCode', 'QuestionTypeCode') || null
+      const questionTypeName = readString(item, 'questionTypeName', 'QuestionTypeName') || null
+      const archetypeCode = readString(item, 'archetypeCode', 'ArchetypeCode') || null
+      const context = {
+        ...slots[index],
+        authoringConfigJson: readString(item, 'authoringConfigJson', 'AuthoringConfigJson'),
+        audioPreviewUrl: sanitizePrivateAudioUrl(readString(item, 'audioPreviewUrl', 'AudioPreviewUrl')),
+      }
+      const subItems = normalizeAssignedQuestionItems(item.items ?? item.Items)
+      const isMultiItemSubmission = archetypeCode?.toUpperCase() === 'STIMULUS_MULTI_ORAL'
+        || archetypeCode?.toUpperCase() === 'ORAL_CLOZE_READ_ALOUD'
+      if (isMultiItemSubmission && subItems.length > 0) {
+        subItems.forEach((sub) => {
+          row.itemWeights.set(`${questionId}:${sub.id}`, sub.internalWeight)
+          row.itemWeights.set(sub.id, sub.internalWeight)
+          row.assigned.push({
+            ...context,
+            answerId: `pending-${studentId}-${questionId}-${sub.id}`,
+            questionId,
+            questionItemId: sub.id,
+            questionItemOrderIndex: sub.orderIndex,
+            questionItemPromptText: sub.promptText,
+            ...(questionTypeId ? { questionTypeId } : {}),
+            ...(questionTypeCode ? { questionTypeCode } : {}),
+            ...(questionTypeName ? { questionTypeName } : {}),
+            ...(archetypeCode ? { archetypeCode } : {}),
+            orderIndex: index + 1,
+            mainOrderIndex: index + 1,
+            title,
+            content,
+            isFollowUp: false,
+            followUpIndex: 0,
+            status: 'PENDING',
+          })
+        })
+      } else {
+        row.assigned.push({
+          ...context,
+          answerId: `pending-${studentId}-${questionId}`,
+          questionId,
+          ...(questionTypeId ? { questionTypeId } : {}),
+          ...(questionTypeCode ? { questionTypeCode } : {}),
+          ...(questionTypeName ? { questionTypeName } : {}),
+          ...(archetypeCode ? { archetypeCode } : {}),
+          orderIndex: index + 1,
+          mainOrderIndex: index + 1,
+          title,
+          content,
+          isFollowUp: false,
+          followUpIndex: 0,
+          status: 'PENDING',
+        })
+      }
     })
   })
 
   submissionRows.forEach((raw, index) => {
     if (!isRecord(raw)) return
-    const studentId = readString(raw, 'studentId')
+    const studentId = readString(raw, 'studentId', 'StudentId')
     if (!studentId) return
     const row = ensure(studentId)
-    row.name = readString(raw, 'studentName', 'fullName') || row.name
-    row.code = readString(raw, 'studentCode') || row.code
-    row.email = readString(raw, 'studentEmail', 'email') || row.email
-    const submittedAt = readString(raw, 'submittedAt')
+    row.name = readString(raw, 'studentName', 'StudentName', 'fullName', 'FullName') || row.name
+    row.code = readString(raw, 'studentCode', 'StudentCode') || row.code
+    row.email = readString(raw, 'studentEmail', 'StudentEmail', 'email', 'Email') || row.email
+    const submittedAt = readString(raw, 'submittedAt', 'SubmittedAt')
     if (submittedAt && (!row.submittedAt || submittedAt > row.submittedAt)) {
       row.submittedAt = submittedAt
     }
-    row.answers.push(answerFromBeRow(raw, index))
+    const parsedAnswer = answerFromBeRow(raw, index)
+    const rawWeight = readNullableNumber(
+      raw,
+      'questionItemWeight',
+      'QuestionItemWeight',
+      'internalWeight',
+      'InternalWeight',
+    )
+    if (parsedAnswer.questionItemId && rawWeight != null && rawWeight > 0) {
+      if (!row.itemWeights.has(`${parsedAnswer.questionId}:${parsedAnswer.questionItemId}`)) {
+        row.itemWeights.set(`${parsedAnswer.questionId}:${parsedAnswer.questionItemId}`, rawWeight)
+      }
+      if (!row.itemWeights.has(parsedAnswer.questionItemId)) {
+        row.itemWeights.set(parsedAnswer.questionItemId, rawWeight)
+      }
+    }
+    row.answers.push(parsedAnswer)
   })
 
   return [...byStudent.entries()].map(([studentId, row]) => {
     const questionOrderById = new Map<string, number>()
-    row.assigned.forEach((item, idx) => {
+    row.assigned.forEach((item) => {
       if (!questionOrderById.has(item.questionId)) {
-        questionOrderById.set(item.questionId, idx + 1)
+        questionOrderById.set(item.questionId, item.mainOrderIndex ?? questionOrderById.size + 1)
       }
     })
     row.answers.forEach((item) => {
@@ -469,19 +908,31 @@ function groupStudents(
     const submissionById = new Map(row.answers.map((item) => [item.answerId, item]))
     const normalizedSubmitted: InClassQuestionAnswer[] = row.answers.map((item) => {
       const resolvedPrompt = resolveAskedFollowUpPrompt(item, submissionById, row.answers)
+      const assigned = row.assigned.find(q => q.questionId === item.questionId)
       const mainOrderIndex = questionOrderById.get(item.questionId) ?? 1
       const { rawGeneratedFollowUpPrompt: _unusedRawPrompt, ...rest } = item
       void _unusedRawPrompt
       return {
         ...rest,
+        ...slots[mainOrderIndex - 1],
+        authoringConfigJson: assigned?.authoringConfigJson,
+        audioPreviewUrl: assigned?.audioPreviewUrl,
         mainOrderIndex,
         followUpPrompt: resolvedPrompt,
       }
     })
 
-    const answeredIds = new Set(normalizedSubmitted.map((item) => item.questionId))
+    const answeredKeySet = new Set(
+      normalizedSubmitted.map((item) => `${item.questionId}:${item.questionItemId ?? ''}`),
+    )
+    const answeredQuestionSet = new Set(normalizedSubmitted.map((item) => item.questionId))
     const pending = row.assigned
-      .filter((item) => !answeredIds.has(item.questionId))
+      .filter((item) => {
+        if (item.questionItemId) {
+          return !answeredKeySet.has(item.questionId + ":") && !answeredKeySet.has(`${item.questionId}:${item.questionItemId}`)
+        }
+        return !answeredQuestionSet.has(item.questionId)
+      })
       .map((item) => ({
         ...item,
         mainOrderIndex: questionOrderById.get(item.questionId) ?? item.orderIndex,
@@ -492,6 +943,9 @@ function groupStudents(
         const leftMain = left.mainOrderIndex ?? left.orderIndex
         const rightMain = right.mainOrderIndex ?? right.orderIndex
         if (leftMain !== rightMain) return leftMain - rightMain
+        const leftItemOrder = left.questionItemOrderIndex ?? 0
+        const rightItemOrder = right.questionItemOrderIndex ?? 0
+        if (leftItemOrder !== rightItemOrder) return leftItemOrder - rightItemOrder
         const leftIsFu = left.isFollowUp ? 1 : 0
         const rightIsFu = right.isFollowUp ? 1 : 0
         if (leftIsFu !== rightIsFu) return leftIsFu - rightIsFu
@@ -502,7 +956,8 @@ function groupStudents(
         orderIndex: idx + 1,
       }))
 
-    // Gom nhóm theo từng câu hỏi chính: câu phụ dùng để kéo điểm cao hơn (bù điểm), không kéo tụt điểm câu chính
+    // Gom nhóm theo từng câu hỏi chính: câu phụ dùng để kéo điểm cao hơn (bù điểm), không kéo tụt điểm câu chính;
+    // riêng câu hỏi nhiều ý (STIMULUS_MULTI_ORAL) lấy trung bình các ý.
     const questionGroups = new Map<string, InClassQuestionAnswer[]>()
     answers.forEach((ans) => {
       const list = questionGroups.get(ans.questionId) || []
@@ -514,6 +969,28 @@ function groupStudents(
     const effectiveFinalScores: number[] = []
 
     questionGroups.forEach((groupAnswers) => {
+      const hasMultiItems = groupAnswers.some((item) => Boolean(item.questionItemId))
+      if (hasMultiItems) {
+        const getWeight = (item: InClassQuestionAnswer) =>
+          (item.questionItemId
+            ? row.itemWeights.get(`${item.questionId}:${item.questionItemId}`) ??
+              row.itemWeights.get(item.questionItemId)
+            : undefined) ?? 1
+        const mainItems = groupAnswers.filter((item) => !item.isFollowUp)
+        const itemAi = weightedAverage(
+          mainItems.map((item) => ({ score: item.aiScore, weight: getWeight(item) })),
+        )
+        if (itemAi != null) effectiveAiScores.push(itemAi)
+        const itemFinal = weightedAverage(
+          mainItems.map((item) => ({
+            score: item.lecturerScore ?? item.aiScore,
+            weight: getWeight(item),
+          })),
+        )
+        if (itemFinal != null) effectiveFinalScores.push(itemFinal)
+        return
+      }
+
       const mainAns = groupAnswers.find((item) => !item.isFollowUp) || groupAnswers[0]
       const followUps = groupAnswers.filter((item) => item.isFollowUp && item.answerId !== mainAns.answerId)
 
@@ -558,8 +1035,10 @@ function groupStudents(
     const allGraded =
       answers.length > 0 &&
       answers.every((item) => item.status === 'GRADED' || item.status === 'AUDITED')
-    const aiScore = allGraded ? average(effectiveAiScores) : null
-    const finalScore = allGraded ? average(effectiveFinalScores) : null
+    const computedAiScore = allGraded ? average(effectiveAiScores) : null
+    const computedFinalScore = allGraded ? average(effectiveFinalScores) : null
+    const aiScore = allGraded ? (row.totalAiScore ?? computedAiScore) : null
+    const finalScore = allGraded ? (row.totalFinalScore ?? computedFinalScore) : null
     const participationDone =
       row.participantStatus === 'SUBMITTED' ||
       row.participantStatus === 'GRADING' ||
@@ -601,6 +1080,8 @@ function groupStudents(
       studentEmail: row.email || null,
       studentName: row.name,
       status,
+      isOnHold: row.isOnHold,
+      holdReason: row.holdReason,
       aiScore,
       finalScore: status === 'SUSPENDED' ? 0 : finalScore,
       suspensionReason: row.suspensionReason,
@@ -637,14 +1118,38 @@ function normalizePoolStatsPayload(
       counts: normalizeDifficultyCounts(item.counts ?? item.Counts ?? item),
     })
   }
+  const rawQuestionTypes = Array.isArray(raw.questionTypes)
+    ? raw.questionTypes
+    : Array.isArray(raw.QuestionTypes)
+      ? raw.QuestionTypes
+      : null
+  const questionTypes: InClassPoolQuestionTypeStats[] = []
+  if (rawQuestionTypes) {
+    for (const item of rawQuestionTypes) {
+      if (!isRecord(item)) continue
+      const questionTypeId = readString(item, 'questionTypeId', 'QuestionTypeId', 'id', 'Id')
+      if (!questionTypeId) continue
+      questionTypes.push({
+        questionTypeId,
+        code: readString(item, 'code', 'Code', 'questionTypeCode', 'QuestionTypeCode') || null,
+        name: readString(item, 'name', 'Name', 'questionTypeName', 'QuestionTypeName') || 'Loại câu hỏi',
+        archetypeCode: readString(item, 'archetypeCode', 'ArchetypeCode') || 'ORAL_STANDARD',
+        counts: normalizeDifficultyCounts(item.counts ?? item.Counts ?? item),
+      })
+    }
+  }
+  const hasIsEnglish = typeof raw.isEnglishCourse === 'boolean' || typeof raw.IsEnglishCourse === 'boolean'
+  const isEnglishCourse = raw.isEnglishCourse === true || raw.IsEnglishCourse === true
   return {
     classId: readString(raw, 'classId', 'ClassId') || fallbackClassId,
     courseId: readString(raw, 'courseId', 'CourseId') || fallbackCourseId,
     courseCode: readString(raw, 'courseCode', 'CourseCode'),
+    ...(hasIsEnglish ? { isEnglishCourse } : {}),
     courseBankCounts: normalizeDifficultyCounts(
       raw.courseBankCounts ?? raw.CourseBankCounts ?? raw.bankCounts ?? raw,
     ),
     clos,
+    ...(rawQuestionTypes ? { questionTypes } : {}),
   }
 }
 
@@ -835,6 +1340,80 @@ export const inClassShiftService = {
     return shift
   },
 
+  async listApprovedPracticeQuestionsByType(
+    courseId: string,
+    questionTypeId: string,
+  ): Promise<InClassApprovedBasketQuestion[]> {
+    const firstPageRes = await apiClient.get<unknown>('/questions', {
+      params: {
+        usageScope: 'practice',
+        approvalStatus: 'APPROVED',
+        courseId,
+        questionTypeId,
+        pageNumber: 1,
+        pageSize: 100,
+      },
+    })
+    const firstRecord = isRecord(firstPageRes.data) ? firstPageRes.data : {}
+    const totalPages = Math.max(1, readNumber(firstRecord, 'totalPages', 'TotalPages') || 1)
+    const extraPages =
+      totalPages > 1
+        ? await Promise.all(
+            Array.from({ length: totalPages - 1 }, (_, index) =>
+              apiClient.get<unknown>('/questions', {
+                params: {
+                  usageScope: 'practice',
+                  approvalStatus: 'APPROVED',
+                  courseId,
+                  questionTypeId,
+                  pageNumber: index + 2,
+                  pageSize: 100,
+                },
+              }),
+            ),
+          )
+        : []
+
+    const rows = [
+      ...unwrapList(firstPageRes.data),
+      ...extraPages.flatMap((page) => unwrapList(page.data)),
+    ].filter(isRecord)
+
+    const list: InClassApprovedBasketQuestion[] = []
+    for (const q of rows) {
+      if (q.isActive === false || q.IsActive === false) continue
+      const approval = readString(q, 'approvalStatus', 'ApprovalStatus').toUpperCase()
+      if (approval && approval !== 'APPROVED') continue
+      const id = readString(q, 'id', 'Id', 'questionId', 'QuestionId')
+      if (!id) continue
+      const diff = normalizeDifficulty(readString(q, 'difficulty', 'Difficulty')) ?? 'medium'
+      const archetypeCode = readString(q, 'archetypeCode', 'ArchetypeCode') || null
+      if (
+        archetypeCode &&
+        (archetypeCode.toUpperCase() === 'ORAL_REPRODUCTION' ||
+          archetypeCode.toUpperCase() === 'AI_ROLEPLAY' ||
+          archetypeCode.toUpperCase() === 'AUDIO_PROMPT_ORAL')
+      ) {
+        continue
+      }
+      const rawItems = q.items ?? q.Items
+      const itemCount =
+        readNullableNumber(q, 'itemCount', 'ItemCount') ??
+        (Array.isArray(rawItems) ? rawItems.length : undefined)
+      list.push({
+        id,
+        title: readString(q, 'title', 'Title') || 'Câu hỏi',
+        difficulty: diff,
+        questionTypeId: readString(q, 'questionTypeId', 'QuestionTypeId') || questionTypeId,
+        questionTypeName: readString(q, 'questionTypeName', 'QuestionTypeName') || null,
+        archetypeCode,
+        hasAudio: readBool(q, 'hasAudio', 'HasAudio') || Boolean(readString(q, 'audioObjectKey', 'AudioObjectKey')),
+        ...(itemCount != null ? { itemCount } : {}),
+      })
+    }
+    return list
+  },
+
   async createShift(payload: CreateInClassShiftRequest): Promise<InClassShift> {
     const requestBody: Record<string, unknown> = {
       classId: payload.classId,
@@ -842,11 +1421,20 @@ export const inClassShiftService = {
       startTime: new Date(payload.startTime).toISOString(),
       endTime: new Date(payload.endTime).toISOString(),
       description: payload.description?.trim() || null,
+      ...(payload.blueprint ? { blueprint: payload.blueprint } : {}),
       questionPoolMode: payload.questionPoolMode,
       totalQuestionsPerStudent: payload.totalQuestionsPerStudent,
       selectedDifficulties: payload.selectedDifficulties,
       ...(payload.questionPoolMode === 'SELECTED_CLOS'
         ? { selectedCloIds: payload.selectedCloIds ?? [] }
+        : {}),
+      ...(payload.questionPoolMode === 'QUESTION_TYPES'
+        ? {
+            typeAllocations: payload.typeAllocations ?? [],
+            ...(payload.selectedQuestionIds && payload.selectedQuestionIds.length > 0
+              ? { selectedQuestionIds: payload.selectedQuestionIds }
+              : {}),
+          }
         : {}),
       hasFollowUp: payload.hasFollowUp,
       maxFollowUpQuestions: payload.hasFollowUp ? payload.maxFollowUpQuestions : 0,
@@ -910,7 +1498,9 @@ export const inClassShiftService = {
       detailRecord &&
         (readBool(detailRecord, 'isLocked') || readString(detailRecord, 'status').toUpperCase() === 'FINALIZED'),
     )
-    return groupStudents(unwrapList(submissions.data), participants, shiftId, shiftLocked)
+    return groupStudents(unwrapList(submissions.data), participants, shiftId, shiftLocked,
+      Array.isArray(detailRecord?.blueprint) ? detailRecord.blueprint : [],
+    )
   },
 
   async gradeSubmission(
@@ -996,11 +1586,20 @@ export const inClassShiftService = {
       startTime: new Date(payload.startTime).toISOString(),
       endTime: new Date(payload.endTime).toISOString(),
       description: payload.description?.trim() || null,
+      ...(payload.blueprint ? { blueprint: payload.blueprint } : {}),
       questionPoolMode: payload.questionPoolMode,
       totalQuestionsPerStudent: payload.totalQuestionsPerStudent,
       selectedDifficulties: payload.selectedDifficulties,
       ...(payload.questionPoolMode === 'SELECTED_CLOS'
         ? { selectedCloIds: payload.selectedCloIds ?? [] }
+        : {}),
+      ...(payload.questionPoolMode === 'QUESTION_TYPES'
+        ? {
+            typeAllocations: payload.typeAllocations ?? [],
+            ...(payload.selectedQuestionIds && payload.selectedQuestionIds.length > 0
+              ? { selectedQuestionIds: payload.selectedQuestionIds }
+              : {}),
+          }
         : {}),
       hasFollowUp: payload.hasFollowUp,
       maxFollowUpQuestions: payload.hasFollowUp ? payload.maxFollowUpQuestions : 0,
@@ -1024,6 +1623,50 @@ export const inClassShiftService = {
   async markParticipantAbsent(shiftId: string, studentId: string): Promise<void> {
     await apiClient.post(
       `/lecturer/in-class-shifts/${encodeURIComponent(shiftId)}/participants/${encodeURIComponent(studentId)}/absent`,
+    )
+  },
+
+  async listSecurityAlerts(shiftId: string): Promise<InClassSecurityAlert[]> {
+    const encodedShiftId = encodeURIComponent(shiftId)
+    try {
+      const response = await apiClient.get<unknown>(
+        `/lecturer/in-class-shifts/${encodedShiftId}/security-alerts`,
+      )
+      return parseSecurityAlertList(response.data, shiftId)
+    } catch (primaryError) {
+      const errStatus = isRecord(primaryError) ? readNumber(primaryError, 'status') : 0
+      if (errStatus !== 404) {
+        throw primaryError
+      }
+      const fallbackResponse = await apiClient.get<unknown>(
+        `/lecturer/in-class-shifts/${encodedShiftId}`,
+      )
+      return parseSecurityAlertList(fallbackResponse.data, shiftId)
+    }
+  },
+
+  async setParticipantHold(
+    shiftId: string,
+    studentId: string,
+    payload: { isOnHold: boolean; reason?: string },
+  ): Promise<InClassParticipantHoldState> {
+    const trimmedReason = payload.reason?.trim() || null
+    const response = await apiClient.post<unknown>(
+      `/lecturer/in-class-shifts/${encodeURIComponent(shiftId)}/participants/${encodeURIComponent(studentId)}/hold`,
+      {
+        isOnHold: payload.isOnHold,
+        reason: trimmedReason,
+      },
+    )
+    return (
+      normalizeInClassParticipantHoldState(response.data, shiftId, studentId) ?? {
+        shiftId,
+        studentId,
+        isOnHold: payload.isOnHold,
+        reason: trimmedReason,
+        updatedByUserId: null,
+        updatedAtUtc: new Date().toISOString(),
+      }
     )
   },
 
@@ -1100,9 +1743,17 @@ export const inClassShiftService = {
     otpCode: string,
     fallbackDurationMinutes = 20,
   ): Promise<EnterInClassExamResult> {
-    const response = await apiClient.post<unknown>(`/student/in-class-shifts/${shiftId}/enter`, {
-      otpCode: otpCode.trim(),
-    })
+    const response = await apiClient.post<unknown>(
+      `/student/in-class-shifts/${encodeURIComponent(shiftId)}/enter`,
+      {
+        otpCode: otpCode.trim(),
+      },
+      {
+        headers: {
+          'X-Device-Id': getOrCreateInClassDeviceId(),
+        },
+      },
+    )
     return parseEnterResult(response.data, fallbackDurationMinutes)
   },
 
@@ -1110,8 +1761,47 @@ export const inClassShiftService = {
     shiftId: string,
     fallbackDurationMinutes = 20,
   ): Promise<EnterInClassExamResult> {
-    const response = await apiClient.post<unknown>(`/student/in-class-shifts/${shiftId}/resume`)
+    const response = await apiClient.post<unknown>(
+      `/student/in-class-shifts/${encodeURIComponent(shiftId)}/resume`,
+      undefined,
+      {
+        headers: {
+          'X-Device-Id': getOrCreateInClassDeviceId(),
+        },
+      },
+    )
     return parseEnterResult(response.data, fallbackDurationMinutes)
+  },
+
+  async reportSecurityEvent(
+    shiftId: string,
+    payload: {
+      eventType: InClassSecurityEventType
+      focusLossCount: number
+      awayDurationSeconds: number
+    },
+  ): Promise<void> {
+    await apiClient.post(
+      `/student/in-class-shifts/${encodeURIComponent(shiftId)}/security-events`,
+      {
+        eventType: payload.eventType,
+        focusLossCount: Math.max(0, Math.round(payload.focusLossCount)),
+        awayDurationSeconds: Math.max(0, Math.round(payload.awayDurationSeconds)),
+      },
+      {
+        headers: {
+          'X-Device-Id': getOrCreateInClassDeviceId(),
+        },
+        suppressNetworkToast: true,
+      },
+    )
+  },
+
+  async saveWritingDraft(shiftId: string, questionId: string, text: string): Promise<void> {
+    await apiClient.put(
+      '/student/in-class-shifts/' + encodeURIComponent(shiftId) + '/writing-drafts/' + encodeURIComponent(questionId),
+      { text }, { suppressNetworkToast: true, timeout: 8000 },
+    )
   },
 
   async submitStudentAnswer(
@@ -1122,27 +1812,50 @@ export const inClassShiftService = {
       isFollowUp?: boolean
       parentSubmissionId?: string | null
       followUpIndex?: number
+      questionItemId?: string | null
+      inputModality?: InputModality | null
+      clozeAudio?: Blob
     },
   ): Promise<SubmitStudentInClassAnswerResponse> {
+    const body: Record<string, unknown> = {
+      questionId,
+      transcriptText: transcript.trim(),
+      isFollowUp: options?.isFollowUp ?? false,
+      parentSubmissionId: options?.parentSubmissionId ?? null,
+      followUpIndex: options?.followUpIndex ?? 0,
+    }
+    if (options?.clozeAudio) {
+      const clip = options.clozeAudio
+      body.clozeAudio = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result).split(',')[1])
+        reader.onerror = () => reject(reader.error)
+        reader.readAsDataURL(clip)
+      })
+    }
+    if (options?.questionItemId) {
+      body.questionItemId = options.questionItemId
+    }
+    if (options?.inputModality) {
+      body.inputModality = options.inputModality
+    }
     const response = await apiClient.post<unknown>(
       `/student/in-class-shifts/${shiftId}/submit-answer`,
-      {
-        questionId,
-        transcriptText: transcript.trim(),
-        isFollowUp: options?.isFollowUp ?? false,
-        parentSubmissionId: options?.parentSubmissionId ?? null,
-        followUpIndex: options?.followUpIndex ?? 0,
-      },
+      body,
     )
     const record = isRecord(response.data) ? response.data : {}
+    const responseItemId = readString(record, 'questionItemId', 'QuestionItemId') || null
+    const responseModality = normalizeInputModality(record.inputModality ?? record.InputModality)
     return {
-      submissionId: readString(record, 'submissionId', 'id'),
-      shiftId: readString(record, 'shiftId') || shiftId,
-      questionId: readString(record, 'questionId') || questionId,
-      status: readString(record, 'status') || 'SUBMITTED',
-      isFollowUp: readBool(record, 'isFollowUp'),
-      parentSubmissionId: readString(record, 'parentSubmissionId') || null,
-      followUpIndex: readNumber(record, 'followUpIndex'),
+      submissionId: readString(record, 'submissionId', 'SubmissionId', 'id', 'Id'),
+      shiftId: readString(record, 'shiftId', 'ShiftId') || shiftId,
+      questionId: readString(record, 'questionId', 'QuestionId') || questionId,
+      ...(responseItemId ? { questionItemId: responseItemId } : {}),
+      ...(responseModality ? { inputModality: responseModality } : {}),
+      status: readString(record, 'status', 'Status') || 'SUBMITTED',
+      isFollowUp: readBool(record, 'isFollowUp', 'IsFollowUp'),
+      parentSubmissionId: readString(record, 'parentSubmissionId', 'ParentSubmissionId') || null,
+      followUpIndex: readNumber(record, 'followUpIndex', 'FollowUpIndex'),
     }
   },
 
@@ -1175,9 +1888,24 @@ export const inClassShiftService = {
     const parsed = unwrapList(response.data)
       .filter(isRecord)
       .map((item, rawIndex) => {
-        const isFollowUp = readBool(item, 'isFollowUp')
-        const submittedAtRaw = readString(item, 'submittedAt')
+        const isFollowUp = readBool(item, 'isFollowUp', 'IsFollowUp')
+        const submittedAtRaw = readString(item, 'submittedAt', 'SubmittedAt')
         const parsedTime = submittedAtRaw ? Date.parse(submittedAtRaw) : Number.NaN
+        const questionItemId = readString(item, 'questionItemId', 'QuestionItemId') || null
+        const questionItemOrderIndex = readNullableNumber(item, 'questionItemOrderIndex', 'QuestionItemOrderIndex')
+        const questionItemPromptText = readString(item, 'questionItemPromptText', 'QuestionItemPromptText') || null
+        const questionItemWeight = readNullableNumber(
+          item,
+          'questionItemWeight',
+          'QuestionItemWeight',
+          'internalWeight',
+          'InternalWeight',
+        )
+        const inputModality = normalizeInputModality(item.inputModality ?? item.InputModality)
+        const questionTypeId = readString(item, 'questionTypeId', 'QuestionTypeId') || null
+        const questionTypeCode = readString(item, 'questionTypeCode', 'QuestionTypeCode') || null
+        const questionTypeName = readString(item, 'questionTypeName', 'QuestionTypeName') || null
+        const archetypeCode = readString(item, 'archetypeCode', 'ArchetypeCode') || null
         return {
           ...readResultSection(item),
           criteriaScores: unwrapList(item.criteriaScores ?? item.CriteriaScores).filter(isRecord).flatMap((row) => {
@@ -1192,20 +1920,30 @@ export const inClassShiftService = {
               comment: readString(row, 'comment', 'Comment') || null,
             }]
           }),
-          submissionId: readString(item, 'id', 'submissionId'),
-          questionId: readString(item, 'questionId'),
-          title: readString(item, 'questionTitle', 'title') || 'Câu hỏi',
-          content: readString(item, 'questionContent', 'content'),
-          transcript: readString(item, 'transcript', 'transcriptText'),
-          aiScore: readNullableNumber(item, 'aiScore'),
-          aiFeedback: readString(item, 'aiFeedback') || null,
-          finalScore: readNullableNumber(item, 'finalScore'),
-          lecturerNotes: readString(item, 'lecturerNotes') || null,
-          status: readString(item, 'status'),
+          submissionId: readString(item, 'id', 'Id', 'submissionId', 'SubmissionId'),
+          questionId: readString(item, 'questionId', 'QuestionId'),
+          ...(questionItemId ? { questionItemId } : {}),
+          ...(questionItemOrderIndex != null ? { questionItemOrderIndex } : {}),
+          ...(questionItemPromptText ? { questionItemPromptText } : {}),
+          ...(questionItemWeight != null && questionItemWeight > 0 ? { questionItemWeight } : {}),
+          ...(inputModality ? { inputModality } : {}),
+          ...(questionTypeId ? { questionTypeId } : {}),
+          ...(questionTypeCode ? { questionTypeCode } : {}),
+          ...(questionTypeName ? { questionTypeName } : {}),
+          ...(archetypeCode ? { archetypeCode } : {}),
+          title: readString(item, 'questionTitle', 'QuestionTitle', 'title', 'Title') || 'Câu hỏi',
+          content: readString(item, 'questionContent', 'QuestionContent', 'content', 'Content'),
+          transcript: readString(item, 'transcript', 'Transcript', 'transcriptText', 'TranscriptText'),
+          aiScore: readNullableNumber(item, 'aiScore', 'AiScore'),
+          hasClozeAudio: item.hasClozeAudio === true,
+    aiFeedback: readString(item, 'aiFeedback', 'AiFeedback') || null,
+          finalScore: readNullableNumber(item, 'finalScore', 'FinalScore'),
+          lecturerNotes: readString(item, 'lecturerNotes', 'LecturerNotes') || null,
+          status: readString(item, 'status', 'Status'),
           isFollowUp,
-          followUpIndex: readNumber(item, 'followUpIndex') || (isFollowUp ? 1 : 0),
-          parentSubmissionId: readString(item, 'parentSubmissionId') || null,
-          rawGeneratedFollowUpPrompt: readString(item, 'followUpPrompt') || null,
+          followUpIndex: readNumber(item, 'followUpIndex', 'FollowUpIndex') || (isFollowUp ? 1 : 0),
+          parentSubmissionId: readString(item, 'parentSubmissionId', 'ParentSubmissionId') || null,
+          rawGeneratedFollowUpPrompt: readString(item, 'followUpPrompt', 'FollowUpPrompt') || null,
           submittedAtMs: Number.isFinite(parsedTime) ? parsedTime : null,
           rawIndex,
         }
@@ -1252,6 +1990,9 @@ export const inClassShiftService = {
         const leftMain = left.mainOrderIndex ?? 1
         const rightMain = right.mainOrderIndex ?? 1
         if (leftMain !== rightMain) return leftMain - rightMain
+        const leftItemOrder = left.questionItemOrderIndex ?? 0
+        const rightItemOrder = right.questionItemOrderIndex ?? 0
+        if (leftItemOrder !== rightItemOrder) return leftItemOrder - rightItemOrder
         const leftIsFu = left.isFollowUp ? 1 : 0
         const rightIsFu = right.isFollowUp ? 1 : 0
         if (leftIsFu !== rightIsFu) return leftIsFu - rightIsFu

@@ -19,6 +19,9 @@ const TECHNICAL_PATTERNS =
 
 const AXIOS_TRANSPORT_ERROR_PATTERN = /^Request failed with status code \d+/i
 
+const STANDARD_ENGLISH_HTTP_TITLES =
+  /^(?:Bad Request|Unauthorized|Payment Required|Forbidden|Not Found|Method Not Allowed|Not Acceptable|Proxy Authentication Required|Request Timeout|Conflict|Gone|Length Required|Precondition Failed|Payload Too Large|Content Too Large|URI Too Long|Unsupported Media Type|Range Not Satisfiable|Expectation Failed|Misdirected Request|Unprocessable Entity|Unprocessable Content|Locked|Failed Dependency|Too Early|Upgrade Required|Precondition Required|Too Many Requests|Request Header Fields Too Large|Unavailable For Legal Reasons|Internal Server Error|Not Implemented|Bad Gateway|Service Unavailable|Gateway Timeout|HTTP Version Not Supported|One or more validation errors occurred\.?)$/i
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -168,8 +171,10 @@ export function extractProblemDetails(error: unknown, fallback: string): Normali
     )
     const sanitizedTitle = readOptionalString(payload, 'title', 'Title')
     const safeTitle =
+      !rawDetailWasSuppressed &&
       sanitizedTitle &&
       sanitizedTitle !== 'Không thể xử lý yêu cầu' &&
+      !STANDARD_ENGLISH_HTTP_TITLES.test(sanitizedTitle.trim()) &&
       !TECHNICAL_PATTERNS.test(sanitizedTitle) &&
       !AXIOS_TRANSPORT_ERROR_PATTERN.test(sanitizedTitle)
         ? clarifyToastText(sanitizedTitle)
@@ -233,4 +238,21 @@ export function mapProblemFieldErrors<T extends string>(
   }
 
   return mapped
+}
+
+export function omitRedundantFieldProblem<T extends string>(
+  problem: NormalizedProblem,
+  mappedFieldErrors: Partial<Record<T, string>>,
+): NormalizedProblem | null {
+  const displayedMessages = Object.values(mappedFieldErrors).filter(
+    (msg): msg is string => typeof msg === 'string' && msg.trim().length > 0,
+  )
+  if (displayedMessages.length === 0) {
+    return problem
+  }
+  const normalizedDetail = problem.detail.trim()
+  if (displayedMessages.some((msg) => msg.trim() === normalizedDetail)) {
+    return null
+  }
+  return problem
 }

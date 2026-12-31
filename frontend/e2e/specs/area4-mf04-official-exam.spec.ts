@@ -286,8 +286,11 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
     })
 
     await page.goto('/proctor', { waitUntil: 'domcontentloaded' })
-    await expect(page.getByRole('heading', { name: 'Ca coi thi của tôi' })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Mở menu điều hướng' })).toHaveCount(0)
+    await expect(page.getByRole('main').getByRole('heading', { name: 'Lịch phân công' })).toBeVisible()
+    await page.getByRole('button', { name: 'Mở menu điều hướng' }).click()
+    await expect(page.getByRole('navigation', { name: 'Các phân hệ portal' })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Giám sát phòng thi', exact: true })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Đóng menu', exact: true }).click()
     await page.getByRole('link', { name: /Vào phòng thi.*PRN231/ }).click()
 
     const seat = page.getByRole('button', { name: /#01/ }).filter({ hasText: 'SE180001' })

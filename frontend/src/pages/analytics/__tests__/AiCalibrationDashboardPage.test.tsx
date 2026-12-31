@@ -310,23 +310,47 @@ describe('AiCalibrationDashboardPage', () => {
     ).toBeDisabled()
   })
 
-  it('renders RFC 7807 error alert and retries fetch on button click', async () => {
+  it('renders sanitized error alert without raw English HTTP titles or 4xx traceId and retries fetch on button click', async () => {
     vi.mocked(analyticsService.getAiCalibration)
       .mockRejectedValueOnce({
+        status: 403,
+        title: 'Forbidden',
+        detail: 'FORBIDDEN: Bạn không có quyền xem dữ liệu hiệu chuẩn của môn học này (CourseId).',
+        traceId: '00-4xx-trace-hidden',
+      })
+      .mockRejectedValueOnce({
         status: 503,
-        title: 'Dịch vụ phân tích tạm gián đoạn',
+        title: 'Service Unavailable',
         detail: 'Hệ thống đang tổng hợp dữ liệu hậu kiểm, vui lòng thử lại sau ít phút.',
+        traceId: '00-5xx-trace-shown',
       })
       .mockResolvedValueOnce(buildSampleResponse())
 
     renderDashboard('Admin')
 
-    expect(await screen.findByText('Chưa thể hiển thị dữ liệu')).toBeVisible()
-    expect(screen.queryByText('Dịch vụ phân tích tạm gián đoạn')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /Làm mới/i }))
+    const forbiddenAlert = await screen.findByRole('alert')
+    expect(forbiddenAlert).toHaveTextContent(
+      'Bạn không có quyền xem dữ liệu hiệu chuẩn của môn học này.',
+    )
+    expect(forbiddenAlert).not.toHaveTextContent('Forbidden')
+    expect(forbiddenAlert).not.toHaveTextContent('FORBIDDEN:')
+    expect(forbiddenAlert).not.toHaveTextContent('CourseId')
+    expect(forbiddenAlert).not.toHaveTextContent('00-4xx-trace-hidden')
+
+    fireEvent.click(screen.getByRole('button', { name: /Thử lại/i }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Hệ thống đang tổng hợp dữ liệu hậu kiểm, vui lòng thử lại sau ít phút.',
+      )
+    })
+    expect(screen.getByRole('alert')).not.toHaveTextContent('Service Unavailable')
+    expect(screen.getByRole('alert')).toHaveTextContent('Mã hỗ trợ: 00-5xx-trace-shown')
+
+    fireEvent.click(screen.getByRole('button', { name: /Thử lại/i }))
 
     expect(await screen.findByText('0.842')).toBeInTheDocument()
-    expect(analyticsService.getAiCalibration).toHaveBeenCalledTimes(2)
+    expect(analyticsService.getAiCalibration).toHaveBeenCalledTimes(3)
   })
 
   it('displays overrideReason detail when clicking a point on the scatter plot', async () => {

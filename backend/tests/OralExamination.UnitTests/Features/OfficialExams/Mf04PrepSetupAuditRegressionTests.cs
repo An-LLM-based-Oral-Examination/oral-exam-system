@@ -452,6 +452,17 @@ public sealed class Mf04PrepSetupAuditRegressionTests
         var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = DateOnly.FromDateTime(nowUtc.AddDays(-5)), EndDate = DateOnly.FromDateTime(nowUtc.AddDays(60)), IsActive = true };
         var course = new Course { Code = "PRN231", Name = "API", SemesterId = semester.Id, IsActive = true };
         var session = new OfficialExamSession { CourseId = course.Id, SemesterId = semester.Id, Title = "FE", ExamDate = DateOnly.FromDateTime(nowUtc), Status = "scheduled" };
+        var preStartShift = new RealExamSessionShift
+        {
+            SessionId = session.Id,
+            ShiftName = "PreStart",
+            RoomLab = "Lab 300",
+            StartTime = nowUtc.AddMinutes(30),
+            EndTime = nowUtc.AddMinutes(90),
+            MaxSeats = 24,
+            Status = "scheduled",
+            IsExamPublished = false
+        };
         var delayedShift = new RealExamSessionShift
         {
             SessionId = session.Id,
@@ -474,6 +485,8 @@ public sealed class Mf04PrepSetupAuditRegressionTests
             Status = "scheduled",
             IsExamPublished = false
         };
+        var ticketPreStart1 = new StudentExamTicket { ShiftId = preStartShift.Id, StudentId = student1.Id, SeatNumber = 1, Status = ExamTicketStatus.Scheduled };
+        var ticketPreStart2 = new StudentExamTicket { ShiftId = preStartShift.Id, StudentId = student2.Id, SeatNumber = 2, Status = ExamTicketStatus.Scheduled };
         var ticketDelayed1 = new StudentExamTicket { ShiftId = delayedShift.Id, StudentId = student1.Id, SeatNumber = 1, Status = ExamTicketStatus.Scheduled };
         var ticketDelayed2 = new StudentExamTicket { ShiftId = delayedShift.Id, StudentId = student2.Id, SeatNumber = 2, Status = ExamTicketStatus.Scheduled };
         var ticketEnded = new StudentExamTicket { ShiftId = endedShift.Id, StudentId = student1.Id, SeatNumber = 1, Status = ExamTicketStatus.Scheduled };
@@ -482,20 +495,29 @@ public sealed class Mf04PrepSetupAuditRegressionTests
         db.Semesters.Add(semester);
         db.Courses.Add(course);
         db.OfficialExamSessions.Add(session);
-        db.RealExamSessionShifts.AddRange(delayedShift, endedShift);
-        db.StudentExamTickets.AddRange(ticketDelayed1, ticketDelayed2, ticketEnded);
+        db.RealExamSessionShifts.AddRange(preStartShift, delayedShift, endedShift);
+        db.StudentExamTickets.AddRange(ticketPreStart1, ticketPreStart2, ticketDelayed1, ticketDelayed2, ticketEnded);
         await db.SaveChangesAsync();
 
         var updateHandler = new UpdateExamTicketCommandHandler(db);
         var deleteHandler = new DeleteExamTicketCommandHandler(db);
 
-        // Delayed unopened shift (StartTime < now < EndTime) -> allowed
-        var reseatRes = await updateHandler.Handle(new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, ticketDelayed1.Id, delayedShift.Id, 5), default);
-        reseatRes.IsSuccess.Should().BeTrue(reseatRes.Error);
-        reseatRes.Value!.SeatNumber.Should().Be(5);
+        // Pre-start unopened shift (StartTime > now) -> allowed
+        var reseatPreStartRes = await updateHandler.Handle(new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, ticketPreStart1.Id, preStartShift.Id, 5), default);
+        reseatPreStartRes.IsSuccess.Should().BeTrue(reseatPreStartRes.Error);
+        reseatPreStartRes.Value!.SeatNumber.Should().Be(5);
+
+        var deletePreStartRes = await deleteHandler.Handle(new DeleteExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, ticketPreStart2.Id), default);
+        deletePreStartRes.IsSuccess.Should().BeTrue(deletePreStartRes.Error);
+
+        // Delayed unopened shift (StartTime <= now < EndTime) -> locked until rescheduled to future
+        var reseatDelayedRes = await updateHandler.Handle(new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, ticketDelayed1.Id, delayedShift.Id, 5), default);
+        reseatDelayedRes.IsSuccess.Should().BeFalse();
+        reseatDelayedRes.Error.Should().Contain("SHIFT_LOCKED_AFTER_START_OR_PUBLISH");
 
         var deleteDelayedRes = await deleteHandler.Handle(new DeleteExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, ticketDelayed2.Id), default);
-        deleteDelayedRes.IsSuccess.Should().BeTrue(deleteDelayedRes.Error);
+        deleteDelayedRes.IsSuccess.Should().BeFalse();
+        deleteDelayedRes.Error.Should().Contain("SHIFT_LOCKED_AFTER_START_OR_PUBLISH");
 
         // Ended unopened shift (EndTime <= now) -> blocked
         var updateEndedRes = await updateHandler.Handle(new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, ticketEnded.Id, endedShift.Id, 3), default);

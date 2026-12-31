@@ -55,8 +55,8 @@ public class DeadLetterQueueController : ControllerBase
             return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
             {
                 Status = StatusCodes.Status403Forbidden,
-                Title = "Forbidden",
-                Detail = "Quản trị viên chỉ quản lý tác vụ sự cố của luồng Luyện tập (PRACTICE), Thi thử (MOCK_EXAM) và Ca thi trong lớp (IN_CLASS_EXAM).",
+                Title = "Không có quyền truy cập",
+                Detail = "Quản trị viên chỉ quản lý bài chấm lỗi của luồng Luyện tập, Thi thử và Kiểm tra trên lớp.",
                 Type = "https://tools.ietf.org/html/rfc7807"
             });
         }
@@ -180,8 +180,8 @@ public class DeadLetterQueueController : ControllerBase
                 return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
                 {
                     Status = StatusCodes.Status403Forbidden,
-                    Title = "Forbidden",
-                    Detail = "Quản trị viên chỉ quản lý tác vụ sự cố của luồng Luyện tập (PRACTICE), Thi thử (MOCK_EXAM) và Ca thi trong lớp (IN_CLASS_EXAM).",
+                    Title = "Không có quyền truy cập",
+                    Detail = "Quản trị viên chỉ quản lý bài chấm lỗi của luồng Luyện tập, Thi thử và Kiểm tra trên lớp.",
                     Type = "https://tools.ietf.org/html/rfc7807"
                 });
             }
@@ -200,8 +200,8 @@ public class DeadLetterQueueController : ControllerBase
                 return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
                 {
                     Status = StatusCodes.Status403Forbidden,
-                    Title = "Forbidden",
-                    Detail = "Cán bộ Khảo thí chỉ quản lý tác vụ sự cố của luồng Thi thật (OFFICIAL_EXAM).",
+                    Title = "Không có quyền truy cập",
+                    Detail = "Cán bộ Khảo thí chỉ quản lý bài chấm lỗi của luồng Thi chính thức.",
                     Type = "https://tools.ietf.org/html/rfc7807"
                 });
             }
@@ -252,7 +252,7 @@ public class DeadLetterQueueController : ControllerBase
 
     private IActionResult DlqForbidden(string error) => CreateDlqProblem(
         StatusCodes.Status403Forbidden,
-        "Forbidden",
+        "Không có quyền truy cập",
         error);
 
     private IActionResult CreateDlqProblem(int statusCode, string title, string? rawError)
@@ -295,22 +295,22 @@ public class DeadLetterQueueController : ControllerBase
 
             if (result.Error.Contains("FORBIDDEN", StringComparison.OrdinalIgnoreCase))
             {
-                return CreateDlqProblem(StatusCodes.Status403Forbidden, "Forbidden", result.Error);
+                return CreateDlqProblem(StatusCodes.Status403Forbidden, "Không có quyền truy cập", result.Error);
             }
 
             if (result.Error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("không tìm thấy", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("not found", StringComparison.OrdinalIgnoreCase))
             {
-                return CreateDlqProblem(StatusCodes.Status404NotFound, "Không tìm thấy tác vụ xử lý lại.", result.Error);
+                return CreateDlqProblem(StatusCodes.Status404NotFound, "Không tìm thấy bài chấm lỗi.", result.Error);
             }
 
             if (result.Error.Contains("CONFLICT", StringComparison.OrdinalIgnoreCase))
             {
-                return CreateDlqProblem(StatusCodes.Status409Conflict, "Conflict", result.Error);
+                return CreateDlqProblem(StatusCodes.Status409Conflict, "Xung đột dữ liệu", result.Error);
             }
 
-            return CreateDlqProblem(StatusCodes.Status400BadRequest, "Chạy lại tác vụ thất bại.", result.Error);
+            return CreateDlqProblem(StatusCodes.Status400BadRequest, "Chạy lại bài chấm lỗi thất bại.", result.Error);
         }
 
         return Ok(new
@@ -318,7 +318,7 @@ public class DeadLetterQueueController : ControllerBase
             id,
             dlqId = id,
             status = "requeued",
-            message = "Tác vụ xử lý lại đã được đưa vào hàng đợi chấm điểm thành công."
+            message = "Đã đưa bài chấm lỗi vào hàng đợi chấm lại."
         });
     }
 
@@ -330,19 +330,19 @@ public class DeadLetterQueueController : ControllerBase
         {
             if (result.Error.Contains("FORBIDDEN", StringComparison.OrdinalIgnoreCase))
             {
-                return CreateDlqProblem(StatusCodes.Status403Forbidden, "Forbidden", result.Error);
+                return CreateDlqProblem(StatusCodes.Status403Forbidden, "Không có quyền truy cập", result.Error);
             }
 
             if (result.Error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("không tìm thấy", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("not found", StringComparison.OrdinalIgnoreCase))
             {
-                return CreateDlqProblem(StatusCodes.Status404NotFound, "Không tìm thấy tác vụ xử lý lại.", result.Error);
+                return CreateDlqProblem(StatusCodes.Status404NotFound, "Không tìm thấy bài chấm lỗi.", result.Error);
             }
 
             if (result.Error.Contains("CONFLICT", StringComparison.OrdinalIgnoreCase))
             {
-                return CreateDlqProblem(StatusCodes.Status409Conflict, "Conflict", result.Error);
+                return CreateDlqProblem(StatusCodes.Status409Conflict, "Xung đột dữ liệu", result.Error);
             }
 
             return CreateDlqProblem(StatusCodes.Status400BadRequest, "Xác nhận xử lý thất bại.", result.Error);
@@ -353,7 +353,7 @@ public class DeadLetterQueueController : ControllerBase
             id,
             dlqId = id,
             status = "resolved",
-            message = "Tác vụ xử lý lại đã được đánh dấu giải quyết thành công."
+            message = "Đã đánh dấu xử lý xong bài chấm lỗi."
         });
     }
 

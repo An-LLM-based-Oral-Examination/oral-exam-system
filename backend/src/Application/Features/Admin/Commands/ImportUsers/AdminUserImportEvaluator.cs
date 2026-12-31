@@ -215,21 +215,21 @@ internal static partial class AdminUserImportEvaluator
             }
             else if (string.Equals(normalizedRole, UserRole.Admin, StringComparison.OrdinalIgnoreCase))
             {
-                validationError = "Không cho phép import hàng loạt tài khoản vai trò admin. Vui lòng tạo thủ công.";
+                validationError = "Không cho phép nhập hàng loạt tài khoản vai trò Quản trị viên. Vui lòng tạo thủ công.";
             }
             else if (!AdminUserImportRules.AllowedRoles.Contains(normalizedRole))
             {
-                validationError = $"Vai trò '{raw.Role}' không hợp lệ. Chỉ chấp nhận: {string.Join(", ", AdminUserImportRules.AllowedRoles)}.";
+                validationError = $"Vai trò '{raw.Role}' không hợp lệ. Chỉ chấp nhận: Sinh viên (student), Giảng viên (lecturer), Trưởng bộ môn (department_head), Cán bộ khảo thí (examination_officer), Giám thị (proctor).";
             }
             else if (normalizedRole == UserRole.Student)
             {
                 if (!string.IsNullOrWhiteSpace(trimmedUsername))
                 {
-                    validationError = "Tài khoản sinh viên tự động sinh Username từ họ tên và MSSV, không được nhập Username thủ công.";
+                    validationError = "Tài khoản sinh viên tự động tạo tên đăng nhập từ họ tên và MSSV, không cần nhập tên đăng nhập thủ công.";
                 }
                 else if (string.IsNullOrWhiteSpace(trimmedStudentCode))
                 {
-                    validationError = "Mã sinh viên (MSSV) là bắt buộc đối với vai trò student.";
+                    validationError = "Mã sinh viên (MSSV) là bắt buộc đối với vai trò Sinh viên.";
                 }
                 else if (trimmedStudentCode.Length > 20)
                 {
@@ -237,7 +237,7 @@ internal static partial class AdminUserImportEvaluator
                 }
                 else if (!StudentUsername.TryCreate(trimmedFullName, trimmedStudentCode, out var generatedUsername))
                 {
-                    validationError = "Không thể tự động sinh Username sinh viên. Họ và tên phải có ít nhất 2 từ chữ cái và MSSV đúng định dạng 2 chữ cái + 6 chữ số (VD: SE184236).";
+                    validationError = "Không thể tự động tạo tên đăng nhập sinh viên. Họ và tên phải có ít nhất 2 từ chữ cái và MSSV đúng định dạng 2 chữ cái + 6 chữ số (VD: SE184236).";
                 }
                 else
                 {

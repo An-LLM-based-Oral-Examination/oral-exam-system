@@ -514,17 +514,28 @@ public class AuthController : ControllerBase
                 "INVALID_KIOSK_VERSION");
         }
 
-        if (_kioskSecurityOptions.EnforceMinimumVersion
-            && !KioskVersionPolicy.IsSupported(rawVersion, _kioskSecurityOptions.MinimumSupportedVersion))
+        if (_kioskSecurityOptions.ValidateEntry(rawVersion) is { } versionEntryError)
         {
-            var problem = CreateKioskAuthProblem(
-                StatusCodes.Status426UpgradeRequired,
-                "Ứng dụng Kiosk cần được cập nhật.",
-                KioskVersionPolicy.UpgradeRequiredError(_kioskSecurityOptions.MinimumSupportedVersion),
-                "KIOSK_UPGRADE_REQUIRED");
-            if (problem is ObjectResult objectResult && objectResult.Value is ProblemDetails details)
-                details.Extensions["minimumSupportedVersion"] = _kioskSecurityOptions.MinimumSupportedVersion;
-            return problem;
+            if (versionEntryError.StartsWith("UPGRADE_REQUIRED:", StringComparison.OrdinalIgnoreCase))
+            {
+                var minVersion = KioskVersionPolicy.TryExtractMinimumSupportedVersion(versionEntryError, out var extractedVersion)
+                    ? extractedVersion
+                    : (_kioskSecurityOptions.RequiredVersion ?? _kioskSecurityOptions.MinimumSupportedVersion);
+                var problem = CreateKioskAuthProblem(
+                    StatusCodes.Status426UpgradeRequired,
+                    "Ứng dụng Kiosk cần được cập nhật.",
+                    versionEntryError,
+                    "KIOSK_UPGRADE_REQUIRED");
+                if (problem is ObjectResult objectResult && objectResult.Value is ProblemDetails details)
+                    details.Extensions["minimumSupportedVersion"] = minVersion;
+                return problem;
+            }
+
+            return CreateKioskAuthProblem(
+                StatusCodes.Status409Conflict,
+                "Không thể xác minh phiên bản ứng dụng Kiosk.",
+                "Cấu hình phiên bản Kiosk trên máy chủ hiện chưa sẵn sàng. Vui lòng thử lại sau hoặc báo Giám thị.",
+                "KIOSK_VERSION_UNAVAILABLE");
         }
 
         return null;

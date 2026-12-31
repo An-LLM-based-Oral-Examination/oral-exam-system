@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
@@ -14,7 +15,8 @@ using OralExamination.Domain.Enums;
 namespace OralExamination.Application.Features.InClassShifts.Commands.MarkInClassParticipantAbsent;
 
 public sealed class MarkInClassParticipantAbsentCommandHandler(
-    IApplicationDbContext context)
+    IApplicationDbContext context,
+    IInClassShiftSecurityMonitor? securityMonitor = null)
     : IRequestHandler<MarkInClassParticipantAbsentCommand, Result<InClassShiftParticipantResponse>>
 {
     public Task<Result<InClassShiftParticipantResponse>> Handle(
@@ -107,6 +109,20 @@ public sealed class MarkInClassParticipantAbsentCommandHandler(
                     if (participant is null || participant.Status is "ABSENT" or "FINALIZED" or "SUSPENDED")
                         return Result<InClassShiftParticipantResponse>.Failure("CONFLICT: Không thể đình chỉ sinh viên này.");
 
+                    context.AuditLogs.Add(new AuditLog
+                    {
+                        UserId = actor.Id,
+                        Action = "IN_CLASS_PARTICIPANT_SUSPENDED",
+                        EntityName = "in_class_shift_participants",
+                        EntityId = participant.Id,
+                        OldValues = JsonSerializer.Serialize(new { status = participant.Status }),
+                        NewValues = JsonSerializer.Serialize(new
+                        {
+                            shiftId = shift.Id, studentId = request.StudentId,
+                            status = "SUSPENDED", isOnHold = false, reason
+                        }),
+                        CreatedAt = utcNow
+                    });
                     participant.Status = "SUSPENDED";
                     participant.FinishedAt ??= utcNow;
                     participant.SuspendedAt = utcNow;
@@ -114,6 +130,8 @@ public sealed class MarkInClassParticipantAbsentCommandHandler(
                     participant.SuspensionReason = reason;
                     participant.TotalFinalScore = 0m;
                     await context.SaveChangesAsync(ct);
+                    securityMonitor?.ClearParticipantHold(shift.Id, request.StudentId);
+
                     return Result<InClassShiftParticipantResponse>.Success(MapDto(participant, enrollment.Student));
                 }
 
@@ -142,6 +160,7 @@ public sealed class MarkInClassParticipantAbsentCommandHandler(
 
                 context.InClassShiftParticipants.Add(participant);
                 await context.SaveChangesAsync(ct);
+                securityMonitor?.ClearParticipantHold(shift.Id, request.StudentId);
 
                 return Result<InClassShiftParticipantResponse>.Success(MapDto(participant, enrollment.Student));
             },

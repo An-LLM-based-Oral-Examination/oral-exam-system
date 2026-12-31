@@ -19,6 +19,7 @@ import { useUrlQueryState } from '@/hooks/useUrlQueryState'
 import {
   extractProblemDetails,
   mapProblemFieldErrors,
+  omitRedundantFieldProblem,
   type NormalizedProblem,
 } from '@/lib/problemDetails'
 import { cn } from '@/lib/utils'
@@ -338,8 +339,9 @@ export function AdminNotificationsPage() {
       }
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Không thể phát thông báo hệ thống.')
-      setDispatchFieldErrors(mapProblemFieldErrors(err, DISPATCH_FIELDS))
-      setDispatchProblem(parsed)
+      const mapped = mapProblemFieldErrors(err, DISPATCH_FIELDS)
+      setDispatchFieldErrors(mapped)
+      setDispatchProblem(omitRedundantFieldProblem(parsed, mapped))
     } finally {
       dispatchPendingRef.current = false
       setIsSending(false)

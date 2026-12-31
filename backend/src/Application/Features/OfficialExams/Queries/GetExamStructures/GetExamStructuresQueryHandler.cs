@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Authorization;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.OfficialExams.Commands.CreateExamStructure;
 using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Enums;
@@ -156,6 +157,10 @@ public sealed class GetExamStructuresQueryHandler(IApplicationDbContext context)
                 .Select(x => new { x.StructureId, CloId = x.CloId!.Value })
                 .Distinct()
                 .ToListAsync(cancellationToken);
+        var sectionsByStructure = await MockStructureBlueprintHelper.LoadSectionsMapAsync(
+            _context,
+            structureIds,
+            cancellationToken);
         var dtos = items.Select(e => new ExamStructureDto(
             e.Id,
             e.CourseId,
@@ -175,7 +180,8 @@ public sealed class GetExamStructuresQueryHandler(IApplicationDbContext context)
             HardCount = e.HardCount,
             CloIds = slotClos.Where(x => x.StructureId == e.Id).Select(x => x.CloId).ToList(),
             StructureKind = e.StructureKind,
-            Version = e.Version
+            Version = e.Version,
+            Sections = sectionsByStructure.GetValueOrDefault(e.Id) ?? []
         }).ToList();
 
         return Result<List<ExamStructureDto>>.Success(dtos);

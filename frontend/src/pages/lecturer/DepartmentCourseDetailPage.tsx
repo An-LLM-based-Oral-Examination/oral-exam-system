@@ -359,11 +359,10 @@ function CourseDetail() {
                 </div>
                 <button
                   type="button"
-                  aria-label="Cấu hình môn học · Cấu hình Luyện tập & Thi thử"
                   className={ds.outlineButton}
                   onClick={() => setConfigurationOpen(true)}
                 >
-                  <Settings2 className="size-4" aria-hidden="true" /> Cấu hình môn học
+                  <Settings2 className="size-4" aria-hidden="true" /> Cấu hình thi thử
                 </button>
               </div>
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2 empty:hidden">
@@ -502,6 +501,7 @@ function CourseDetail() {
         )}
         {configurationOpen && detail?.course && (
           <CourseConfigurationDialog
+            courseCode={detail.course.code}
             key={courseId}
             courseId={courseId}
             onClose={() => setConfigurationOpen(false)}

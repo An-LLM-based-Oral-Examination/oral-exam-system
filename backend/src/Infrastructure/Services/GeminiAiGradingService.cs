@@ -324,7 +324,8 @@ public partial class GeminiAiGradingService : IAiGradingService, IAudioNativeGra
         return FollowUpPromptBuilder.IsEnglishCourse(
             request.CourseCode,
             request.Criteria?.Select(c => c.Name),
-            activeQuestion);
+            activeQuestion,
+            request.AcademicProgramCode);
     }
 
     public Task<AiGradingResult> GradeAnswerAsync(AiGradingRequest request, CancellationToken cancellationToken = default) =>
@@ -2593,7 +2594,8 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                     null,
                     request?.Transcript,
                     request?.OriginalAnswerTranscript,
-                    request?.PreviousFollowUpPrompts);
+                    request?.PreviousFollowUpPrompts,
+                    academicProgramCode: request?.AcademicProgramCode);
             }
             else
             {
@@ -2786,7 +2788,8 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                 null,
                 request.Transcript,
                 request.OriginalAnswerTranscript,
-                request.PreviousFollowUpPrompts);
+                request.PreviousFollowUpPrompts,
+                academicProgramCode: request.AcademicProgramCode);
         }
         else
         {

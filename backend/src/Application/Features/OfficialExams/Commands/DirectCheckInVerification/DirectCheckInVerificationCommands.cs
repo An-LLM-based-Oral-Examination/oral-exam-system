@@ -13,9 +13,13 @@ namespace OralExamination.Application.Features.OfficialExams.Commands.DirectChec
 public sealed record RequestDirectCheckInVerificationCommand(Guid ActorUserId, Guid TicketId, string Reason)
     : IRequest<Result<DirectCheckInVerificationResponse>>;
 
-public sealed class RequestDirectCheckInVerificationCommandHandler(IApplicationDbContext context)
+public sealed class RequestDirectCheckInVerificationCommandHandler(
+    IApplicationDbContext context,
+    TimeProvider? clock = null)
     : IRequestHandler<RequestDirectCheckInVerificationCommand, Result<DirectCheckInVerificationResponse>>
 {
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+
     public async Task<Result<DirectCheckInVerificationResponse>> Handle(
         RequestDirectCheckInVerificationCommand request,
         CancellationToken cancellationToken)
@@ -37,15 +41,33 @@ public sealed class RequestDirectCheckInVerificationCommandHandler(IApplicationD
                 .FirstOrDefaultAsync(item => item.Id == request.TicketId, ct);
             if (ticket is null) return Result<DirectCheckInVerificationResponse>.Failure(OfficialExamErrors.TicketNotFound);
             if (ticket.StudentId != request.ActorUserId) return Result<DirectCheckInVerificationResponse>.Failure(OfficialExamErrors.Forbidden);
-            var nowUtc = DateTime.UtcNow;
-            var canRequestBeforeStart = string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase)
-                || (string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.OrdinalIgnoreCase)
-                    && !ticket.ExamStartedAt.HasValue);
-            if (!canRequestBeforeStart || ticket.IsLocked || ticket.SubmittedAt.HasValue)
+            var nowUtc = _clock.GetUtcNow().UtcDateTime;
+            var isScheduled = string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase);
+            var isInProgressBeforeStart = string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.OrdinalIgnoreCase)
+                && !ticket.ExamStartedAt.HasValue;
+            if ((!isScheduled && !isInProgressBeforeStart) || ticket.IsLocked || ticket.SubmittedAt.HasValue)
                 return Result<DirectCheckInVerificationResponse>.Failure("CONFLICT: Chỉ được yêu cầu đối chiếu trước khi bắt đầu bài thi.");
-            if (ticket.Shift is null
-                || !ExamShiftWindow.ContainsPreShiftCheckInWindow(ticket.Shift, nowUtc))
-                return Result<DirectCheckInVerificationResponse>.Failure("CONFLICT: Ca thi chưa tới giờ mở điểm danh (từ 15 phút trước giờ bắt đầu), đã kết thúc hoặc đã bị hủy.");
+            if (ticket.Shift is null || !ExamShiftWindow.IsOpenStatus(ticket.Shift.Status))
+                return Result<DirectCheckInVerificationResponse>.Failure("CONFLICT: Ca thi đã kết thúc hoặc bị hủy.");
+            if (isScheduled)
+            {
+                if (ticket.Shift.StartTime != default)
+                {
+                    if (nowUtc < ExamShiftWindow.AttendanceOpensAtUtc(ticket.Shift))
+                        return Result<DirectCheckInVerificationResponse>.Failure(OfficialExamErrors.AttendanceWindowNotOpen);
+                    if (nowUtc > ExamShiftWindow.AttendanceClosesAtUtc(ticket.Shift))
+                        return Result<DirectCheckInVerificationResponse>.Failure(OfficialExamErrors.AttendanceWindowClosed);
+                }
+                if (ticket.Shift.EndTime != default && nowUtc >= TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime))
+                    return Result<DirectCheckInVerificationResponse>.Failure(OfficialExamErrors.ShiftClosed);
+            }
+            else
+            {
+                if (ticket.Shift.StartTime != default && nowUtc < ExamShiftWindow.AttendanceOpensAtUtc(ticket.Shift))
+                    return Result<DirectCheckInVerificationResponse>.Failure(OfficialExamErrors.AttendanceWindowNotOpen);
+                if (!ExamShiftWindow.ContainsPreShiftCheckInWindow(ticket.Shift, nowUtc))
+                    return Result<DirectCheckInVerificationResponse>.Failure("CONFLICT: Ca thi chưa tới giờ mở điểm danh (từ 15 phút trước giờ bắt đầu), đã kết thúc hoặc đã bị hủy.");
+            }
             if (!string.Equals(ticket.Shift.CheckInPhotoPolicy, CheckInPhotoPolicy.RequiredWithProctorFallback, StringComparison.Ordinal))
                 return Result<DirectCheckInVerificationResponse>.Failure("CONFLICT: Ca thi này không cho phép đối chiếu trực tiếp thay ảnh.");
             if (!string.IsNullOrWhiteSpace(ticket.CheckInPhotoObjectKey))
@@ -85,9 +107,13 @@ public sealed class RequestDirectCheckInVerificationCommandHandler(IApplicationD
 public sealed record ConfirmDirectCheckInVerificationCommand(Guid ActorUserId, Guid TicketId, string? Note)
     : IRequest<Result<DirectCheckInVerificationResponse>>;
 
-public sealed class ConfirmDirectCheckInVerificationCommandHandler(IApplicationDbContext context)
+public sealed class ConfirmDirectCheckInVerificationCommandHandler(
+    IApplicationDbContext context,
+    TimeProvider? clock = null)
     : IRequestHandler<ConfirmDirectCheckInVerificationCommand, Result<DirectCheckInVerificationResponse>>
 {
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+
     public async Task<Result<DirectCheckInVerificationResponse>> Handle(
         ConfirmDirectCheckInVerificationCommand request,
         CancellationToken cancellationToken)
@@ -116,21 +142,40 @@ public sealed class ConfirmDirectCheckInVerificationCommandHandler(IApplicationD
             if (!actorIsAssignedProctor)
                 return Result<DirectCheckInVerificationResponse>.Failure(OfficialExamErrors.Forbidden);
 
-            var nowUtc = DateTime.UtcNow;
-            if (ticket.Shift is null
-                || !ExamShiftWindow.ContainsPreShiftCheckInWindow(ticket.Shift, nowUtc))
-                return Result<DirectCheckInVerificationResponse>.Failure("CONFLICT: Ca thi chưa tới giờ mở điểm danh (từ 15 phút trước giờ bắt đầu), đã kết thúc hoặc đã bị hủy, không thể xác nhận đối chiếu trực tiếp.");
+            var nowUtc = _clock.GetUtcNow().UtcDateTime;
+            if (ticket.Shift is null || !ExamShiftWindow.IsOpenStatus(ticket.Shift.Status))
+                return Result<DirectCheckInVerificationResponse>.Failure("CONFLICT: Ca thi đã kết thúc hoặc bị hủy, không thể xác nhận đối chiếu trực tiếp.");
 
             if (ticket.IsLocked
                 || ticket.GradesPublishedAt.HasValue
                 || string.Equals(ticket.Status, ExamTicketStatus.Published, StringComparison.OrdinalIgnoreCase))
                 return Result<DirectCheckInVerificationResponse>.Failure("LOCKED: Vé thi đã được công bố điểm hoặc khóa một chiều, không thể xác nhận đối chiếu trực tiếp.");
 
-            var isEligibleTicketForConfirm = !ticket.SubmittedAt.HasValue
-                && (string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.OrdinalIgnoreCase));
+            var isScheduled = string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase);
+            var isInProgress = string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.OrdinalIgnoreCase);
+            var isEligibleTicketForConfirm = !ticket.SubmittedAt.HasValue && (isScheduled || isInProgress);
             if (!isEligibleTicketForConfirm)
                 return Result<DirectCheckInVerificationResponse>.Failure("CONFLICT: Vé thi đã nộp bài hoặc không còn ở trạng thái hợp lệ để xác nhận đối chiếu trực tiếp.");
+
+            if (isScheduled)
+            {
+                if (ticket.Shift.StartTime != default)
+                {
+                    if (nowUtc < ExamShiftWindow.AttendanceOpensAtUtc(ticket.Shift))
+                        return Result<DirectCheckInVerificationResponse>.Failure(OfficialExamErrors.AttendanceWindowNotOpen);
+                    if (nowUtc > ExamShiftWindow.AttendanceClosesAtUtc(ticket.Shift))
+                        return Result<DirectCheckInVerificationResponse>.Failure(OfficialExamErrors.AttendanceWindowClosed);
+                }
+                if (ticket.Shift.EndTime != default && nowUtc >= TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime))
+                    return Result<DirectCheckInVerificationResponse>.Failure("CONFLICT: Ca thi đã kết thúc hoặc bị hủy, không thể xác nhận đối chiếu trực tiếp.");
+            }
+            else
+            {
+                if (ticket.Shift.StartTime != default && nowUtc < ExamShiftWindow.AttendanceOpensAtUtc(ticket.Shift))
+                    return Result<DirectCheckInVerificationResponse>.Failure(OfficialExamErrors.AttendanceWindowNotOpen);
+                if (!ExamShiftWindow.ContainsPreShiftCheckInWindow(ticket.Shift, nowUtc))
+                    return Result<DirectCheckInVerificationResponse>.Failure("CONFLICT: Ca thi chưa tới giờ mở điểm danh (từ 15 phút trước giờ bắt đầu), đã kết thúc hoặc đã bị hủy, không thể xác nhận đối chiếu trực tiếp.");
+            }
 
             if (!string.Equals(ticket.DirectCheckInVerificationStatus, DirectCheckInVerificationStatus.Pending, StringComparison.Ordinal))
             {

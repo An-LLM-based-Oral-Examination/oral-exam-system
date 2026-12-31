@@ -9,7 +9,7 @@ namespace OralExamination.Application.Features.Courses.Queries.GetManagedCloCour
 
 public sealed record ManagedCloCourseDto(
     Guid Id, string Code, string Name, int Credits, string? Description, string? AcademicProgramName,
-    int ActiveCloCount, int TotalCloCount, bool IsActive);
+    int ActiveCloCount, int TotalCloCount, bool IsActive, string? AcademicProgramCode = null);
 public sealed record GetManagedCloCoursesQuery(string? ActorRole) : IRequest<Result<List<ManagedCloCourseDto>>>;
 
 public sealed class GetManagedCloCoursesQueryHandler(IApplicationDbContext context)
@@ -20,7 +20,7 @@ public sealed class GetManagedCloCoursesQueryHandler(IApplicationDbContext conte
         var (role, actorId) = AcademicCourseOwnership.ParseActor(request.ActorRole);
         var isAdmin = string.Equals(role, UserRole.Admin, StringComparison.OrdinalIgnoreCase);
         if (!isAdmin && (!string.Equals(role, UserRole.DepartmentHead, StringComparison.OrdinalIgnoreCase) || !actorId.HasValue))
-            return Result<List<ManagedCloCourseDto>>.Failure("FORBIDDEN: Chỉ Trưởng bộ môn hoặc Admin được quản lý CLO.");
+            return Result<List<ManagedCloCourseDto>>.Failure("FORBIDDEN: Chỉ Trưởng bộ môn hoặc Quản trị viên mới được quản lý chuẩn đầu ra.");
         var courses = context.Courses.AsNoTracking().Where(c => c.IsActive);
         if (!isAdmin)
             courses = courses.Where(c =>
@@ -30,7 +30,8 @@ public sealed class GetManagedCloCoursesQueryHandler(IApplicationDbContext conte
         var items = await courses.OrderBy(c => c.Code).Select(c => new ManagedCloCourseDto(
                 c.Id, c.Code, c.Name, c.Credits, c.Description,
                 c.AcademicProgram == null ? null : c.AcademicProgram.Name,
-                c.CourseClos.Count(clo => clo.IsActive), c.CourseClos.Count, c.IsActive))
+                c.CourseClos.Count(clo => clo.IsActive), c.CourseClos.Count, c.IsActive,
+                c.AcademicProgram == null ? null : c.AcademicProgram.Code))
             .ToListAsync(cancellationToken);
         return Result<List<ManagedCloCourseDto>>.Success(items);
     }

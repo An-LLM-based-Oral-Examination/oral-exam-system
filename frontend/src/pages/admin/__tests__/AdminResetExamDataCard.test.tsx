@@ -61,11 +61,14 @@ describe('AdminResetExamDataCard', () => {
     expect(adminService.resetOfficialExamData).toHaveBeenCalledWith('XOA DU LIEU THI')
 
     resolveReset({
-      totalDeletedRows: 12,
+      totalDeletedRows: 15,
       deletedRows: {
         student_exam_tickets: 4,
         official_exam_sessions: 1,
         ticket_section_states: 2,
+        exam_recovery_incidents: 1,
+        pronunciation_assessments: 1,
+        recording_takes: 1,
         'ai_evaluations(OFFICIAL_EXAM)': 2,
         'exam_sets(non-sample-non-official)': 1,
         'exam_questions(paper copies & pending/excluded inline)': 2,
@@ -73,16 +76,18 @@ describe('AdminResetExamDataCard', () => {
       },
     })
 
-    expect(await screen.findByText(/Đã dọn 12 dòng/)).toBeInTheDocument()
+    expect(await screen.findByText(/Đã dọn 15 dòng/)).toBeInTheDocument()
     expect(screen.getByText('Vé thi chính thức')).toBeInTheDocument()
     expect(screen.getByText('Kỳ thi chính thức')).toBeInTheDocument()
     expect(screen.getByText('Trạng thái phần thi')).toBeInTheDocument()
+    expect(screen.getByText('Biên bản sự cố & khôi phục phòng thi')).toBeInTheDocument()
+    expect(screen.getByText('Đánh giá phát âm chi tiết')).toBeInTheDocument()
+    expect(screen.getByText('Lượt ghi âm bài thi')).toBeInTheDocument()
     expect(screen.getByText('Bản ghi chấm điểm AI (thi thật)')).toBeInTheDocument()
-    expect(screen.getByText('Bộ đề thi chính thức (trừ đề mẫu & Ngân hàng OFFICIAL)')).toBeInTheDocument()
+    expect(screen.getByText('Bộ đề thi chính thức (trừ bộ đề đã duyệt trong ngân hàng)')).toBeInTheDocument()
     expect(screen.getByText('Bản sao câu hỏi & câu tạo tay chờ/không nhập kho')).toBeInTheDocument()
-    expect(
-      screen.getByText(/Ngân hàng Bộ Đề đã duyệt \(OFFICIAL\)/i),
-    ).toBeInTheDocument()
+    expect(screen.getByText('bộ đề đã duyệt trong ngân hàng')).toBeInTheDocument()
+    expect(screen.queryByText(/OFFICIAL|Đề mẫu/i)).not.toBeInTheDocument()
     expect(screen.queryByText('student_exam_tickets')).not.toBeInTheDocument()
     expect(screen.queryByText('ai_evaluations(OFFICIAL_EXAM)')).not.toBeInTheDocument()
     expect(screen.queryByText('Yêu cầu phúc khảo')).not.toBeInTheDocument()

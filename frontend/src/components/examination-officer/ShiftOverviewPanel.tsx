@@ -21,7 +21,9 @@ import {
   formatEoTimeRange,
   formatRoomLabLabel,
   formatShiftAuditActionLabel,
+  formatShiftAuditDetail,
   formatSuspensionReason,
+  getShiftAuditTone,
   getShiftStatusMeta,
   getTicketStatusMeta,
 } from './eoFormatters'
@@ -568,27 +570,45 @@ export function ShiftOverviewPanel({
               </p>
             ) : (
               <ul className="divide-y divide-[#9ABCE0]">
-                {auditLogs.map((log) => (
-                  <li
-                    key={log.id}
-                    className="flex flex-col gap-1 py-2 sm:flex-row sm:items-start sm:justify-between"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-[#0F2854]">
-                        {formatShiftAuditActionLabel(log.action)}{' '}
-                        <span className="font-medium text-[#1C4D8D]">
-                          · {log.actorName || 'Hệ thống tự động'}
-                        </span>
-                      </p>
-                      {log.detail ? (
-                        <p className="mt-0.5 text-xs text-[#475569]">{log.detail}</p>
-                      ) : null}
-                    </div>
-                    <span className="shrink-0 font-mono text-[11px] font-medium text-[#64748B] tabular-nums">
-                      {formatEoDateTime(log.createdAt)}
-                    </span>
-                  </li>
-                ))}
+                {auditLogs.map((log) => {
+                  const tone = getShiftAuditTone(log.action)
+                  const detail = formatShiftAuditDetail(log.action, log.detail)
+                  const toneClass =
+                    tone === 'danger'
+                      ? 'bg-rose-500 ring-rose-100'
+                      : tone === 'success'
+                        ? 'bg-emerald-500 ring-emerald-100'
+                        : tone === 'warning'
+                          ? 'bg-amber-500 ring-amber-100'
+                          : 'bg-[#4C83B4] ring-[#EAF5FC]'
+                  return (
+                    <li
+                      key={log.id}
+                      className="flex flex-col gap-1 py-2.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4"
+                    >
+                      <div className="flex min-w-0 gap-3">
+                        <span
+                          aria-hidden="true"
+                          className={cn('mt-1.5 size-2.5 shrink-0 rounded-full ring-4', toneClass)}
+                        />
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-[#0F2854]">
+                            {formatShiftAuditActionLabel(log.action)}{' '}
+                            <span className="font-medium text-[#1C4D8D]">
+                              · {log.actorName || 'Hệ thống tự động'}
+                            </span>
+                          </p>
+                          {detail ? (
+                            <p className="mt-1 text-xs leading-5 text-[#475569]">{detail}</p>
+                          ) : null}
+                        </div>
+                      </div>
+                      <span className="shrink-0 pl-[22px] font-mono text-[11px] font-medium text-[#64748B] tabular-nums sm:pl-0">
+                        {formatEoDateTime(log.createdAt)}
+                      </span>
+                    </li>
+                  )
+                })}
               </ul>
             )}
           </div>

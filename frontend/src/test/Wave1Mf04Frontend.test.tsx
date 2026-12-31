@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { AxiosError, AxiosHeaders, type AxiosAdapter } from 'axios'
 import { createMemoryRouter, MemoryRouter, Route, Routes, RouterProvider } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -90,7 +90,7 @@ describe('Wave 1B MF-04 Frontend fixes (P0-2, P0-5b, P0-8, P1-4, P1-15, P1-16)',
   })
 
   describe('1. [P0-2 FE] Lecturer-as-Proctor route & layout', () => {
-    it('allows Instructor to open /proctor with Lecturer Sidebar intact while Proctor keeps focused layout without Sidebar', async () => {
+    it('lets Instructor and Proctor open assigned shifts with their own portal navigation', async () => {
       vi.spyOn(officialExamService, 'getShifts').mockResolvedValue([])
       vi.spyOn(notificationService, 'list').mockResolvedValue({
         items: [],
@@ -113,7 +113,7 @@ describe('Wave 1B MF-04 Frontend fixes (P0-2, P0-5b, P0-8, P1-4, P1-15, P1-16)',
       })
 
       expect(instructorRouter.state.location.pathname).toBe('/proctor')
-      expect(await screen.findByRole('heading', { name: 'Ca coi thi của tôi' })).toBeInTheDocument()
+      expect(await within(screen.getByRole('main')).findByRole('heading', { name: 'Lịch phân công' })).toBeInTheDocument()
       expect(screen.getByRole('navigation', { name: 'Các phân hệ portal' })).toBeInTheDocument()
       expect(screen.getByRole('link', { name: 'Quản lý lớp học' })).toHaveAttribute(
         'href',
@@ -136,8 +136,11 @@ describe('Wave 1B MF-04 Frontend fixes (P0-2, P0-5b, P0-8, P1-4, P1-15, P1-16)',
       })
 
       expect(proctorRouter.state.location.pathname).toBe('/proctor')
-      expect(await screen.findByRole('heading', { name: 'Ca coi thi của tôi' })).toBeInTheDocument()
-      expect(screen.queryByRole('navigation', { name: 'Các phân hệ portal' })).toBeNull()
+      expect(await within(screen.getByRole('main')).findByRole('heading', { name: 'Lịch phân công' })).toBeInTheDocument()
+      const proctorNavigation = screen.getByRole('navigation', { name: 'Các phân hệ portal' })
+      expect(within(proctorNavigation).getByRole('link', { name: 'Lịch phân công' })).toHaveAttribute('href', '/proctor')
+      expect(within(proctorNavigation).queryByRole('link', { name: 'Giám sát phòng thi' })).not.toBeInTheDocument()
+      expect(within(proctorNavigation).queryByRole('link', { name: 'Quản lý lớp học' })).not.toBeInTheDocument()
     })
   })
 

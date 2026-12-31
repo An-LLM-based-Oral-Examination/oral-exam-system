@@ -17,10 +17,16 @@ public sealed class OverrideExamScoreCommandValidator : AbstractValidator<Overri
             .InclusiveBetween(0.0m, 10.0m)
             .WithMessage("Điểm hậu kiểm phải nằm trong thang điểm từ 0.0 đến 10.0.");
 
+        RuleFor(x => x.OptionalAuditedScore)
+            .InclusiveBetween(0.0m, 10.0m)
+            .WithMessage("Điểm hậu kiểm phải nằm trong thang điểm từ 0.0 đến 10.0.")
+            .When(x => x.OptionalAuditedScore.HasValue);
+
         RuleFor(x => x.OverrideReason)
             .NotEmpty().WithMessage("Bắt buộc phải nhập lý do ghi đè điểm (override_reason).")
             .Must(reason => !string.IsNullOrWhiteSpace(reason) && reason.Trim().Length >= 10)
-            .WithMessage("Lý do ghi đè điểm (override_reason) phải có tối thiểu 10 ký tự.");
+            .WithMessage("Lý do ghi đè điểm (override_reason) phải có tối thiểu 10 ký tự.")
+            .When(x => !x.IsAuditConfirmation);
 
         When(x => x.CriterionDetails is { Count: > 0 }, () =>
         {

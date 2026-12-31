@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using MediatR;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams.DTOs;
@@ -17,4 +18,5 @@ public sealed record UpdateExamStructureCommand(
     string? BloomDistribution,
     bool IsActive = true,
     int RequiredSetCount = 1,
-    string? SlotDefinitions = null) : IRequest<Result<ExamStructureDto>>;
+    string? SlotDefinitions = null,
+    List<SaveMockStructureSectionInput>? Sections = null) : IRequest<Result<ExamStructureDto>>;

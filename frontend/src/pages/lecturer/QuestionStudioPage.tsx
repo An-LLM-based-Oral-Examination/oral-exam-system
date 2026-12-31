@@ -1,3 +1,4 @@
+import { isLanguageCourse } from '@/lib/courseLanguage'
 import { ErrorState } from '@/components/common/ErrorState'
 import { drawerButtons } from '@/design/drawerButtons'
 import { FilterSwitch } from '@/components/common/FilterSwitch'
@@ -299,7 +300,7 @@ export function QuestionStudioPage() {
     usageScope: 'practice',
   })
   const canCreateInSelectedScope = (filters.usageScope ?? 'practice') === 'practice'
-  const [courses, setCourses] = useState<Array<{ id: string; code: string; name: string }>>([])
+  const [courses, setCourses] = useState<Array<{ id: string; code: string; name: string; academicProgramCode?: string | null }>>([])
   const [coursesReady, setCoursesReady] = useState(false)
   const [isCreateOpen, setIsCreateOpen] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
@@ -369,6 +370,11 @@ export function QuestionStudioPage() {
     }
   }, [location.pathname])
 
+  const courseById = useMemo(() => new Map(courses.map((course) => [course.id, course])), [courses])
+  function languageCourse(id?: string, code?: string, program?: string | null) {
+    const course = id ? courseById.get(id) : undefined
+    return isLanguageCourse(code || course?.code, program ?? course?.academicProgramCode)
+  }
   const needsCoursesForBank = workspace === 'bank' && !filters.courseId
   const bankCourses = needsCoursesForBank && coursesReady ? courses : null
 
@@ -582,7 +588,11 @@ export function QuestionStudioPage() {
 
   const updateFilter = (key: keyof QuestionFilters, value: string) => {
     setPageNumber(1)
-    setFilters((current) => ({ ...current, [key]: value || undefined }))
+    setFilters((current) => ({
+      ...current,
+      [key]: value || undefined,
+      ...(key === 'courseId' && languageCourse(value) ? { bloomLevel: undefined, difficulty: undefined } : {}),
+    }))
     setSelectedIds(new Set())
     setSelectedReviewIds(new Set())
   }
@@ -1121,15 +1131,17 @@ export function QuestionStudioPage() {
                 emptyText={isDepartmentWorkspace ? 'Chưa có môn trong kỳ hiện tại' : 'Chưa có môn phân công'}
                 className={cn(ds.filterCourse, 'w-full min-w-0 sm:w-56')}
               />
-              <FilterDropMenu
-                label="Lọc theo bậc Bloom"
-                value={filters.bloomLevel ?? ''}
-                onChange={(value) => updateFilter('bloomLevel', value)}
-                options={BLOOM_OPTIONS}
-                className={ds.filterBloom}
-                menuMinWidth={ds.filterMenuMinWidth}
-                wrapOptions
-              />
+              {!languageCourse(filters.courseId) && (
+                <FilterDropMenu
+                  label="Lọc theo bậc Bloom"
+                  value={filters.bloomLevel ?? ''}
+                  onChange={(value) => updateFilter('bloomLevel', value)}
+                  options={BLOOM_OPTIONS}
+                  className={ds.filterBloom}
+                  menuMinWidth={ds.filterMenuMinWidth}
+                  wrapOptions
+                />
+              )}
               {workspace !== 'mine' && (workspace === 'bank' && !isBankSearchOpen ? (
                 <button
                   type="button"
@@ -1434,7 +1446,11 @@ export function QuestionStudioPage() {
                     </p>
                   </div>
 
-                  <QuestionRowMetrics bloom={getBloomLabel(question.bloomLevel)} score={question.totalRubricScore} />
+                  <QuestionRowMetrics
+                    hideBloom={languageCourse(question.courseId, question.courseCode)}
+                    bloom={getBloomLabel(question.bloomLevel)}
+                    score={question.totalRubricScore}
+                  />
 
                   <button
                     type="button"
@@ -1556,8 +1572,9 @@ export function QuestionStudioPage() {
           meta={
             selectedQuestion &&
             [
-              getDifficultyLabel(selectedQuestion.difficulty),
-              getBloomLabel(selectedQuestion.bloomLevel),
+              ...(languageCourse(selectedQuestion.courseId, selectedQuestion.courseCode, selectedQuestion.academicProgramCode)
+                ? []
+                : [getDifficultyLabel(selectedQuestion.difficulty), getBloomLabel(selectedQuestion.bloomLevel)]),
               getSourceLabel(selectedQuestion.source),
               workspace === 'bank' && selectedQuestion.approvedAt
                 ? `Ngày duyệt ${formatDate(selectedQuestion.approvedAt)}`

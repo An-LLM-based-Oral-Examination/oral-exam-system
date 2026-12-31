@@ -1,3 +1,5 @@
+import { examResultStyles } from '@/components/common/examResultStyles'
+import { MockTimeLeft } from '@/components/mock-exam/MockTimeLeft'
 import { formatViDateTime } from '@/lib/formatViDateTime'
 import { ErrorState } from '@/components/common/ErrorState'
 import { coloredCardTones } from '@/design/coloredCardTones'
@@ -9,7 +11,6 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   AlertCircle,
   ArrowRight,
-  Award,
   Bot,
   ChevronDown,
   Eye,
@@ -35,6 +36,7 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { toast } from '@/components/common/toastStore'
 import { BannerFact, PageBanner } from '@/design/ui'
 import { MockExamScorecard } from '@/components/mock-exam/MockExamScorecard'
+import { isEnglishCourseCode } from '@/lib/mf04V4Archetypes'
 import { courseService } from '@/services/course.service'
 import {
   getMockExamErrorDetail,
@@ -51,7 +53,6 @@ import {
   listMockExamSessions,
   removeMockExamSession,
   saveMockExamSession,
-  secondsUntilExpiry,
 } from '@/utils/mockExamSessionStorage'
 
 const MockExamHeroThreeScene = lazy(() =>
@@ -154,12 +155,6 @@ function formatExamDate(value: string) {
   })
 }
 
-function formatClock(totalSeconds: number) {
-  const minutes = Math.floor(totalSeconds / 60)
-  const seconds = totalSeconds % 60
-  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
-}
-
 function normalizeHistoryStatus(status: string) {
   return status.trim().toLowerCase()
 }
@@ -242,6 +237,7 @@ export function MockExamPage() {
   )
   const recentHistoryLimit = courses.length < 3 ? 2 : RECENT_HISTORY_SIZE
   const visibleHistoryItems = historyItems.slice(0, recentHistoryLimit)
+  const modalIsEnglish = isEnglishCourseCode(modalCourse?.code, modalCourse?.academicProgramCode)
   const modalQuota = modalCourse ? (quotas[modalCourse.id] ?? null) : null
   const deviceStatus = MICROPHONE_STATUS[deviceState]
   const canStart = Boolean(
@@ -481,7 +477,7 @@ export function MockExamPage() {
     setIsStarting(true)
     setStartError('')
     try {
-      const session = await mockExamService.startSession(modalCourse.id, hasFollowUp)
+      const session = await mockExamService.startSession(modalCourse.id, !modalIsEnglish && hasFollowUp)
       const examInputMode = normalizeExamInputMode(
         session.examInputMode ?? modalCourse.examInputMode,
       )
@@ -490,6 +486,11 @@ export function MockExamPage() {
       navigate(`/mock-exam/session?session=${encodeURIComponent(session.sessionId)}`)
     } catch (error) {
       const status = getMockExamErrorStatus(error)
+      if (status === 409 && /MOCK_BANK_INSUFFICIENT|không đủ câu|chưa đủ câu/i.test(
+        [getMockExamErrorDetail(error, ''), (error as { code?: string })?.code].join(' '))) {
+        setStartError('Kho câu hỏi chưa đủ để tạo đề. Bạn chưa bị trừ lượt thi thử hôm nay.')
+        return
+      }
       if (status === 429) {
         setQuotas((current) => {
           const existing = current[modalCourse.id]
@@ -680,8 +681,8 @@ export function MockExamPage() {
   const renderUnfinishedSessions = (sessions: typeof localSessions) => (
     <ul className="space-y-2">
       {sessions.map((item) => {
-        const secondsLeft = item.pausedRemainingSeconds ?? secondsUntilExpiry(item.expiresAt)
         const answered = item.answers.filter((answer) => !answer.isFollowUp).length
+        const total = item.sections?.flatMap(part => part.slots.flatMap(slot => slot.answers)).length ?? item.questions.length
         return (
           <li
             key={item.sessionId}
@@ -693,9 +694,7 @@ export function MockExamPage() {
               </p>
               <p className="mt-0.5 text-sm font-semibold text-[#0F2854]">{item.courseName}</p>
               <p className="mt-0.5 text-xs text-[#1E3A5F]">
-                {secondsLeft > 0
-                  ? `Còn ${formatClock(secondsLeft)} · Đã trả lời ${answered}/${item.questions.length}`
-                  : `Đã hết giờ · Đã trả lời ${answered}/${item.questions.length}`}
+                  <MockTimeLeft expiresAt={item.expiresAt} /> · Đã trả lời {answered}/{total}
               </p>
             </div>
             <button
@@ -1154,23 +1153,22 @@ export function MockExamPage() {
       {expandedHistoryId && (
         <FormDialog
           titleId="mock-scorecard-title"
-          bodyClassName="!pt-0"
-          eyebrow="Thi thử"
-          title={selectedDetail?.isGradingPending ? 'Bài nộp chờ chấm điểm' : 'Bảng điểm'}
-          icon={Award}
+          bodyClassName={examResultStyles.body}
+          title="Chi tiết thi thử"
           onClose={() => setExpandedHistoryId(null)}
-          size="xl-wide"
+          size="2xl-wide"
+          align="center"
           nested
-          maxHeight="max-h-[min(90dvh,820px)]"
+          maxHeight="max-h-[92dvh]"
         >
           {loadingDetailId === expandedHistoryId && (
-            <div className="flex items-center gap-2 text-sm font-semibold text-[#1E3A5F]">
-              <LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" />
+            <div className="flex min-h-[260px] flex-col items-center justify-center gap-2 text-sm font-semibold text-[#1C4D8D]">
+              <LoaderCircle className="size-6 animate-spin" />
               Đang mở bảng điểm…
             </div>
           )}
           {selectedDetail && (
-            <div className="pt-3.5">
+            <div>
               <MockExamScorecard scorecard={selectedDetail} />
             </div>
           )}
@@ -1186,6 +1184,9 @@ export function MockExamPage() {
           onClose={closeCourseModal}
           busy={isStarting}
           size="md"
+          spacing="custom"
+          headerClassName="px-4 py-3"
+          bodyClassName="bg-white px-4 py-3"
           maxHeight="max-h-[min(90dvh,720px)]"
           headerExtra={(
             <span
@@ -1211,7 +1212,7 @@ export function MockExamPage() {
             </span>
           )}
           footer={(
-            <DialogFooter className="bg-white">
+            <DialogFooter className="bg-[#F7FAFD] px-4 py-3">
               <button
                 type="button"
                 onClick={() => void handleStartExam()}
@@ -1249,14 +1250,19 @@ export function MockExamPage() {
                 </p>
               )}
 
-              <fieldset>
+              {modalIsEnglish ? (
+                <div className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-[#0F2854]">
+                  <strong>Thi thử tiếng Anh · 3 phần</strong>
+                  <p className="mt-1">Dùng micro cho phần điền khuyết, đọc và nghe. Nhập bài luận bằng bàn phím ở phần cuối.</p>
+                </div>
+              ) : <fieldset>
                 <legend className="text-sm font-bold text-[#0F2854]">Hình thức thi</legend>
-                <div className="mt-2 grid gap-3 sm:grid-cols-2">
+                <div className="mt-2 grid gap-2 sm:grid-cols-2">
                   <button
                     type="button"
                     onClick={() => setHasFollowUp(false)}
                     className={cn(
-                      'rounded-2xl border bg-white px-3.5 py-3 text-left shadow-[0_8px_22px_rgba(23,48,96,0.06)]',
+                      'rounded-xl border px-3 py-2.5 text-left aria-pressed:bg-[#EAF4FC]',
                       !hasFollowUp ? 'border-[#1C4D8D]' : 'border-[#7290B0] hover:border-[#4988C4]',
                     )}
                     aria-pressed={!hasFollowUp}
@@ -1275,7 +1281,7 @@ export function MockExamPage() {
                     type="button"
                     onClick={() => setHasFollowUp(true)}
                     className={cn(
-                      'rounded-2xl border bg-white px-3.5 py-3 text-left shadow-[0_8px_22px_rgba(23,48,96,0.06)]',
+                      'rounded-xl border px-3 py-2.5 text-left aria-pressed:bg-[#EAF4FC]',
                       hasFollowUp ? 'border-[#1C4D8D]' : 'border-[#7290B0] hover:border-[#4988C4]',
                     )}
                     aria-pressed={hasFollowUp}
@@ -1291,14 +1297,14 @@ export function MockExamPage() {
                     </span>
                   </button>
                 </div>
-                <p className="mt-3 rounded-2xl border border-[#9EB7D2] bg-white px-4 py-3 text-sm leading-relaxed text-[#1E3A5F] shadow-[0_8px_22px_rgba(23,48,96,0.06)]">
+                <p className="mt-2 text-sm leading-5 text-[#1E3A5F]">
                   {hasFollowUp
-                    ? 'Hệ thống AI sẽ tự động sinh câu hỏi phụ đào sâu theo ngữ cảnh câu trả lời của bạn và cộng thêm thời gian làm bài.'
-                    : 'Chỉ làm các câu chính trong đề. Thời gian theo cấu hình môn, thường 30 phút.'}
+                    ? 'AI có thể hỏi thêm dựa trên câu trả lời của bạn. Câu phụ dùng chung thời gian của phần đang thi.'
+                    : 'Chỉ làm các câu chính. Thời gian theo khung đề của môn.'}
                 </p>
-              </fieldset>
+              </fieldset>}
 
-              {modalCourse.examInputMode === 'VoiceOnly' && (
+              {!modalIsEnglish && modalCourse.examInputMode === 'VoiceOnly' && (
                 <div
                   role="status"
                   className="flex items-start gap-2 rounded-xl border border-[#9EB7D2] bg-[#E7F3FB] px-3.5 py-2.5 text-xs font-semibold leading-relaxed text-[#0F2854]"
@@ -1320,7 +1326,7 @@ export function MockExamPage() {
       )}
 
       {quotaModal && (
-        <ConfirmDialog
+        <ConfirmDialog compact
           tone="danger"
           eyebrow="Thi thử"
           title="Hết lượt thi thử hôm nay"

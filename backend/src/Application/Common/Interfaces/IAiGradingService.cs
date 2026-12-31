@@ -24,6 +24,7 @@ public class AiGradingRequest
     public string QuestionContent { get; set; } = string.Empty;
     public string SampleAnswer { get; set; } = string.Empty;
     public string? CourseCode { get; set; }
+    public string? AcademicProgramCode { get; set; }
     public string? QuestionImageUrl { get; set; }
     public string? QuestionImageDescription { get; set; }
     public string? QuestionImageBase64 { get; set; }
@@ -141,14 +142,17 @@ public static class FollowUpPromptBuilder
     public static bool IsEnglishCourse(
         string? courseCode,
         IEnumerable<string>? criterionNames = null,
-        string? questionContent = null)
+        string? questionContent = null,
+        string? academicProgramCode = null)
     {
+        if (OralExamination.Domain.Enums.ExamDistributionModes.IsEnglishDistributionCode(academicProgramCode))
+        {
+            return true;
+        }
+
         if (!string.IsNullOrWhiteSpace(courseCode))
         {
-            var code = courseCode.Trim().ToUpperInvariant();
-            return code.StartsWith("ENT", StringComparison.Ordinal)
-                || code.StartsWith("PEN", StringComparison.Ordinal)
-                || code.StartsWith("ENG", StringComparison.Ordinal);
+            return OralExamination.Domain.Enums.ExamDistributionModes.IsEnglishCourseCode(courseCode);
         }
 
         if (criterionNames != null)
@@ -198,10 +202,11 @@ public static class FollowUpPromptBuilder
         string? sampleAnswer = null,
         string? studentTranscript = null,
         string? originalAnswerTranscript = null,
-        IEnumerable<string>? previousFollowUpPrompts = null)
+        IEnumerable<string>? previousFollowUpPrompts = null,
+        string? academicProgramCode = null)
     {
         var cleanQuestionContent = string.IsNullOrWhiteSpace(questionContent) ? null : questionContent.Trim();
-        var isEnglish = IsEnglishCourse(courseCode, criterionNames, cleanQuestionContent);
+        var isEnglish = IsEnglishCourse(courseCode, criterionNames, cleanQuestionContent, academicProgramCode);
         var cleanAiPrompt = string.IsNullOrWhiteSpace(aiGeneratedFollowUpPrompt) ? null : aiGeneratedFollowUpPrompt.Trim();
 
         // Nếu sinh viên vừa báo "không biết" / "I don't know" ở lượt hiện tại, trả về rỗng ngay lập tức
@@ -238,45 +243,40 @@ public static class FollowUpPromptBuilder
         return string.Empty;
     }
 
-    private static readonly string[] StudentRefusalPhrases =
+    private static readonly char[] TrimPunctuationAndSpaceChars =
     [
-        "không biết",
-        "ko biết",
-        "k biết",
-        "chưa biết",
-        "bỏ qua",
-        "em chịu",
-        "i don't know",
-        "i dont know",
-        "don't know",
-        "dont know",
-        "no idea",
-        "not sure",
-        "skip",
-        "pass"
+        '.', '!', '?', ',', ';', ':', '"', '\'', '…', '“', '”', '‘', '’', '(', ')', '[', ']', ' '
     ];
 
-    private static readonly string[] TechnicalBypassContextTokens =
-    [
-        "changetracker",
-        "tracking",
-        "asnotracking",
-        "cache",
-        "middleware",
-        "validation",
-        "domain",
-        "infrastructure",
-        "entity",
-        "ef core",
-        "transaction"
-    ];
+    private static readonly TimeSpan RefusalRegexTimeout = TimeSpan.FromMilliseconds(500);
+
+    private static readonly Regex WhitespaceCollapseRegex = new(
+        @"\s+",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled,
+        RefusalRegexTimeout);
+
+    private static readonly Regex SkipOrPassRefusalRegex = new(
+        @"^(?:(?:please|sorry|uh|um)[,\s]+)*(?:i(?:'ll|\s+will|\s+would\s+like\s+to|\s+want\s+to)?\s+)?(?:skip|pass)(?:\s+(?:this|it|question|this\s+question|the\s+question|on\s+this))?(?:[,\s]+please)?$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled,
+        RefusalRegexTimeout);
+
+    private static readonly Regex EnglishSelfRefusalRegex = new(
+        @"^(?:(?:sorry|honestly|well|uh|um)[,\s]+)*(?:(?:i(?:'m|\s+am)?(?:\s+(?:really|honestly|just))?|i(?:\s+(?:really|honestly|just))?(?:'ve|\s+have)?(?:\s+got)?)\s+)?(?:(?:do\s+not|don'?t)\s+know|not\s+sure|no\s+idea)(?:[,\s]+(?:this|it|that|this\s+question|the\s+question|the\s+answer|about\s+(?:this|it|that)(?:\s+question)?|at\s+all|sorry|sir|ma'?am|teacher|professor))*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled,
+        RefusalRegexTimeout);
+
+    private static readonly Regex VietnameseSelfRefusalRegex = new(
+        @"^(?:(?:dạ|thưa\s+thầy(?:\s+cô)?|thưa\s+cô|thầy\s+ơi|cô\s+ơi|xin\s+lỗi|câu\s+này|phần\s+này|ý\s+này)[,\s]+)*(?:(?:(?:cho\s+em|em\s+xin|mình\s+xin|tôi\s+xin|em|mình|tôi)\s+)?(?:(?:thật\s+sự\s+)?(?:không|ko|k|chưa)\s+biết(?:\s+rõ)?|(?:xin\s+)?bỏ\s+qua)|(?:em|mình|tôi)\s+(?:chịu(?:\s+thua)?|bó\s+tay))(?:[,\s]+(?:câu\s+này|phần\s+này|ý\s+này|câu\s+hỏi\s+này|đáp\s+án|rồi|thôi|luôn|ạ|nhé|nha|thầy\s+ơi|cô\s+ơi|thầy\s+ạ|cô\s+ạ))*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled,
+        RefusalRegexTimeout);
 
     private static readonly Regex NaturalContinuationMarkerRegex = new(
         @"\b(?:but|however|though|although|if|whether|maybe|perhaps|probably|because|so|could|can\s+you|would\s+you|what\s+about|actually|instead)\b|(?:\bnhưng\b|\btuy\s+nhiên\b|\bcó\s+lẽ\b|\bcó\s+thể\b|\bnếu\b|\bcho\s+em\s+hỏi\b)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled,
-        TimeSpan.FromMilliseconds(100));
+        RefusalRegexTimeout);
 
-    private const int MaxShortRefusalWordCount = 8;
+    private const int MaxShortRefusalWordCount = 12;
+    private const int MaxShortRefusalCharLength = 240;
 
     public static bool IsStudentRefusalOrBlank(string? transcript)
     {
@@ -285,52 +285,42 @@ public static class FollowUpPromptBuilder
 
     private static bool IsRefusalClause(string clause)
     {
-        var normalized = clause.Trim('.', '!', '?', ',', ';', ':', '"', '\'', ' ');
-        if (string.IsNullOrWhiteSpace(normalized))
+        var trimmedInput = clause.Trim();
+        if (trimmedInput.Length == 0)
         {
             return true;
         }
 
-        var wordCount = normalized.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
-        var normalizedSpacing = Regex.Replace(normalized, @"\s+", " ").Trim();
-
-        foreach (var phrase in StudentRefusalPhrases)
+        if (trimmedInput.Length > MaxShortRefusalCharLength)
         {
-            if (string.Equals(normalizedSpacing, phrase, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-
-            if (wordCount > MaxShortRefusalWordCount)
-            {
-                continue;
-            }
-
-            if (NaturalContinuationMarkerRegex.IsMatch(normalizedSpacing))
-            {
-                continue;
-            }
-
-            if (phrase.Equals("skip", StringComparison.OrdinalIgnoreCase) ||
-                phrase.Equals("pass", StringComparison.OrdinalIgnoreCase))
-            {
-                if (Regex.IsMatch(normalizedSpacing, $@"\b{Regex.Escape(phrase)}\b", RegexOptions.IgnoreCase))
-                {
-                    return true;
-                }
-            }
-            else if (normalizedSpacing.Contains(phrase, StringComparison.OrdinalIgnoreCase))
-            {
-                if (TechnicalBypassContextTokens.Any(t => normalizedSpacing.Contains(t, StringComparison.OrdinalIgnoreCase)))
-                {
-                    continue;
-                }
-
-                return true;
-            }
+            var trimmedPunctuationOnly = trimmedInput.Trim(TrimPunctuationAndSpaceChars);
+            return string.IsNullOrWhiteSpace(trimmedPunctuationOnly);
         }
 
-        return false;
+        try
+        {
+            var collapsedWhitespace = WhitespaceCollapseRegex.Replace(trimmedInput, " ");
+            var normalizedSpacing = collapsedWhitespace.Trim(TrimPunctuationAndSpaceChars);
+            if (string.IsNullOrWhiteSpace(normalizedSpacing))
+            {
+                return true;
+            }
+
+            var wordCount = normalizedSpacing.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
+            if (wordCount > MaxShortRefusalWordCount
+                || NaturalContinuationMarkerRegex.IsMatch(normalizedSpacing))
+            {
+                return false;
+            }
+
+            return SkipOrPassRefusalRegex.IsMatch(normalizedSpacing)
+                || EnglishSelfRefusalRegex.IsMatch(normalizedSpacing)
+                || VietnameseSelfRefusalRegex.IsMatch(normalizedSpacing);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return false;
+        }
     }
 
     public static string AppendFollowUpTagToCot(string? cotTrace, string? followUpPrompt)

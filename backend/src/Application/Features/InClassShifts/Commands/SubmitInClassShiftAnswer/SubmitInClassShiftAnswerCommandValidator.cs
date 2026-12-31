@@ -16,6 +16,12 @@ public sealed class SubmitInClassShiftAnswerCommandValidator : AbstractValidator
             .NotEmpty().WithMessage("QuestionId không được để trống.");
 
         RuleFor(x => x.TranscriptText)
-            .NotEmpty().WithMessage(InClassShiftErrors.EmptyTranscript);
+            .NotEmpty().WithMessage(InClassShiftErrors.EmptyTranscript).Unless(x => x.SaveWritingDraft);
+
+        RuleFor(x => x.InputModality)
+            .Must(m => string.IsNullOrWhiteSpace(m)
+                    || string.Equals(m.Trim(), "VOICE", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(m.Trim(), "TEXT", StringComparison.OrdinalIgnoreCase))
+            .WithMessage("VALIDATION: INVALID_INPUT_MODALITY: Phương thức trả lời (inputModality) chỉ chấp nhận 'VOICE' hoặc 'TEXT'.");
     }
 }

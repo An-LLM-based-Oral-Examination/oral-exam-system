@@ -26,6 +26,7 @@ vi.mock('@/services/inClassShift.service', () => ({
     getActivePassword: vi.fn(),
     markParticipantAbsent: vi.fn(),
     suspendParticipant: vi.fn(),
+    setParticipantHold: vi.fn(),
     exportShiftGrades: vi.fn(),
     closeShift: vi.fn(),
     activateShift: vi.fn(),
@@ -37,33 +38,76 @@ describe('InClassShiftResultsPage M5-2 ABSENT handling', () => {
     vi.clearAllMocks()
   })
 
+  const shiftFixture = () => ({
+    id: 'shift-closed-1',
+    classId: 'cls-1',
+    className: 'PRN231 - SE1801',
+    courseCode: 'PRN231',
+    title: 'Ca kiểm tra đã đóng có SV vắng',
+    description: '',
+    status: 'CLOSED',
+    isLocked: false,
+    startTime: '2026-11-20T08:00:00Z',
+    endTime: '2026-11-20T09:00:00Z',
+    durationMinutes: 60,
+    examDurationMinutes: 20,
+    questionCount: 2,
+    hasFollowUp: false,
+    maxFollowUpQuestions: 0,
+    isAutoPublishGrades: false,
+    questionPoolMode: 'ALL_COURSE_BANK',
+    selectedDifficulties: ['easy'],
+    selectedCloIds: [],
+    passwordRotationSeconds: 300,
+    gracePeriodSeconds: 45,
+    joinedCount: 2,
+    submittedCount: 1,
+    createdAt: '2026-11-20T07:50:00Z',
+  } satisfies Awaited<ReturnType<typeof inClassShiftService.getShift>>)
+
+  it.each(['direct', 'hold-suspend', 'hold-release'])('handles violations via %s', async (flow) => {
+    const shiftId = 'active'
+    const studentId = 'student'
+    vi.mocked(inClassShiftService.getShift).mockResolvedValue({ ...shiftFixture(), id: shiftId, status: 'ACTIVE' })
+    vi.mocked(inClassShiftService.listSubmissions).mockResolvedValue([{
+      id: studentId, shiftId, studentId, studentName: 'Sinh viên A', studentCode: 'SE001',
+      joinedAt: '2026-11-20T08:00:00Z', status: 'IN_PROGRESS', aiScore: null, finalScore: null, overridden: false, answers: [],
+    }])
+    vi.mocked(inClassShiftService.setParticipantHold).mockImplementation(async (_, __, body) => ({
+      shiftId, studentId, ...body,
+    }))
+    render(
+      <MemoryRouter initialEntries={['/lecturer/classes/cls-1/shifts/active/results']}>
+        <Routes>
+          <Route path="/lecturer/classes/:classId/shifts/:shiftId/results" element={<InClassShiftResultsPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Xử lý vi phạm' }))
+    expect(screen.getByRole('radio', { name: 'Tạm khóa bài' })).toBeChecked()
+    if (flow === 'direct') {
+      fireEvent.click(screen.getByRole('radio', { name: 'Đình chỉ' }))
+    } else {
+      fireEvent.click(screen.getByRole('button', { name: 'Xác nhận tạm khóa' }))
+      const release = await screen.findByRole('button', { name: 'Mở khóa bài' })
+      if (flow === 'hold-release') {
+        fireEvent.click(release)
+        expect(await screen.findByRole('button', { name: 'Xử lý vi phạm' })).toBeEnabled()
+        expect(inClassShiftService.suspendParticipant).not.toHaveBeenCalled()
+        return
+      }
+      fireEvent.click(screen.getByRole('button', { name: 'Đình chỉ' }))
+    }
+    const confirm = screen.getByRole('button', { name: 'Xác nhận đình chỉ' })
+    expect(confirm).toBeDisabled()
+    fireEvent.change(screen.getByLabelText(/Lý do đình chỉ/), { target: { value: ' Vi phạm ' } })
+    fireEvent.click(confirm)
+    await waitFor(() => expect(inClassShiftService.suspendParticipant).toHaveBeenCalledWith(shiftId, studentId, 'Vi phạm'))
+    expect(inClassShiftService.setParticipantHold).toHaveBeenCalledTimes(flow === 'direct' ? 0 : 1)
+  })
+
   it('renders Vắng mặt badge, excludes ABSENT from inProgressCount to unlock finalize, and disables grading for ABSENT student', async () => {
-    vi.mocked(inClassShiftService.getShift).mockResolvedValue({
-      id: 'shift-closed-1',
-      classId: 'cls-1',
-      className: 'PRN231 - SE1801',
-      courseCode: 'PRN231',
-      title: 'Ca kiểm tra đã đóng có SV vắng',
-      description: '',
-      status: 'CLOSED',
-      isLocked: false,
-      startTime: '2026-11-20T08:00:00Z',
-      endTime: '2026-11-20T09:00:00Z',
-      durationMinutes: 60,
-      examDurationMinutes: 20,
-      questionCount: 2,
-      hasFollowUp: false,
-      maxFollowUpQuestions: 0,
-      isAutoPublishGrades: false,
-      questionPoolMode: 'ALL_COURSE_BANK',
-      selectedDifficulties: ['easy'],
-      selectedCloIds: [],
-      passwordRotationSeconds: 300,
-      gracePeriodSeconds: 45,
-      joinedCount: 2,
-      submittedCount: 1,
-      createdAt: '2026-11-20T07:50:00Z',
-    })
+    vi.mocked(inClassShiftService.getShift).mockResolvedValue(shiftFixture())
 
     vi.mocked(inClassShiftService.listSubmissions).mockResolvedValue([
       {
@@ -262,7 +306,7 @@ describe('InClassShiftResultsPage M5-2 ABSENT handling', () => {
     )
 
     expect(screen.queryByRole('button', { name: /^Đánh dấu vắng$/i })).toBeNull()
-    fireEvent.click(screen.getAllByRole('button', { name: 'Đình chỉ' })[1])
+    fireEvent.click(screen.getAllByRole('button', { name: 'Xử lý vi phạm' })[1])
     const confirm = screen.getByRole('button', { name: 'Xác nhận đình chỉ' })
     expect(confirm).toBeDisabled()
     fireEvent.change(screen.getByLabelText(/Lý do đình chỉ/), { target: { value: ' Vi phạm ' } })

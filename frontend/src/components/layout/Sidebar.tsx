@@ -120,7 +120,21 @@ const PORTAL_NAVIGATION: Record<CanonicalRole, InstructorNavigationItem[]> = {
     { label: 'Bài chấm cần xử lý', path: '/examination-officer/dlq', icon: AlertTriangle },
   ],
   Proctor: [
-    { label: 'Ca coi thi', path: ROUTE_PATHS.proctor.shifts, icon: CalendarDays },
+    { label: 'Tổng quan', path: ROUTE_PATHS.proctor.overview, icon: LayoutDashboard, end: true },
+    {
+      group: 'Coi thi',
+      label: 'Lịch phân công',
+      path: ROUTE_PATHS.proctor.shifts,
+      icon: CalendarDays,
+      end: true,
+    },
+    {
+      group: 'Lịch sử',
+      label: 'Lịch sử coi thi',
+      path: ROUTE_PATHS.proctor.history,
+      icon: ClipboardList,
+      end: true,
+    },
   ],
   Admin: [
     { label: 'Tổng quan', path: ROUTE_PATHS.admin.dashboard, icon: LayoutDashboard, end: true },
@@ -339,7 +353,7 @@ export function Sidebar({ collapsed, mobileOpen, onCollapse, onMobileClose }: Si
                     </div>
                   )
                 })
-              : portalRole === 'Student' || portalRole === 'Instructor' || portalRole === 'DepartmentHead'
+              : portalRole === 'Student' || portalRole === 'Instructor' || portalRole === 'DepartmentHead' || portalRole === 'Proctor'
               ? visibleNavigation.map(({ group, label, path, icon: Icon, end }, index) => {
                   const [base, query] = path.split('?')
                   const hasViews = base === ROUTE_PATHS.lecturer.questionBank || base === '/department-head/exam-structures'

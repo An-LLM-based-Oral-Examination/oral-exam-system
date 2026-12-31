@@ -205,18 +205,22 @@ public sealed class Wave2AutoCloseAndStatusTests
         reloadedT2.Status.Should().Be(ExamTicketStatus.Submitted);
         reloadedT2.SubmittedAt.Should().Be(nowUtc);
 
-        reloadedT3.Status.Should().Be(ExamTicketStatus.Scheduled);
-        reloadedT3.SubmittedAt.Should().BeNull();
+        reloadedT3.Status.Should().Be(ExamTicketStatus.Audited);
+        reloadedT3.SubmittedAt.Should().Be(nowUtc);
+        (await db.AuditLogs.AnyAsync(a => a.Action == "SHIFT_CLOSE_FORCED_ZERO_UNSTARTED" && a.EntityId == reloadedT3.Id))
+            .Should().BeTrue();
 
         var overview = await new GetShiftOverviewQueryHandler(db, clock).Handle(
             new GetShiftOverviewQuery(dueShift.Id, officer.Id, UserRole.ExaminationOfficer), default);
         overview.IsSuccess.Should().BeTrue(overview.Error);
-        overview.Value!.Summary.NoAnswerCount.Should().Be(1);
+        overview.Value!.Summary.NoAnswerCount.Should().Be(2);
         overview.Value.Students.Single(s => s.TicketId == ticketNoAnswer.Id).HasNoAnswers.Should().BeTrue();
         overview.Value.Students.Single(s => s.TicketId == ticketNoAnswer.Id).AnsweredSubmissionCount.Should().Be(0);
         overview.Value.Students.Single(s => s.TicketId == ticketAnswered.Id).HasNoAnswers.Should().BeFalse();
         overview.Value.Students.Single(s => s.TicketId == ticketAnswered.Id).AnsweredSubmissionCount.Should().Be(1);
-        overview.Value.Students.Single(s => s.TicketId == ticketAttendanceOnly.Id).HasNoAnswers.Should().BeFalse();
+        overview.Value.Students.Single(s => s.TicketId == ticketAttendanceOnly.Id).HasNoAnswers.Should().BeTrue();
+        overview.Value.Students.Single(s => s.TicketId == ticketAttendanceOnly.Id).IsAbsent.Should().BeFalse();
+        overview.Value.Students.Single(s => s.TicketId == ticketAttendanceOnly.Id).CheckedInAt.Should().NotBeNull();
 
         var autoCloseLogs = await db.AuditLogs.AsNoTracking()
             .Where(l => l.Action == "OFFICIAL_EXAM_SHIFT_AUTO_CLOSED" && l.EntityId == dueShift.Id)

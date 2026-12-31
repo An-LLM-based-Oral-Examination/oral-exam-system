@@ -148,7 +148,9 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         ticket.ResumeState = "HOLD";
         ticket.LastSyncAt = fx.StartUtc.AddSeconds(10);
         var deadline = fx.StartUtc.AddSeconds(45);
-        ticket.ExamDeadlineUtc = ticket.Shift.EndTime = deadline;
+        var fixedShiftEnd = fx.StartUtc.AddSeconds(180);
+        ticket.ExamDeadlineUtc = deadline;
+        ticket.Shift.EndTime = fixedShiftEnd;
         db.AuditLogs.Add(RecoveryEvidenceFixture.Fault(ticket, clock.GetUtcNow().UtcDateTime));
         await db.SaveChangesAsync();
         var incident = new IncidentReport(Guid.NewGuid(), "SESSION_INTERRUPTED", clock.GetUtcNow());
@@ -173,7 +175,7 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         ticket.ResumeState.Should().Be(allow ? "ACTIVE" : "BLOCKED");
         ticket.CompensatedSeconds.Should().Be(allow ? 60 : 0);
         TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, ticket.Shift).Should().Be(deadline.AddSeconds(allow ? 60 : 0));
-        ticket.Shift.EndTime.Should().Be(deadline);
+        ticket.Shift.EndTime.Should().Be(fixedShiftEnd);
     }
 
     [Fact]
@@ -229,8 +231,12 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         };
         bool Can(string text, int revision, int seconds) =>
             RecoveryGate.CanFinalizeSavedDraft(ticket, saved, text, revision, null, null, deadline.AddSeconds(seconds));
+        bool CanAtShiftEnd(string text, int revision, int seconds) =>
+            RecoveryGate.CanFinalizeSavedDraft(ticket, saved, text, revision, null, null, fx.Shift.EndTime.AddSeconds(seconds));
         Can("confirmed", 3, 120).Should().BeTrue();
-        Can("confirmed", 3, 121).Should().BeFalse();
+        Can("confirmed", 3, 180).Should().BeTrue("Gói 3 (03-B): mid-shift saved draft finalization succeeds before Shift.EndTime + 120s");
+        CanAtShiftEnd("confirmed", 3, 120).Should().BeTrue();
+        CanAtShiftEnd("confirmed", 3, 121).Should().BeFalse("Gói 3 (04-A): hard cutoff at Shift.EndTime + 120s");
         Can("changed", 4, 60).Should().BeFalse();
         Can("confirmed", 2, 60).Should().BeFalse();
         saved.SubmittedAt = deadline.AddSeconds(1);
@@ -1357,7 +1363,7 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         var item = fx.Q1Item2.Id;
         if (late)
         {
-            clock.Set(new DateTimeOffset(fx.Shift.EndTime.AddHours(1), TimeSpan.Zero));
+            clock.Set(new DateTimeOffset(fx.Shift.EndTime.AddSeconds(60), TimeSpan.Zero));
             db.ExamRecoveryIncidents.Add(new ExamRecoveryIncident
             {
                 Id = Guid.NewGuid(), TicketId = fx.Ticket.Id, QuestionId = q, QuestionItemId = item,
@@ -1544,7 +1550,7 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
             a.SubmissionId == accepted.Id && a.Sha256 == ValidSha256Hex && a.State == "RECEIVED");
         after.Value.RequiredAnswers!.Should().ContainSingle(a => a.QuestionId == fx.Q2Writing.Id &&
             a.Sha256 == RecoveryGate.WritingHash("Final promoted essay body"));
-        after.Value.RequiredAnswers!.Count(a => a.State == "NOT_ATTEMPTED").Should().Be(3);
+        after.Value.RequiredAnswers!.Count(a => a.State == "UNANSWERED").Should().Be(3);
         (await getStatus.Handle(new(Guid.NewGuid(), fx.Ticket.Id), default)).IsSuccess.Should().BeFalse();
 
         var slotStatesAfterSubmit = await fx.Db.TicketSlotStates.AsNoTracking().Where(s => s.TicketId == fx.Ticket.Id).ToListAsync();

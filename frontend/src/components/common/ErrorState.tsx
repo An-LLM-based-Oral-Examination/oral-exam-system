@@ -1,6 +1,6 @@
 import { EmptyState } from './EmptyState'
 import { useSectionRetry } from './usePageRefresh'
-import { Inbox, RefreshCw } from 'lucide-react'
+import { CircleAlert, RefreshCw } from 'lucide-react'
 import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
 
@@ -26,7 +26,8 @@ export function ErrorState({
     <div ref={element} className={className} role={local ? 'alert' : undefined}>
       <EmptyState
         compact={compact}
-        icon={Inbox}
+        icon={CircleAlert}
+        className="border-solid border-[#FFB8C1] bg-[#FFF7F8] [&>svg]:size-8 [&>svg]:text-[#D43855]"
         title={local ? title : 'Chưa thể hiển thị dữ liệu'}
         action={local && (
           <button type="button" className={cn(ds.outlineButton, ds.listRowAction)} disabled={disabled} onClick={onRetry}>

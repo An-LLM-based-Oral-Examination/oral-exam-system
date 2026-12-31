@@ -237,6 +237,7 @@ describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts',
   })
 
   it('does not expose EO ticket suspension controls on ProctorAttendancePage', async () => {
+    window.history.replaceState({}, '', '/proctor/attendance?shiftId=shift-24')
     mockUseAuth.mockReturnValue({
       user: {
         id: 'eo-1',
@@ -296,7 +297,11 @@ describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts',
     expect(retryButton).toBeEnabled()
 
     fireEvent.click(retryButton)
-    expect(await screen.findByRole('heading', { name: 'Ca sáng Lab 201' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Không có ca đang diễn ra' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Xem lịch sử coi thi' })).toHaveAttribute(
+      'href', '/proctor/history',
+    )
+    expect(getShiftAttendance).not.toHaveBeenCalled()
     expect(getShifts).toHaveBeenCalledTimes(2)
   })
 
@@ -458,6 +463,59 @@ describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts',
     render(<ProctorAttendancePage />, { wrapper: BrowserRouter })
     expect(await screen.findByRole('heading', { name: 'Ca Chiều' })).toBeInTheDocument()
     expect(getShiftAttendance).toHaveBeenCalledWith('shift-scheduled-later')
+  })
+
+  it('lets the proctor choose when multiple assigned shifts are active', async () => {
+    getShifts.mockResolvedValue([
+      {
+        id: 'shift-live-1',
+        sessionId: 'session-1',
+        shiftName: 'Ca phòng A',
+        roomLab: 'Lab 201',
+        startTime: '2026-12-10T08:00:00.000Z',
+        endTime: '2026-12-10T09:30:00.000Z',
+        proctorUserId: 'proctor-1',
+        examinerUserId: 'examiner-1',
+        proctorName: 'Giám thị 1',
+        examinerName: 'Giám khảo 1',
+        status: 'IN_PROGRESS',
+      },
+      {
+        id: 'shift-live-2',
+        sessionId: 'session-1',
+        shiftName: 'Ca phòng B',
+        roomLab: 'Lab 202',
+        startTime: '2026-12-10T08:00:00.000Z',
+        endTime: '2026-12-10T09:30:00.000Z',
+        proctorUserId: 'proctor-1',
+        examinerUserId: 'examiner-1',
+        proctorName: 'Giám thị 1',
+        examinerName: 'Giám khảo 1',
+        status: 'ACTIVE',
+      },
+    ])
+    getShiftAttendance.mockImplementation(async (targetId) => ({
+      shiftId: targetId,
+      shiftName: targetId === 'shift-live-1' ? 'Ca phòng A' : 'Ca phòng B',
+      roomLab: targetId === 'shift-live-1' ? 'Lab 201' : 'Lab 202',
+      shiftStatus: 'IN_PROGRESS',
+      startTime: '2026-12-10T08:00:00.000Z',
+      endTime: '2026-12-10T09:30:00.000Z',
+      totalSeats: 0,
+      assignedTicketsCount: 0,
+      checkedInCount: 0,
+      inProgressCount: 0,
+      submittedCount: 0,
+      suspendedCount: 0,
+      seats: [],
+    }))
+
+    render(<ProctorAttendancePage />, { wrapper: BrowserRouter })
+    expect(await screen.findByRole('heading', { name: 'Chọn ca đang diễn ra' })).toBeInTheDocument()
+    expect(getShiftAttendance).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('link', { name: 'Ca phòng B · Lab 202' }))
+    expect(await screen.findByRole('heading', { name: 'Ca phòng B' })).toBeInTheDocument()
+    expect(getShiftAttendance).toHaveBeenCalledWith('shift-live-2')
   })
 
   it('distinguishes a checked-in student waiting in the lobby from a student who started the exam', async () => {

@@ -16,9 +16,21 @@ namespace OralExamination.Application.Features.OfficialExams.Commands.OverrideEx
 /// <summary>
 /// Handler xử lý giảng viên hậu kiểm và ghi đè điểm AI trên Evidence Panel (MF-04 / BE-4.4b).
 /// </summary>
+public sealed class ConfirmTicketAuditCommandHandler(IApplicationDbContext context)
+    : IRequestHandler<ConfirmTicketAuditCommand, Result<OverrideExamScoreResponseDto>>
+{
+    public Task<Result<OverrideExamScoreResponseDto>> Handle(
+        ConfirmTicketAuditCommand request,
+        CancellationToken cancellationToken) =>
+        new OverrideExamScoreCommandHandler(context).HandleConfirmationAsync(request, cancellationToken);
+}
+
 public sealed class OverrideExamScoreCommandHandler
     : IRequestHandler<OverrideExamScoreCommand, Result<OverrideExamScoreResponseDto>>
 {
+    private const string DefaultAuditConfirmationReason =
+        "[CONFIRMED] Giám khảo đã kiểm tra và xác nhận kết quả hậu kiểm bài thi.";
+
     private readonly IApplicationDbContext _context;
 
     public OverrideExamScoreCommandHandler(IApplicationDbContext context)
@@ -26,8 +38,56 @@ public sealed class OverrideExamScoreCommandHandler
         _context = context;
     }
 
-    public async Task<Result<OverrideExamScoreResponseDto>> Handle(
+    private sealed record AuditScoreMutationInput(
+        Guid ActorUserId,
+        Guid TicketId,
+        decimal? ExplicitAuditedScore,
+        string? OverrideReason,
+        IReadOnlyList<OverrideCriterionScoreDto>? CriterionDetails,
+        Guid? SubmissionId,
+        bool IsAuditConfirmation,
+        IReadOnlyList<Guid>? AcceptedPronunciationIds);
+
+    public Task<Result<OverrideExamScoreResponseDto>> Handle(
         OverrideExamScoreCommand request,
+        CancellationToken cancellationToken)
+    {
+        var explicitScore = request.IsAuditConfirmation
+            ? (request.OptionalAuditedScore ?? request.AuditedScore)
+            : request.AuditedScore;
+
+        return ExecuteCoreAsync(
+            new AuditScoreMutationInput(
+                request.ActorUserId,
+                request.TicketId,
+                explicitScore,
+                request.OverrideReason,
+                request.CriterionDetails,
+                request.SubmissionId,
+                request.IsAuditConfirmation,
+                request.AcceptedPronunciationIds),
+            cancellationToken);
+    }
+
+    internal Task<Result<OverrideExamScoreResponseDto>> HandleConfirmationAsync(
+        ConfirmTicketAuditCommand request,
+        CancellationToken cancellationToken)
+    {
+        return ExecuteCoreAsync(
+            new AuditScoreMutationInput(
+                request.ActorUserId,
+                request.TicketId,
+                request.AuditedScore,
+                request.OverrideReason,
+                request.CriterionDetails,
+                request.SubmissionId,
+                IsAuditConfirmation: true,
+                request.AcceptedPronunciationIds),
+            cancellationToken);
+    }
+
+    private async Task<Result<OverrideExamScoreResponseDto>> ExecuteCoreAsync(
+        AuditScoreMutationInput request,
         CancellationToken cancellationToken)
     {
         var actor = await _context.Users
@@ -41,16 +101,26 @@ public sealed class OverrideExamScoreCommandHandler
                 "FORBIDDEN: Chỉ giảng viên hoặc Trưởng bộ môn đang hoạt động mới có quyền hậu kiểm và chỉnh sửa điểm.");
         }
 
-        if (request.AuditedScore < 0.0m || request.AuditedScore > 10.0m)
+        if (request.ExplicitAuditedScore.HasValue
+            && (request.ExplicitAuditedScore.Value < 0.0m || request.ExplicitAuditedScore.Value > 10.0m))
         {
             return Result<OverrideExamScoreResponseDto>.Failure(
                 "VALIDATION: Điểm hậu kiểm phải nằm trong thang điểm từ 0.0 đến 10.0.");
         }
 
-        if (string.IsNullOrWhiteSpace(request.OverrideReason) || request.OverrideReason.Trim().Length < 10)
+        if (!request.IsAuditConfirmation)
         {
-            return Result<OverrideExamScoreResponseDto>.Failure(
-                "VALIDATION: Bắt buộc nhập lý do ghi đè điểm (override_reason) tối thiểu 10 ký tự.");
+            if (!request.ExplicitAuditedScore.HasValue)
+            {
+                return Result<OverrideExamScoreResponseDto>.Failure(
+                    "VALIDATION: Điểm hậu kiểm phải nằm trong thang điểm từ 0.0 đến 10.0.");
+            }
+
+            if (string.IsNullOrWhiteSpace(request.OverrideReason) || request.OverrideReason.Trim().Length < 10)
+            {
+                return Result<OverrideExamScoreResponseDto>.Failure(
+                    "VALIDATION: Bắt buộc nhập lý do ghi đè điểm (override_reason) tối thiểu 10 ký tự.");
+            }
         }
 
         var shiftId = await _context.StudentExamTickets
@@ -73,7 +143,7 @@ public sealed class OverrideExamScoreCommandHandler
     }
 
     private async Task<Result<OverrideExamScoreResponseDto>> HandleLockedAsync(
-        OverrideExamScoreCommand request,
+        AuditScoreMutationInput request,
         Guid actorId,
         CancellationToken cancellationToken)
     {
@@ -196,9 +266,6 @@ public sealed class OverrideExamScoreCommandHandler
                 "CONFLICT: Không thể hậu kiểm hoặc chỉnh sửa điểm khi bài thi vẫn còn câu hỏi đang trong hàng đợi chấm điểm AI (pending/processing).");
         }
 
-        var trimmedReason = request.OverrideReason.Trim();
-        var roundedAuditedScore = Math.Round(request.AuditedScore, 2, MidpointRounding.AwayFromZero);
-
         var examSetQuestions = ticket.SessionSet?.ExamSet?.ExamSetQuestions?.ToList();
         decimal originalAiScore = ticket.LecturerAudit?.OriginalAiScore
             ?? OfficialExamScoreAggregator.ComputeWeightedTicketAiScore(
@@ -208,11 +275,6 @@ public sealed class OverrideExamScoreCommandHandler
             ?? 0.00m;
 
         ExamQuestionSubmission? targetSubmission = null;
-        if (request.SubmissionId.GetValueOrDefault() == Guid.Empty &&
-            OfficialExamTicketScoreHelper.HasPendingPronunciationReview(ticket))
-            return Result<OverrideExamScoreResponseDto>.Failure(
-                "UNPROCESSABLE: Giảng viên cần xác nhận phát âm từng từ trước khi ghi đè điểm toàn vé.");
-
         if (request.SubmissionId.HasValue && request.SubmissionId.Value != Guid.Empty)
         {
             targetSubmission = ticket.Submissions.FirstOrDefault(s => s.Id == request.SubmissionId.Value);
@@ -227,6 +289,93 @@ public sealed class OverrideExamScoreCommandHandler
                 return Result<OverrideExamScoreResponseDto>.Failure(
                     "CONFLICT: Không thể hậu kiểm hoặc ghi đè điểm trên bản nháp tự luận (draft) chưa được nộp chính thức.");
             }
+        }
+
+        if (targetSubmission is not null
+            && request.IsAuditConfirmation
+            && targetSubmission.RequiresPronunciationReview)
+        {
+            var acceptedTargetPronunciation = request.AcceptedPronunciationIds is { Count: > 0 }
+                && request.AcceptedPronunciationIds.Contains(targetSubmission.Id);
+            if (!acceptedTargetPronunciation)
+            {
+                return Result<OverrideExamScoreResponseDto>.Failure(
+                    "UNPROCESSABLE: Giảng viên cần xác nhận phát âm từng từ trước khi lưu xác nhận hậu kiểm bài nộp này.");
+            }
+        }
+
+        if (targetSubmission is null && OfficialExamTicketScoreHelper.HasPendingPronunciationReview(ticket))
+        {
+            var pendingPronSubs = nonDraftSubmissions.Where(s => s.RequiresPronunciationReview).ToList();
+            var hasPendingDraftPron = ticket.Submissions.Any(s =>
+                string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase)
+                && s.RequiresPronunciationReview);
+
+            if (request.AcceptedPronunciationIds is not { Count: > 0 }
+                || pendingPronSubs.Count == 0
+                || hasPendingDraftPron)
+            {
+                return Result<OverrideExamScoreResponseDto>.Failure(
+                    "UNPROCESSABLE: Giảng viên cần xác nhận phát âm từng từ trước khi ghi đè điểm toàn vé.");
+            }
+
+            var acceptedSet = request.AcceptedPronunciationIds
+                .Where(id => id != Guid.Empty)
+                .ToHashSet();
+
+            var allCoveredAndValid = pendingPronSubs.All(s =>
+                acceptedSet.Contains(s.Id)
+                && (request.ExplicitAuditedScore.HasValue
+                    || OfficialExamTicketScoreHelper.IsValidScore(ResolveSubmissionBaselineScore(s))));
+
+            if (!allCoveredAndValid)
+            {
+                return Result<OverrideExamScoreResponseDto>.Failure(
+                    "UNPROCESSABLE: Giảng viên cần xác nhận phát âm từng từ trước khi ghi đè điểm toàn vé.");
+            }
+        }
+
+        var baselineCurrentScore = ResolveBaselineCurrentScore(ticket, targetSubmission, nonDraftSubmissions, examSetQuestions);
+        decimal resolvedRawAuditedScore;
+        if (request.ExplicitAuditedScore.HasValue)
+        {
+            resolvedRawAuditedScore = request.ExplicitAuditedScore.Value;
+        }
+        else
+        {
+            if (!baselineCurrentScore.HasValue)
+            {
+                return Result<OverrideExamScoreResponseDto>.Failure(
+                    "UNPROCESSABLE: Bài thi chưa có điểm chấm AI hợp lệ; vui lòng nhập điểm hậu kiểm cụ thể (0.0–10.0).");
+            }
+
+            resolvedRawAuditedScore = baselineCurrentScore.Value;
+        }
+
+        var roundedAuditedScore = Math.Round(resolvedRawAuditedScore, 2, MidpointRounding.AwayFromZero);
+        var hasScoreChanged = !baselineCurrentScore.HasValue
+            || Math.Abs(roundedAuditedScore - baselineCurrentScore.Value) > 0.005m;
+
+        string trimmedReason;
+        if (!request.IsAuditConfirmation)
+        {
+            trimmedReason = request.OverrideReason!.Trim();
+        }
+        else if (hasScoreChanged)
+        {
+            if (string.IsNullOrWhiteSpace(request.OverrideReason) || request.OverrideReason.Trim().Length < 10)
+            {
+                return Result<OverrideExamScoreResponseDto>.Failure(
+                    "VALIDATION: Bắt buộc nhập lý do chỉnh sửa điểm tối thiểu 10 ký tự khi thay đổi điểm số.");
+            }
+
+            trimmedReason = request.OverrideReason.Trim();
+        }
+        else
+        {
+            trimmedReason = string.IsNullOrWhiteSpace(request.OverrideReason)
+                ? DefaultAuditConfirmationReason
+                : request.OverrideReason.Trim();
         }
 
         if (request.CriterionDetails is { Count: > 0 })
@@ -361,10 +510,10 @@ public sealed class OverrideExamScoreCommandHandler
             if (groupedBySubmission.Count == 1)
             {
                 var criterionSum = groupedBySubmission[0].Sum(d => d.AuditedScore);
-                if (Math.Abs(criterionSum - request.AuditedScore) > 0.05m)
+                if (Math.Abs(criterionSum - resolvedRawAuditedScore) > 0.05m)
                 {
                     return Result<OverrideExamScoreResponseDto>.Failure(
-                        $"VALIDATION: Tổng điểm các tiêu chí chi tiết ({criterionSum:F2}) không khớp với điểm hậu kiểm ({request.AuditedScore:F2}, sai số cho phép <= 0.05).");
+                        $"VALIDATION: Tổng điểm các tiêu chí chi tiết ({criterionSum:F2}) không khớp với điểm hậu kiểm ({resolvedRawAuditedScore:F2}, sai số cho phép <= 0.05).");
                 }
             }
             else if (groupedBySubmission.Count > 1)
@@ -382,13 +531,15 @@ public sealed class OverrideExamScoreCommandHandler
                     groupEntries,
                     nonDraftById,
                     examSetQuestions);
-                if (Math.Abs(expectedGroupScore - request.AuditedScore) > 0.05m)
+                if (Math.Abs(expectedGroupScore - resolvedRawAuditedScore) > 0.05m)
                 {
                     return Result<OverrideExamScoreResponseDto>.Failure(
-                        $"VALIDATION: Tổng điểm trọng số các tiêu chí chi tiết ({expectedGroupScore:F2}) không khớp với điểm hậu kiểm ({request.AuditedScore:F2}, sai số cho phép <= 0.05).");
+                        $"VALIDATION: Tổng điểm trọng số các tiêu chí chi tiết ({expectedGroupScore:F2}) không khớp với điểm hậu kiểm ({resolvedRawAuditedScore:F2}, sai số cho phép <= 0.05).");
                 }
             }
         }
+
+        var preserveWeightedSubScores = request.IsAuditConfirmation && targetSubmission is null && !hasScoreChanged;
 
         if (targetSubmission is not null)
         {
@@ -410,7 +561,15 @@ public sealed class OverrideExamScoreCommandHandler
                         || (followUp.FinalScore.HasValue && !followUp.AiScore.HasValue);
                     if (wasFollowUpOverridden || OfficialExamTicketScoreHelper.IsUnconfirmedAiRoleplayOutageSubmission(followUp))
                     {
-                        followUp.FinalScore = roundedAuditedScore;
+                        if (request.IsAuditConfirmation && !hasScoreChanged)
+                        {
+                            followUp.FinalScore ??= ResolveSubmissionBaselineScore(followUp) ?? roundedAuditedScore;
+                        }
+                        else
+                        {
+                            followUp.FinalScore = roundedAuditedScore;
+                        }
+
                         followUp.GradingStatus = "audited";
                     }
                 }
@@ -423,7 +582,7 @@ public sealed class OverrideExamScoreCommandHandler
                     && s.QuestionItemId == targetSubmission.QuestionItemId
                     && OfficialExamTicketScoreHelper.IsUnconfirmedAiRoleplayOutageSubmission(s)))
                 {
-                    sameSlotTurn.FinalScore ??= sameSlotTurn.AiScore ?? roundedAuditedScore;
+                    sameSlotTurn.FinalScore ??= ResolveSubmissionBaselineScore(sameSlotTurn) ?? roundedAuditedScore;
                     sameSlotTurn.GradingStatus = "audited";
                 }
             }
@@ -433,15 +592,24 @@ public sealed class OverrideExamScoreCommandHandler
                 && !s.RequiresPronunciationReview
                 && !OfficialExamTicketScoreHelper.IsUnconfirmedAiRoleplayOutageSubmission(s)))
             {
-                sibling.FinalScore ??= sibling.AiScore;
+                sibling.FinalScore ??= ResolveSubmissionBaselineScore(sibling);
+            }
+        }
+        else if (preserveWeightedSubScores)
+        {
+            foreach (var submission in nonDraftSubmissions)
+            {
+                submission.RequiresPronunciationReview = false;
+                submission.FinalScore ??= ResolveSubmissionBaselineScore(submission);
+                submission.GradingStatus = "audited";
             }
         }
         else
         {
             foreach (var submission in nonDraftSubmissions)
             {
-                // Ghi đè toàn vé là quyết định cuối của Giám khảo: gỡ cờ duyệt từng từ để vé không kẹt
-                // ở OfficialExamTicketScoreHelper.HasPendingPronunciationReview (khóa vé/chốt ca/công bố).
+                // Chỉ chạy sau khi đã xác minh đủ AcceptedPronunciationIds ở bước tiền kiểm;
+                // gỡ cờ duyệt từng từ để vé không kẹt ở HasPendingPronunciationReview khi khóa vé/chốt ca/công bố.
                 submission.RequiresPronunciationReview = false;
                 submission.FinalScore = roundedAuditedScore;
                 submission.GradingStatus = "audited";
@@ -449,7 +617,7 @@ public sealed class OverrideExamScoreCommandHandler
         }
 
         var effectiveTicketAuditedScore = roundedAuditedScore;
-        if (targetSubmission is not null)
+        if (targetSubmission is not null || (preserveWeightedSubScores && nonDraftSubmissions.Count > 0))
         {
             effectiveTicketAuditedScore = OfficialExamScoreAggregator.ComputeWeightedTicketFinalScore(
                     ticket.Submissions,
@@ -545,14 +713,18 @@ public sealed class OverrideExamScoreCommandHandler
         var isWholeTicketOverride = targetSubmission is null;
         var allNonDraftSubmissionsScored = nonDraftSubmissions.All(s =>
             !string.Equals(s.GradingStatus, "failed", StringComparison.OrdinalIgnoreCase)
-            && OfficialExamTicketScoreHelper.IsValidScore(s.FinalScore ?? s.AiScore)
+            && OfficialExamTicketScoreHelper.IsValidScore(ResolveSubmissionBaselineScore(s))
             && (s.GradingJob is null
                 || (!string.Equals(s.GradingJob.Status, "pending", StringComparison.OrdinalIgnoreCase)
                     && !string.Equals(s.GradingJob.Status, "processing", StringComparison.OrdinalIgnoreCase))));
 
-        if (((ticket.Status == ExamTicketStatus.Locked && !ticket.IsLocked)
+        if (((request.IsAuditConfirmation && ticket.Status == ExamTicketStatus.AiGraded)
+                || (ticket.Status == ExamTicketStatus.Locked && !ticket.IsLocked)
                 || ticket.Status == ExamTicketStatus.Submitted)
-            && (isWholeTicketOverride || allNonDraftSubmissionsScored))
+            && (isWholeTicketOverride
+                || (allNonDraftSubmissionsScored
+                    && !OfficialExamTicketScoreHelper.HasPendingPronunciationReview(ticket)
+                    && !OfficialExamTicketScoreHelper.HasPendingAiRoleplayOutageReview(ticket))))
         {
             ticket.Status = ExamTicketStatus.Audited;
         }
@@ -584,6 +756,66 @@ public sealed class OverrideExamScoreCommandHandler
             IsLocked = ticket.IsLocked,
             AuditedAt = audit.AuditedAt
         });
+    }
+
+    private static decimal? ResolveSubmissionBaselineScore(ExamQuestionSubmission submission) =>
+        submission.FinalScore
+        ?? submission.AiScore
+        ?? submission.AiEvaluations?
+            .OrderByDescending(e => e.EvaluatedAt)
+            .FirstOrDefault()
+            ?.TotalScore;
+
+    private static decimal? ResolveBaselineCurrentScore(
+        StudentExamTicket ticket,
+        ExamQuestionSubmission? targetSubmission,
+        IReadOnlyList<ExamQuestionSubmission> nonDraftSubmissions,
+        IReadOnlyList<ExamSetQuestion>? examSetQuestions)
+    {
+        if (targetSubmission is not null)
+        {
+            if (string.Equals(targetSubmission.GradingStatus, "failed", StringComparison.OrdinalIgnoreCase)
+                && !targetSubmission.FinalScore.HasValue)
+            {
+                return null;
+            }
+
+            var subScore = ResolveSubmissionBaselineScore(targetSubmission);
+            return OfficialExamTicketScoreHelper.IsValidScore(subScore)
+                ? Math.Round(subScore!.Value, 2, MidpointRounding.AwayFromZero)
+                : null;
+        }
+
+        if (ticket.LecturerAudit is not null
+            && OfficialExamTicketScoreHelper.IsValidScore(ticket.LecturerAudit.AuditedScore)
+            && (nonDraftSubmissions.Count == 0
+                || !OfficialExamTicketScoreHelper.HasUnresolvedFailedSubmission(nonDraftSubmissions)))
+        {
+            return Math.Round(ticket.LecturerAudit.AuditedScore, 2, MidpointRounding.AwayFromZero);
+        }
+
+        var hasAllValidSubmissionScores = nonDraftSubmissions.Count > 0
+            && nonDraftSubmissions.All(s =>
+                !string.Equals(s.GradingStatus, "failed", StringComparison.OrdinalIgnoreCase)
+                && OfficialExamTicketScoreHelper.IsValidScore(ResolveSubmissionBaselineScore(s)));
+
+        if (!hasAllValidSubmissionScores)
+        {
+            return null;
+        }
+
+        var weightedCurrent = OfficialExamScoreAggregator.ComputeWeightedTicketFinalScore(
+                ticket.Submissions,
+                examSetQuestions,
+                treatEmptyAsZero: true)
+            ?? OfficialExamScoreAggregator.ComputeWeightedTicketAiScore(
+                ticket.Submissions,
+                examSetQuestions,
+                treatEmptyAsZero: true);
+
+        return OfficialExamTicketScoreHelper.IsValidScore(weightedCurrent)
+            ? Math.Round(weightedCurrent!.Value, 2, MidpointRounding.AwayFromZero)
+            : null;
     }
 
     private static decimal ComputeExpectedMultiSubmissionScore(

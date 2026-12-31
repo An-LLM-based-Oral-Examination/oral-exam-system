@@ -282,6 +282,9 @@ public static class DatabaseReadinessCoordinator
 
                     await PostgresSchemaReconciler.VerifyOfficialExamSchemaInvariantsAsync(context, cancellationToken);
                     logger.LogInformation("Schema Health Check Probe: Verified physical presence and validity of MF-04 official exam M1/M2 schema invariants.");
+
+                    await PostgresSchemaReconciler.VerifyEnglishPracticeBankSchemaInvariantsAsync(context, cancellationToken);
+                    logger.LogInformation("Schema Health Check Probe: Verified physical presence and validity of CT-1 English Practice Bank & MF-05 schema invariants.");
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {

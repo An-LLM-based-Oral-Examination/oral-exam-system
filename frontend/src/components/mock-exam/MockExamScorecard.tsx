@@ -1,15 +1,22 @@
+import { isLanguageCourse } from '@/lib/courseLanguage'
+import { ExamResultOverview } from '@/components/common/ExamResultOverview'
+import { examResultStyles } from '@/components/common/examResultStyles'
+import { ds } from '@/design/system'
 import { ScorecardTotal } from '@/components/common/ScorecardTotal'
-import { ResultQuestion, ResultQuestions } from '@/components/common/ResultQuestions'
+import { ExamResultQuestion } from '@/components/common/ExamResultQuestion'
+import { ResultQuestions } from '@/components/common/ResultQuestions'
 import { StudentCriteriaTable } from '@/components/common/StudentCriteriaTable'
-import { ExamPrompt } from '@/components/question/ExamPrompt'
 import { formatViDateTime } from '@/lib/formatViDateTime'
 import { useMemo } from 'react'
-import { AlertTriangle, Clock3, MessageSquareText, Trophy } from 'lucide-react'
-import { QuestionImage } from '@/components/question/QuestionImage'
+import { AlertTriangle, Clock3, MessageSquareText } from 'lucide-react'
+import type { MockSectionScore } from '@/types/mockEnglish'
 import type {
   MockExamQuestionScore,
   MockExamScorecard as MockExamScorecardData,
 } from '@/types/mockExam.types'
+
+const mockSectionTabs = examResultStyles.sectionTabs +
+  ' [&_[role=tab][aria-selected=false]]:rounded-t-xl [&_[role=tab][aria-selected=false]:hover]:bg-[#EAF5FF] [&_[role=tab][aria-selected=false]:hover]:shadow-[inset_0_-2px_0_#1C4D8D]'
 
 function isQuestionPendingEvaluation(
   question: MockExamQuestionScore,
@@ -74,7 +81,7 @@ function FeedbackBlock({
   question,
   pendingEvaluation = false,
 }: {
-  question: MockExamQuestionScore
+  question: Pick<MockExamQuestionScore, 'feedback'>
   pendingEvaluation?: boolean
 }) {
   if (pendingEvaluation) {
@@ -104,9 +111,144 @@ function FeedbackBlock({
   )
 }
 
+function FollowUpResults({ followUps, isGradingPending }: {
+  followUps: MockExamQuestionScore[]
+  isGradingPending: boolean
+}) {
+  return (
+    <>
+      {followUps.map((followUp, index) => {
+        const pendingFollowUpEval = isQuestionPendingEvaluation(
+          followUp,
+          isGradingPending,
+        )
+        const singleFuCriterion =
+          followUp.criteriaScores.length === 1 ? followUp.criteriaScores[0] : null
+        const showSingleCriterionScale =
+          singleFuCriterion &&
+          singleFuCriterion.maxScore > 0 &&
+          singleFuCriterion.maxScore < 10
+
+        return (
+          <div
+            key={questionKey(followUp)}
+            className="space-y-3 border-t border-[#92B5DA] pt-3"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3 [&>div:first-child]:flex-[1_1_12rem]">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-[#1C4D8D]">
+                  Câu hỏi phụ {index + 1}
+                </p>
+                <p className="mt-1.5 text-base leading-relaxed font-semibold whitespace-pre-line text-[#0F2854]">
+                  {followUp.content}
+                </p>
+              </div>
+              {pendingFollowUpEval ? (
+                <span className="max-w-full rounded-xl border border-[#f3ddb0] bg-[#fff8eb] px-2.5 py-1 text-xs font-bold text-[#8a5511]">
+                  Đang chờ hệ thống chấm điểm tự động
+                </span>
+              ) : (
+                <span className="shrink-0 rounded-full border border-[#9EB7D2] bg-white px-2.5 py-1 text-sm font-bold text-[#1C4D8D]">
+                  {showSingleCriterionScale
+                    ? `${formatScore(singleFuCriterion.score, 1)}/${formatScore(singleFuCriterion.maxScore, 1)}đ (${formatScore(followUp.score, 1)}/10)`
+                    : `${formatScore(followUp.score, 1)}/10`}
+                </span>
+              )}
+            </div>
+            <AnswerBlock label="Câu trả lời phụ" transcript={followUp.transcript} />
+            <FeedbackBlock
+              question={followUp}
+              pendingEvaluation={pendingFollowUpEval}
+            />
+            <StudentCriteriaTable rows={followUp.criteriaScores} />
+          </div>
+        )
+      })}
+    </>
+  )
+}
+
+function BlueprintResults({ sections, mainQuestions, followUpsByParent, pending }: {
+  sections: MockSectionScore[]
+  mainQuestions: MockExamQuestionScore[]
+  followUpsByParent: Map<string, MockExamQuestionScore[]>
+  pending: boolean
+}) {
+  const byAnswer = new Map(mainQuestions.map(q => [q.answerId, q]))
+  const rows = sections.flatMap((section, index) =>
+    section.slots.map(slot => ({ section, sectionOrderIndex: index + 1, slot })),
+  )
+
+  return (
+    <ResultQuestions
+      sectionTabsClassName={mockSectionTabs}
+      items={rows}
+      getKey={({ slot }) => slot.slotId}
+      getSection={({ section, sectionOrderIndex }) => ({
+        sectionId: section.sectionId,
+        sectionTitle: section.sectionTitle,
+        sectionOrderIndex,
+      })}
+      getPoints={({ section, slot }) => pending ? null : { question: slot, section }}
+    >
+      {({ slot }, index, first, points) => {
+        const items = slot.itemBreakdowns
+        const main = byAnswer.get(items[0]?.answerId)
+        const number = slot.slotOrder ?? main?.orderIndex ?? index + 1
+        const cloze = slot.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' || items.some(item => item.hasClozeAudio)
+        const multiple = cloze || items.length > 1 || Boolean(items[0]?.questionItemId)
+        const followUps = followUpsByParent.get(items[0]?.answerId) ?? followUpsByParent.get('order-' + number) ?? []
+        const title = main?.title?.trim() || slot.questionTypeName
+        const prompt = multiple ? '' : main?.content?.trim() || items[0]?.promptText
+        // The API may join the item comments to form the slot feedback.
+        const comments = new Set(items.map(item => item.feedback?.trim()).filter(Boolean))
+        const extraFeedback = slot.feedback?.trim()
+        const showSlotFeedback = extraFeedback && !comments.has(extraFeedback) &&
+          extraFeedback !== Array.from(comments).join(' | ')
+
+        return (
+          <ExamResultQuestion
+            open={first}
+            number={number}
+            pending={pending}
+            points={points}
+            formatRowScore={i => formatScore(items[i].score, 1) + '/10'}
+            extra={showSlotFeedback ? <div className="px-4 pb-3"><FeedbackBlock question={{ feedback: extraFeedback }} /></div> : null}
+            rows={items.map((item, i) => {
+              const answer = byAnswer.get(item.answerId)
+              const written = slot.archetypeCode === 'TEXT_WRITING' || item.inputModality === 'TEXT'
+              const transcript = item.transcript ?? answer?.transcript ?? null
+              const children = i === 0 ? followUps : followUpsByParent.get(item.answerId) ?? []
+              return {
+                questionTitle: title,
+                questionContent: prompt || (multiple && main?.content !== items[0]?.promptText ? main?.content : null),
+                questionImageUrl: answer?.imageUrl,
+                questionImageDescription: answer?.imageAlt,
+                questionItemId: item.questionItemId ?? item.answerId,
+                questionItemOrderIndex: multiple ? i + 1 : null,
+                questionItemPrompt: item.promptText || answer?.content,
+                archetypeCode: written ? 'TEXT_WRITING' : cloze ? 'ORAL_CLOZE_READ_ALOUD' : null,
+                writtenAnswerText: written ? transcript : null,
+                studentTranscript: transcript,
+                score: item.score,
+                strengths: item.feedback?.trim() || answer?.feedback,
+                pending: pending && (!answer || isQuestionPendingEvaluation(answer, pending)),
+                criteriaScores: answer?.criteriaScores ?? [],
+                after: <FollowUpResults followUps={children} isGradingPending={pending} />,
+              }
+            })}
+          />
+        )
+      }}
+    </ResultQuestions>
+  )
+}
+
 export function MockExamScorecard({ scorecard }: { scorecard: MockExamScorecardData }) {
+  const english = isLanguageCourse(scorecard.courseCode, scorecard.academicProgramCode)
   const isGradingPending =
     Boolean(scorecard.isGradingPending) || scorecard.classification === 'Đang chờ chấm điểm'
+  const slotCount = scorecard.sectionBreakdowns?.reduce((count, part) => count + part.slots.length, 0)
   const displayClassification = isGradingPending ? 'Đang chờ chấm điểm' : scorecard.classification
 
   const mainQuestions = useMemo(
@@ -131,59 +273,61 @@ export function MockExamScorecard({ scorecard }: { scorecard: MockExamScorecardD
 
   return (
     <div className="min-w-0 space-y-3 wrap-anywhere">
-      <section className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-[0_6px_18px_rgba(23,48,96,0.06)]">
-        <div className="bg-[linear-gradient(118deg,#0F2854_0%,#163E74_58%,#1C4D8D_100%)] px-5 py-5 text-white">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-            <div className="min-w-0">
-              <p className="flex items-center gap-1.5 text-xs font-bold tracking-[0.08em] text-[#BDE8F5] uppercase">
-                <Trophy className="size-3.5" />
-                Bảng điểm thi thử
-              </p>
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <p className="inline-flex rounded-full border border-white/40 bg-white/15 px-2.5 py-1 text-xs font-bold">
-                  {scorecard.courseCode}
-                </p>
-                {scorecard.cloCode?.trim() ? (
-                  <p className="inline-flex rounded-full border border-white/40 bg-white/15 px-2.5 py-1 text-xs font-bold text-[#BDE8F5]">
-                    {scorecard.cloCode.trim()}
-                  </p>
-                ) : null}
-              </div>
-              <h2 className="mt-2 text-xl leading-snug font-bold">{scorecard.courseName}</h2>
-              <p className="mt-2 text-sm text-[#d5e2f7]">
-                {scorecard.answeredQuestions}/{scorecard.totalQuestions} câu đã trả lời ·{' '}
-                {scorecard.durationMinutes} phút
-              </p>
-            </div>
-            <ScorecardTotal score={scorecard.totalScore} pending={isGradingPending} classification={displayClassification} />
-          </div>
-        </div>
-        <div className="grid gap-1 px-5 py-3 text-sm text-[#1E3A5F] sm:grid-cols-2">
+      <ExamResultOverview
+        title={scorecard.courseName}
+        tags={(
+          <>
+            <span className={ds.infoChip}>{scorecard.courseCode}</span>
+            {!english && scorecard.cloCode?.trim() && <span className={ds.infoChip}>{scorecard.cloCode.trim()}</span>}
+            <span className="text-sm font-semibold text-[#214873]">
+              {slotCount && slotCount < scorecard.totalQuestions
+                  ? `${slotCount} câu · ${scorecard.answeredQuestions}/${scorecard.totalQuestions} lượt trả lời`
+                  : `${scorecard.answeredQuestions}/${scorecard.totalQuestions} câu đã trả lời`} · {scorecard.durationMinutes} phút
+            </span>
+          </>
+        )}
+        score={(
+          <ScorecardTotal variant="exam" label="Điểm thi thử" score={scorecard.totalScore} pending={isGradingPending} classification={displayClassification} />
+        )}
+      >
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm font-medium text-[#1E3A5F]">
           <p>Bắt đầu: {formatDateTime(scorecard.startedAt)}</p>
           <p>Nộp bài: {formatDateTime(scorecard.submittedAt)}</p>
         </div>
-        {isGradingPending && (
-          <div
-            role="status"
-            className="mx-5 mb-4 flex items-start gap-2.5 rounded-xl border border-[#f3ddb0] bg-[#fff8eb] p-3 text-sm leading-relaxed text-[#8a5511]"
-          >
-            <Clock3 className="mt-0.5 size-4 shrink-0 text-[#b45309]" />
-            <span>
-              Bài thi thử đã được lưu an toàn. Hệ thống chấm điểm AI đang xử lý tự động và sẽ cập nhật điểm số trong ít phút.
-            </span>
-          </div>
-        )}
-        {scorecard.isOverdue && (
-          <div className="mx-5 mb-4 flex items-start gap-2 rounded-xl border border-[#f1c7ce] bg-[#fff5f6] p-3 text-sm leading-relaxed text-[#ae3d50]">
-            <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-            Bài được nộp sau giờ cho phép. Các câu chưa trả lời được tính 0 điểm.
-          </div>
-        )}
-      </section>
+      </ExamResultOverview>
+      {isGradingPending && (
+        <div
+          role="status"
+          className="flex items-start gap-2.5 rounded-xl border border-[#f3ddb0] bg-[#fff8eb] p-3 text-sm leading-relaxed text-[#8a5511]"
+        >
+          <Clock3 className="mt-0.5 size-4 shrink-0 text-[#b45309]" />
+          <span>
+            Bài thi thử đã được lưu an toàn. Hệ thống chấm điểm AI đang xử lý tự động và sẽ cập nhật điểm số trong ít phút.
+          </span>
+        </div>
+      )}
+      {scorecard.isOverdue && (
+        <div className="flex items-start gap-2 rounded-xl border border-[#f1c7ce] bg-[#fff5f6] p-3 text-sm leading-relaxed text-[#ae3d50]">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+          Bài được nộp sau giờ cho phép. Các câu chưa trả lời được tính 0 điểm.
+        </div>
+      )}
 
-      <ResultQuestions
+      {scorecard.sectionBreakdowns?.length ? (
+        <BlueprintResults
+          sections={scorecard.sectionBreakdowns}
+          mainQuestions={mainQuestions}
+          followUpsByParent={followUpsByParent}
+          pending={isGradingPending}
+        />
+      ) : <ResultQuestions
+        sectionTabsClassName={mockSectionTabs}
         items={mainQuestions}
         questionCount={scorecard.totalQuestions}
+        getPoints={question => question.maxPoints != null && question.earnedPoints != null &&
+          !isQuestionPendingEvaluation(question, isGradingPending)
+          ? { question: { maxPoints: question.maxPoints, earnedPoints: question.earnedPoints } }
+          : null}
         getScore={question => isQuestionPendingEvaluation(question, isGradingPending) ? null : question.score}
         getKey={questionKey}
         getSection={(question) => question}
@@ -196,99 +340,34 @@ export function MockExamScorecard({ scorecard }: { scorecard: MockExamScorecardD
             []
 
           return (
-            <ResultQuestion first={first} summary={(
-              <>
-                <span className="min-w-0 flex-1">
-                  <span className="text-xs font-bold text-[#1C4D8D]">
-                    Câu {question.orderIndex}
-                    {question.cloCode?.trim() ? ` · ${question.cloCode.trim()}` : ''} ·{' '}
-                    {question.bloomLevel} · {difficultyLabel(question.difficulty)}
-                    {followUps.length > 0 ? ` · ${followUps.length} câu phụ` : ''}
-                  </span>
-                  <span
-                    className="mt-1 line-clamp-2 group-open/question:line-clamp-none text-base leading-relaxed font-semibold whitespace-pre-line text-[#0F2854]"
-                  >
-                    <ExamPrompt text={question.content} />
-                  </span>
-                </span>
-                <span className="ml-auto flex items-center gap-2">
-                  {pendingMainEval ? (
-                    <span className="rounded-full border border-[#f3ddb0] bg-[#fff8eb] px-2.5 py-1 text-xs font-bold text-[#8a5511]">
-                      Đang chờ hệ thống chấm điểm tự động
-                    </span>
-                  ) : points}
-                </span>
-              </>
-            )}>
-
-              <div className="space-y-3 border-t border-[#CBD8E6] px-4 py-4">
-                {question.imageUrl?.trim() ? (
-                  <div className="overflow-hidden rounded-xl border border-[#CBD8E6] bg-white p-3">
-                    <QuestionImage
-                      imageUrl={question.imageUrl}
-                      imageAlt={question.imageAlt}
-                      framed={false}
-                      showCaption={false}
-                      className="w-full overflow-hidden rounded-xl"
-                    />
-                  </div>
-                ) : null}
-                <AnswerBlock label="Câu trả lời" transcript={question.transcript} />
-                <FeedbackBlock question={question} pendingEvaluation={pendingMainEval} />
-                <StudentCriteriaTable rows={question.criteriaScores} />
-
-                {followUps.map((followUp, index) => {
-                  const pendingFollowUpEval = isQuestionPendingEvaluation(
-                    followUp,
-                    isGradingPending,
-                  )
-                  const singleFuCriterion =
-                    followUp.criteriaScores.length === 1 ? followUp.criteriaScores[0] : null
-                  const showSingleCriterionScale =
-                    singleFuCriterion &&
-                    singleFuCriterion.maxScore > 0 &&
-                    singleFuCriterion.maxScore < 10
-
-                  return (
-                    <div
-                      key={questionKey(followUp)}
-                      className="space-y-3 border-t border-[#92B5DA] pt-3"
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-3 [&>div:first-child]:flex-[1_1_12rem]">
-                        <div className="min-w-0">
-                          <p className="text-xs font-bold text-[#1C4D8D]">
-                            Câu hỏi phụ {index + 1}
-                          </p>
-                          <p className="mt-1.5 text-base leading-relaxed font-semibold whitespace-pre-line text-[#0F2854]">
-                            {followUp.content}
-                          </p>
-                        </div>
-                        {pendingFollowUpEval ? (
-                          <span className="max-w-full rounded-xl border border-[#f3ddb0] bg-[#fff8eb] px-2.5 py-1 text-xs font-bold text-[#8a5511]">
-                            Đang chờ hệ thống chấm điểm tự động
-                          </span>
-                        ) : (
-                          <span className="shrink-0 rounded-full border border-[#9EB7D2] bg-white px-2.5 py-1 text-sm font-bold text-[#1C4D8D]">
-                            {showSingleCriterionScale
-                              ? `${formatScore(singleFuCriterion.score, 1)}/${formatScore(singleFuCriterion.maxScore, 1)}đ (${formatScore(followUp.score, 1)}/10)`
-                              : `${formatScore(followUp.score, 1)}/10`}
-                          </span>
-                        )}
-                      </div>
-                      <AnswerBlock label="Câu trả lời phụ" transcript={followUp.transcript} />
-                      <FeedbackBlock
-                        question={followUp}
-                        pendingEvaluation={pendingFollowUpEval}
-                      />
-                      <StudentCriteriaTable rows={followUp.criteriaScores} />
-                    </div>
-                  )
-                })}
-              </div>
-            </ResultQuestion>
+            <ExamResultQuestion
+              open={first}
+              number={question.orderIndex}
+              points={points}
+              pending={pendingMainEval}
+              extra={(!english || followUps.length > 0) && (
+                <p className="px-4 pb-3 text-sm font-semibold text-[#1C4D8D]">
+                  {[...(english ? [] : [question.cloCode?.trim(), question.bloomLevel, difficultyLabel(question.difficulty)]),
+                    followUps.length ? followUps.length + ' câu phụ' : null].filter(Boolean).join(' · ')}
+                </p>
+              )}
+              formatRowScore={() => formatScore(question.score, 1) + '/10'}
+              rows={[{
+                questionTitle: question.title,
+                questionContent: question.content,
+                questionImageUrl: question.imageUrl,
+                questionImageDescription: question.imageAlt,
+                studentTranscript: question.transcript,
+                score: question.score,
+                strengths: question.feedback,
+                pending: pendingMainEval,
+                criteriaScores: question.criteriaScores,
+                after: <FollowUpResults followUps={followUps} isGradingPending={isGradingPending} />,
+              }]}
+            />
           )
         }}
-      </ResultQuestions>
+      </ResultQuestions>}
     </div>
   )
 }

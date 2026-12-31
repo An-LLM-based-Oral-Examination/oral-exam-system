@@ -1,3 +1,5 @@
+import api from '@/services/api.client'
+import { courseQuestionTypeService } from '@/services/courseQuestionType.service'
 import { Sidebar } from '@/components/layout/Sidebar'
 import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -277,7 +279,7 @@ describe('Production Hardening — TBM Slice', () => {
     ).toBeTruthy()
   })
 
-  it('CourseConfigurationDialog clarifies MF-01/MF-02 scope, retries on error, and allows clearing numeric inputs', async () => {
+  it('CourseConfigurationDialog retries loading the mock blueprint and allows clearing points', async () => {
     const onClose = vi.fn()
     vi.mocked(courseService.getConfiguration)
       .mockRejectedValueOnce({ status: 503, detail: 'Máy chủ tạm bận' })
@@ -294,56 +296,26 @@ describe('Production Hardening — TBM Slice', () => {
         mockExamTotalQuestions: 3,
         mockExamDifficultyDistribution: '{"easy":1,"medium":1,"hard":1}',
       })
-    vi.mocked(courseService.updateConfiguration).mockResolvedValue({
-      courseId: 'course-1',
-      courseCode: 'PRN231',
-      courseName: 'Backend Development',
-      transcriptBufferSeconds: 90,
-      maxFollowUpQuestions: 2,
-      hasFollowUp: true,
-      examInputMode: 'VoiceWithTranscriptEdit',
-      isActive: true,
-      mockExamDurationMinutes: 20,
-      mockExamTotalQuestions: 4,
-      mockExamDifficultyDistribution: '{"easy":2,"medium":1,"hard":1}',
-    })
+    vi.spyOn(api, 'get').mockResolvedValueOnce({ data: [] })
+    vi.spyOn(courseQuestionTypeService, 'list').mockResolvedValueOnce([])
 
     render(<CourseConfigurationDialog courseId="course-1" onClose={onClose} />)
 
-    expect(screen.getByText(/áp dụng cho luyện tập và thi thử. Khung đề thi chính thức được cấu hình riêng/i)).toBeTruthy()
-    expect(screen.queryByText(/MF-01|MF-02|MF-04 v3/)).toBeNull()
+    expect(screen.getByText('Cấu hình thi thử')).toBeVisible()
 
     const loadAlert = await screen.findByRole('alert')
     expect(loadAlert).toHaveTextContent('Máy chủ tạm bận')
     fireEvent.click(screen.getByRole('button', { name: /Thử lại/ }))
 
-    const bufferInput = (await screen.findByLabelText(
-      /Kiểm tra nhận diện/i,
-    )) as HTMLInputElement
-    expect(bufferInput.value).toBe('60')
-
-    fireEvent.change(bufferInput, { target: { value: '' } })
-    expect(bufferInput.value).toBe('')
-
-    fireEvent.submit(bufferInput.closest('form')!)
-    expect(await screen.findByRole('alert')).toHaveTextContent('từ 10 đến 300 giây')
+    const points = await screen.findAllByLabelText('Điểm')
+    expect(points).toHaveLength(3)
+    const save = screen.getByRole('button', { name: 'Lưu khung đề' })
+    expect(save).toBeEnabled()
+    fireEvent.change(points[0], { target: { value: '' } })
+    expect(points[0]).toHaveValue(null)
+    expect(save).toBeDisabled()
     expect(courseService.updateConfiguration).not.toHaveBeenCalled()
-
-    fireEvent.change(bufferInput, { target: { value: '90' } })
-    fireEvent.change(screen.getByLabelText('Số câu độ khó Dễ'), { target: { value: '2' } })
-    fireEvent.submit(bufferInput.closest('form')!)
-
-    await waitFor(() => {
-      expect(courseService.updateConfiguration).toHaveBeenCalledWith(
-        'course-1',
-        expect.objectContaining({
-          transcriptBufferSeconds: 90,
-          mockExamDurationMinutes: 20,
-          mockExamTotalQuestions: 4,
-          mockExamDifficultyDistribution: '{"easy":2,"medium":1,"hard":1}',
-        }),
-      )
-    })
+    fireEvent.click(screen.getByText('Đóng', { selector: 'button' }))
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
@@ -844,7 +816,7 @@ describe('Production Hardening — TBM Slice', () => {
       </MemoryRouter>,
     )
 
-    expect(await screen.findByRole('button', { name: /Cấu hình Luyện tập & Thi thử/i })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: /Cấu hình thi thử/i })).toBeTruthy()
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Lỗi tải học kỳ mở môn')
     fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }))

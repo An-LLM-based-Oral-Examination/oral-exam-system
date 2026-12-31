@@ -15,4 +15,6 @@ public sealed record GetExamShiftsQuery(
     string? Status = null,
     Guid? ExaminerUserId = null,
     Guid ActorUserId = default,
-    string? ActorRole = null) : IRequest<Result<List<ExamShiftResponse>>>;
+    string? ActorRole = null,
+    Guid? SemesterId = null,
+    Guid? AcademicProgramId = null) : IRequest<Result<List<ExamShiftResponse>>>;

@@ -28,14 +28,14 @@ public class DomainEntitiesAndDbContextTests
     }
 
 
-    [Fact(DisplayName = "1. OralExamDbContext khởi tạo thành công và chứa đủ 57 thực thể trong Model")]
-    public void DbContext_Must_Contain_Exactly_57_Entity_Types()
+    [Fact(DisplayName = "1. OralExamDbContext khởi tạo thành công và chứa đủ 60 thực thể trong Model")]
+    public void DbContext_Must_Contain_Exactly_60_Entity_Types()
     {
         using var context = CreateDbContext();
         var entityTypes = context.Model.GetEntityTypes().ToList();
 
-        entityTypes.Should().HaveCount(57,
-            "the schema includes recording takes, pending recording deletions and exam recovery incidents");
+        entityTypes.Should().HaveCount(60,
+            "the schema includes practice_question_items, in_class_shift_type_allocations, and in_class_shift_selected_questions");
 
         var expectedEntities = new[]
         {
@@ -55,6 +55,7 @@ public class DomainEntitiesAndDbContextTests
             typeof(Rubric),
             typeof(RubricCriterion),
             typeof(PracticeQuestion),
+            typeof(PracticeQuestionItem),
             typeof(ExamQuestion),
             typeof(ExamQuestionItem),
             typeof(PracticeSession),
@@ -92,6 +93,8 @@ public class DomainEntitiesAndDbContextTests
             typeof(AuditLog),
             typeof(SystemConfig),
             typeof(InClassExamShift),
+            typeof(InClassShiftTypeAllocation),
+            typeof(InClassShiftSelectedQuestion),
             typeof(InClassShiftPassword),
             typeof(InClassShiftParticipant),
             typeof(InClassExamSubmission),
@@ -105,7 +108,7 @@ public class DomainEntitiesAndDbContextTests
         }
     }
 
-    [Fact(DisplayName = "2. 57 Entities ánh xạ chính xác 100% tên bảng PostgreSQL theo chuẩn snake_case")]
+    [Fact(DisplayName = "2. 60 Entities ánh xạ chính xác 100% tên bảng PostgreSQL theo chuẩn snake_case")]
     public void Entities_Must_Map_To_Correct_Database_Tables()
     {
         using var context = CreateDbContext();
@@ -127,6 +130,7 @@ public class DomainEntitiesAndDbContextTests
             (typeof(Rubric), "rubrics"),
             (typeof(RubricCriterion), "rubric_criteria"),
             (typeof(PracticeQuestion), "practice_questions"),
+            (typeof(PracticeQuestionItem), "practice_question_items"),
             (typeof(ExamQuestion), "exam_questions"),
             (typeof(ExamQuestionItem), "exam_question_items"),
             (typeof(PracticeSession), "practice_sessions"),
@@ -165,6 +169,8 @@ public class DomainEntitiesAndDbContextTests
             (typeof(AuditLog), "audit_logs"),
             (typeof(SystemConfig), "system_configs"),
             (typeof(InClassExamShift), "in_class_exam_shifts"),
+            (typeof(InClassShiftTypeAllocation), "in_class_shift_type_allocations"),
+            (typeof(InClassShiftSelectedQuestion), "in_class_shift_selected_questions"),
             (typeof(InClassShiftPassword), "in_class_shift_passwords"),
             (typeof(InClassShiftParticipant), "in_class_shift_participants"),
             (typeof(InClassExamSubmission), "in_class_exam_submissions"),
@@ -292,7 +298,7 @@ public class DomainEntitiesAndDbContextTests
 
         var inClassPoolCheck = inClassShiftType.GetCheckConstraints().FirstOrDefault(c => c.Name == "ck_in_class_exam_shifts_pool_mode");
         inClassPoolCheck.Should().NotBeNull();
-        inClassPoolCheck!.Sql.Should().Be("question_pool_mode IN ('ALL_COURSE_BANK', 'SELECTED_CLOS', 'SELECTED_POOL')");
+        inClassPoolCheck!.Sql.Should().Be("question_pool_mode IN ('ALL_COURSE_BANK', 'SELECTED_CLOS', 'SELECTED_POOL', 'QUESTION_TYPES')");
 
         var inClassTotalQCheck = inClassShiftType.GetCheckConstraints().FirstOrDefault(c => c.Name == "ck_in_class_exam_shifts_total_questions");
         inClassTotalQCheck.Should().NotBeNull();
@@ -370,7 +376,7 @@ public class DomainEntitiesAndDbContextTests
         var allCheckConstraints = model.GetEntityTypes()
             .SelectMany(e => e.GetCheckConstraints())
             .ToList();
-        allCheckConstraints.Count.Should().Be(129, "the model includes the appeal target scope and pronunciation assessment constraints");
+        allCheckConstraints.Count.Should().Be(136, "the model includes the CT-1 English practice bank, input modality, and in-class allocation constraints");
         model.FindEntityType(typeof(PracticeSession))!.GetCheckConstraints()
             .Single(c => c.Name == "ck_practice_sessions_mode").Sql.Should().Contain("'live_voice'");
         model.FindEntityType(typeof(PracticeSession))!.GetCheckConstraints()

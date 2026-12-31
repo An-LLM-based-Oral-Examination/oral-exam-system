@@ -103,7 +103,7 @@ public class OfficialExamByodCheckInTests
             SessionId = session.Id,
             ShiftName = "Ca Sáng BYOD",
             RoomLab = "Lab 301",
-            StartTime = InsideShiftTime.AddHours(-1),
+            StartTime = InsideShiftTime.AddMinutes(-5),
             EndTime = InsideShiftTime.AddHours(1),
             ProctorUserId = officer.Id,
             Status = ExamShiftWindow.Scheduled,
@@ -235,6 +235,8 @@ public class OfficialExamByodCheckInTests
     {
         await using var context = CreateDbContext();
         var (student, officer, shift, _) = await SeedByodTicket(context);
+        shift.StartTime = DateTime.UtcNow.AddMinutes(30);
+        shift.EndTime = DateTime.UtcNow.AddHours(2);
 
         var newStudent = new User
         {

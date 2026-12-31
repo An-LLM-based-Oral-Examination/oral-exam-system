@@ -35,12 +35,15 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
             return Result<UnlockExamTicketDeviceResponse>.Failure($"NOT_FOUND: {OfficialExamErrors.TicketNotFound}");
         }
 
+        var minReasonLength = request.ForceDeadDeviceReplacement
+            ? 15
+            : OfficialExamRules.MinUnlockDeviceReasonLength;
         var trimmedReason = request.Reason?.Trim() ?? string.Empty;
-        if (trimmedReason.Length < OfficialExamRules.MinUnlockDeviceReasonLength
+        if (trimmedReason.Length < minReasonLength
             || trimmedReason.Length > OfficialExamRules.MaxUnlockDeviceReasonLength)
         {
             return Result<UnlockExamTicketDeviceResponse>.Failure(
-                $"UNPROCESSABLE: Lý do mở khóa thiết bị bắt buộc từ {OfficialExamRules.MinUnlockDeviceReasonLength} đến {OfficialExamRules.MaxUnlockDeviceReasonLength} ký tự.");
+                $"UNPROCESSABLE: Lý do mở khóa thiết bị bắt buộc từ {minReasonLength} đến {OfficialExamRules.MaxUnlockDeviceReasonLength} ký tự.");
         }
 
         var trimmedReconciliationNote = string.IsNullOrWhiteSpace(request.ReconciliationNote)
@@ -73,11 +76,17 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
                 }
 
                 var currentUtc = _clock.GetUtcNow().UtcDateTime;
-                if (!ExamShiftWindow.ContainsPreShiftCheckInWindow(ticket.Shift, currentUtc)
-                    && !ExamShiftWindow.ContainsWithSubmissionGrace(ticket.Shift, currentUtc, ExamShiftWindow.EndFor(ticket)))
+                if (ticket.Shift.EndTime != default
+                    && currentUtc >= OfficialExamSchedulingHelper.NormalizeUtc(ticket.Shift.EndTime))
                 {
                     return Result<UnlockExamTicketDeviceResponse>.Failure(
-                        "CONFLICT: Ca thi không còn trong khung giờ mở hoặc đã quá 2 phút ân hạn, không thể mở khóa thiết bị BYOD.");
+                        OfficialExamErrors.ShiftAlreadyEndedForDeviceSwitch);
+                }
+
+                if (!ExamShiftWindow.ContainsPreShiftCheckInWindow(ticket.Shift, currentUtc))
+                {
+                    return Result<UnlockExamTicketDeviceResponse>.Failure(
+                        "CONFLICT: Ca thi chưa mở khung giờ điểm danh hoặc đã kết thúc, không thể mở khóa thiết bị BYOD.");
                 }
 
                 if (ticket.IsLocked
@@ -98,26 +107,31 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
                         "CONFLICT: Vé thi hiện chưa được gắn với thiết bị BYOD nào.");
                 }
 
-                var isInProgressHold = string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(ticket.ResumeState, "HOLD", StringComparison.Ordinal);
-                if (ticket.PendingAnswerCount > 0 || isInProgressHold || await RecoveryGate.BlocksTransfer(context, ticket.Id, ct))
+                if (!request.ForceDeadDeviceReplacement)
                 {
-                    return Result<UnlockExamTicketDeviceResponse>.Failure(
-                        "CONFLICT: Cần đối soát dữ liệu chưa nhận hoặc sự cố trên máy cũ trước khi đổi thiết bị.");
-                }
+                    var isInProgressHold = string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(ticket.ResumeState, "HOLD", StringComparison.Ordinal);
+                    if (ticket.PendingAnswerCount > 0 || isInProgressHold || await RecoveryGate.BlocksTransfer(context, ticket.Id, ct))
+                    {
+                        return Result<UnlockExamTicketDeviceResponse>.Failure(
+                            "CONFLICT: Cần đối soát dữ liệu chưa nhận hoặc sự cố trên máy cũ trước khi đổi thiết bị.");
+                    }
 
-                if (ticket.ExamStartedAt.HasValue && !request.ReconciliationConfirmed)
-                {
-                    return Result<UnlockExamTicketDeviceResponse>.Failure(
-                        "UNPROCESSABLE: DATA_RECONCILIATION_CONFIRMATION_REQUIRED — Vé thi đã bắt đầu làm bài; Cán bộ Khảo thí bắt buộc xác nhận đã đối soát dữ liệu trên thiết bị cũ trước khi mở khóa đổi máy.");
+                    if (ticket.ExamStartedAt.HasValue && !request.ReconciliationConfirmed)
+                    {
+                        return Result<UnlockExamTicketDeviceResponse>.Failure(
+                            "UNPROCESSABLE: DATA_RECONCILIATION_CONFIRMATION_REQUIRED — Vé thi đã bắt đầu làm bài; Cán bộ Khảo thí bắt buộc xác nhận đã đối soát dữ liệu trên thiết bị cũ trước khi mở khóa đổi máy.");
+                    }
                 }
 
                 var previousDeviceId = ticket.DeviceId;
                 var previousStatus = ticket.Status;
                 var previousResumeState = ticket.ResumeState;
+                var lostPendingAnswerCount = ticket.PendingAnswerCount;
                 var defaultRequireDeviceChange = !string.Equals(previousStatus, ExamTicketStatus.Locked, StringComparison.OrdinalIgnoreCase)
                     || string.Equals(previousResumeState, "BLOCKED", StringComparison.Ordinal);
-                var deviceChangeRequired = request.RequireDeviceChange ?? defaultRequireDeviceChange;
+                var deviceChangeRequired = request.ForceDeadDeviceReplacement
+                    || (request.RequireDeviceChange ?? defaultRequireDeviceChange);
                 var latestAntiCheatOccurredAt = await context.ExamAntiCheatLogs
                     .AsNoTracking()
                     .Where(l => l.TicketId == ticket.Id)
@@ -150,7 +164,7 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
                 if (string.Equals(ticket.Status, ExamTicketStatus.Locked, StringComparison.OrdinalIgnoreCase))
                 {
                     ticket.Status = ExamTicketStatus.InProgress;
-                    if (string.Equals(ticket.ResumeState, "BLOCKED", StringComparison.Ordinal))
+                    if (!request.ForceDeadDeviceReplacement && string.Equals(ticket.ResumeState, "BLOCKED", StringComparison.Ordinal))
                     {
                         ticket.ResumeState = "HOLD";
                     }
@@ -162,6 +176,150 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
                 foreach (var challenge in openChallenges)
                 {
                     challenge.RevokedAt = nowUtc;
+                }
+
+                var deadDeviceReplaced = request.ForceDeadDeviceReplacement;
+                var freezeApplied = false;
+                var reconciliation05ARequired = false;
+                Guid? recoveryIncidentId = null;
+
+                if (request.ForceDeadDeviceReplacement)
+                {
+                    if (ticket.ExamStartedAt.HasValue)
+                    {
+                        var effectiveDeadline = TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, ticket.Shift);
+                        var existingSessionIncidents = await context.OperationalIncidents()
+                            .Where(i => i.TicketId == ticket.Id
+                                && i.Kind == "SESSION_INTERRUPTED"
+                                && (i.Status == "OPEN" || i.Status == "FORWARDED" || i.Status == "APPROVED"))
+                            .OrderByDescending(i => i.ReportedAt)
+                            .ToListAsync(ct);
+                        var existingSessionIncident = existingSessionIncidents.FirstOrDefault();
+                        var incidentDetectedUtc = existingSessionIncident is { DetectedAt: var detected } && detected != default
+                            ? TicketSectionClockHelper.AsUtc(detected)
+                            : currentUtc;
+
+                        if (effectiveDeadline.HasValue && effectiveDeadline.Value <= incidentDetectedUtc)
+                        {
+                            ticket.ResumeState = "SEALED_SYNC";
+                            freezeApplied = false;
+                            recoveryIncidentId = existingSessionIncident?.Id;
+
+                            foreach (var openSessionIncident in existingSessionIncidents)
+                            {
+                                openSessionIncident.Status = "RESOLVED";
+                                openSessionIncident.ResolvedBy = request.ActorUserId;
+                                openSessionIncident.ResolvedAt = currentUtc;
+                                openSessionIncident.ConsumedAt = currentUtc;
+                                if (string.IsNullOrWhiteSpace(openSessionIncident.Reason))
+                                {
+                                    openSessionIncident.Reason = trimmedReason;
+                                }
+                            }
+                        }
+                        else
+                        {
+                            if (existingSessionIncident is not null)
+                            {
+                                existingSessionIncident.Status = "APPROVED";
+                                existingSessionIncident.ResolvedBy = request.ActorUserId;
+                                existingSessionIncident.ResolvedAt = nowUtc;
+                                if (string.IsNullOrWhiteSpace(existingSessionIncident.Reason))
+                                {
+                                    existingSessionIncident.Reason = trimmedReason;
+                                }
+                                if (existingSessionIncident.DetectedAt == default)
+                                {
+                                    existingSessionIncident.DetectedAt = nowUtc;
+                                }
+
+                                recoveryIncidentId = existingSessionIncident.Id;
+
+                                var hasCauseAudit = await context.AuditLogs.AsNoTracking()
+                                    .AnyAsync(a => a.EntityName == "ExamRecoveryCause" && a.EntityId == existingSessionIncident.Id, ct);
+                                if (!hasCauseAudit)
+                                {
+                                    context.AuditLogs.Add(new AuditLog
+                                    {
+                                        Id = Guid.NewGuid(),
+                                        UserId = request.ActorUserId,
+                                        Action = "SYSTEM",
+                                        EntityName = "ExamRecoveryCause",
+                                        EntityId = existingSessionIncident.Id,
+                                        CreatedAt = nowUtc
+                                    });
+                                }
+                            }
+                            else
+                            {
+                                var newIncidentId = Guid.NewGuid();
+                                context.ExamRecoveryIncidents.Add(new ExamRecoveryIncident
+                                {
+                                    Id = newIncidentId,
+                                    TicketId = ticket.Id,
+                                    Kind = "SESSION_INTERRUPTED",
+                                    DetectedAt = nowUtc,
+                                    ReportedAt = nowUtc,
+                                    Status = "APPROVED",
+                                    ResolvedBy = request.ActorUserId,
+                                    ResolvedAt = nowUtc,
+                                    Reason = trimmedReason
+                                });
+                                context.AuditLogs.Add(new AuditLog
+                                {
+                                    Id = Guid.NewGuid(),
+                                    UserId = request.ActorUserId,
+                                    Action = "SYSTEM",
+                                    EntityName = "ExamRecoveryCause",
+                                    EntityId = newIncidentId,
+                                    CreatedAt = nowUtc
+                                });
+                                recoveryIncidentId = newIncidentId;
+                            }
+
+                            ticket.ResumeState = "RESUME_READY";
+                            freezeApplied = true;
+                        }
+                    }
+
+                    var unresolvedUploadIncidents = await context.OperationalIncidents()
+                        .Where(i => i.TicketId == ticket.Id
+                            && (i.Kind == "SYNC_TIMEOUT" || i.Kind == "UPLOAD_PENDING" || i.Kind == "NO_VALID_RECORDING")
+                            && (i.Status == "OPEN" || i.Status == "FORWARDED" || i.Status == "UPLOAD_REJECTED" || i.Status == "LATE_ALLOWED"))
+                        .ToListAsync(ct);
+
+                    if (lostPendingAnswerCount > 0 || unresolvedUploadIncidents.Count > 0)
+                    {
+                        reconciliation05ARequired = true;
+                        context.AuditLogs.Add(new AuditLog
+                        {
+                            Id = Guid.NewGuid(),
+                            UserId = request.ActorUserId,
+                            Action = "RECONCILIATION_05A_REQUIRED",
+                            EntityName = "student_exam_tickets",
+                            EntityId = ticket.Id,
+                            NewValues = JsonSerializer.Serialize(new
+                            {
+                                trigger = "DEAD_DEVICE_SWITCH",
+                                lostPendingAnswerCount,
+                                unresolvedUploadIncidentCount = unresolvedUploadIncidents.Count,
+                                previousDeviceId,
+                                shiftId = ticket.ShiftId,
+                                reason = trimmedReason
+                            }),
+                            CreatedAt = nowUtc
+                        });
+
+                        foreach (var uploadIncident in unresolvedUploadIncidents)
+                        {
+                            uploadIncident.Status = "RESOLVED";
+                            uploadIncident.ResolvedBy = request.ActorUserId;
+                            uploadIncident.ResolvedAt = nowUtc;
+                            uploadIncident.ConsumedAt = nowUtc;
+                        }
+
+                        ticket.PendingAnswerCount = 0;
+                    }
                 }
 
                 var studentCode = ticket.Student?.StudentCode ?? string.Empty;
@@ -178,7 +336,7 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
                         deviceId = previousDeviceId,
                         status = previousStatus,
                         resumeState = previousResumeState,
-                        pendingAnswerCount = ticket.PendingAnswerCount,
+                        pendingAnswerCount = lostPendingAnswerCount,
                         lastSyncAtUtc = ticket.LastSyncAt
                     }),
                     NewValues = JsonSerializer.Serialize(new
@@ -196,13 +354,18 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
                         newResumeState = ticket.ResumeState,
                         examStarted = ticket.ExamStartedAt.HasValue,
                         deviceChangeRequired,
+                        forceDeadDeviceReplacement = request.ForceDeadDeviceReplacement,
+                        deadDeviceReplaced,
+                        freezeApplied,
+                        recoveryIncidentId,
+                        reconciliation05ARequired,
                         deviceUnlockCount = ticket.DeviceUnlockCount,
                         reason = trimmedReason,
                         dataReconciliationConfirmed = request.ReconciliationConfirmed,
                         reconciliationConfirmed = request.ReconciliationConfirmed,
                         reconciliationNote = trimmedReconciliationNote,
                         reconciliationResult = request.ReconciliationConfirmed ? "CONFIRMED" : "NOT_REQUIRED_PRE_START",
-                        pendingAnswerCountAtUnlock = ticket.PendingAnswerCount,
+                        pendingAnswerCountAtUnlock = lostPendingAnswerCount,
                         lastSyncAtUtc = ticket.LastSyncAt,
                         relatedIncidentIds = relatedIncidents.Select(i => i.id).ToArray(),
                         relatedIncidents
@@ -221,7 +384,11 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
                     ticket.DeviceUnlockCount,
                     request.ActorUserId,
                     nowUtc,
-                    trimmedReason));
+                    trimmedReason,
+                    DeadDeviceReplaced: deadDeviceReplaced,
+                    FreezeApplied: freezeApplied,
+                    Reconciliation05ARequired: reconciliation05ARequired,
+                    RecoveryIncidentId: recoveryIncidentId));
             },
             cancellationToken);
     }

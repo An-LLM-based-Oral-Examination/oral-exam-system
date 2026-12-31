@@ -914,6 +914,7 @@ export function ExamAuthoringDetailPage() {
           position={selectedIndex >= 0 ? (selectedIndex + 1) + "/" + filtered.length : undefined}
           sidePanel
           courseCode={prep.courseCode}
+          academicProgramCode={officialBlueprint?.academicProgramCode ?? prep.academicProgramCode}
           author={user?.fullName ?? 'Bạn'}
           clos={data.clos}
           readOnly

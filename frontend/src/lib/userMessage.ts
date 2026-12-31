@@ -1,7 +1,7 @@
 const STATUS_PREFIX =
   /^(VALIDATION|CONFLICT|BAD[\s_]*REQUEST|UNAUTHORIZED|FORBIDDEN|NOT[\s_]*FOUND|UNPROCESSABLE|LOCKED|INTERNAL[\s_]*SERVER[\s_]*ERROR|ERROR|WARNING|INFO)\s*[:\-–—]\s*/i
 
-const DOMAIN_CODE_PREFIX = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\s*:\s*/
+const DOMAIN_CODE_PREFIX = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\s*[:\-–—]\s*/
 
 function stripLeadingErrorPrefixes(raw: string): string {
   let current = raw.trim()
@@ -43,6 +43,9 @@ export const RECOVERY_AND_LOCK_ERROR_MESSAGES: Readonly<Record<string, string>> 
   INVALID_QUESTION: 'Câu hỏi không thuộc bộ đề của vé thi này.',
   INVALID_ITEM: 'Ý câu hỏi không hợp lệ hoặc không thuộc câu hỏi đã chọn.',
   INVALID_COUNT: 'Số lượng câu hỏi đang chờ đồng bộ không hợp lệ.',
+  DELIVERY_LOCKED: 'Yêu cầu tải lên câu trả lời này đã bị từ chối hoặc khóa đồng bộ. Vui lòng kiểm tra trạng thái sự cố.',
+  RETRY_WINDOW_ACTIVE: 'Phiên làm bài hoặc thời gian đồng bộ của thí sinh vẫn còn hiệu lực.',
+  KIOSK_VERSION_UNAVAILABLE: 'Không thể xác minh phiên bản ứng dụng Kiosk trên máy chủ. Vui lòng thử lại sau.',
   VOICE_ONLY_MODE:
     'Môn học áp dụng chế độ chỉ thu giọng nói (VoiceOnly) — không cho phép chỉnh sửa hoặc nhập văn bản thủ công. Vui lòng ghi âm lại.',
 }
@@ -149,17 +152,24 @@ function humanizeTechnicalTerms(detail: string): string {
     .replace(/\s*\(examAttemptType\)/gi, '')
     .replace(/\s*\(proctorUserId\)/gi, '')
     .replace(/\s*\(examinerUserId\)/gi, '')
-    .replace(/\s*\(EndTime\)/gi, '')
+    .replace(/\s*\(DepartmentHeadUserId\)/gi, '')
+    .replace(/\s*\(OfficialExamSession\)/gi, '')
+    .replace(/\s*\(RealExamSessionShift\)/gi, '')
+    .replace(/\s*\(InClassExamShift\)/gi, '')
+    .replace(/\s*\((?:CourseId|SemesterId|CloId|CloCode|OrderIndex|Credits|Code|Name|StartDate|EndDate|StartTime|EndTime|Key|Value|Role|StudentCode|department_head|max_mock_exams_per_day|MaxMockExamsPerDay|MaxLivePracticePerDay|ClearMaxLivePracticePerDay|MockExamDurationMinutes|MockExamTotalQuestions|MockExamBloomDistribution|Change Password|ASSIGNED_TO_LECTURER|HANDED_OVER|MF-0[1-5]|PRACTICE|MOCK_EXAM|IN_CLASS_EXAM|OFFICIAL_EXAM)\)/gi, '')
+    .replace(/\s*\((?:scheduled|in_progress|closed|completed|cancelled|pending|active|inactive|locked)(?:\s*[/|,]\s*(?:scheduled|in_progress|closed|completed|cancelled|pending|active|inactive|locked))*\)/gi, '')
     .replace(/chế độ\s+REPLACE/gi, 'chế độ "Thay thế danh sách cũ"')
     .replace(/chế độ\s+APPEND/gi, 'chế độ "Thêm vào danh sách hiện có"')
     .replace(/kho\s+HANDED_OVER/gi, 'bộ đề đã bàn giao')
     .replace(/bộ đề\s+HANDED_OVER/gi, 'bộ đề đã bàn giao')
-    .replace(/\s*\(HANDED_OVER\)/gi, '')
+    .replace(/ở trạng thái\s+['"]?scheduled['"]?\s+hoặc\s+['"]?in_progress['"]?/gi, 'đang lên lịch hoặc đang diễn ra')
     .replace(/trạng thái\s+['"]?scheduled['"]?/gi, 'trạng thái Đã lên lịch')
-    .replace(/\s*\(scheduled\)/gi, '')
-    .replace(/\s*\(in_progress\)/gi, '')
-    .replace(/\s*\(completed\)/gi, '')
-    .replace(/\s*\(cancelled\)/gi, '')
+    .replace(/chỉ chấp nhận\s+USER,\s*ROLE\s+hoặc\s+ALL_ACTIVE/gi, 'chỉ hỗ trợ gửi theo tài khoản cụ thể, theo vai trò hoặc toàn bộ tài khoản đang hoạt động')
+    .replace(/vai trò\s+student\b/gi, 'vai trò Sinh viên')
+    .replace(/vai trò\s+admin\b/gi, 'vai trò Quản trị viên')
+    .replace(/Tác vụ DLQ/g, 'Bài chấm lỗi')
+    .replace(/tác vụ DLQ/gi, 'bài chấm lỗi')
+    .replace(/\s+([.,;:])/g, '$1')
     .replace(/\s{2,}/g, ' ')
     .trim()
 }
@@ -176,7 +186,7 @@ export function userMessage(error: unknown, fallback: string) {
     return codeMapped
   }
   if (!detail || TECHNICAL.test(detail)) return fallback
-  return humanizeTechnicalTerms(detail)
+  return humanizeTechnicalTerms(detail) || fallback
 }
 
 export function clarifyToastText(message: string) {
@@ -186,5 +196,5 @@ export function clarifyToastText(message: string) {
   const mappedDetail = mapKnownErrorCode(detail)
   if (mappedDetail) return mappedDetail
   if (!detail || TECHNICAL.test(detail)) return 'Không thực hiện được thao tác. Vui lòng thử lại.'
-  return humanizeTechnicalTerms(detail)
+  return humanizeTechnicalTerms(detail) || 'Không thực hiện được thao tác. Vui lòng thử lại.'
 }

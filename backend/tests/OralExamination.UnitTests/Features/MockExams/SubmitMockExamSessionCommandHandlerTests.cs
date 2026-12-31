@@ -550,12 +550,16 @@ public class SubmitMockExamSessionCommandHandlerTests
 
         retryResult.IsSuccess.Should().BeTrue();
         retryResult.Value!.TotalScore.Should().Be(8.50m);
+        retryResult.Value.SubmittedAt.Should().Be(savedSession.SubmittedAt!.Value);
+        var recovered = await context.MockExamSessions.AsNoTracking().SingleAsync(s => s.Id == session.Id);
+        recovered.SubmittedAt.Should().Be(savedSession.SubmittedAt);
+        recovered.GradingClaimedAt.Should().BeNull();
         callCount.Should().Be(3);
         (await context.DeadLetterQueues.AsNoTracking().SingleAsync(q => q.Id == dlq.Id)).Status.Should().Be("resolved");
     }
 
-    [Fact(DisplayName = "9. Nộp bài khi đang tạm dừng (PausedAt có giá trị): tính đúng hạn theo PausedAt và xóa PausedAt")]
-    public async Task Handle_WhenPausedBeforeExpiry_UsesPausedAtForOverdueCheckAndClearsPausedAt()
+    [Fact]
+    public async Task Submit_LegacySession_UsesOriginalDeadline()
     {
         using var context = CreateDbContext();
         var (course, q1, _) = SeedCourseAndQuestions(context);
@@ -593,11 +597,10 @@ public class SubmitMockExamSessionCommandHandlerTests
         var result = await handler.Handle(new SubmitMockExamSessionCommand(session.Id, studentId), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        result.Value!.IsOverdue.Should().BeFalse();
+        result.Value!.IsOverdue.Should().BeTrue();
 
         var updatedSession = await context.MockExamSessions.FindAsync(session.Id);
-        updatedSession!.PausedAt.Should().BeNull();
-        updatedSession.Status.Should().Be("graded");
+        updatedSession!.Status.Should().Be("graded");
     }
 
     [Fact(DisplayName = "7. Hai câu hỏi Follow-up liên tiếp nhắm vào 2 tiêu chí yếu khác nhau và cộng dồn cập nhật điểm toàn câu chính xác")]
@@ -716,5 +719,49 @@ public class SubmitMockExamSessionCommandHandlerTests
         var mainQuestionDto = result.Value.Questions.First(q => !q.IsFollowUp);
         mainQuestionDto.Score.Should().Be(8.50m);
         mainQuestionDto.CriteriaScores.Sum(c => c.Score).Should().Be(8.50m);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Retry_KeepsFirstSubmissionAndBlocksConcurrentGrading(bool autoClosed, bool legacy)
+    {
+        using var context = CreateDbContext();
+        var (course, q1, _) = SeedCourseAndQuestions(context);
+        var now = DateTime.UtcNow;
+        var submitted = now.AddMinutes(-8);
+        var session = new MockExamSession
+        {
+            Id = Guid.NewGuid(), StudentId = Guid.NewGuid(), CourseId = course.Id,
+            StartedAt = now.AddMinutes(-38), ExpiresAt = autoClosed ? submitted : submitted.AddMinutes(1),
+            Status = "submitted", SubmittedAt = submitted, GradingClaimedAt = now
+        };
+        session.Answers.Add(new MockExamAnswer
+        {
+            Id = Guid.NewGuid(), SessionId = session.Id, QuestionId = q1.Id, OrderIndex = 1,
+            Status = "answered", AnswerText = "Câu trả lời trước hạn.", AnsweredAt = submitted.AddSeconds(-10)
+        });
+        context.MockExamSessions.Add(session);
+        await context.SaveChangesAsync();
+        var ai = new Mock<IAiGradingService>();
+        ai.Setup(x => x.GradeAnswerAsync(It.IsAny<AiGradingRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AiGradingResult { Score = 8m, ConfidenceScore = 0.9m, Feedback = "Tốt" });
+        var handler = new SubmitMockExamSessionCommandHandler(context, ai.Object);
+        var command = new SubmitMockExamSessionCommand(session.Id, session.StudentId);
+        var duplicate = await handler.Handle(command, CancellationToken.None);
+        duplicate.IsSuccess.Should().BeFalse();
+        ai.VerifyNoOtherCalls();
+
+        session.GradingClaimedAt = legacy ? null : now.AddMinutes(-3);
+        await context.SaveChangesAsync();
+        var result = await handler.Handle(command, CancellationToken.None);
+        result.IsSuccess.Should().BeTrue(result.Error);
+        result.Value!.SubmittedAt.Should().Be(submitted);
+        result.Value.IsOverdue.Should().BeFalse();
+        var saved = await context.MockExamSessions.AsNoTracking().SingleAsync(s => s.Id == session.Id);
+        saved.Status.Should().Be("graded");
+        saved.SubmittedAt.Should().Be(submitted);
+        saved.GradingClaimedAt.Should().BeNull();
     }
 }

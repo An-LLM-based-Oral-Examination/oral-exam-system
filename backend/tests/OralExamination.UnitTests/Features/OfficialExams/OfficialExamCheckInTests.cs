@@ -24,7 +24,7 @@ public class OfficialExamCheckInTests
     private static readonly DateTime ShiftDayUtc = DateTime.UtcNow.Date.AddDays(1);
     private static readonly DateTime ShiftStartUtc = ShiftDayUtc.AddHours(7);
     private static readonly DateTime ShiftEndUtc = ShiftDayUtc.AddHours(9);
-    private static readonly DateTime InsideShift = ShiftDayUtc.AddHours(8);
+    private static readonly DateTime InsideShift = ShiftStartUtc.AddMinutes(5);
     [Fact]
     public async Task CreateSession_ExaminationOfficer_StoresSafeDefaultsAndInputMode()
     {
@@ -479,7 +479,7 @@ public class OfficialExamCheckInTests
                 ShiftStartUtc.AddMinutes(-16)), CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Be(OfficialExamErrors.ShiftNotOpen);
+        result.Error.Should().Be(OfficialExamErrors.AttendanceWindowNotOpen);
         (await context.StudentExamTickets.SingleAsync()).Status.Should().Be(ExamTicketStatus.Scheduled);
     }
 
@@ -498,7 +498,7 @@ public class OfficialExamCheckInTests
                 ShiftEndUtc), CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Be(OfficialExamErrors.ShiftNotOpen);
+        result.Error.Should().Be(OfficialExamErrors.AttendanceWindowClosed);
         (await context.StudentExamTickets.SingleAsync()).Status.Should().Be(ExamTicketStatus.Scheduled);
     }
 
@@ -599,7 +599,7 @@ public class OfficialExamCheckInTests
             Code = $"FA{Guid.NewGuid().ToString("N")[..4]}",
             Name = "Fall 2026",
             StartDate = new DateOnly(2026, 9, 1),
-            EndDate = new DateOnly(2026, 12, 31),
+            EndDate = DateOnly.FromDateTime(ShiftDayUtc.AddDays(30)),
             IsActive = true
         };
         context.Semesters.Add(semester);
@@ -738,7 +738,7 @@ public class OfficialExamCheckInTests
                 CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Be(OfficialExamErrors.ShiftNotOpen);
+        result.Error.Should().Be(OfficialExamErrors.AttendanceWindowClosed);
         (await context.StudentExamTickets.SingleAsync()).Status.Should().Be(ExamTicketStatus.Scheduled);
     }
 

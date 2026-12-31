@@ -21,6 +21,7 @@ public sealed class GetCourseConfigurationQueryHandler : IRequestHandler<GetCour
     {
         var course = await _context.Courses
             .AsNoTracking()
+            .Include(c => c.AcademicProgram)
             .FirstOrDefaultAsync(c => c.Id == request.CourseId, cancellationToken);
 
         if (course == null)
@@ -32,6 +33,7 @@ public sealed class GetCourseConfigurationQueryHandler : IRequestHandler<GetCour
         {
             CourseId = course.Id,
             CourseCode = course.Code,
+            AcademicProgramCode = course.AcademicProgram?.Code,
             CourseName = course.Name,
             TranscriptBufferSeconds = course.TranscriptBufferSeconds,
             MaxFollowUpQuestions = course.MaxFollowUpQuestions,

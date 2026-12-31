@@ -25,6 +25,8 @@ public interface IApplicationDbContext
     DbSet<Rubric> Rubrics { get; }
     DbSet<RubricCriterion> RubricCriteria { get; }
     DbSet<PracticeQuestion> PracticeQuestions { get; }
+    DbSet<PracticeQuestionItem> PracticeQuestionItems =>
+        throw new NotSupportedException("This context does not expose practice question items.");
     DbSet<ExamQuestion> ExamQuestions { get; }
     DbSet<ExamQuestionItem> ExamQuestionItems { get; }
     DbSet<PracticeSession> PracticeSessions { get; }
@@ -64,6 +66,10 @@ public interface IApplicationDbContext
     DbSet<AuditLog> AuditLogs { get; }
     DbSet<SystemConfig> SystemConfigs { get; }
     DbSet<InClassExamShift> InClassExamShifts { get; }
+    DbSet<InClassShiftTypeAllocation> InClassShiftTypeAllocations =>
+        throw new NotSupportedException("This context does not expose in-class shift type allocations.");
+    DbSet<InClassShiftSelectedQuestion> InClassShiftSelectedQuestions =>
+        throw new NotSupportedException("This context does not expose in-class shift selected questions.");
     DbSet<InClassShiftPassword> InClassShiftPasswords { get; }
     DbSet<InClassShiftParticipant> InClassShiftParticipants { get; }
     DbSet<InClassExamSubmission> InClassExamSubmissions { get; }
@@ -256,11 +262,11 @@ public interface IApplicationDbContext
     /// Khóa theo ca và sinh viên trước khi đọc và xử lý bài nộp trong cùng giao dịch.
     /// </summary>
     Task<T> ExecuteInClassSubmissionWithSnapshotAsync<T>(
-        Guid shiftId, Guid studentId, Guid questionId, int followUpIndex,
+        Guid shiftId, Guid studentId, Guid questionId, int followUpIndex, Guid? questionItemId,
         Func<InClassSubmissionSnapshot?, CancellationToken, Task<T>> submit,
         CancellationToken cancellationToken) =>
         ExecuteInClassSubmissionAsync(shiftId, studentId, async ct =>
-            await submit(await LoadInClassSubmissionSnapshotAsync(shiftId, studentId, questionId, followUpIndex, ct), ct),
+            await submit(await LoadInClassSubmissionSnapshotAsync(shiftId, studentId, questionId, followUpIndex, questionItemId, ct), ct),
             cancellationToken);
 
     Task<InClassSubmissionSnapshot?> LoadInClassSubmissionSnapshotAsync(
@@ -268,6 +274,15 @@ public interface IApplicationDbContext
         Guid studentId,
         Guid questionId,
         int followUpIndex,
+        CancellationToken cancellationToken = default) =>
+        LoadInClassSubmissionSnapshotAsync(shiftId, studentId, questionId, followUpIndex, null, cancellationToken);
+
+    Task<InClassSubmissionSnapshot?> LoadInClassSubmissionSnapshotAsync(
+        Guid shiftId,
+        Guid studentId,
+        Guid questionId,
+        int followUpIndex,
+        Guid? questionItemId,
         CancellationToken cancellationToken = default) =>
         InClassExamShifts
             .Where(s => s.Id == shiftId)
@@ -292,6 +307,7 @@ public interface IApplicationDbContext
                     .Where(sub => sub.ShiftId == s.Id
                         && sub.StudentId == studentId
                         && sub.QuestionId == questionId
+                        && sub.QuestionItemId == questionItemId
                         && sub.FollowUpIndex == followUpIndex)
                     .Select(sub => new InClassExistingSubmissionSnapshot
                     {
@@ -299,6 +315,8 @@ public interface IApplicationDbContext
                         ShiftId = sub.ShiftId,
                         StudentId = sub.StudentId,
                         QuestionId = sub.QuestionId,
+                        QuestionItemId = sub.QuestionItemId,
+                        InputModality = sub.InputModality,
                         Status = sub.Status,
                         SubmittedAt = sub.SubmittedAt,
                         IsFollowUp = sub.IsFollowUp,
@@ -386,6 +404,8 @@ public interface IApplicationDbContext
 
 public sealed class InClassSubmissionSnapshot
 {
+    public string? StandardOralInputMode { get; init; }
+    public string? ResultSectionsJson { get; init; }
     public Guid ShiftId { get; init; }
     public string Status { get; init; } = string.Empty;
     public bool IsLocked { get; init; }
@@ -406,6 +426,8 @@ public sealed class InClassExistingSubmissionSnapshot
     public Guid ShiftId { get; init; }
     public Guid StudentId { get; init; }
     public Guid QuestionId { get; init; }
+    public Guid? QuestionItemId { get; init; }
+    public string InputModality { get; init; } = "VOICE";
     public string Status { get; init; } = string.Empty;
     public DateTime SubmittedAt { get; init; }
     public bool IsFollowUp { get; init; }

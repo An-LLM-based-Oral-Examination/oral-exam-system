@@ -6,8 +6,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common.Authorization;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.Notifications;
 using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Entities;
@@ -15,9 +17,13 @@ using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Commands.UpdateExamShiftStatus;
 
-public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext context)
+public sealed class UpdateExamShiftStatusCommandHandler(
+    IApplicationDbContext context,
+    TimeProvider? clock = null)
     : IRequestHandler<UpdateExamShiftStatusCommand, Result<ExamShiftResponse>>
 {
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+
     public async Task<Result<ExamShiftResponse>> Handle(
         UpdateExamShiftStatusCommand request,
         CancellationToken cancellationToken)
@@ -58,6 +64,19 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
         if (targetStatus == ExamShiftWindow.Cancelled && string.IsNullOrWhiteSpace(trimmedReason))
         {
             return Result<ExamShiftResponse>.Failure("VALIDATION: Vui lòng nhập lý do hủy phòng thi để lưu vết kiểm toán.");
+        }
+
+        if (request.CancelDueToSystemFault && targetStatus != ExamShiftWindow.Cancelled)
+        {
+            return Result<ExamShiftResponse>.Failure("BAD_REQUEST: Chế độ hủy do sự cố hệ thống chỉ áp dụng khi chuyển trạng thái sang 'cancelled'.");
+        }
+
+        if (targetStatus == ExamShiftWindow.Cancelled
+            && request.CancelDueToSystemFault
+            && (trimmedReason is null || trimmedReason.Length < 15))
+        {
+            return Result<ExamShiftResponse>.Failure(
+                "UNPROCESSABLE: SYSTEM_FAULT_REASON_TOO_SHORT: Khi hủy phòng thi do sự cố hệ thống, bắt buộc nhập biên bản lý do kiểm toán tối thiểu 15 ký tự.");
         }
 
         if (targetStatus == ExamShiftWindow.Cancelled)
@@ -122,7 +141,10 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
 
             if (oldStatus == ExamShiftWindow.Completed && targetStatus != ExamShiftWindow.Completed)
             {
-                return Result<ExamShiftResponse>.Failure("CONFLICT: Ca thi đã kết thúc, không thể thay đổi trạng thái.");
+                if (!(targetStatus == ExamShiftWindow.Cancelled && request.CancelDueToSystemFault))
+                {
+                    return Result<ExamShiftResponse>.Failure("CONFLICT: Ca thi đã kết thúc, không thể thay đổi trạng thái.");
+                }
             }
 
             if (oldStatus == ExamShiftWindow.Cancelled)
@@ -166,7 +188,7 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
                     }
                 }
 
-                var openAtUtc = DateTime.UtcNow;
+                var openAtUtc = _clock.GetUtcNow().UtcDateTime;
                 if (shift.EndTime != default && openAtUtc >= TicketSectionClockHelper.AsUtc(shift.EndTime))
                 {
                     return Result<ExamShiftResponse>.Failure(
@@ -192,6 +214,8 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
                 }
 
                 var plan = await ExamSetAllocationPlan.LoadAsync(context, shift.SessionId, ct);
+                if (plan.HasExposedAssignment(shift.Id))
+                    return Result<ExamShiftResponse>.Failure(ExamSetAllocationPlan.ExposedPaperAssigned);
                 if (!plan.IsValid)
                     return Result<ExamShiftResponse>.Failure(ExamSetAllocationPlan.InvalidDistribution);
 
@@ -258,7 +282,7 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
                         "CONFLICT: Ca thi phải đang diễn ra trước khi kết thúc.");
                 }
 
-                var closedAtUtc = DateTime.UtcNow;
+                var closedAtUtc = _clock.GetUtcNow().UtcDateTime;
                 if (await RecoveryGate.BlocksClose(context, shift.Id, ct, closedAtUtc))
                     return Result<ExamShiftResponse>.Failure("CONFLICT: Còn vé đang đồng bộ, chưa nộp xong hoặc có sự cố chưa xử lý. Kiểm tra danh sách nhận bài trước khi đóng ca.");
                 closeFinalization = await OfficialExamShiftCloseHelper.FinalizeInProgressTicketsAsync(
@@ -293,12 +317,24 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
                             context,
                             sessionInfo.SemesterId,
                             sessionInfo.CourseId,
-                            ct);
+                            ct,
+                            _clock);
                         if (semesterOpenError is not null)
                         {
                             return Result<ExamShiftResponse>.Failure(semesterOpenError);
                         }
                     }
+                }
+
+                if (request.CancelDueToSystemFault)
+                {
+                    return await CancelShiftDueToSystemFaultAsync(
+                        request,
+                        shift,
+                        oldStatus,
+                        oldIsExamPublished,
+                        trimmedReason!,
+                        ct);
                 }
 
                 var shiftTicketsQuery = context.StudentExamTickets.Where(t => t.ShiftId == shift.Id);
@@ -319,7 +355,7 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
 
                 if (hasProtectedActivity || hasSubmissions || hasAntiCheatLogs || hasAppeals)
                 {
-                    return Result<ExamShiftResponse>.Failure("CONFLICT: Ca thi đã có thí sinh điểm danh/đang thi, có ảnh xác minh, bài nộp, nhật ký giám sát, đơn phúc khảo hoặc vé đã khóa, không thể hủy.");
+                    return Result<ExamShiftResponse>.Failure("CONFLICT: Ca thi đã có thí sinh điểm danh/đang thi, có ảnh xác minh, bài nộp, nhật ký giám sát, đơn phúc khảo hoặc vé đã khóa, không thể hủy thường. Nếu phòng gặp sự cố diện rộng, hãy dùng chức năng hủy phòng do sự cố hệ thống.");
                 }
 
                 var scheduledTickets = await shiftTicketsQuery.ToListAsync(ct);
@@ -385,7 +421,7 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
                         revokedTicketIds = scheduledTickets.Select(t => t.Id).ToArray(),
                         updatedRequiredSetCount
                     }),
-                    CreatedAt = DateTime.UtcNow
+                    CreatedAt = _clock.GetUtcNow().UtcDateTime
                 });
 
                 await context.SaveChangesAsync(ct);
@@ -411,7 +447,8 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
                         isExamPublished = shift.IsExamPublished,
                         publishedAt = shift.PublishedAt,
                         autoSubmittedCount = closeFinalization.Value.AutoSubmittedCount,
-                        demotedToScheduledCount = closeFinalization.Value.DemotedToScheduledCount
+                        demotedToScheduledCount = closeFinalization.Value.DemotedToScheduledCount,
+                        forcedZeroUnstartedCount = closeFinalization.Value.ForcedZeroUnstartedCount
                     })
                     : JsonSerializer.Serialize(new { status = shift.Status, isExamPublished = shift.IsExamPublished, publishedAt = shift.PublishedAt }),
                 CreatedAt = DateTime.UtcNow
@@ -420,6 +457,416 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
             await context.SaveChangesAsync(ct);
 
             return Result<ExamShiftResponse>.Success(await BuildShiftResponseAsync(shift, ct));
+    }
+
+    public const string SystemFaultCancelledAuditAction = "OFFICIAL_EXAM_SHIFT_CANCELLED_SYSTEM_FAULT";
+    public const string ExposedExamSetAuditAction = "EXAM_SET_EXPOSED_ON_SYSTEM_FAULT_SHIFT";
+
+    private async Task<Result<ExamShiftResponse>> CancelShiftDueToSystemFaultAsync(
+        UpdateExamShiftStatusCommand request,
+        RealExamSessionShift shift,
+        string oldStatus,
+        bool oldIsExamPublished,
+        string trimmedReason,
+        CancellationToken ct)
+    {
+        var nowUtc = _clock.GetUtcNow().UtcDateTime;
+
+        var shiftTickets = await context.StudentExamTickets
+            .Include(t => t.LecturerAudit)
+            .Where(t => t.ShiftId == shift.Id)
+            .OrderBy(t => t.SeatNumber)
+            .ThenBy(t => t.Id)
+            .ToListAsync(ct);
+
+        var shiftTicketIds = shiftTickets.Select(t => t.Id).ToList();
+
+        if (shiftTickets.Any(t =>
+                t.IsLocked
+                || t.GradesPublishedAt.HasValue
+                || t.Status == ExamTicketStatus.Published
+                || t.LecturerAudit?.IsLocked == true))
+        {
+            return Result<ExamShiftResponse>.Failure(
+                "LOCKED: SHIFT_HAS_LOCKED_OR_PUBLISHED_TICKETS: Phòng thi đã có vé khóa điểm một chiều hoặc đã công bố điểm, tuyệt đối không thể hủy.");
+        }
+
+        if (shiftTicketIds.Count > 0
+            && await context.AppealRequests.AsNoTracking().AnyAsync(a => shiftTicketIds.Contains(a.TicketId), ct))
+        {
+            return Result<ExamShiftResponse>.Failure(
+                "CONFLICT: SHIFT_HAS_APPEALS: Phòng thi đã phát sinh đơn phúc khảo, không thể hủy.");
+        }
+
+        var submissions = shiftTicketIds.Count == 0
+            ? []
+            : await context.ExamQuestionSubmissions
+                .AsSplitQuery()
+                .Include(s => s.RecordingTakes)
+                .Include(s => s.GradingJob)
+                .Include(s => s.PronunciationAssessment)
+                .Include(s => s.AiEvaluations)
+                    .ThenInclude(e => e.Details)
+                .Where(s => shiftTicketIds.Contains(s.TicketId))
+                .ToListAsync(ct);
+
+        var incidents = shiftTicketIds.Count == 0
+            ? []
+            : await context.ExamRecoveryIncidents
+                .Where(i => shiftTicketIds.Contains(i.TicketId))
+                .ToListAsync(ct);
+
+        var challenges = shiftTicketIds.Count == 0
+            ? []
+            : await context.KioskEmergencyExitChallenges
+                .Where(c => shiftTicketIds.Contains(c.TicketId))
+                .ToListAsync(ct);
+
+        var antiCheatLogs = await context.ExamAntiCheatLogs
+            .Where(l => l.ShiftId == shift.Id || (shiftTicketIds.Count > 0 && shiftTicketIds.Contains(l.TicketId)))
+            .ToListAsync(ct);
+
+        var slotStates = shiftTicketIds.Count == 0
+            ? []
+            : await context.TicketSlotStates
+                .Where(s => shiftTicketIds.Contains(s.TicketId))
+                .ToListAsync(ct);
+
+        var sectionStates = shiftTicketIds.Count == 0
+            ? []
+            : await context.TicketSectionStates
+                .Where(s => shiftTicketIds.Contains(s.TicketId))
+                .ToListAsync(ct);
+
+        var unlockedAudits = shiftTickets
+            .Where(t => t.LecturerAudit is not null)
+            .Select(t => t.LecturerAudit!)
+            .ToList();
+        var unlockedAuditIds = unlockedAudits.Select(a => a.Id).ToList();
+        var auditDetails = unlockedAuditIds.Count == 0
+            ? []
+            : await context.LecturerAuditDetails
+                .Where(d => unlockedAuditIds.Contains(d.AuditId))
+                .ToListAsync(ct);
+
+        var candidateR2Keys = submissions
+            .Select(s => s.AudioObjectKey)
+            .Concat(submissions.SelectMany(s => s.RecordingTakes).Select(rt => rt.ObjectKey))
+            .Concat(shiftTickets.Select(t => t.AudioObjectKey))
+            .Concat(shiftTickets.Select(t => t.CheckInPhotoObjectKey))
+            .Where(k => !string.IsNullOrWhiteSpace(k))
+            .Select(k => k!.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        var existingQueuedKeys = candidateR2Keys.Count == 0
+            ? new HashSet<string>(StringComparer.Ordinal)
+            : (await context.PendingRecordingDeletions
+                .AsNoTracking()
+                .Where(p => candidateR2Keys.Contains(p.ObjectKey))
+                .Select(p => p.ObjectKey)
+                .ToListAsync(ct))
+                .ToHashSet(StringComparer.Ordinal);
+
+        var keysToEnqueue = candidateR2Keys
+            .Where(k => !existingQueuedKeys.Contains(k))
+            .ToList();
+
+        foreach (var key in keysToEnqueue)
+        {
+            context.PendingRecordingDeletions.Add(new PendingRecordingDeletion
+            {
+                Id = Guid.NewGuid(),
+                ObjectKey = key,
+                DeleteAfterUtc = nowUtc
+            });
+        }
+
+        var wasPaperExposed = oldIsExamPublished
+            || shift.PublishedAt.HasValue
+            || !string.Equals(oldStatus, ExamShiftWindow.Scheduled, StringComparison.OrdinalIgnoreCase)
+            || submissions.Count > 0
+            || shiftTickets.Any(t => t.Status != ExamTicketStatus.Scheduled || t.ExamStartedAt.HasValue || t.DeviceId != null);
+
+        var assignedSessionSetIds = shiftTickets
+            .Where(t => t.SessionSetId.HasValue)
+            .Select(t => t.SessionSetId!.Value)
+            .Distinct()
+            .ToList();
+
+        var sessionSetsById = assignedSessionSetIds.Count == 0
+            ? new Dictionary<Guid, OfficialExamSessionSet>()
+            : await context.OfficialExamSessionSets
+                .Include(ss => ss.ExamSet)
+                .Where(ss => assignedSessionSetIds.Contains(ss.Id))
+                .ToDictionaryAsync(ss => ss.Id, ct);
+
+        var exposedExamSetIds = wasPaperExposed
+            ? sessionSetsById.Values.Select(ss => ss.ExamSetId).Distinct().ToList()
+            : [];
+
+        var correlationIds = submissions.Select(s => s.Id).Concat(shiftTicketIds).ToList();
+        if (correlationIds.Count > 0)
+        {
+            var pendingDlqs = await context.DeadLetterQueues
+                .Where(d => d.Status == "pending"
+                    && d.CorrelationId.HasValue
+                    && correlationIds.Contains(d.CorrelationId.Value))
+                .ToListAsync(ct);
+
+            foreach (var dlq in pendingDlqs)
+            {
+                dlq.Status = "abandoned";
+                dlq.ResolvedByUserId = request.ActorUserId;
+                dlq.ResolvedAt = nowUtc;
+                dlq.ResolutionNotes = "Shift cancelled due to system fault.";
+            }
+        }
+
+        var submissionsByTicketId = submissions.ToLookup(s => s.TicketId);
+        var incidentsByTicketId = incidents.ToLookup(i => i.TicketId);
+        var ticketsSnapshot = shiftTickets.Select(t => new
+        {
+            t.Id,
+            t.StudentId,
+            t.CandidateId,
+            t.SeatNumber,
+            t.Status,
+            t.SessionSetId,
+            ExamSetId = t.SessionSetId.HasValue && sessionSetsById.TryGetValue(t.SessionSetId.Value, out var ss) ? (Guid?)ss.ExamSetId : null,
+            ExamSetCode = t.SessionSetId.HasValue && sessionSetsById.TryGetValue(t.SessionSetId.Value, out var ssCode) ? ssCode.ExamSet?.SetCode : null,
+            t.ExamCode,
+            t.DeviceId,
+            t.ExamStartedAt,
+            t.SubmittedAt,
+            t.AudioObjectKey,
+            t.CheckInPhotoObjectKey,
+            Submissions = submissionsByTicketId[t.Id].Select(s => new
+            {
+                s.Id,
+                s.ExamQuestionId,
+                s.QuestionItemId,
+                s.IsFollowUp,
+                s.FollowUpIndex,
+                s.AudioObjectKey,
+                s.AudioHashSha256,
+                s.TranscriptWhisper,
+                s.WrittenAnswerText,
+                s.AiScore,
+                s.FinalScore,
+                Takes = s.RecordingTakes.Select(rt => new { rt.TakeNumber, rt.ObjectKey }).ToList()
+            }).ToList(),
+            Incidents = incidentsByTicketId[t.Id].Select(i => new
+            {
+                i.Id,
+                i.Kind,
+                i.Status,
+                i.CompensationSeconds,
+                i.DetectedAt,
+                i.ReportedAt,
+                i.Reason
+            }).ToList()
+        }).ToList();
+
+        // Delete follow-up submissions first, then parent submissions (preserving self-referencing FK & follow-up check constraint on PG16).
+        var followUpSubmissions = submissions.Where(s => s.IsFollowUp).ToList();
+        if (followUpSubmissions.Count > 0)
+        {
+            context.ExamQuestionSubmissions.RemoveRange(followUpSubmissions);
+            await context.SaveChangesAsync(ct);
+        }
+
+        var parentSubmissions = submissions.Where(s => !s.IsFollowUp).ToList();
+        if (parentSubmissions.Count > 0)
+        {
+            context.ExamQuestionSubmissions.RemoveRange(parentSubmissions);
+            await context.SaveChangesAsync(ct);
+        }
+
+        if (auditDetails.Count > 0) context.LecturerAuditDetails.RemoveRange(auditDetails);
+        if (unlockedAudits.Count > 0)
+        {
+            foreach (var ticket in shiftTickets)
+            {
+                ticket.LecturerAudit = null;
+            }
+            context.LecturerAudits.RemoveRange(unlockedAudits);
+        }
+
+        if (incidents.Count > 0) context.ExamRecoveryIncidents.RemoveRange(incidents);
+        if (challenges.Count > 0) context.KioskEmergencyExitChallenges.RemoveRange(challenges);
+        if (antiCheatLogs.Count > 0) context.ExamAntiCheatLogs.RemoveRange(antiCheatLogs);
+        if (slotStates.Count > 0) context.TicketSlotStates.RemoveRange(slotStates);
+        if (sectionStates.Count > 0) context.TicketSectionStates.RemoveRange(sectionStates);
+        if (shiftTickets.Count > 0) context.StudentExamTickets.RemoveRange(shiftTickets);
+
+        shift.Status = ExamShiftWindow.Cancelled;
+        shift.IsExamPublished = false;
+        shift.PublishedAt = null;
+        shift.GradingFinalizedAt = null;
+
+        var revokedSessionSetIds = new List<Guid>();
+        var reopenedHandoverDemand = false;
+
+        if (wasPaperExposed && shift.SessionId != Guid.Empty && exposedExamSetIds.Count > 0)
+        {
+            var existingExposedStrings = await context.AuditLogs
+                .AsNoTracking()
+                .Where(a => a.EntityName == "official_exam_sessions"
+                    && a.EntityId == shift.SessionId
+                    && a.Action == ExposedExamSetAuditAction)
+                .Select(a => a.NewValues)
+                .ToListAsync(ct);
+            var alreadyLoggedExamSetIds = new HashSet<Guid>();
+            foreach (var rawValue in existingExposedStrings)
+            {
+                if (Guid.TryParse(rawValue, out var parsedExamSetId) && parsedExamSetId != Guid.Empty)
+                {
+                    alreadyLoggedExamSetIds.Add(parsedExamSetId);
+                }
+            }
+
+            foreach (var exposedExamSetId in exposedExamSetIds)
+            {
+                if (alreadyLoggedExamSetIds.Add(exposedExamSetId))
+                {
+                    context.AuditLogs.Add(new AuditLog
+                    {
+                        Id = Guid.NewGuid(),
+                        UserId = request.ActorUserId,
+                        Action = ExposedExamSetAuditAction,
+                        EntityName = "official_exam_sessions",
+                        EntityId = shift.SessionId,
+                        NewValues = exposedExamSetId.ToString(),
+                        CreatedAt = nowUtc
+                    });
+                }
+            }
+
+            var otherExposedTickets = await context.StudentExamTickets
+                .Include(t => t.Shift)
+                .Include(t => t.SessionSet)
+                .Where(t => t.ShiftId != shift.Id
+                    && t.Shift.SessionId == shift.SessionId
+                    && t.Shift.Status.ToLower() != ExamShiftWindow.Cancelled
+                    && t.SessionSetId.HasValue
+                    && exposedExamSetIds.Contains(t.SessionSet!.ExamSetId))
+                .ToListAsync(ct);
+
+            var sessionSetIdsStillUsedByOpenedShifts = new HashSet<Guid>();
+            foreach (var otherTicket in otherExposedTickets)
+            {
+                var otherShift = otherTicket.Shift;
+                var isOtherShiftStillPreOpen = !otherShift.IsExamPublished
+                    && !otherShift.PublishedAt.HasValue
+                    && string.Equals(otherShift.Status, ExamShiftWindow.Scheduled, StringComparison.OrdinalIgnoreCase);
+                if (isOtherShiftStillPreOpen)
+                {
+                    otherTicket.SessionSetId = null;
+                    otherTicket.SessionSet = null;
+                    otherTicket.ClearExamCodeForUnassignedPaper();
+                }
+                else if (otherTicket.SessionSetId.HasValue)
+                {
+                    sessionSetIdsStillUsedByOpenedShifts.Add(otherTicket.SessionSetId.Value);
+                }
+            }
+
+            var sessionSetsForExposedPapers = await context.OfficialExamSessionSets
+                .Where(ss => ss.SessionId == shift.SessionId
+                    && ss.RevokedAt == null
+                    && exposedExamSetIds.Contains(ss.ExamSetId))
+                .ToListAsync(ct);
+
+            foreach (var ss in sessionSetsForExposedPapers)
+            {
+                if (!sessionSetIdsStillUsedByOpenedShifts.Contains(ss.Id))
+                {
+                    var revokeTimestamp = nowUtc < ss.HandedOverAt ? ss.HandedOverAt : nowUtc;
+                    ss.RevokedAt = revokeTimestamp;
+                    ss.RevokedBy = request.ActorUserId;
+                    ss.RevokeReason = $"Thu hồi tự động do hủy phòng thi '{shift.RoomLab}' vì sự cố hệ thống: {trimmedReason}";
+                    revokedSessionSetIds.Add(ss.Id);
+                }
+            }
+
+            var trackedSession = await context.OfficialExamSessions
+                .Include(s => s.Course)
+                    .ThenInclude(c => c.AcademicProgram)
+                .FirstOrDefaultAsync(s => s.Id == shift.SessionId, ct);
+
+            if (trackedSession is not null && trackedSession.RequiredSetCount.HasValue)
+            {
+                var revokedSet = revokedSessionSetIds.ToHashSet();
+                var activeDeliveredAfterRevoke = await context.OfficialExamSessionSets
+                    .AsNoTracking()
+                    .CountAsync(ss => ss.SessionId == shift.SessionId
+                        && ss.RevokedAt == null
+                        && !revokedSet.Contains(ss.Id)
+                        && !exposedExamSetIds.Contains(ss.ExamSetId), ct);
+
+                if (activeDeliveredAfterRevoke < trackedSession.RequiredSetCount.Value && trackedSession.HandedOverAt.HasValue)
+                {
+                    trackedSession.HandedOverAt = null;
+                    trackedSession.HandedOverBy = null;
+                    reopenedHandoverDemand = true;
+
+                    var departmentHeadId = AcademicCourseOwnership.EffectiveDepartmentHead(trackedSession.Course);
+                    if (departmentHeadId.HasValue
+                        && departmentHeadId.Value != request.ActorUserId
+                        && await context.Users.AsNoTracking().AnyAsync(u => u.Id == departmentHeadId.Value && u.IsActive, ct))
+                    {
+                        var missingSets = trackedSession.RequiredSetCount.Value - activeDeliveredAfterRevoke;
+                        context.Notifications.Add(WorkflowNotificationFactory.Create(
+                            departmentHeadId.Value,
+                            WorkflowNotificationTypes.ExamPreparationRequested,
+                            $"Cần bàn giao bổ sung {missingSets} bộ đề {trackedSession.Course.Code}",
+                            $"Phòng thi '{shift.RoomLab}' ({trackedSession.Title}) bị hủy do sự cố hệ thống nên bộ đề cũ đã khóa chống lộ. Vui lòng bàn giao bổ sung {missingSets} bộ đề mới cho ca thi lại.",
+                            "official_exam_session",
+                            trackedSession.Id,
+                            new Dictionary<string, string?>
+                            {
+                                ["sessionId"] = trackedSession.Id.ToString(),
+                                ["courseCode"] = trackedSession.Course.Code
+                            }));
+                    }
+                }
+            }
+        }
+
+        context.AuditLogs.Add(new AuditLog
+        {
+            Id = Guid.NewGuid(),
+            UserId = request.ActorUserId,
+            Action = SystemFaultCancelledAuditAction,
+            EntityName = nameof(RealExamSessionShift),
+            EntityId = shift.Id,
+            OldValues = JsonSerializer.Serialize(new
+            {
+                status = oldStatus,
+                isExamPublished = oldIsExamPublished,
+                ticketCount = shiftTickets.Count
+            }),
+            NewValues = JsonSerializer.Serialize(new
+            {
+                status = shift.Status,
+                cancelDueToSystemFault = true,
+                reason = trimmedReason,
+                wasPaperExposed,
+                exposedExamSetIds,
+                revokedSessionSetIds,
+                reopenedHandoverDemand,
+                returnedCandidateCount = shiftTickets.Count,
+                queuedR2DeletionCount = keysToEnqueue.Count,
+                orphanedR2Keys = candidateR2Keys,
+                tickets = ticketsSnapshot
+            }),
+            CreatedAt = nowUtc
+        });
+
+        await context.SaveChangesAsync(ct);
+
+        return Result<ExamShiftResponse>.Success(await BuildShiftResponseAsync(shift, ct));
     }
 
     private async Task<ExamShiftResponse> BuildShiftResponseAsync(RealExamSessionShift shift, CancellationToken ct)
@@ -432,8 +879,7 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
             {
                 AssignedTicketsCount = g.Count(),
                 IsGradesPublished = g.Any(t => t.Status == ExamTicketStatus.Published),
-                GradesPublishedAt = g.Where(t => t.GradesPublishedAt != null).Max(t => t.GradesPublishedAt),
-                MaxCompensatedDeadline = g.Where(t => t.CompensatedSeconds > 0 && t.ExamDeadlineUtc != null).Max(t => t.ExamDeadlineUtc)
+                GradesPublishedAt = g.Where(t => t.GradesPublishedAt != null).Max(t => t.GradesPublishedAt)
             })
             .FirstOrDefaultAsync(ct);
 
@@ -484,8 +930,6 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
             GradingFinalizedAt: shift.GradingFinalizedAt,
             OriginalStartTime: shift.OriginalStartTime,
             OriginalEndTime: shift.OriginalEndTime,
-            ExtendedEndTime: ticketStats?.MaxCompensatedDeadline is DateTime maxDeadline && maxDeadline > shift.EndTime
-                ? maxDeadline
-                : shift.EndTime);
+            ExtendedEndTime: shift.EndTime);
     }
 }

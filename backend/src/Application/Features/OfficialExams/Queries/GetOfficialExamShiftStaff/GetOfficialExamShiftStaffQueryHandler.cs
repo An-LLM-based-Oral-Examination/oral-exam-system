@@ -39,6 +39,8 @@ public sealed class GetOfficialExamShiftStaffQueryHandler(IApplicationDbContext 
                 string.IsNullOrWhiteSpace(user.Email)
                     ? (user.Role == UserRole.Lecturer ? "Giảng viên coi thi" : "Giám thị coi thi")
                     : user.Email,
+                false,
+                0,
                 false))
             .ToListAsync(cancellationToken);
 
@@ -48,8 +50,94 @@ public sealed class GetOfficialExamShiftStaffQueryHandler(IApplicationDbContext 
         Guid? semesterId = request.SemesterId.HasValue && request.SemesterId.Value != Guid.Empty
             ? request.SemesterId.Value
             : null;
+        Guid? sessionId = request.SessionId.HasValue && request.SessionId.Value != Guid.Empty
+            ? request.SessionId.Value
+            : null;
+        Guid? shiftId = request.ShiftId.HasValue && request.ShiftId.Value != Guid.Empty
+            ? request.ShiftId.Value
+            : null;
 
-        var examiners = await ResolveExaminersAsync(courseId, semesterId, cancellationToken);
+        if (shiftId.HasValue)
+        {
+            var shiftMeta = await context.RealExamSessionShifts
+                .AsNoTracking()
+                .Where(s => s.Id == shiftId.Value)
+                .Select(s => new
+                {
+                    s.Id,
+                    s.SessionId,
+                    CourseId = s.Session != null ? (Guid?)s.Session.CourseId : null,
+                    SessionSemesterId = s.Session != null ? (Guid?)s.Session.SemesterId : null,
+                    CourseSemesterId = s.Session != null && s.Session.Course != null ? (Guid?)s.Session.Course.SemesterId : null
+                })
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (shiftMeta is null)
+            {
+                return Result<OfficialExamShiftStaffResponse>.Failure($"NOT_FOUND: {OfficialExamErrors.ShiftNotFound}");
+            }
+
+            if (!sessionId.HasValue && shiftMeta.SessionId != Guid.Empty)
+            {
+                sessionId = shiftMeta.SessionId;
+            }
+
+            if (!courseId.HasValue && shiftMeta.CourseId.HasValue && shiftMeta.CourseId.Value != Guid.Empty)
+            {
+                courseId = shiftMeta.CourseId.Value;
+            }
+
+            if (!semesterId.HasValue)
+            {
+                if (shiftMeta.SessionSemesterId.HasValue && shiftMeta.SessionSemesterId.Value != Guid.Empty)
+                {
+                    semesterId = shiftMeta.SessionSemesterId.Value;
+                }
+                else if (shiftMeta.CourseSemesterId.HasValue && shiftMeta.CourseSemesterId.Value != Guid.Empty)
+                {
+                    semesterId = shiftMeta.CourseSemesterId.Value;
+                }
+            }
+        }
+
+        if (sessionId.HasValue && (!courseId.HasValue || !semesterId.HasValue || !shiftId.HasValue))
+        {
+            var sessionMeta = await context.OfficialExamSessions
+                .AsNoTracking()
+                .Where(s => s.Id == sessionId.Value)
+                .Select(s => new
+                {
+                    s.Id,
+                    s.CourseId,
+                    s.SemesterId,
+                    CourseSemesterId = s.Course != null ? (Guid?)s.Course.SemesterId : null
+                })
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (sessionMeta is null)
+            {
+                return Result<OfficialExamShiftStaffResponse>.Failure($"NOT_FOUND: {OfficialExamErrors.SessionNotFound}");
+            }
+
+            if (!courseId.HasValue && sessionMeta.CourseId != Guid.Empty)
+            {
+                courseId = sessionMeta.CourseId;
+            }
+
+            if (!semesterId.HasValue)
+            {
+                if (sessionMeta.SemesterId != Guid.Empty)
+                {
+                    semesterId = sessionMeta.SemesterId;
+                }
+                else if (sessionMeta.CourseSemesterId.HasValue && sessionMeta.CourseSemesterId.Value != Guid.Empty)
+                {
+                    semesterId = sessionMeta.CourseSemesterId.Value;
+                }
+            }
+        }
+
+        var examiners = await ResolveExaminersAsync(courseId, semesterId, sessionId, shiftId, cancellationToken);
         if (!examiners.IsSuccess)
         {
             return Result<OfficialExamShiftStaffResponse>.Failure(examiners.Error);
@@ -62,6 +150,8 @@ public sealed class GetOfficialExamShiftStaffQueryHandler(IApplicationDbContext 
     private async Task<Result<IReadOnlyList<OfficialExamShiftStaffMemberDto>>> ResolveExaminersAsync(
         Guid? courseId,
         Guid? semesterId,
+        Guid? sessionId,
+        Guid? shiftId,
         CancellationToken cancellationToken)
     {
         if (!courseId.HasValue)
@@ -78,6 +168,8 @@ public sealed class GetOfficialExamShiftStaffQueryHandler(IApplicationDbContext 
                     user.Username,
                     user.Role,
                     string.IsNullOrWhiteSpace(user.Email) ? "Giảng viên" : user.Email,
+                    false,
+                    0,
                     false))
                 .ToListAsync(cancellationToken);
 
@@ -91,6 +183,7 @@ public sealed class GetOfficialExamShiftStaffQueryHandler(IApplicationDbContext 
             {
                 item.Id,
                 item.Code,
+                item.SemesterId,
                 item.AcademicProgramId,
                 ProgramCode = item.AcademicProgram != null ? item.AcademicProgram.Code : null
             })
@@ -121,7 +214,7 @@ public sealed class GetOfficialExamShiftStaffQueryHandler(IApplicationDbContext 
                 cls.CourseId == course.Id
                 && cls.IsActive
                 && cls.LecturerId.HasValue
-                && (!semesterId.HasValue || cls.SemesterId == semesterId.Value)
+                && (!semesterId.HasValue || cls.SemesterId == Guid.Empty || cls.SemesterId == semesterId.Value)
                 && (cls.CourseOffering == null
                     || (cls.CourseOffering.IsEnabled
                         && (!semesterId.HasValue || cls.CourseOffering.SemesterId == semesterId.Value))))
@@ -164,7 +257,7 @@ public sealed class GetOfficialExamShiftStaffQueryHandler(IApplicationDbContext 
                         cls.IsActive
                         && cls.LecturerId.HasValue
                         && programCourseIds.Contains(cls.CourseId)
-                        && (!semesterId.HasValue || cls.SemesterId == semesterId.Value)
+                        && (!semesterId.HasValue || cls.SemesterId == Guid.Empty || cls.SemesterId == semesterId.Value)
                         && (cls.CourseOffering == null
                             || (cls.CourseOffering.IsEnabled
                                 && (!semesterId.HasValue || cls.CourseOffering.SemesterId == semesterId.Value))))
@@ -200,47 +293,107 @@ public sealed class GetOfficialExamShiftStaffQueryHandler(IApplicationDbContext 
                 .Select(user => new { user.Id, user.FullName, user.Email, user.Username, user.Role })
                 .ToListAsync(cancellationToken);
 
-        var result = new List<OfficialExamShiftStaffMemberDto>();
-        var addedIds = new HashSet<Guid>();
-
-        void AddGroup(
-            IEnumerable<Guid> ids,
-            bool isCourseAssigned,
-            string fallbackLabel)
+        var targetStudentIds = new HashSet<Guid>();
+        if (shiftId.HasValue)
         {
-            var groupUsers = scopedUsers
-                .Where(u =>
-                    ids.Contains(u.Id)
-                    && !addedIds.Contains(u.Id)
-                    && u.Role == UserRole.Lecturer)
-                .OrderBy(u => u.FullName, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(u => u.Email, StringComparer.OrdinalIgnoreCase);
+            var shiftTicketStudents = await context.StudentExamTickets
+                .AsNoTracking()
+                .Where(t => t.ShiftId == shiftId.Value)
+                .Select(t => t.StudentId)
+                .Distinct()
+                .ToListAsync(cancellationToken);
 
-            foreach (var user in groupUsers)
+            foreach (var studentId in shiftTicketStudents)
             {
-                addedIds.Add(user.Id);
-                var detail = string.IsNullOrWhiteSpace(user.Email)
+                if (studentId != Guid.Empty)
+                {
+                    targetStudentIds.Add(studentId);
+                }
+            }
+        }
+
+        if (targetStudentIds.Count == 0 && sessionId.HasValue)
+        {
+            var sessionCandidateStudents = await context.OfficialExamCandidates
+                .AsNoTracking()
+                .Where(c => c.SessionId == sessionId.Value)
+                .Select(c => c.StudentId)
+                .Distinct()
+                .ToListAsync(cancellationToken);
+
+            foreach (var studentId in sessionCandidateStudents)
+            {
+                if (studentId != Guid.Empty)
+                {
+                    targetStudentIds.Add(studentId);
+                }
+            }
+        }
+
+        var overlapCountByLecturer = new Dictionary<Guid, int>();
+        if (targetStudentIds.Count > 0 && scopedUsers.Count > 0)
+        {
+            var effectiveSemesterId = semesterId
+                ?? (course.SemesterId != Guid.Empty ? course.SemesterId : (Guid?)null);
+            var activeLecturerIds = scopedUsers.Select(u => u.Id).ToList();
+
+            var overlapRows = await (
+                from enrollment in context.ClassEnrollments.AsNoTracking()
+                join cls in context.Classes.AsNoTracking() on enrollment.ClassId equals cls.Id
+                where cls.CourseId == course.Id
+                    && cls.IsActive
+                    && cls.LecturerId.HasValue
+                    && activeLecturerIds.Contains(cls.LecturerId.Value)
+                    && (!effectiveSemesterId.HasValue || cls.SemesterId == Guid.Empty || cls.SemesterId == effectiveSemesterId.Value)
+                    && enrollment.Status == "enrolled"
+                    && targetStudentIds.Contains(enrollment.StudentId)
+                select new { LecturerId = cls.LecturerId!.Value, enrollment.StudentId })
+                .Distinct()
+                .ToListAsync(cancellationToken);
+
+            overlapCountByLecturer = overlapRows
+                .GroupBy(x => x.LecturerId)
+                .ToDictionary(g => g.Key, g => g.Select(x => x.StudentId).Distinct().Count());
+        }
+
+        var programLabel = !string.IsNullOrWhiteSpace(course.ProgramCode)
+            ? $"GV ngành {course.ProgramCode}"
+            : "GV cùng ngành";
+
+        var result = scopedUsers
+            .Where(u => u.Role == UserRole.Lecturer)
+            .GroupBy(u => u.Id)
+            .Select(g => g.First())
+            .Select(user =>
+            {
+                var isCourseAssigned = courseAssignedIds.Contains(user.Id);
+                var fallbackLabel = isCourseAssigned ? $"GV môn {course.Code}" : programLabel;
+                var overlapCount = overlapCountByLecturer.GetValueOrDefault(user.Id, 0);
+                var hasOverlap = overlapCount > 0;
+                var baseDetail = string.IsNullOrWhiteSpace(user.Email)
                     ? fallbackLabel
                     : $"{fallbackLabel} · {user.Email}";
-                result.Add(new OfficialExamShiftStaffMemberDto(
+                var detail = hasOverlap
+                    ? $"{baseDetail} · Trùng lớp dạy ({overlapCount} SV)"
+                    : baseDetail;
+
+                return new OfficialExamShiftStaffMemberDto(
                     user.Id,
                     user.FullName,
                     user.Email,
                     user.Username,
                     user.Role,
                     detail,
-                    isCourseAssigned));
-            }
-        }
-
-        // Nhóm 1: Giảng viên được phân công hoặc đang đứng lớp đúng môn học.
-        AddGroup(courseAssignedIds, isCourseAssigned: true, $"GV môn {course.Code}");
-
-        // Nhóm 2: Giảng viên cùng chương trình đào tạo / bộ môn.
-        var programLabel = !string.IsNullOrWhiteSpace(course.ProgramCode)
-            ? $"GV ngành {course.ProgramCode}"
-            : "GV cùng ngành";
-        AddGroup(sameProgramLecturerIds, isCourseAssigned: false, programLabel);
+                    isCourseAssigned,
+                    overlapCount,
+                    hasOverlap);
+            })
+            .OrderBy(item => item.TeachingClassOverlapCount == 0 ? 0 : 1)
+            .ThenBy(item => item.IsCourseAssigned ? 0 : 1)
+            .ThenBy(item => item.TeachingClassOverlapCount)
+            .ThenBy(item => item.FullName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(item => item.Email ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
         return Result<IReadOnlyList<OfficialExamShiftStaffMemberDto>>.Success(result);
     }

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
@@ -14,6 +15,7 @@ using OralExamination.Application.Features.QuestionBank.Commands.CreateDraftQues
 using OralExamination.Application.Features.QuestionBank.Commands.MutateQuestion;
 using OralExamination.Application.Features.QuestionBank.Commands.GenerateQuestionsFromClo;
 using OralExamination.Application.Features.QuestionBank.Commands.ReviewQuestionDecision;
+using OralExamination.Application.Features.QuestionBank.Commands.TranscribeStimulusAudio;
 using OralExamination.Application.Features.QuestionBank.Commands.UploadQuestionAudio;
 using OralExamination.Application.Features.QuestionBank.Commands.UploadQuestionImage;
 using OralExamination.Application.Features.QuestionBank.DTOs;
@@ -268,30 +270,115 @@ public class QuestionsController : ControllerBase
     }
 
     /// <summary>
-    /// Giảng viên hoặc Trưởng Bộ Môn kích hoạt AI sinh câu hỏi từ Chuẩn đầu ra môn học (course_clos 3NF) (MF-03).
+    /// Gỡ băng tệp âm thanh ngữ liệu đã tải lên kho R2 riêng tư bằng STT nội bộ (không gọi Azure Speech PA1) (CT-2).
+    /// </summary>
+    [HttpPost("transcribe-stimulus-audio")]
+    [Authorize(Roles = "lecturer,department_head")]
+    [ProducesResponseType(typeof(TranscribeStimulusAudioResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status413PayloadTooLarge)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> TranscribeStimulusAudio(
+        [FromBody] TranscribeStimulusAudioRequestDto? request,
+        CancellationToken cancellationToken = default)
+    {
+        var currentUserId = GetCurrentUserId();
+        if (currentUserId == Guid.Empty)
+        {
+            return Unauthorized();
+        }
+
+        if (request is null)
+        {
+            return QuestionProblem(
+                StatusCodes.Status422UnprocessableEntity,
+                "VALIDATION: INVALID_REQUEST: Dữ liệu yêu cầu không được để trống.");
+        }
+
+        var role = User?.IsInRole("department_head") == true
+            ? "department_head"
+            : User?.IsInRole("lecturer") == true
+                ? "lecturer"
+                : string.Empty;
+
+        var command = new TranscribeStimulusAudioCommand(
+            request.CourseId,
+            currentUserId,
+            role,
+            request.AudioObjectKey ?? string.Empty);
+
+        var result = await _sender.Send(command, cancellationToken);
+        if (!result.IsSuccess)
+        {
+            return MapQuestionError(result.Error, StatusCodes.Status400BadRequest);
+        }
+
+        return Ok(result.Value);
+    }
+
+    /// <summary>
+    /// Giảng viên hoặc Trưởng Bộ Môn kích hoạt AI sinh câu hỏi từ Chuẩn đầu ra môn học (course_clos 3NF) hoặc học liệu nguồn (MF-03 / CT-2).
     /// Quét phát hiện cờ trùng lặp isFlagged tự động và chuẩn hóa Barem Rubric 10.0đ.
     /// </summary>
     [HttpPost("generate-from-clo")]
     [HttpPost("generate-from-flm")] // Route tương thích ngược cho client cũ
     [Authorize(Roles = "lecturer,department_head")]
-    public async Task<IActionResult> GenerateFromClo([FromBody] GenerateQuestionsFromCloRequestDto request)
+    public async Task<IActionResult> GenerateFromClo(
+        [FromBody] GenerateQuestionsFromCloRequestDto request,
+        CancellationToken cancellationToken = default)
     {
         var currentUserId = GetCurrentUserId();
         if (currentUserId == Guid.Empty) return Unauthorized();
         var requesterId = currentUserId;
 
+        var combinedTopics = new List<string>();
+        if (!string.IsNullOrWhiteSpace(request.Topic))
+        {
+            combinedTopics.Add(request.Topic.Trim());
+        }
+
+        if (request.Topics is { Count: > 0 })
+        {
+            if (request.Topics.Count > GenerateQuestionsFromCloCommandHandler.MaxTopicsCount)
+            {
+                return QuestionProblem(
+                    StatusCodes.Status422UnprocessableEntity,
+                    $"VALIDATION: TOPICS_LIMIT_EXCEEDED: Tối đa {GenerateQuestionsFromCloCommandHandler.MaxTopicsCount} chủ đề và mỗi chủ đề không vượt quá {GenerateQuestionsFromCloCommandHandler.MaxTopicLength} ký tự.");
+            }
+
+            foreach (var topic in request.Topics)
+            {
+                if (!string.IsNullOrWhiteSpace(topic) &&
+                    !combinedTopics.Contains(topic.Trim(), StringComparer.OrdinalIgnoreCase))
+                {
+                    combinedTopics.Add(topic.Trim());
+                }
+            }
+        }
+
         var command = new GenerateQuestionsFromCloCommand(
             request.CourseId,
             requesterId,
             request.SelectedCloCodes,
-            request.Topics ?? [],
+            combinedTopics,
             request.NumberOfQuestions,
             request.UsageScope,
             request.TargetBloomLevels,
-            request.DifficultyDistribution
+            request.DifficultyDistribution,
+            request.TargetBank,
+            request.QuestionTypeId,
+            request.CefrLevel,
+            request.SubItemCount,
+            request.SourcePassage,
+            request.AudioObjectKey,
+            request.VerifiedTranscript,
+            request.ImageObjectKey
         );
 
-        var result = await _sender.Send(command);
+        var result = await _sender.Send(command, cancellationToken);
         if (!result.IsSuccess)
         {
             return MapQuestionError(result.Error, StatusCodes.Status400BadRequest);
@@ -545,6 +632,7 @@ public class QuestionsController : ControllerBase
 
             if (result.Error.StartsWith("INVARIANT:", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.StartsWith("VALIDATION:", StringComparison.OrdinalIgnoreCase) ||
+                result.Error.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("không thể phê duyệt", StringComparison.OrdinalIgnoreCase))
             {
                 return QuestionProblem(422, result.Error);
@@ -672,7 +760,16 @@ public class QuestionsController : ControllerBase
                 ? StatusCodes.Status404NotFound
                 : normalizedError.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase)
                     ? StatusCodes.Status409Conflict
-                    : defaultStatus;
+                    : normalizedError.StartsWith("PAYLOAD_TOO_LARGE:", StringComparison.OrdinalIgnoreCase)
+                        ? StatusCodes.Status413PayloadTooLarge
+                        : normalizedError.StartsWith("VALIDATION:", StringComparison.OrdinalIgnoreCase)
+                          || normalizedError.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase)
+                          || normalizedError.StartsWith("INVARIANT:", StringComparison.OrdinalIgnoreCase)
+                            ? StatusCodes.Status422UnprocessableEntity
+                            : normalizedError.StartsWith("STORAGE_UNAVAILABLE:", StringComparison.OrdinalIgnoreCase)
+                              || normalizedError.StartsWith("SERVICE_UNAVAILABLE:", StringComparison.OrdinalIgnoreCase)
+                                ? StatusCodes.Status503ServiceUnavailable
+                                : defaultStatus;
         return QuestionProblem(status, normalizedError);
     }
 

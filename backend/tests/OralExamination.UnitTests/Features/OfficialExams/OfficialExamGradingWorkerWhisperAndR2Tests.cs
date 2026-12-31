@@ -527,4 +527,244 @@ public sealed class OfficialExamGradingWorkerWhisperAndR2Tests
             saved.IsSuspicious.Should().BeTrue();
         }
     }
+
+    [Fact]
+    public async Task Worker_Pen401SingleWordEmptyWhisperRecoveredByAzure_ForcesRequiresPronunciationReview_EvenWhenAutoApproveEnabled()
+    {
+        var hash = new string('f', 64);
+        var audioKey = "official-exams/s1/t1/01_SE174001_Q01_ITEM1.webm";
+
+        var storageMock = new Mock<IStorageService>();
+        storageMock.Setup(s => s.VerifySha256Async(audioKey, hash, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        storageMock.Setup(s => s.OpenReadStreamAsync(audioKey, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new MemoryStream(Encoding.UTF8.GetBytes("short-word-audio")));
+
+        var emptyWhisperStt = new Mock<ISpeechToTextService>();
+        emptyWhisperStt.Setup(s => s.TranscribeDetailedAsync(It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SpeechTranscriptionResult("", "", "CloudflareWhisper", false, null, 0.0));
+
+        var pronunciationMock = new Mock<IPronunciationAssessmentService>();
+        pronunciationMock.Setup(p => p.IsEnabledForCourse(It.IsAny<string?>())).Returns(true);
+        pronunciationMock.Setup(p => p.IsEnabledForCourse(It.IsAny<string?>(), It.IsAny<string?>())).Returns(true);
+        pronunciationMock.Setup(p => p.AssessDetailedAsync(It.IsAny<PronunciationAssessmentRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PronunciationAssessmentOutcome(
+                Snapshot: new PronunciationAssessmentSnapshot(
+                    Provider: "azure_speech",
+                    AssessmentMode: "SCRIPTED",
+                    Locale: "en-US",
+                    AccuracyScore: 93m,
+                    FluencyScore: 90m,
+                    ProsodyScore: 89m,
+                    CompletenessScore: 100m,
+                    PronunciationScore: 92m,
+                    SpeechRateWpm: 110m,
+                    PauseCount: 0,
+                    MispronouncedWordCount: 0,
+                    OmissionCount: 0,
+                    Words:
+                    [
+                        new PronunciationWordDetail("customs", 120, 420, 93m, "None", null, SuspectedMissingEnding: false)
+                    ],
+                    AssessedAtUtc: DateTime.UtcNow),
+                FailureKind: PronunciationAssessmentFailureKind.None,
+                FailureReason: null));
+
+        var unusedGrader = new Mock<IAiGradingService>(MockBehavior.Strict);
+
+        var dbName = Guid.NewGuid().ToString();
+        var services = new ServiceCollection();
+        services.AddDbContext<OralExamDbContext>(opt => opt.UseInMemoryDatabase(dbName));
+        services.AddSingleton(unusedGrader.Object);
+        services.AddSingleton(storageMock.Object);
+        services.AddSingleton(emptyWhisperStt.Object);
+        services.AddSingleton(pronunciationMock.Object);
+
+        using var provider = services.BuildServiceProvider();
+        var seedContext = provider.GetRequiredService<OralExamDbContext>();
+
+        var student = new User { Id = Guid.NewGuid(), Email = "sv.pen@fpt.edu.vn", StudentCode = "SE174099", FullName = "SV PEN", Role = UserRole.Student, IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var course = new Course { Id = Guid.NewGuid(), SemesterId = semester.Id, Code = "PEN401", Name = "English 4", Credits = 3, IsActive = true };
+        var questionType = new CourseQuestionType
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            Code = "PART1_CLOZE",
+            Name = "Part 1 Cloze Read Aloud",
+            ArchetypeCode = QuestionArchetype.OralClozeReadAloud,
+            DisplayOrder = 1,
+            IsActive = true,
+            CreatedBy = student.Id
+        };
+        var structure = new ExamStructure
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            CreatedBy = student.Id,
+            Name = "PEN Blueprint",
+            StructureKind = ExamStructureKind.Official,
+            TotalQuestions = 1,
+            MediumCount = 1,
+            DurationMinutes = 5,
+            IsActive = true
+        };
+        var section = new ExamStructureSection
+        {
+            Id = Guid.NewGuid(),
+            StructureId = structure.Id,
+            OrderIndex = 1,
+            Title = "Part 1",
+            DurationMinutes = 5
+        };
+        var slot = new ExamStructureSlot
+        {
+            Id = Guid.NewGuid(),
+            SectionId = section.Id,
+            StructureId = structure.Id,
+            SlotOrderInSection = 1,
+            GlobalOrderIndex = 1,
+            QuestionTypeId = questionType.Id,
+            Difficulty = "medium",
+            MaxPoints = 10.00m,
+            InputMode = ExamInputMode.VoiceOnly,
+            GradingMode = SlotGradingMode.TranscriptRubric,
+            ItemGroupsJson = """[{"name":"Text A","itemCount":1,"passageCount":1,"autoApproveClearMatches":true,"fullCreditAccuracyThreshold":70}]"""
+        };
+        var session = new OfficialExamSession
+        {
+            Id = Guid.NewGuid(),
+            SemesterId = semester.Id,
+            CourseId = course.Id,
+            ExamStructureId = structure.Id,
+            Title = "FE PEN401",
+            ExamDate = new DateOnly(2026, 12, 28)
+        };
+        var shift = new RealExamSessionShift
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            ShiftName = "Ca 1",
+            RoomLab = "Lab 2",
+            StartTime = DateTime.UtcNow.AddHours(-1),
+            EndTime = DateTime.UtcNow.AddHours(1),
+            Status = ExamShiftWindow.InProgress
+        };
+        var rubric = new Rubric { Id = Guid.NewGuid(), CourseId = course.Id, Name = "Cloze Rubric", TotalMaxScore = 10m };
+        var criterion = new RubricCriterion { Id = Guid.NewGuid(), RubricId = rubric.Id, CriterionName = "Word Accuracy", MaxScore = 10m, Weight = 1m, OrderIndex = 1 };
+        var question = new ExamQuestion
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            QuestionTypeId = questionType.Id,
+            RubricId = rubric.Id,
+            Title = "Cloze 1",
+            Content = "Learn about local [1:cus____] before you go.",
+            SampleAnswer = new string('c', 60),
+            ApprovalStatus = "APPROVED",
+            IsActive = true
+        };
+        var questionItem = new ExamQuestionItem
+        {
+            Id = Guid.NewGuid(),
+            ExamQuestionId = question.Id,
+            OrderIndex = 1,
+            PromptText = "customs",
+            ExpectedAnswer = "customs",
+            InternalWeight = 1m
+        };
+        var examSet = new ExamSet
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            StructureId = structure.Id,
+            SetCode = "SET-PEN-01",
+            Status = ExamSetStatus.Official,
+            IsActive = true
+        };
+        var sessionSet = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            SemesterId = semester.Id,
+            CourseId = course.Id,
+            ExamSetId = examSet.Id,
+            StructureId = structure.Id,
+            SourceType = SessionSetSourceType.FromBank,
+            HandedOverBy = student.Id,
+            HandedOverAt = DateTime.UtcNow.AddHours(-2)
+        };
+        var candidate = new OfficialExamCandidate
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            StudentId = student.Id,
+            ImportedBy = student.Id
+        };
+        var ticket = new StudentExamTicket
+        {
+            Id = Guid.NewGuid(),
+            ShiftId = shift.Id,
+            StudentId = student.Id,
+            CandidateId = candidate.Id,
+            SessionSetId = sessionSet.Id,
+            SeatNumber = 1,
+            Status = ExamTicketStatus.Submitted
+        };
+        var submission = new ExamQuestionSubmission
+        {
+            Id = Guid.NewGuid(),
+            TicketId = ticket.Id,
+            ExamQuestionId = question.Id,
+            QuestionItemId = questionItem.Id,
+            IsFollowUp = false,
+            FollowUpIndex = 0,
+            TranscriptWhisper = "",
+            AudioObjectKey = audioKey,
+            AudioR2Url = audioKey,
+            AudioHashSha256 = hash,
+            RecordingCount = 1,
+            GradingStatus = "pending"
+        };
+        var job = new GradingJob
+        {
+            Id = Guid.NewGuid(),
+            SubmissionId = submission.Id,
+            Status = "pending",
+            AttemptCount = 0,
+            CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow
+        };
+
+        seedContext.AddRange(
+            student, semester, course, questionType, structure, section, slot,
+            session, shift, rubric, criterion, question, questionItem, examSet,
+            new ExamSetQuestion
+            {
+                Id = Guid.NewGuid(),
+                ExamSetId = examSet.Id,
+                StructureSlotId = slot.Id,
+                ExamQuestionId = question.Id,
+                OrderIndex = 1
+            },
+            sessionSet, candidate, ticket, submission, job);
+        await seedContext.SaveChangesAsync();
+
+        var worker = new OfficialExamGradingWorker(
+            Mock.Of<IOfficialExamGradingQueue>(),
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<OfficialExamGradingWorker>.Instance);
+
+        await worker.ProcessAsync(new OfficialExamGradingTask(job.Id, submission.Id), CancellationToken.None);
+
+        using var verifyScope = provider.CreateScope();
+        var db = verifyScope.ServiceProvider.GetRequiredService<OralExamDbContext>();
+        var saved = await db.ExamQuestionSubmissions.AsNoTracking().SingleAsync(s => s.Id == submission.Id);
+        var eval = await db.AiEvaluations.AsNoTracking().SingleAsync(e => e.ExamSubmissionId == submission.Id);
+
+        saved.GradingStatus.Should().Be("ai_graded");
+        saved.TranscriptWhisper.Should().Be("customs");
+        saved.AiScore.Should().Be(10m);
+        saved.RequiresPronunciationReview.Should().BeTrue("Whisper returned empty so Azure-recovered single-word transcript must never auto-approve");
+        eval.Feedback.Should().Contain("Azure Speech").And.NotContain("đạt ngưỡng tự duyệt");
+    }
 }

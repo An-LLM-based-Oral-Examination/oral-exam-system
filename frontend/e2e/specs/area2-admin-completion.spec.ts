@@ -383,17 +383,17 @@ test.describe('Area 2 — Admin Portal Completion (R1–R5 & Academic Programs)'
     await page.goto('/admin/audit-logs', { waitUntil: 'domcontentloaded' })
     await page.getByRole('button', { name: 'Hành động', exact: true }).click()
 
-    for (const expectedAction of [
-      'USER_UPDATED',
-      'ACADEMIC_PROGRAM_CREATED',
-      'ACADEMIC_PROGRAM_UPDATED',
-      'ACADEMIC_PROGRAM_DEPARTMENT_HEAD_ASSIGNED',
-      'SEMESTER_COURSE_OFFERINGS_SYNCED',
+    for (const expectedActionLabel of [
+      'Cập nhật hồ sơ tài khoản',
+      'Tạo chương trình ĐT',
+      'Cập nhật chương trình ĐT',
+      'Gán Trưởng BM ngành',
+      'Đồng bộ môn mở theo kỳ',
     ]) {
-      await expect(page.getByRole('option', { name: new RegExp(expectedAction) })).toBeVisible()
+      await expect(page.getByRole('option', { name: expectedActionLabel, exact: true })).toBeVisible()
     }
 
-    await page.getByRole('option', { name: /USER_UPDATED/ }).click()
+    await page.getByRole('option', { name: 'Cập nhật hồ sơ tài khoản', exact: true }).click()
     await expect(page).toHaveURL(/action=USER_UPDATED/)
     if (!isLiveApiMode()) {
       await expect(page.getByText('Cập nhật hồ sơ tài khoản', { exact: true }).first()).toBeVisible()

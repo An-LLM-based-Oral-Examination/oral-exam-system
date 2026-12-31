@@ -208,5 +208,73 @@ public class CourseClosTests
         deleteResult.IsSuccess.Should().BeTrue();
         var remaining = await context.CourseClos.FirstOrDefaultAsync(c => c.Id == clo.Id);
         remaining.Should().BeNull();
+
+        var cloAudits = await context.AuditLogs
+            .Where(a => a.EntityName == "course_clos" && a.EntityId == clo.Id)
+            .Select(a => a.Action)
+            .ToListAsync();
+        cloAudits.Should().Contain(["COURSE_CLO_UPDATED", "COURSE_CLO_DELETED"]);
+    }
+
+    [Fact(DisplayName = "CLO-06: Admin có định danh ghi đúng AuditLog.UserId khi tạo/sửa/xóa CLO và bị chặn 403 nếu tài khoản Admin đã bị khóa")]
+    public async Task AdminWithActorId_RecordsAuditUserId_And_InactiveAdmin_IsRejected()
+    {
+        await using var context = CreateDbContext();
+        var activeAdmin = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "admin.clo@fpt.edu.vn",
+            FullName = "Admin CLO",
+            Role = UserRole.Admin,
+            IsActive = true
+        };
+        var lockedAdmin = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "admin.locked@fpt.edu.vn",
+            FullName = "Locked Admin",
+            Role = UserRole.Admin,
+            IsActive = false
+        };
+        var course = new Course
+        {
+            Id = Guid.NewGuid(),
+            Code = "SWP391",
+            Name = "Software Development Project",
+            IsActive = true
+        };
+        context.Users.AddRange(activeAdmin, lockedAdmin);
+        context.Courses.Add(course);
+        await context.SaveChangesAsync();
+
+        var createHandler = new CreateCourseCloCommandHandler(context);
+        var blockedCreate = await createHandler.Handle(
+            new CreateCourseCloCommand(course.Id, "CLO1", "Mô tả", BloomLevel.Apply, 1, $"{UserRole.Admin}:{lockedAdmin.Id}"),
+            CancellationToken.None);
+        blockedCreate.IsSuccess.Should().BeFalse();
+        blockedCreate.Error.Should().StartWith("FORBIDDEN:");
+
+        var created = await createHandler.Handle(
+            new CreateCourseCloCommand(course.Id, "CLO1", "Mô tả", BloomLevel.Apply, 1, $"{UserRole.Admin}:{activeAdmin.Id}"),
+            CancellationToken.None);
+        created.IsSuccess.Should().BeTrue();
+
+        var updated = await new UpdateCourseCloCommandHandler(context).Handle(
+            new UpdateCourseCloCommand(course.Id, created.Value.Id, "CLO1", "Mô tả mới", BloomLevel.Analyze, 1, true, $"{UserRole.Admin}:{activeAdmin.Id}"),
+            CancellationToken.None);
+        updated.IsSuccess.Should().BeTrue();
+
+        var deleted = await new DeleteCourseCloCommandHandler(context).Handle(
+            new DeleteCourseCloCommand(course.Id, created.Value.Id, $"{UserRole.Admin}:{activeAdmin.Id}"),
+            CancellationToken.None);
+        deleted.IsSuccess.Should().BeTrue();
+
+        var adminLogs = await context.AuditLogs
+            .Where(a => a.EntityName == "course_clos" && a.EntityId == created.Value.Id)
+            .OrderBy(a => a.CreatedAt)
+            .ToListAsync();
+        adminLogs.Should().HaveCount(3);
+        adminLogs.Select(a => a.Action).Should().BeEquivalentTo(["COURSE_CLO_CREATED", "COURSE_CLO_UPDATED", "COURSE_CLO_DELETED"]);
+        adminLogs.Should().OnlyContain(a => a.UserId == activeAdmin.Id);
     }
 }

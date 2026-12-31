@@ -1470,7 +1470,9 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
     expect(await screen.findByRole('button', { name: new RegExp(label + '.*Đã (soạn|nộp)') })).toBeVisible()
   })
 
-  it('7. Wave 2C: ExamAuthoringPage lists TBM bank authoring assignments (sessionId=null), opens authoring dialog bound to assignmentId, and only enables withdrawal for REJECTED proactive papers', async () => {
+  it('7. Wave 2C: ExamAuthoringPage lists TBM bank authoring assignments (sessionId=null), opens authoring dialog bound to assignmentId, and only enables withdrawal for REJECTED proactive papers', async ({ onTestFinished }) => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-15T00:00:00Z'))
+    onTestFinished(() => { clock.mockRestore() })
     const bp = buildOfficialBlueprintV3()
     vi.mocked(examPreparationService.list).mockResolvedValue([])
     vi.mocked(classService.listSemesters).mockResolvedValue([

@@ -124,7 +124,14 @@ public sealed class GetQuestionsQueryHandler
         if (request.QuestionTypeId.HasValue && request.QuestionTypeId.Value != Guid.Empty)
         {
             examQuery = examQuery.Where(q => q.QuestionTypeId == request.QuestionTypeId.Value);
-            practiceQuery = practiceQuery.Where(_ => false);
+            practiceQuery = practiceQuery.Where(q => q.QuestionTypeId == request.QuestionTypeId.Value);
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.ArchetypeCode))
+        {
+            var normalizedArchetype = request.ArchetypeCode.Trim().ToUpperInvariant();
+            examQuery = examQuery.Where(q => q.QuestionType != null && q.QuestionType.ArchetypeCode.ToUpper() == normalizedArchetype);
+            practiceQuery = practiceQuery.Where(q => q.QuestionType != null && q.QuestionType.ArchetypeCode.ToUpper() == normalizedArchetype);
         }
 
         if (request.BankReadyOnly == true)
@@ -256,13 +263,18 @@ public sealed class GetQuestionsQueryHandler
                     q.Clo != null ? q.Clo.CloCode : null,
                     null,
                     q.ReviewNotes,
-                    null,
+                    q.QuestionTypeId,
                     null,
                     QuestionArchetype.OralStandard,
-                    false,
-                    0
+                    q.AudioObjectKey != null && q.AudioObjectKey.Trim() != "",
+                    q.Items.Count(),
+                    null,
+                    q.AudioObjectKey,
+                    q.AuthoringConfigJson
                 ))
                 .ToListAsync(cancellationToken);
+
+            practicePageItems = await HydrateQuestionTypeMetaAsync(practicePageItems, cancellationToken);
 
             var practicePages = (int)Math.Ceiling(practiceCount / (double)pageSize);
             return Result<PagedResult<QuestionSummaryDto>>.Success(
@@ -304,7 +316,10 @@ public sealed class GetQuestionsQueryHandler
                     null,
                     QuestionArchetype.OralStandard,
                     q.AudioObjectKey != null && q.AudioObjectKey.Trim() != "",
-                    q.Items.Count()
+                    q.Items.Count(),
+                    null,
+                    q.AudioObjectKey,
+                    q.AuthoringConfigJson
                 ))
                 .ToListAsync(cancellationToken);
 
@@ -357,7 +372,10 @@ public sealed class GetQuestionsQueryHandler
                 null,
                 QuestionArchetype.OralStandard,
                 q.AudioObjectKey != null && q.AudioObjectKey.Trim() != "",
-                q.Items.Count()
+                q.Items.Count(),
+                null,
+                q.AudioObjectKey,
+                q.AuthoringConfigJson
             ))
             .ToListAsync(cancellationToken);
 
@@ -390,13 +408,18 @@ public sealed class GetQuestionsQueryHandler
                 q.Clo != null ? q.Clo.CloCode : null,
                 null,
                 q.ReviewNotes,
-                null,
+                q.QuestionTypeId,
                 null,
                 QuestionArchetype.OralStandard,
-                false,
-                0
+                q.AudioObjectKey != null && q.AudioObjectKey.Trim() != "",
+                q.Items.Count(),
+                null,
+                q.AudioObjectKey,
+                q.AuthoringConfigJson
             ))
             .ToListAsync(cancellationToken);
+
+        practiceOnlyItems = await HydrateQuestionTypeMetaAsync(practiceOnlyItems, cancellationToken);
 
         var items = examItems
             .Concat(practiceOnlyItems)
@@ -429,7 +452,7 @@ public sealed class GetQuestionsQueryHandler
         var typeMeta = await _context.CourseQuestionTypes
             .AsNoTracking()
             .Where(qt => typeIds.Contains(qt.Id))
-            .ToDictionaryAsync(qt => qt.Id, qt => new { qt.Name, qt.ArchetypeCode }, cancellationToken);
+            .ToDictionaryAsync(qt => qt.Id, qt => new { qt.Code, qt.Name, qt.ArchetypeCode }, cancellationToken);
         if (typeMeta.Count == 0)
         {
             return items;
@@ -437,7 +460,7 @@ public sealed class GetQuestionsQueryHandler
 
         return items
             .Select(item => item.QuestionTypeId.HasValue && typeMeta.TryGetValue(item.QuestionTypeId.Value, out var meta)
-                ? item with { QuestionTypeName = meta.Name, ArchetypeCode = meta.ArchetypeCode }
+                ? item with { QuestionTypeCode = meta.Code, QuestionTypeName = meta.Name, ArchetypeCode = meta.ArchetypeCode }
                 : item)
             .ToList();
     }

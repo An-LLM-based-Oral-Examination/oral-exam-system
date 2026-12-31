@@ -28,38 +28,12 @@ public sealed class GetMockExamHistoryQueryHandler(
         CancellationToken cancellationToken)
     {
         var nowUtc = DateTime.UtcNow;
-        var inProgressCandidates = await _context.MockExamSessions
+        var expiredIds = await _context.MockExamSessions
             .AsNoTracking()
-            .Include(s => s.Course)
-            .Where(s => s.StudentId == request.StudentId &&
-                        s.Status == "in_progress" &&
-                        ((s.PausedAt == null && nowUtc > s.ExpiresAt.AddSeconds(10)) ||
-                         s.PausedAt != null))
-            .ToListAsync(cancellationToken);
-
-        var candidateDurations = inProgressCandidates.Any(s => s.PausedAt.HasValue)
-            ? await MockExamClockHelper.ResolveActiveStructureDurationsByCourseAsync(
-                _context,
-                inProgressCandidates.Where(s => s.PausedAt.HasValue).Select(s => s.CourseId).Distinct().ToList(),
-                cancellationToken)
-            : new Dictionary<Guid, int>();
-
-        var expiredIds = inProgressCandidates
-            .Where(s =>
-            {
-                if (!s.PausedAt.HasValue)
-                {
-                    return nowUtc > s.ExpiresAt.AddSeconds(10);
-                }
-
-                candidateDurations.TryGetValue(s.CourseId, out var structureDuration);
-                var baseDuration = MockExamClockHelper.ResolveBaseDurationMinutes(
-                    s,
-                    structureDuration > 0 ? structureDuration : null);
-                return MockExamClockHelper.IsSessionExpired(s, nowUtc, baseDuration, graceSeconds: 10);
-            })
+            .Where(s => s.StudentId == request.StudentId && s.Status == "in_progress" &&
+                        nowUtc > s.ExpiresAt.AddSeconds(10))
             .Select(s => s.Id)
-            .ToList();
+            .ToListAsync(cancellationToken);
 
         foreach (var expiredId in expiredIds)
         {
@@ -82,28 +56,8 @@ public sealed class GetMockExamHistoryQueryHandler(
                     return false;
                 }
 
-                DateTime effectiveExpiresAt;
-                if (tracked.PausedAt is DateTime pausedAt)
-                {
-                    var baseDuration = await MockExamClockHelper.ResolveBaseDurationMinutesAsync(_context, tracked, lockCt);
-                    if (!MockExamClockHelper.IsSessionExpired(tracked, lockNowUtc, baseDuration, graceSeconds: 10))
-                    {
-                        return false;
-                    }
-
-                    effectiveExpiresAt = MockExamClockHelper.ComputeClampedResumeExpiresAt(tracked, pausedAt, lockNowUtc, baseDuration);
-                    tracked.ExpiresAt = effectiveExpiresAt;
-                    tracked.PausedAt = null;
-                }
-                else
-                {
-                    if (tracked.ExpiresAt > lockNowUtc || lockNowUtc <= tracked.ExpiresAt.AddSeconds(10))
-                    {
-                        return false;
-                    }
-
-                    effectiveExpiresAt = tracked.ExpiresAt;
-                }
+                if (lockNowUtc <= tracked.ExpiresAt.AddSeconds(10)) return false;
+                var effectiveExpiresAt = tracked.ExpiresAt;
 
                 tracked.SubmittedAt ??= effectiveExpiresAt;
                 var mainAnswers = tracked.Answers.Where(a => !a.IsFollowUp).ToList();
@@ -124,7 +78,7 @@ public sealed class GetMockExamHistoryQueryHandler(
                 {
                     // Tất cả các câu đã trả lời (bao gồm cả câu chính lẫn Follow-Up) đều đã chấm xong -> tổng hợp điểm trung bình trên tổng số câu chính
                     int totalMainCount = Math.Max(1, mainAnswers.Count);
-                    decimal sumMainScores = 0.0m;
+                    var scoresByOrder = new List<(int, decimal)>();
                     foreach (var mainAns in answeredMains)
                     {
                         var mainEval = mainAns.AiEvaluations!.OrderByDescending(e => e.EvaluatedAt).FirstOrDefault();
@@ -143,11 +97,11 @@ public sealed class GetMockExamHistoryQueryHandler(
                             mainEval.TotalScore = effectiveQuestionScore;
                         }
 
-                        sumMainScores += effectiveQuestionScore;
+                        scoresByOrder.Add((mainAns.OrderIndex, effectiveQuestionScore));
                     }
 
                     tracked.TotalScore = Math.Clamp(
-                        Math.Round(sumMainScores / totalMainCount, 2, MidpointRounding.AwayFromZero),
+                        OralExamination.Application.Features.MockExams.Common.MockExamPoints.Total(tracked.ResultSectionsJson, totalMainCount, scoresByOrder),
                         0.0m,
                         10.0m);
                     foreach (var ans in allAnswered)

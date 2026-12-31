@@ -396,17 +396,27 @@ public sealed class M2Mf04Mf05RegressionTests
             .Handle(new CommitExamRosterImportCommand(officer.Id, activeShift1.Id, [new BulkExamTicketImportRow(2, "se180101", 1, "")]), default);
         importLower.IsSuccess.Should().BeTrue();
 
-        // Gán student1 vào activeShift2 cùng session -> bị chặn CONFLICT
-        var duplicateCrossShift = await assignHandler.Handle(new AssignExamTicketCommand(officer.Id, activeShift2.Id, student1.Id, 1, null), default);
-        duplicateCrossShift.IsSuccess.Should().BeFalse();
-        duplicateCrossShift.Error.Should().StartWith("CONFLICT:");
+        // KT-03: AssignExamTicket chuyển vé SCHEDULED chưa thi của student1 từ activeShift1 -> activeShift2 thành công
+        var movedCrossShift = await assignHandler.Handle(new AssignExamTicketCommand(officer.Id, activeShift2.Id, student1.Id, 1, null), default);
+        movedCrossShift.IsSuccess.Should().BeTrue(movedCrossShift.Error);
+        movedCrossShift.Value.ShiftId.Should().Be(activeShift2.Id);
 
-        // Preview import student1 vào activeShift2 -> báo issue trùng ca trong session
+        // Preview import student1 vào activeShift1 (trong khi student1 đang có vé ở activeShift2) -> vẫn báo issue trùng ca trong session
         var previewCrossShift = await new PreviewExamRosterImportQueryHandler(context)
-            .Handle(new PreviewExamRosterImportQuery(officer.Id, activeShift2.Id, [new BulkExamTicketImportRow(2, "SE180101", 1, "")]), default);
+            .Handle(new PreviewExamRosterImportQuery(officer.Id, activeShift1.Id, [new BulkExamTicketImportRow(2, "SE180101", 1, "")]), default);
         previewCrossShift.IsSuccess.Should().BeTrue();
         previewCrossShift.Value.CanCommit.Should().BeFalse();
         previewCrossShift.Value.Issues.Should().Contain(i => i.Message.Contains("ca thi khác trong cùng kỳ thi"));
+
+        // Khi vé ở activeShift2 đã bắt đầu thi (IN_PROGRESS), AssignExamTicket chuyển sang activeShift1 phải bị chặn CONFLICT
+        var activeTicket = await context.StudentExamTickets.SingleAsync(t => t.StudentId == student1.Id);
+        activeTicket.Status = ExamTicketStatus.InProgress;
+        activeTicket.ExamStartedAt = DateTime.UtcNow;
+        await context.SaveChangesAsync();
+
+        var blockedActiveMove = await assignHandler.Handle(new AssignExamTicketCommand(officer.Id, activeShift1.Id, student1.Id, 1, null), default);
+        blockedActiveMove.IsSuccess.Should().BeFalse();
+        blockedActiveMove.Error.Should().StartWith("CONFLICT:");
     }
 
     // =========================================================================

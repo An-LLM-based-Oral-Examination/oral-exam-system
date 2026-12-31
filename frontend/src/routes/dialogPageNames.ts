@@ -16,7 +16,7 @@ const names: Record<string, string> = {
   '/lecturer/exam-authoring': 'Soạn đề thi',
   '/lecturer/appeals': 'Chấm phúc khảo',
   '/lecturer/audit': 'Hậu kiểm theo ca',
-  '/proctor': 'Ca coi thi',
+  '/proctor': 'Lịch phân công',
   '/proctor/attendance': 'Phòng thi',
   '/department-head/exam-structures': 'Chuẩn bị đề',
   '/department-head/courses': 'Quản lý môn học',

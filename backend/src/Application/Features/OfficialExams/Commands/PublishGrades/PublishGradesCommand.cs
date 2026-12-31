@@ -11,5 +11,6 @@ namespace OralExamination.Application.Features.OfficialExams.Commands.PublishGra
 /// </summary>
 public sealed record PublishGradesCommand(
     Guid ShiftId,
-    Guid LecturerId
+    Guid LecturerId,
+    bool ConfirmEarlyPartialPublish = false
 ) : IRequest<Result<PublishGradesResponseDto>>;

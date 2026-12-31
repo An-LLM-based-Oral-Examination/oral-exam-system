@@ -23,7 +23,7 @@ public class AssignDepartmentHeadCommandHandler(
         if (!string.Equals(request.ActorRole, "admin", StringComparison.OrdinalIgnoreCase))
         {
             return Result<AssignDepartmentHeadResponseDto>.Failure(
-                "FORBIDDEN: Chỉ có Quản trị viên (Admin) mới có quyền gán Trưởng bộ môn cho môn học.");
+                "FORBIDDEN: Chỉ Quản trị viên mới có quyền gán Trưởng bộ môn cho môn học.");
         }
 
         var validation = await validator.ValidateAsync(request, cancellationToken);
@@ -68,7 +68,7 @@ public class AssignDepartmentHeadCommandHandler(
         if (!string.Equals(user.Role, UserRole.DepartmentHead, StringComparison.OrdinalIgnoreCase))
         {
             return Result<AssignDepartmentHeadResponseDto>.Failure(
-                $"VALIDATION: Người dùng '{user.FullName}' không có vai trò Trưởng bộ môn ({UserRole.DepartmentHead}).");
+                $"VALIDATION: Người dùng '{user.FullName}' không có vai trò Trưởng bộ môn.");
         }
 
         var previousHeadId = course.DepartmentHeadUserId;

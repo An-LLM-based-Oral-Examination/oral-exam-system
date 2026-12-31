@@ -33,7 +33,7 @@ export function EmptyState({
       role="status"
     >
       {Icon ? <Icon className="mx-auto size-10 text-[#4988C4]" aria-hidden="true" /> : null}
-      <h3 className={cn('text-lg leading-snug font-bold text-[#0F2854]', Icon ? 'mt-2' : null)}>
+      <h3 className={cn('max-w-full break-words text-lg leading-snug font-bold text-[#0F2854]', Icon ? 'mt-2' : null)}>
         {title}
       </h3>
       {description ? (

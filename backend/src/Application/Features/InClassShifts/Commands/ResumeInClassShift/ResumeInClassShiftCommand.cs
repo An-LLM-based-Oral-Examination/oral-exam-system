@@ -7,5 +7,7 @@ namespace OralExamination.Application.Features.InClassShifts.Commands.ResumeInCl
 
 public sealed record ResumeInClassShiftCommand(
     Guid StudentId,
-    Guid ShiftId
+    Guid ShiftId,
+    string? DeviceId = null,
+    string? ClientIpAddress = null
 ) : IRequest<Result<JoinInClassShiftResponse>>;

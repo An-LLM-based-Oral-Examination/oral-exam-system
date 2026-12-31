@@ -208,7 +208,7 @@ public class CoursesControllerTests
         var forbiddenResult = actionResult.Should().BeOfType<ObjectResult>().Subject;
         forbiddenResult.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
         var problemDetails = forbiddenResult.Value.Should().BeOfType<ProblemDetails>().Subject;
-        problemDetails.Detail.Should().Contain("Chỉ có Quản trị viên (Admin) mới có quyền cấu hình hạn ngạch thi thử");
+        problemDetails.Detail.Should().Contain("Chỉ Quản trị viên mới có quyền cấu hình hạn ngạch thi thử");
     }
 
     [Fact(DisplayName = "8. UpdateConfiguration trả về 200 OK khi Admin cấu hình MaxMockExamsPerDay")]
@@ -255,5 +255,52 @@ public class CoursesControllerTests
 
         var okResult = actionResult.Should().BeOfType<OkObjectResult>().Subject;
         okResult.StatusCode.Should().Be(StatusCodes.Status200OK);
+    }
+
+    [Fact(DisplayName = "9. CreateCourseClo truyền ActorRole kèm UserId cho vai trò Admin để bảo toàn định danh AuditLog")]
+    public async Task CreateCourseClo_WhenAdmin_PassesAdminRoleWithUserId()
+    {
+        var courseId = Guid.NewGuid();
+        var adminId = Guid.NewGuid();
+        var user = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.NameIdentifier, adminId.ToString()),
+            new Claim(ClaimTypes.Role, "admin")
+        ], "TestAuth"));
+
+        _controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext { User = user }
+        };
+
+        OralExamination.Application.Features.Courses.Commands.CreateCourseClo.CreateCourseCloCommand? captured = null;
+        _senderMock
+            .Setup(s => s.Send(It.IsAny<OralExamination.Application.Features.Courses.Commands.CreateCourseClo.CreateCourseCloCommand>(), It.IsAny<CancellationToken>()))
+            .Callback<IRequest<Result<CourseCloDto>>, CancellationToken>((cmd, _) =>
+            {
+                captured = (OralExamination.Application.Features.Courses.Commands.CreateCourseClo.CreateCourseCloCommand)cmd;
+            })
+            .ReturnsAsync(Result<CourseCloDto>.Success(new CourseCloDto
+            {
+                Id = Guid.NewGuid(),
+                CourseId = courseId,
+                CloCode = "CLO1",
+                Description = "Mô tả",
+                BloomLevel = "Apply",
+                OrderIndex = 1,
+                IsActive = true
+            }));
+
+        var result = await _controller.CreateCourseClo(courseId, new CreateCourseCloRequest
+        {
+            CloCode = "CLO1",
+            Description = "Mô tả",
+            BloomLevel = "Apply",
+            OrderIndex = 1
+        });
+
+        result.Should().BeOfType<CreatedAtActionResult>();
+        captured.Should().NotBeNull();
+        captured!.ActorRole.Should().Be($"admin:{adminId}");
     }
 }

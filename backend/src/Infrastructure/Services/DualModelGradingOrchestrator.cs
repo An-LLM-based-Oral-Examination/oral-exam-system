@@ -393,7 +393,8 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService, IAudioNati
                 null,
                 request.Transcript,
                 request.OriginalAnswerTranscript,
-                request.PreviousFollowUpPrompts);
+                request.PreviousFollowUpPrompts,
+                academicProgramCode: request.AcademicProgramCode);
         }
 
         // 5% Random QA Sampling (preserves ConfidenceScore >= 0.85m and does not strip FollowUpPrompt).

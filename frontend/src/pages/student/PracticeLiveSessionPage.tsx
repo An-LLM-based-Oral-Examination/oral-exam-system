@@ -1,3 +1,4 @@
+import { isLanguageCourse } from '@/lib/courseLanguage'
 import { toast } from '@/components/common/toastStore'
 import { ErrorState } from '@/components/common/ErrorState'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -100,12 +101,6 @@ function formatTimer(totalSeconds: number): string {
   const mins = Math.floor(safe / 60)
   const secs = safe % 60
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
-}
-
-function isEnglishCourseCode(code?: string, name?: string): boolean {
-  const upper = (code ?? '').trim().toUpperCase()
-  const lowerName = (name ?? '').trim().toLowerCase()
-  return upper.startsWith('ENT') || upper.startsWith('PEN') || upper.startsWith('ENG') || lowerName.includes('english')
 }
 
 function readErrorStatus(error: unknown): number | undefined {
@@ -356,13 +351,9 @@ export function PracticeLiveSessionPage({
     [courses, selectedCourseId],
   )
 
-  const selectedCourseIsEnglish = useMemo(
-    () =>
-      isEnglishCourseCode(
-        selectedCourse?.code ?? locationState?.courseCode,
-        selectedCourse?.name ?? locationState?.courseName,
-      ),
-    [locationState?.courseCode, locationState?.courseName, selectedCourse?.code, selectedCourse?.name],
+  const selectedCourseIsEnglish = isLanguageCourse(
+    selectedCourse?.code ?? locationState?.courseCode,
+    selectedCourse?.academicProgramCode,
   )
 
   const liveEnabled = runtimeConfig?.liveEnabled ?? true

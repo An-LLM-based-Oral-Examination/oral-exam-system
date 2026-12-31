@@ -35,6 +35,7 @@ import {
   LecturerClassDetailPage,
   LecturerClassManagementPage,
   LecturerDashboardPage,
+  ProctorOverviewPage,
   ProctorShiftsPage,
   ProctorAttendancePage,
   QuestionStudioPage,
@@ -379,7 +380,12 @@ export const appRoutes = createRoutesFromElements(
               </RoleRouteErrorBoundary>
             }
           >
+            <Route path={ROUTE_PATHS.proctor.overview} element={<ProctorOverviewPage />} />
             <Route path="/proctor" element={<ProctorShiftsPage />} />
+            <Route
+              path={ROUTE_PATHS.proctor.history}
+              element={<ProctorShiftsPage key="proctor-history" />}
+            />
             <Route path="/proctor/attendance" element={<ProctorAttendancePage />} />
           </Route>
         </Route>

@@ -59,6 +59,18 @@ const basePendingScorecard: MockExamScorecardData = {
 }
 
 describe('MockExamScorecard deferred grading UI', () => {
+  it('keeps SE metadata out of English results, including custom course codes', () => {
+    const scorecard = { ...basePendingScorecard, cloCode: 'CLO99' }
+    const { rerender } = render(<MockExamScorecard scorecard={scorecard} />)
+    expect(screen.getByText('CLO99')).toBeInTheDocument()
+    expect(screen.getByText(/Understand/)).toBeInTheDocument()
+    for (const [courseCode, academicProgramCode] of [['PEN401', ''], ['COM101', 'ENT27']]) {
+      rerender(<MockExamScorecard scorecard={{ ...scorecard, courseCode, academicProgramCode }} />)
+      expect(screen.queryByText(/CLO99|Understand|Trung bình/)).not.toBeInTheDocument()
+      expect(screen.getByText('Chờ chấm')).toBeInTheDocument()
+    }
+  })
+
   it('displays "Chờ chấm" instead of "0.00 / 10" and calm pending notice when isGradingPending is true', () => {
     render(<MockExamScorecard scorecard={basePendingScorecard} />)
 
@@ -225,7 +237,7 @@ describe('MockExamScorecard deferred grading UI', () => {
 
     const { rerender } = render(<MockExamScorecard scorecard={scorecardWithClo} />)
     expect(screen.getByText('CLO-TONG')).toBeInTheDocument()
-    expect(screen.getByText(/Câu 1 · CLO2 · Understand/i)).toBeInTheDocument()
+    expect(screen.getByText(/CLO2 · Understand/i)).toBeInTheDocument()
     expect(screen.getByText('CLO2-CRIT')).toBeInTheDocument()
     expect(screen.queryByRole('tablist')).toBeNull()
     const second = {
@@ -235,7 +247,7 @@ describe('MockExamScorecard deferred grading UI', () => {
     rerender(<MockExamScorecard scorecard={{
       ...scorecardWithClo, questions: [...scorecardWithClo.questions, second],
     }} />)
-    const secondTitle = screen.getByText(/Câu 2 · CLO3 · Understand/i)
+    const secondTitle = screen.getByText(/Câu 2 · CQRS Pattern/i)
     expect(secondTitle.closest('details')).not.toHaveAttribute('open')
     fireEvent.click(secondTitle)
     expect(secondTitle.closest('details')).toHaveAttribute('open')
@@ -245,4 +257,81 @@ describe('MockExamScorecard deferred grading UI', () => {
     expect(criteria.closest('details')).toHaveAttribute('open')
     expect(screen.getByText('CLO2-CRIT')).toBeVisible()
   })
+})
+
+it('groups both oral follow-ups under the matching section answer without double counting', () => {
+  const main = { ...basePendingScorecard.questions[0], answerId: 'a1' }
+  const followUps = [1, 2].map(i => ({
+    ...main, answerId: 'fu' + i, parentAnswerId: main.answerId, isFollowUp: true,
+    content: 'Phát vấn ' + i, transcript: 'Trả lời bổ sung ' + i, feedback: 'Góp ý ' + i, score: 7,
+  }))
+  render(<MockExamScorecard scorecard={{
+    ...basePendingScorecard, isGradingPending: false, classification: 'Khá',
+    questions: [main, ...followUps],
+    sectionBreakdowns: [{
+      sectionId: 's1', sectionTitle: 'Lý thuyết', maxPoints: 10, earnedPoints: 6,
+      slots: [{ slotId: 'q1', questionTypeName: 'Vấn đáp', maxPoints: 10, earnedPoints: 6,
+        rawScore10: 6, itemBreakdowns: [{ answerId: 'a1', promptText: 'Câu chính', score: 6 }] }],
+    }],
+  }} />)
+  for (const i of [1, 2]) {
+    expect(screen.getByText('Phát vấn ' + i)).toBeInTheDocument()
+    expect(screen.getByText('Trả lời bổ sung ' + i)).toBeInTheDocument()
+    expect(screen.getByText('Góp ý ' + i)).toBeInTheDocument()
+  }
+  expect(screen.getByText('6.00/10.00 đ')).toBeInTheDocument()
+})
+
+it('uses the blueprint weights on tabs, groups English subitems and opens Writing separately', () => {
+  const questions = ['one', 'two', 'essay'].map((answerId, index) => ({
+    ...basePendingScorecard.questions[0], answerId, title: index < 2 ? 'Reading' : 'Writing',
+    orderIndex: index < 2 ? 1 : 2, transcript: 'Response ' + index, feedback: 'Feedback ' + index,
+  }))
+  render(<MockExamScorecard scorecard={{
+    ...basePendingScorecard, isGradingPending: false, classification: 'Khá', questions,
+    sectionBreakdowns: [
+      { sectionId: 'a', sectionTitle: 'Part 1 · Reading', maxPoints: 6.5, earnedPoints: 3.25,
+        slots: [{ slotId: 'a1', questionTypeName: 'Đọc hiểu', maxPoints: 6.5, earnedPoints: 3.25,
+          rawScore10: 5, itemBreakdowns: [
+            { answerId: 'one', promptText: 'Who?', score: 4 },
+            { answerId: 'two', promptText: 'Where?', score: 6 },
+          ] }] },
+      { sectionId: 'b', sectionTitle: 'Part 2 · Writing', maxPoints: 3.5, earnedPoints: 2.8,
+        slots: [{ slotId: 'b1', questionTypeName: 'Viết luận', maxPoints: 3.5, earnedPoints: 2.8,
+          rawScore10: 8, itemBreakdowns: [
+            { answerId: 'essay', promptText: 'Write an essay', score: 8, inputModality: 'TEXT' },
+          ] }] },
+    ],
+  }} />)
+  expect(screen.getByRole('tab', { name: /Phần 1/ })).toHaveTextContent('3,25/6,5 đ')
+  expect(screen.getByText('3.25/6.50 đ')).toBeVisible()
+  expect(screen.getByText('Ý 1')).toBeVisible()
+  expect(screen.getByText('Ý 2')).toBeVisible()
+  expect(screen.getByText('Response 1')).toBeVisible()
+  expect(screen.queryByText('Bài viết của bạn')).toBeNull()
+  fireEvent.click(screen.getByRole('tab', { name: /Phần 2/ }))
+  expect(screen.getByRole('heading', { name: 'Writing' })).toBeVisible()
+  expect(screen.getByText('2.80/3.50 đ')).toBeVisible()
+  expect(screen.getByText('Bài viết của bạn')).toBeVisible()
+  expect(screen.getByText('Response 2')).toBeVisible()
+  expect(screen.getByText('2 từ')).toBeVisible()
+  expect(screen.queryByText('Ý 1')).toBeNull()
+})
+
+it.each([false, true])('shows the cloze word without playback (audio available: %s)', (hasClozeAudio) => {
+  render(<MockExamScorecard scorecard={{
+    ...basePendingScorecard, isGradingPending: false, classification: 'Yếu', questions: [],
+    sectionBreakdowns: [{
+      sectionId: 'cloze', sectionTitle: 'Reading', maxPoints: 1, earnedPoints: 0,
+      slots: [{
+        slotId: 'word', archetypeCode: 'ORAL_CLOZE_READ_ALOUD', questionTypeName: 'Điền từ',
+        maxPoints: 1, earnedPoints: 0, rawScore10: 0,
+        itemBreakdowns: [{ answerId: 'empty', hasClozeAudio, promptText: 'Read aloud', score: 0 }],
+      }],
+    }],
+  }} />)
+  expect(screen.getByRole('group', { name: 'Từ 1' })).toBeVisible()
+  expect(screen.queryByText('Nghe lại từ')).toBeNull()
+  expect(screen.getByText('Chưa nhận dạng được từ này.')).toBeVisible()
+  expect(screen.queryByRole('tablist')).toBeNull()
 })

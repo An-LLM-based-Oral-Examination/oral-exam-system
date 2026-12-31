@@ -7,9 +7,9 @@ public class AssignDepartmentHeadCommandValidator : AbstractValidator<AssignDepa
     public AssignDepartmentHeadCommandValidator()
     {
         RuleFor(x => x.CourseId)
-            .NotEmpty().WithMessage("Mã môn học (CourseId) không được để trống.");
+            .NotEmpty().WithMessage("Thông tin môn học không được để trống.");
 
         RuleFor(x => x.DepartmentHeadUserId)
-            .NotEmpty().WithMessage("Mã người dùng Trưởng bộ môn (DepartmentHeadUserId) không được để trống.");
+            .NotEmpty().WithMessage("Vui lòng chọn Trưởng bộ môn.");
     }
 }

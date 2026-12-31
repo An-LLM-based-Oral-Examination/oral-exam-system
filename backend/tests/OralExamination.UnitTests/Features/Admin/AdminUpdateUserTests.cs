@@ -663,4 +663,29 @@ public class AdminUpdateUserTests
         updated.AuthVersion.Should().Be(5);
         updated.RefreshTokens.Single().RevokedAt.Should().NotBeNull();
     }
+
+    [Fact(DisplayName = "AUDIT-ALIAS-01: GetAuditLogsQuery gom khớp cả tên bảng snake_case lẫn PascalCase và đồng bộ môn mở theo kỳ")]
+    public async Task GetAuditLogsQuery_MatchesPascalCaseEntityAliasesAndCourseOfferingsSync()
+    {
+        await using var context = CreateDbContext();
+        var now = DateTime.UtcNow;
+        context.AuditLogs.AddRange(
+            new AuditLog { Id = Guid.NewGuid(), Action = "BOOTSTRAP_ADMIN_CREATED", EntityName = "User", CreatedAt = now },
+            new AuditLog { Id = Guid.NewGuid(), Action = "USER_CREATED", EntityName = "users", CreatedAt = now.AddSeconds(1) },
+            new AuditLog { Id = Guid.NewGuid(), Action = "SEMESTER_COURSE_OFFERINGS_SYNCED", EntityName = "semesters", CreatedAt = now.AddSeconds(2) },
+            new AuditLog { Id = Guid.NewGuid(), Action = "COURSE_OFFERING_LECTURERS_SYNCED", EntityName = "course_offerings", CreatedAt = now.AddSeconds(3) });
+        await context.SaveChangesAsync();
+
+        var handler = new OralExamination.Application.Features.Admin.Queries.GetAuditLogs.GetAuditLogsQueryHandler(context);
+
+        var usersLogs = await handler.Handle(
+            new OralExamination.Application.Features.Admin.Queries.GetAuditLogs.GetAuditLogsQuery(EntityName: "users"),
+            CancellationToken.None);
+        usersLogs.Value.TotalCount.Should().Be(2);
+
+        var offeringsLogs = await handler.Handle(
+            new OralExamination.Application.Features.Admin.Queries.GetAuditLogs.GetAuditLogsQuery(EntityName: "course_offerings"),
+            CancellationToken.None);
+        offeringsLogs.Value.TotalCount.Should().Be(2);
+    }
 }

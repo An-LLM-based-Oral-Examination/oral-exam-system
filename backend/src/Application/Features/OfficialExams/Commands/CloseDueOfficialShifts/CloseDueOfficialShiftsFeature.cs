@@ -94,7 +94,8 @@ public sealed class CloseDueOfficialShiftsCommandHandler(
                         {
                             status = shift.Status,
                             autoSubmittedCount = finalization.AutoSubmittedCount,
-                            demotedToScheduledCount = finalization.DemotedToScheduledCount
+                            demotedToScheduledCount = finalization.DemotedToScheduledCount,
+                            forcedZeroUnstartedCount = finalization.ForcedZeroUnstartedCount
                         }),
                         CreatedAt = lockNowUtc
                     });

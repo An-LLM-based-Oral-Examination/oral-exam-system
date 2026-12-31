@@ -22,5 +22,6 @@ public sealed record GetQuestionsQuery(
     Guid? CloId = null,
     bool? BankReadyOnly = null,
     bool ExcludeRealExamSets = false,
-    Guid? QuestionTypeId = null
+    Guid? QuestionTypeId = null,
+    string? ArchetypeCode = null
 ) : IRequest<Result<PagedResult<QuestionSummaryDto>>>;

@@ -2745,12 +2745,13 @@ public sealed class Wave1ThanhMf04FixesTests
         (await db.OfficialExamSessions.AsNoTracking().SingleAsync(s => s.Id == prepSession.Id)).HandedOverAt.Should().Be(originalHandedAt);
 
         // 3) Early Officer MarkAbsent (while attended ticket is AI_GRADED with multi-turn follow-up outage) + RecoveryGate block + Follow-up outage confirmation
-        var gradeShift = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = prepSession.Id, ShiftName = "Ca Đã Thi", RoomLab = "R3", StartTime = DateTime.UtcNow.AddHours(-3), EndTime = DateTime.UtcNow.AddHours(-1), Status = ExamShiftWindow.Completed, ProctorUserId = proctor.Id, ExaminerUserId = examiner.Id };
+        var shiftEndBoundary = DateTime.UtcNow.AddSeconds(-120);
+        var gradeShift = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = prepSession.Id, ShiftName = "Ca Đã Thi", RoomLab = "R3", StartTime = shiftEndBoundary.AddHours(-2), EndTime = shiftEndBoundary, Status = ExamShiftWindow.Completed, ProctorUserId = proctor.Id, ExaminerUserId = examiner.Id };
         var cand1 = new OfficialExamCandidate { Id = Guid.NewGuid(), SessionId = prepSession.Id, StudentId = sv1.Id, ImportedBy = officer.Id };
         var cand2 = new OfficialExamCandidate { Id = Guid.NewGuid(), SessionId = prepSession.Id, StudentId = sv2.Id, ImportedBy = officer.Id };
-        var tAttended = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = gradeShift.Id, StudentId = sv1.Id, CandidateId = cand1.Id, SeatNumber = 1, Status = ExamTicketStatus.InProgress, ResumeState = "HOLD", IsLocked = false, SubmittedAt = DateTime.UtcNow.AddHours(-1.5) };
-        var subRoot = new ExamQuestionSubmission { Id = Guid.NewGuid(), TicketId = tAttended.Id, ExamQuestionId = q1.Id, IsFollowUp = false, GradingStatus = "ai_graded", AiScore = 7.0m, TranscriptWhisper = "Root turn", FollowUpGenerationStatus = "COMPLETED", SubmittedAt = DateTime.UtcNow.AddHours(-1.6) };
-        var subFollowOutage = new ExamQuestionSubmission { Id = Guid.NewGuid(), TicketId = tAttended.Id, ExamQuestionId = q1.Id, IsFollowUp = true, FollowUpIndex = 1, GradingStatus = "ai_graded", AiScore = 6.0m, TranscriptWhisper = "Follow-up turn 1", FollowUpGenerationStatus = OfficialExamRules.FollowUpStatusSkippedSystemError, IsSuspicious = true, SubmittedAt = DateTime.UtcNow.AddHours(-1.5) };
+        var tAttended = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = gradeShift.Id, StudentId = sv1.Id, CandidateId = cand1.Id, SeatNumber = 1, Status = ExamTicketStatus.InProgress, ResumeState = "HOLD", IsLocked = false, SubmittedAt = shiftEndBoundary.AddMinutes(-30) };
+        var subRoot = new ExamQuestionSubmission { Id = Guid.NewGuid(), TicketId = tAttended.Id, ExamQuestionId = q1.Id, IsFollowUp = false, GradingStatus = "ai_graded", AiScore = 7.0m, TranscriptWhisper = "Root turn", FollowUpGenerationStatus = "COMPLETED", SubmittedAt = shiftEndBoundary.AddMinutes(-35) };
+        var subFollowOutage = new ExamQuestionSubmission { Id = Guid.NewGuid(), TicketId = tAttended.Id, ExamQuestionId = q1.Id, IsFollowUp = true, FollowUpIndex = 1, GradingStatus = "ai_graded", AiScore = 6.0m, TranscriptWhisper = "Follow-up turn 1", FollowUpGenerationStatus = OfficialExamRules.FollowUpStatusSkippedSystemError, IsSuspicious = true, SubmittedAt = shiftEndBoundary.AddMinutes(-30) };
         var tAbsent = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = gradeShift.Id, StudentId = sv2.Id, CandidateId = cand2.Id, SeatNumber = 2, Status = ExamTicketStatus.Scheduled, IsLocked = false };
         var openIncident = new ExamRecoveryIncident
         {
@@ -2758,16 +2759,17 @@ public sealed class Wave1ThanhMf04FixesTests
             TicketId = tAttended.Id,
             Kind = "SESSION_INTERRUPTED",
             Status = "OPEN",
-            DetectedAt = DateTime.UtcNow.AddHours(-2),
-            ReportedAt = DateTime.UtcNow.AddHours(-2),
+            DetectedAt = shiftEndBoundary.AddHours(-1),
+            ReportedAt = shiftEndBoundary.AddHours(-1),
             Reason = "Thí sinh báo rớt mạng đang chờ Khảo thí duyệt khôi phục"
         };
         db.AddRange(gradeShift, cand1, cand2, tAttended, subRoot, subFollowOutage, tAbsent, openIncident);
         await db.SaveChangesAsync();
 
-        var markAbsentHandler = new OralExamination.Application.Features.OfficialExams.Commands.MarkAbsentTickets.MarkAbsentTicketsCommandHandler(db);
+        var markAbsentHandler = new OralExamination.Application.Features.OfficialExams.Commands.MarkAbsentTickets.MarkAbsentTicketsCommandHandler(
+            db, new FixedTimeProvider(new DateTimeOffset(shiftEndBoundary.AddSeconds(120), TimeSpan.Zero)));
 
-        // Open recovery incident blocks MarkAbsent!
+        // Open recovery incident at exact Shift.EndTime + 120s blocks MarkAbsent!
         var blockedByRecovery = await markAbsentHandler.Handle(new(officer.Id, gradeShift.Id, "Vắng thi"), default);
         blockedByRecovery.IsSuccess.Should().BeFalse();
 
@@ -2791,8 +2793,13 @@ public sealed class Wave1ThanhMf04FixesTests
             .Handle(new(examiner.Id, gradeShift.Id), default);
         finalizeOk.IsSuccess.Should().BeTrue(finalizeOk.Error);
 
-        var publishOk = await new OralExamination.Application.Features.OfficialExams.Commands.PublishGrades.PublishGradesCommandHandler(db)
+        var earlyBlocked = await new OralExamination.Application.Features.OfficialExams.Commands.PublishGrades.PublishGradesCommandHandler(db)
             .Handle(new(gradeShift.Id, officer.Id), default);
+        earlyBlocked.IsSuccess.Should().BeFalse();
+        earlyBlocked.Error.Should().Contain("EARLY_PARTIAL_PUBLISH_CONFIRMATION_REQUIRED");
+
+        var publishOk = await new OralExamination.Application.Features.OfficialExams.Commands.PublishGrades.PublishGradesCommandHandler(db)
+            .Handle(new(gradeShift.Id, officer.Id, ConfirmEarlyPartialPublish: true), default);
         publishOk.IsSuccess.Should().BeTrue(publishOk.Error);
         publishOk.Value!.TotalPublished.Should().Be(2);
     }
@@ -3306,20 +3313,20 @@ public sealed class Wave1ThanhMf04FixesTests
         db.CourseLecturers.Add(new CourseLecturer { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = sem.Id, LecturerUserId = examiner.Id, AssignedByUserId = officer.Id, IsActive = true });
         await db.SaveChangesAsync();
 
-        // 1) At t0 + 3m (past shift.EndTime + 2m grace, but BEFORE compensated maxEnd + 2m = t0 + 12m): shift is NOT ended -> CanMarkAbsent == false
-        var beforeCompensatedEnd = new OralExamination.Application.Features.OfficialExams.Queries.GetShiftOverview.GetShiftOverviewQueryHandler(
-                db, new FixedTimeProvider(new DateTimeOffset(t0.AddMinutes(3), TimeSpan.Zero)))
+        // 1) Gói 2: Shift.EndTime là trần cứng (kể cả khi CompensatedSeconds = 600), nên tại t0 + 1m (trong 2 phút ân hạn) ca chưa kết thúc -> CanMarkAbsent == false
+        var beforeGraceEnd = new OralExamination.Application.Features.OfficialExams.Queries.GetShiftOverview.GetShiftOverviewQueryHandler(
+                db, new FixedTimeProvider(new DateTimeOffset(t0.AddMinutes(1), TimeSpan.Zero)))
             .Handle(new(shift.Id, officer.Id, UserRole.ExaminationOfficer), default);
-        var ovBefore = await beforeCompensatedEnd;
+        var ovBefore = await beforeGraceEnd;
         ovBefore.IsSuccess.Should().BeTrue(ovBefore.Error);
         ovBefore.Value!.Summary.CanMarkAbsent.Should().BeFalse();
 
-        // 2) At t0 + 13m (past maxEnd + 2m): shift IS ended -> EO can seal unlocked absent ticket even while tCompensatedUnlocked.IsLocked == false!
-        var afterCompensatedEndEo = await new OralExamination.Application.Features.OfficialExams.Queries.GetShiftOverview.GetShiftOverviewQueryHandler(
-                db, new FixedTimeProvider(new DateTimeOffset(t0.AddMinutes(13), TimeSpan.Zero)))
+        // 2) Tại t0 + 3m (đã qua Shift.EndTime + 2m grace): ca đã kết thúc -> EO có thể chốt khóa vé vắng kể cả khi tCompensatedUnlocked.IsLocked == false!
+        var afterShiftGraceEo = await new OralExamination.Application.Features.OfficialExams.Queries.GetShiftOverview.GetShiftOverviewQueryHandler(
+                db, new FixedTimeProvider(new DateTimeOffset(t0.AddMinutes(3), TimeSpan.Zero)))
             .Handle(new(shift.Id, officer.Id, UserRole.ExaminationOfficer), default);
-        afterCompensatedEndEo.IsSuccess.Should().BeTrue(afterCompensatedEndEo.Error);
-        afterCompensatedEndEo.Value!.Summary.CanMarkAbsent.Should().BeTrue();
+        afterShiftGraceEo.IsSuccess.Should().BeTrue(afterShiftGraceEo.Error);
+        afterShiftGraceEo.Value!.Summary.CanMarkAbsent.Should().BeTrue();
 
         // Contrast: Lecturer cannot seal existing unlocked absent ticket until non-absent tickets are locked or shift grading is finalized
         var afterCompensatedEndLec = await new OralExamination.Application.Features.OfficialExams.Queries.GetShiftOverview.GetShiftOverviewQueryHandler(

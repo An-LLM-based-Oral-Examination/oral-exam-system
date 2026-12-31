@@ -44,7 +44,7 @@ public class ResolveDlqTaskCommandHandlerTests
 
         // Assert
         result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Contain("Không tìm thấy tác vụ xử lý lại tương ứng")
+        result.Error.Should().Contain("Không tìm thấy bài chấm lỗi")
             .And.NotContain("tác vụ DLQ");
     }
 

@@ -14,6 +14,11 @@ public static class OfficialExamProblemHelper
     public static (string? ErrorCode, int? CurrentDraftVersion, string CleanDetail) ParseMachineCodeAndMetadata(string? rawDetail)
     {
         var trimmed = (rawDetail ?? string.Empty).Trim();
+        if (trimmed.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = trimmed["CONFLICT:".Length..].TrimStart();
+        }
+
         if (trimmed.Length == 0)
         {
             return (null, null, string.Empty);
@@ -84,6 +89,12 @@ public static class OfficialExamProblemHelper
             OfficialExamErrors.ShiftClosed => "SHIFT_CLOSED",
             OfficialExamErrors.ExamSetNotAssigned => "EXAM_SET_NOT_ASSIGNED",
             OfficialExamErrors.NoAvailableExamSet => "NO_AVAILABLE_EXAM_SET",
+            OfficialExamErrors.AttendanceWindowNotOpen => "ATTENDANCE_WINDOW_NOT_OPEN",
+            OfficialExamErrors.AttendanceWindowClosed => "ATTENDANCE_WINDOW_CLOSED",
+            OfficialExamErrors.CannotRevokeAttendanceAfterExamStart => "CANNOT_REVOKE_ATTENDANCE_AFTER_EXAM_START",
+            OfficialExamErrors.ShiftAlreadyEndedForDeviceSwitch => "SHIFT_ALREADY_ENDED_FOR_DEVICE_SWITCH",
+            OfficialExamErrors.Unresolved05AReconciliation => "UNRESOLVED_05A_RECONCILIATION",
+            OfficialExamErrors.NoPending05AReconciliation => "NO_PENDING_05A_RECONCILIATION",
             _ => null
         };
 
@@ -134,6 +145,29 @@ public static class OfficialExamProblemHelper
             Title = title,
             Status = statusCode,
             Detail = explicitDetail ?? raw,
+            Instance = instancePath
+        };
+        ApplyExtensions(problem, machineCode, currentDraftVersion);
+        return problem;
+    }
+
+    public static ProblemDetails CreateConflictProblemDetails(
+        string? rawError,
+        string? instancePath = null,
+        string? explicitErrorCode = null,
+        string? explicitDetail = null)
+    {
+        var raw = rawError ?? string.Empty;
+        var (parsedCode, currentDraftVersion, cleanDetail) = ParseMachineCodeAndMetadata(raw);
+        var machineCode = explicitErrorCode ?? parsedCode ?? ResolveBareRecoveryErrorCode(raw, StatusCodes.Status409Conflict);
+        var detail = explicitDetail ?? (string.IsNullOrWhiteSpace(cleanDetail) ? raw : cleanDetail);
+
+        var problem = new ProblemDetails
+        {
+            Type = BuildErrorTypeUri(machineCode, "https://oralexam.fpt.edu.vn/errors/official-exam-workflow-409"),
+            Title = "Xung đột dữ liệu hoặc trạng thái tài nguyên.",
+            Status = StatusCodes.Status409Conflict,
+            Detail = detail,
             Instance = instancePath
         };
         ApplyExtensions(problem, machineCode, currentDraftVersion);

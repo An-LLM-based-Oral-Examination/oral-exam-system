@@ -1,3 +1,5 @@
+import { isLanguageCourse } from '@/lib/courseLanguage'
+import { ENGLISH_STT_HINT } from '@/lib/speechCourseLanguage'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
@@ -618,6 +620,7 @@ export const PracticeSessionPage: React.FC = () => {
   const isVoiceOnly = examInputMode === 'VoiceOnly'
   const effectiveAnswerInputMode: AnswerInputMode = isVoiceOnly ? 'voice' : answerInputMode
   const currentQuestion = runtime?.questions[runtime.currentQuestionIndex] ?? null
+  const englishPractice = isLanguageCourse(runtime?.config.courseCode, runtime?.config.academicProgramCode)
   const currentDifficulty = currentQuestion
     ? (runtime?.questionDifficulties[currentQuestion.questionId] ??
       currentQuestion.difficulty ??
@@ -629,6 +632,9 @@ export const PracticeSessionPage: React.FC = () => {
   const currentCloCode = currentQuestion?.cloCode?.trim() || null
   const activePrompt = runtime?.activeFollowUp?.prompt ?? currentQuestion?.content ?? ''
   const practiceVocabularyHint = useMemo(() => {
+    if (englishPractice) {
+      return ENGLISH_STT_HINT
+    }
     const parts = [
       runtime?.config.courseCode?.trim(),
       runtime?.config.courseName?.trim(),
@@ -654,6 +660,7 @@ export const PracticeSessionPage: React.FC = () => {
   }, [
     currentQuestion,
     runtime?.config.courseCode,
+    englishPractice,
     runtime?.config.courseName,
   ])
   useEffect(() => {
@@ -1075,6 +1082,7 @@ export const PracticeSessionPage: React.FC = () => {
           config: {
             courseId: serverSession.courseId,
             courseCode: serverSession.courseCode,
+            academicProgramCode: serverSession.academicProgramCode,
             courseName: serverSession.courseName,
             mode: hydratedMode,
             selectedDifficulties: [],
@@ -1492,7 +1500,12 @@ export const PracticeSessionPage: React.FC = () => {
     setIsReadingQuestion(true)
     void playNaturalSpeech(
       activePrompt,
-      getTtsVoiceForCourse(runtime?.config.courseCode, runtime?.config.courseName, activePrompt),
+      getTtsVoiceForCourse(
+        runtime?.config.courseCode,
+        runtime?.config.courseName,
+        activePrompt,
+        runtime?.config.academicProgramCode,
+      ),
       0.95,
     ).catch((error: unknown) => {
       if (speechRequestRef.current !== requestId || isSpeechPlaybackCancellation(error)) return
@@ -3128,12 +3141,12 @@ export const PracticeSessionPage: React.FC = () => {
                           Đã lưu {runtime.drafts.length}/{runtime.questions.length} câu
                         </span>
                       )}
-                    {currentCloCode && (
+                    {!englishPractice && currentCloCode && (
                       <span className="rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2.5 py-0.5 text-xs font-bold text-[#1C4D8D]">
                         {currentCloCode}
                       </span>
                     )}
-                    {currentDifficulty && (
+                    {!englishPractice && currentDifficulty && (
                       <span
                         className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${DIFFICULTY_META[currentDifficulty].className}`}
                       >

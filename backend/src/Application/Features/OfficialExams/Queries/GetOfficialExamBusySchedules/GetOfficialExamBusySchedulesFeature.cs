@@ -88,46 +88,18 @@ public sealed class GetOfficialExamBusySchedulesQueryHandler(IApplicationDbConte
             .ThenBy(item => item.Id)
             .ToListAsync(cancellationToken);
 
-        var nonCompletedIds = rawItems
-            .Where(item => !string.Equals(item.Status, ExamShiftWindow.Completed, StringComparison.OrdinalIgnoreCase))
-            .Select(item => item.Id)
-            .ToArray();
-
-        var maxCompensatedByShiftId = nonCompletedIds.Length == 0
-            ? new Dictionary<Guid, DateTime>()
-            : (await context.StudentExamTickets
-                .AsNoTracking()
-                .Where(t => nonCompletedIds.Contains(t.ShiftId) && t.CompensatedSeconds > 0 && t.ExamDeadlineUtc != null)
-                .GroupBy(t => t.ShiftId)
-                .Select(g => new { ShiftId = g.Key, MaxDeadline = g.Max(x => x.ExamDeadlineUtc!.Value) })
-                .ToListAsync(cancellationToken))
-                .ToDictionary(x => x.ShiftId, x => OfficialExamSchedulingHelper.NormalizeUtc(x.MaxDeadline));
-
         var items = rawItems
-            .Select(item =>
-            {
-                var effectiveEndTime = OfficialExamSchedulingHelper.NormalizeUtc(item.EndTime);
-                if (maxCompensatedByShiftId.TryGetValue(item.Id, out var maxDeadline) && maxDeadline > effectiveEndTime)
-                {
-                    var occupiedWithGrace = maxDeadline + ExamShiftWindow.SubmissionGracePeriod;
-                    if (occupiedWithGrace > effectiveEndTime)
-                    {
-                        effectiveEndTime = occupiedWithGrace;
-                    }
-                }
-
-                return new BusyScheduleShiftDto(
-                    item.Id,
-                    item.SessionId,
-                    item.CourseId,
-                    item.CourseCode,
-                    item.ShiftName,
-                    item.RoomLab,
-                    item.StartTime,
-                    effectiveEndTime,
-                    item.ProctorUserId,
-                    item.ExaminerUserId);
-            })
+            .Select(item => new BusyScheduleShiftDto(
+                item.Id,
+                item.SessionId,
+                item.CourseId,
+                item.CourseCode,
+                item.ShiftName,
+                item.RoomLab,
+                item.StartTime,
+                OfficialExamSchedulingHelper.NormalizeUtc(item.EndTime),
+                item.ProctorUserId,
+                item.ExaminerUserId))
             .ToList();
 
         return Result<List<BusyScheduleShiftDto>>.Success(items);

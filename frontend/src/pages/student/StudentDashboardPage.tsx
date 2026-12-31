@@ -1,3 +1,4 @@
+import { MockTimeLeft } from '@/components/mock-exam/MockTimeLeft'
 import { usePageLoadFailure } from '@/components/common/usePageRefresh'
 import { formatViDateTime } from '@/lib/formatViDateTime'
 import { coloredCardTones } from '@/design/coloredCardTones'
@@ -39,7 +40,7 @@ import { classService } from '@/services/class.service'
 import type { SemesterOption } from '@/types/class.types'
 import { mockExamService } from '@/services/mockExam.service'
 import type { MockExamHistoryItem } from '@/types/mockExam.types'
-import { listMockExamSessions, secondsUntilExpiry } from '@/utils/mockExamSessionStorage'
+import { listMockExamSessions } from '@/utils/mockExamSessionStorage'
 
 const StudentOverviewThreeScene = lazy(() =>
   import('./StudentOverviewThreeScene').then((module) => ({
@@ -101,13 +102,6 @@ function average(values: number[]) {
 
 function formatScore(score: number) {
   return score.toFixed(1)
-}
-
-function formatRemainingTime(totalSeconds: number) {
-  const safeSeconds = Math.max(0, totalSeconds)
-  const minutes = Math.floor(safeSeconds / 60)
-  const seconds = safeSeconds % 60
-  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
 }
 
 function formatSignedDelta(delta: number) {
@@ -880,9 +874,6 @@ export function StudentDashboardPage() {
                 <div className="grid min-h-[180px] flex-1 grid-rows-2">
                 {resumeActivities.map((resumeActivity) => {
                   const storedSession = storedMockSessions.find((item) => `mock-${item.sessionId}` === resumeActivity.id)
-                  const resumeRemainingSeconds = storedSession
-                    ? storedSession.pausedRemainingSeconds ?? secondsUntilExpiry(storedSession.expiresAt)
-                    : null
 
                   return (
                     <div key={resumeActivity.id} className="relative grid grid-cols-[auto_minmax(0,1fr)] content-center items-center gap-x-3 gap-y-2 border-b border-[#9EB7D2] bg-white px-1.5 py-1.5 transition-shadow hover:z-10 hover:shadow-[0_7px_7px_-7px_rgba(15,40,84,0.55)] sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:px-2">
@@ -898,10 +889,10 @@ export function StudentDashboardPage() {
                           <span className="text-sm font-medium tabular-nums text-[#1E3A5F]">
                             {resumeActivity.progressLabel}
                           </span>
-                          {resumeRemainingSeconds !== null && (
+                        {storedSession && (
                             <span className="inline-flex items-center gap-1 rounded-full border border-[#f0d09d] bg-[#fff7e8] px-2.5 py-0.5 text-xs font-bold tabular-nums text-[#855209]">
                               <Clock3 className="size-3.5 shrink-0" aria-hidden="true" />
-                              Còn {formatRemainingTime(resumeRemainingSeconds)}
+                            <MockTimeLeft expiresAt={storedSession.expiresAt} />
                             </span>
                           )}
                         </div>

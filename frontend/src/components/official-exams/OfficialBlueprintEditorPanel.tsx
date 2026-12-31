@@ -1,3 +1,4 @@
+import { resolveContextSource } from './resolveContextSource'
 import { ErrorState } from '@/components/common/ErrorState'
 import { drawerButtons } from '@/design/drawerButtons'
 import { FieldError } from '@/components/common/formField'
@@ -295,10 +296,11 @@ function createEmptySlot(
   archetype: QuestionArchetype = 'ORAL_STANDARD',
   questionTypeCode?: string | null,
   courseCode?: string | null,
+  academicProgramCode?: string | null,
 ): EditableSlot {
-  const isEnglish = isEnglishCourseCode(courseCode)
+  const isEnglish = isEnglishCourseCode(courseCode, academicProgramCode)
   const meta = getArchetypeMeta(archetype)
-  const gradingMode = getDefaultGradingModeForQuestionType(archetype, questionTypeCode, courseCode)
+  const gradingMode = getDefaultGradingModeForQuestionType(archetype, questionTypeCode, courseCode, academicProgramCode)
   const normalizedCode = questionTypeCode?.trim().toUpperCase() ?? ''
   const defaultMinSub =
     normalizedCode === 'READING_MULTI_ORAL'
@@ -362,6 +364,7 @@ function createEmptySection(
   archetype: QuestionArchetype = 'ORAL_STANDARD',
   questionTypeCode?: string | null,
   courseCode?: string | null,
+  academicProgramCode?: string | null,
 ): EditableSection {
   return {
     localId: makeId('sec'),
@@ -380,6 +383,7 @@ function createEmptySection(
         archetype,
         questionTypeCode,
         courseCode,
+        academicProgramCode,
       ),
     ],
   }
@@ -750,10 +754,8 @@ export function OfficialBlueprintEditorPanel({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [activeBlueprint, setActiveBlueprint] = useState<OfficialBlueprintDto | null>(null)
-  const isEnglishCourse = isEnglishCourseCode(
-    courseCode,
-    activeBlueprint?.academicProgramCode ?? academicProgramCode,
-  )
+  const programCode = activeBlueprint?.academicProgramCode ?? academicProgramCode
+  const isEnglishCourse = isEnglishCourseCode(courseCode, programCode)
   const [versions, setVersions] = useState<OfficialBlueprintVersionSummaryDto[]>([])
   const [questionTypes, setQuestionTypes] = useState<CourseQuestionTypeDto[]>([])
   const [clos, setClos] = useState<CourseClo[]>([])
@@ -894,6 +896,7 @@ export function OfficialBlueprintEditorPanel({
             defaultArch,
             activeQts[0]?.code,
             courseCode,
+            academicProgramCode,
           )
           setName(`Khung đề thi vấn đáp chính thức ${courseCode}`)
           const initialSections = [initialSec]
@@ -917,7 +920,7 @@ export function OfficialBlueprintEditorPanel({
         }
       }
     },
-    [courseCode, courseId, selectedVersion],
+    [academicProgramCode, courseCode, courseId, selectedVersion],
   )
 
   function runWithDirtyGuard(action: () => void) {
@@ -1218,6 +1221,7 @@ export function OfficialBlueprintEditorPanel({
       defaultArch,
       questionTypes[0]?.code,
       courseCode,
+      programCode,
     )
     created.slots[0].maxPoints = suggestedPoints.toFixed(2)
     setSections((current) => {
@@ -1252,6 +1256,7 @@ export function OfficialBlueprintEditorPanel({
       defaultArch,
       questionTypes[0]?.code,
       courseCode,
+      programCode,
     )
     revealSlot(secId, newSlot.localId)
     setSections((current) => {
@@ -1353,22 +1358,14 @@ export function OfficialBlueprintEditorPanel({
               archetype,
               qt?.code,
               courseCode,
+              programCode,
             )
             next.gradingMode = nextGradingMode
             next.prepSeconds = ''
 
             if (meta.requiresContextSource) {
-              const currentOrder = slotGlobalOrderMap.get(slotId) ?? Number.MAX_SAFE_INTEGER
-              const priorWriting = [...flatSlots]
-                .reverse()
-                .find(
-                  (candidate) =>
-                    candidate.globalOrderIndex < currentOrder &&
-                    candidate.archetype === 'TEXT_WRITING',
-                )
-              if (!next.contextSourceLocalId && priorWriting) {
-                next.contextSourceLocalId = priorWriting.localId
-              }
+              const sectionIndex = flatSlots.find(candidate => candidate.localId === slotId)?.sectionIndex
+              next.contextSourceLocalId = resolveContextSource(flatSlots, sectionIndex, next.contextSourceLocalId)
             } else {
               next.contextSourceLocalId = ''
             }
@@ -2210,6 +2207,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
               'ORAL_CLOZE_READ_ALOUD',
               penQuestionTypeMap.cloze.code,
               courseCode,
+              programCode,
             ),
             difficulty: 'easy',
             minSubItems: '5',
@@ -2225,6 +2223,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
               'ORAL_CLOZE_READ_ALOUD',
               penQuestionTypeMap.cloze.code,
               courseCode,
+              programCode,
             ),
             difficulty: 'medium',
             minSubItems: '5',
@@ -2256,6 +2255,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
               'STIMULUS_MULTI_ORAL',
               penQuestionTypeMap.reading.code,
               courseCode,
+              programCode,
             ),
             difficulty: 'medium',
             minSubItems: '3',
@@ -2270,6 +2270,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
               'STIMULUS_MULTI_ORAL',
               penQuestionTypeMap.listening.code,
               courseCode,
+              programCode,
             ),
             difficulty: 'medium',
             minSubItems: '5',
@@ -2307,6 +2308,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
               'TEXT_WRITING',
               penQuestionTypeMap.writing.code,
               courseCode,
+              programCode,
             ),
             localId: writingSlotId,
             difficulty: 'medium',
@@ -2336,6 +2338,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
               'ORAL_REPRODUCTION',
               penQuestionTypeMap.repro.code,
               courseCode,
+              programCode,
             ),
             difficulty: 'medium',
             contextSourceLocalId: writingSlotId,
@@ -2351,6 +2354,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
               'AI_ROLEPLAY',
               penQuestionTypeMap.roleplay.code,
               courseCode,
+              programCode,
             ),
             difficulty: 'hard',
             hasFollowUp: true,
@@ -2367,6 +2371,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
               'AUDIO_PROMPT_ORAL',
               penQuestionTypeMap.audioQa.code,
               courseCode,
+              programCode,
             ),
             difficulty: 'hard',
             minSubItems: '2',

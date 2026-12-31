@@ -13,9 +13,12 @@ using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Commands.DeleteExamTicket;
 
-public sealed class DeleteExamTicketCommandHandler(IApplicationDbContext context)
+public sealed class DeleteExamTicketCommandHandler(
+    IApplicationDbContext context,
+    TimeProvider? clock = null)
     : IRequestHandler<DeleteExamTicketCommand, Result>
 {
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     public async Task<Result> Handle(DeleteExamTicketCommand request, CancellationToken cancellationToken)
     {
         if (!await OfficialExamAuthorization.IsActiveClaimedActorAsync(
@@ -97,19 +100,22 @@ public sealed class DeleteExamTicketCommandHandler(IApplicationDbContext context
                 context,
                 ticket.Shift.Session.SemesterId,
                 ticket.Shift.Session.CourseId,
-                cancellationToken);
+                cancellationToken,
+                clock: _clock);
             if (semesterOpenError is not null)
             {
                 return Result.Failure(semesterOpenError);
             }
         }
 
-        if (ticket.Shift.IsExamPublished
-            || ticket.Shift.PublishedAt.HasValue
-            || !string.Equals(ticket.Shift.Status, "scheduled", StringComparison.OrdinalIgnoreCase)
-            || OfficialExamSchedulingHelper.NormalizeUtc(ticket.Shift.EndTime) <= DateTime.UtcNow)
+        var nowUtc = _clock.GetUtcNow().UtcDateTime;
+        var shiftLockError = OfficialExamSchedulingHelper.ValidatePreStartEditableShift(
+            ticket.Shift,
+            nowUtc,
+            $"Phòng thi '{ticket.Shift.RoomLab}'");
+        if (shiftLockError is not null)
         {
-            return Result.Failure("CONFLICT: Ca thi đã mở đề, đã quá giờ kết thúc hoặc không còn ở trạng thái Đã lên lịch nên không thể gỡ thí sinh khỏi phòng.");
+            return Result.Failure(shiftLockError);
         }
 
         if (await context.ExamQuestionSubmissions.AsNoTracking().AnyAsync(s => s.TicketId == ticket.Id, cancellationToken))
@@ -148,7 +154,7 @@ public sealed class DeleteExamTicketCommandHandler(IApplicationDbContext context
             EntityName = "student_exam_tickets",
             EntityId = ticket.Id,
             OldValues = oldValues,
-            CreatedAt = DateTime.UtcNow
+            CreatedAt = nowUtc
         });
 
         await context.SaveChangesAsync(cancellationToken);

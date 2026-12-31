@@ -154,7 +154,7 @@ export function ExamAuthoringPage() {
   const [now, setNow] = useState(() => Date.now())
   const [resource, setResource] = useState<{
     preparations: ExamPreparation[]
-    courses: { id: string; code: string; name: string }[]
+    courses: { id: string; code: string; name: string; academicProgramCode?: string | null }[]
     bankAssignments: CourseAuthoringAssignmentDto[]
     bankLoadError: string
   }>()
@@ -1113,6 +1113,7 @@ export function ExamAuthoringPage() {
               preparation={{
                 courseId: effectiveEditingCourse.id,
                 courseCode: effectiveEditingCourse.code,
+                academicProgramCode: courses?.find((course) => course.id === effectiveEditingCourse.id)?.academicProgramCode,
                 title: proactiveEditingAssignment
                   ? requestTitle(proactiveEditingAssignment)
                   : `Kho đề ${effectiveEditingCourse.code} (Chủ động)`,
@@ -1332,6 +1333,7 @@ export function ExamAuthoringPage() {
 
       {proactiveViewingPaper && (
         <ExamPaperReviewDrawer
+          academicProgramCode={courses?.find((course) => course.id === proactiveViewingPaper.courseId)?.academicProgramCode}
           key={proactiveViewingPaper.id}
           paper={proactiveViewingPaper}
           position={viewingIndex >= 0 ? (viewingIndex + 1) + '/' + visibleProactiveItems.length : undefined}

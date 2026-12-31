@@ -82,6 +82,11 @@ public sealed class ExportInClassShiftGradesQueryHandler(
             .GroupBy(s => s.StudentId)
             .ToDictionary(g => g.Key, g => g.ToList());
 
+        var itemWeightsById = await InClassScoreAggregator.LoadItemWeightsByIdAsync(
+            context,
+            shift.Submissions.Select(s => s.QuestionItemId),
+            cancellationToken);
+
         var studentMap = new Dictionary<Guid, User>();
         foreach (var enrollment in activeEnrollments)
         {
@@ -138,33 +143,11 @@ public sealed class ExportInClassShiftGradesQueryHandler(
 
                 if (studentSubmissions is { Count: > 0 })
                 {
-                    if (!aiScore.HasValue)
-                    {
-                        var perQuestionAi = studentSubmissions
-                            .GroupBy(s => s.QuestionId)
-                            .Select(g => g.Where(s => s.AiScore.HasValue).Select(s => s.AiScore!.Value).ToList())
-                            .Where(list => list.Count > 0)
-                            .Select(list => list.Max())
-                            .ToList();
-                        if (perQuestionAi.Count > 0)
-                        {
-                            aiScore = Math.Round(perQuestionAi.Average(), 2, MidpointRounding.AwayFromZero);
-                        }
-                    }
-
-                    if (!finalScore.HasValue)
-                    {
-                        var perQuestionFinal = studentSubmissions
-                            .GroupBy(s => s.QuestionId)
-                            .Select(g => g.Select(s => s.FinalScore ?? s.AiScore).Where(v => v.HasValue).Select(v => v!.Value).ToList())
-                            .Where(list => list.Count > 0)
-                            .Select(list => list.Max())
-                            .ToList();
-                        if (perQuestionFinal.Count > 0)
-                        {
-                            finalScore = Math.Round(perQuestionFinal.Average(), 2, MidpointRounding.AwayFromZero);
-                        }
-                    }
+                    var (computedAi, computedFinal) = InClassScoreAggregator.ComputeParticipantTotals(
+                        studentSubmissions,
+                        itemWeightsById);
+                    aiScore ??= computedAi;
+                    finalScore ??= computedFinal;
                 }
             }
 

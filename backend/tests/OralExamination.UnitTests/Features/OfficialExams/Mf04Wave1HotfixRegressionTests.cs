@@ -128,8 +128,9 @@ public sealed class Mf04Wave1HotfixRegressionTests
         closeRes.IsSuccess.Should().BeTrue(closeRes.Error);
 
         var reloadedTicket = await context.StudentExamTickets.AsNoTracking().SingleAsync(t => t.Id == untouchedTicket.Id);
-        reloadedTicket.Status.Should().Be(ExamTicketStatus.Scheduled);
-        (await context.AuditLogs.AnyAsync(a => a.Action == "SHIFT_CLOSE_DEMOTE_UNCHECKED_IN_TICKET" && a.EntityId == untouchedTicket.Id))
+        reloadedTicket.Status.Should().Be(ExamTicketStatus.Audited);
+        reloadedTicket.SubmittedAt.Should().NotBeNull();
+        (await context.AuditLogs.AnyAsync(a => a.Action == "SHIFT_CLOSE_FORCED_ZERO_UNSTARTED" && a.EntityId == untouchedTicket.Id))
             .Should().BeTrue();
 
         var finalizeRes = await new FinalizeShiftGradingCommandHandler(context)
@@ -137,7 +138,7 @@ public sealed class Mf04Wave1HotfixRegressionTests
         finalizeRes.IsSuccess.Should().BeTrue(finalizeRes.Error);
         var absentAudit = await context.LecturerAudits.AsNoTracking().SingleAsync(a => a.TicketId == untouchedTicket.Id);
         absentAudit.AuditedScore.Should().Be(0m);
-        absentAudit.OverrideReason.Should().StartWith("[ABSENT]");
+        absentAudit.OverrideReason.Should().StartWith("[UNSTARTED_AFTER_CHECKIN]");
 
         var publishRes = await new PublishGradesCommandHandler(context)
             .Handle(new PublishGradesCommand(shift.Id, officer.Id), CancellationToken.None);

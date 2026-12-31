@@ -35,6 +35,8 @@ public static class TicketSectionClockHelper
 
     public static DateTime MinUtc(DateTime a, DateTime b) => AsUtc(a) <= AsUtc(b) ? AsUtc(a) : AsUtc(b);
 
+    public static DateTime MaxUtc(DateTime a, DateTime b) => AsUtc(a) >= AsUtc(b) ? AsUtc(a) : AsUtc(b);
+
     public static int ComputeRemainingSeconds(DateTime? deadlineUtc, DateTime nowUtc)
     {
         if (!deadlineUtc.HasValue)
@@ -53,13 +55,13 @@ public static class TicketSectionClockHelper
 
     public static DateTime? ResolveEffectiveExamDeadline(StudentExamTicket ticket, RealExamSessionShift? shift)
     {
-        if (ticket.ExamDeadlineUtc.HasValue && shift is not null && shift.EndTime != default)
-        {
-            return ticket.CompensatedSeconds > 0 ? AsUtc(ticket.ExamDeadlineUtc.Value) : MinUtc(ticket.ExamDeadlineUtc.Value, shift.EndTime);
-        }
-
         if (ticket.ExamDeadlineUtc.HasValue)
         {
+            if (shift is not null && shift.EndTime != default)
+            {
+                return MinUtc(ticket.ExamDeadlineUtc.Value, shift.EndTime);
+            }
+
             return AsUtc(ticket.ExamDeadlineUtc.Value);
         }
 
@@ -292,7 +294,8 @@ public static class TicketSectionClockHelper
                         afterSlotOrderInSection: 0,
                         cursorUtc: cursor,
                         sectionDeadlineUtc: nextDeadline,
-                        nowUtc: utc);
+                        nowUtc: utc,
+                        resumed: resumed);
                 }
                 break;
             }
@@ -383,6 +386,9 @@ public static class TicketSectionClockHelper
 
         var effectiveExamDeadline = MinUtc(ticket.ExamDeadlineUtc.Value, shiftEndUtc);
         var effectiveExamDeadlineWithGrace = effectiveExamDeadline.AddSeconds(OfficialExamRules.SectionSubmissionGraceSeconds);
+        var isFrozenInGrace = ticket.ResumeState is "HOLD" or "RESUME_READY"
+            && (shift.EndTime == default
+                || utc <= AsUtc(shift.EndTime).AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds));
 
         var states = await db.TicketSectionStates
             .Where(s => s.TicketId == ticket.Id)
@@ -399,7 +405,8 @@ public static class TicketSectionClockHelper
         {
             isNewlyInitialized = true;
             dirty = true;
-            var alreadyExpiredPastGrace = string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal)
+            var alreadyExpiredPastGrace = !isFrozenInGrace
+                && string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal)
                 && utc > effectiveExamDeadlineWithGrace;
 
             for (var i = 0; i < orderedSections.Count; i++)
@@ -486,7 +493,8 @@ public static class TicketSectionClockHelper
 
         if (states.Count == 0)
         {
-            if (string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal)
+            if (!isFrozenInGrace
+                && string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal)
                 && utc > effectiveExamDeadlineWithGrace)
             {
                 // Recovery-aware clients finalize explicitly after delivery, never extend the answering window.
@@ -507,9 +515,9 @@ public static class TicketSectionClockHelper
             return new TicketSectionClockOutcome(states, null, AutoSubmittedOnTimeout: false, slotStates, null);
         }
 
-        // Fast-forward 2 tầng (Section → Slot) các Phần/Slot đã quá hạn (sau cửa sổ ân hạn 5s) nếu vé đang IN_PROGRESS
+        // Fast-forward 2 tầng (Section → Slot) các Phần/Slot đã quá hạn (sau cửa sổ ân hạn 5s) nếu vé đang IN_PROGRESS (trừ vé đang đóng băng HOLD/RESUME_READY trong hạn +120s)
         var fastForwardedAny = false;
-        if (!isNewlyInitialized && string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
+        if (!isNewlyInitialized && !isFrozenInGrace && string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
         {
             var active = GetActiveSection(states);
             if (active is not null
@@ -529,7 +537,16 @@ public static class TicketSectionClockHelper
                 // Pha 1 SaveChanges: đảm bảo DB còn 0 bản ghi IN_PROGRESS cho cả Section và Strict Slot trước khi mở kế tiếp.
                 await db.SaveChangesAsync(ct);
 
-                FastForwardFollowingSections(states, active.SectionOrderIndex, cursorUtc, effectiveExamDeadline, utc, slotStates);
+                var resumedGaps = await db.ExamRecoveryIncidents
+                    .AsNoTracking()
+                    .Where(i => i.TicketId == ticket.Id
+                        && i.Kind == "SESSION_INTERRUPTED"
+                        && i.Status == "RESUMED"
+                        && i.CompensationSeconds > 0)
+                    .OrderBy(i => i.DetectedAt)
+                    .ToListAsync(ct);
+
+                FastForwardFollowingSections(states, active.SectionOrderIndex, cursorUtc, effectiveExamDeadline, utc, slotStates, resumedGaps);
             }
             else if (active is not null && active.DeadlineUtc.HasValue)
             {

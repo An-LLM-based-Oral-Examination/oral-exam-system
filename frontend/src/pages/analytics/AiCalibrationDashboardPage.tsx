@@ -23,10 +23,12 @@ import { ds } from '@/design/system'
 import { BannerFact, PageBanner, SectionPanel } from '@/design/ui'
 import { useAuth } from '@/hooks/useAuth'
 import { extractProblemDetails, type NormalizedProblem } from '@/lib/problemDetails'
+import { clarifyToastText } from '@/lib/userMessage'
 import { cn } from '@/lib/utils'
 import { canonicalRole } from '@/routes/routeAccess'
 import { ROUTE_PATHS } from '@/routes/routePaths'
 import { AdminPageHeader } from '@/pages/admin/components/AdminPageHeader'
+import { AdminStateBanner } from '@/pages/admin/components/AdminStateBanner'
 import { adminUi } from '@/pages/admin/components/adminUi'
 import { analyticsService } from '@/services/analytics.service'
 import type {
@@ -278,7 +280,7 @@ export function AiCalibrationDashboardPage() {
         err,
         'Không thể xuất bộ dữ liệu chuẩn. Vui lòng thử lại.',
       )
-      toast.error(problem.detail)
+      toast.error(clarifyToastText(problem.detail))
     } finally {
       if (exportAbortRef.current === controller) {
         exportAbortRef.current = null
@@ -452,11 +454,7 @@ export function AiCalibrationDashboardPage() {
       ) : null}
 
       {/* Trạng thái lỗi RFC 7807 */}
-      {error ? (
-        <section className={ds.section} aria-label="Hiệu chuẩn điểm AI">
-          <EmptyState className="m-4" compact title="Chưa thể hiển thị dữ liệu" />
-        </section>
-      ) : null}
+      {error ? <AdminStateBanner problem={error} onRetry={handleRefresh} /> : null}
 
       {/* Trạng thái rỗng khi chưa có bài hậu kiểm */}
       {!loading && !error && data && data.summary.totalAuditedSamples === 0 ? (

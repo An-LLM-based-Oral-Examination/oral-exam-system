@@ -842,4 +842,45 @@ public class PublishGradesCommandHandlerTests
         publish.Value.TotalPublished.Should().Be(2);
         tickets.Should().OnlyContain(t => t.Status == ExamTicketStatus.Published && t.IsLocked && t.GradesPublishedAt != null);
     }
+
+    [Fact(DisplayName = "24. KT-07: Chặn công bố sớm từng phòng khi còn phòng khác chưa kết thúc, cho phép khi ConfirmEarlyPartialPublish = true")]
+    public async Task Handle_Should_Require_ConfirmEarlyPartialPublish_When_Another_Shift_Has_Not_Ended()
+    {
+        using var context = CreateDbContext();
+        var (officer, shift1, tickets) = await SeedShiftDataAsync(context, ticketCount: 1, allScored: true, finalized: true);
+
+        var otherActiveShift = new RealExamSessionShift
+        {
+            Id = Guid.NewGuid(),
+            SessionId = shift1.SessionId,
+            ShiftName = "Ca 2 - Chiều",
+            RoomLab = "Lab 302",
+            StartTime = DateTime.UtcNow.AddMinutes(-15),
+            EndTime = DateTime.UtcNow.AddHours(1),
+            IsExamPublished = true,
+            Status = "in_progress"
+        };
+        context.RealExamSessionShifts.Add(otherActiveShift);
+        await context.SaveChangesAsync();
+
+        var handler = new PublishGradesCommandHandler(context);
+
+        // Without confirmation -> 409 CONFLICT: EARLY_PARTIAL_PUBLISH_CONFIRMATION_REQUIRED
+        var blocked = await handler.Handle(new PublishGradesCommand(shift1.Id, officer.Id), CancellationToken.None);
+        blocked.IsSuccess.Should().BeFalse();
+        blocked.Error.Should().Contain("EARLY_PARTIAL_PUBLISH_CONFIRMATION_REQUIRED");
+        tickets.Single().Status.Should().Be(ExamTicketStatus.Locked);
+        tickets.Single().GradesPublishedAt.Should().BeNull();
+
+        // With confirmation -> succeeds & sends student notification
+        var confirmed = await handler.Handle(
+            new PublishGradesCommand(shift1.Id, officer.Id, ConfirmEarlyPartialPublish: true),
+            CancellationToken.None);
+        confirmed.IsSuccess.Should().BeTrue(confirmed.Error);
+        tickets.Single().Status.Should().Be(ExamTicketStatus.Published);
+        tickets.Single().GradesPublishedAt.Should().NotBeNull();
+        (await context.Notifications.CountAsync(n =>
+            n.UserId == tickets.Single().StudentId
+            && n.Type == "OFFICIAL_GRADES_PUBLISHED")).Should().Be(1);
+    }
 }

@@ -388,7 +388,7 @@ export function PracticePage() {
     }
 
     const requestId = ++speechRequestRef.current
-    const isEnglish = isEnglishCourse(selectedCourse.code, selectedCourse.name)
+    const isEnglish = isEnglishCourse(selectedCourse.code, selectedCourse.name, selectedCourse.academicProgramCode)
     const previewText = `Xin chào. Phiên luyện tập ${selectedCourse.name} đã sẵn sàng. Hãy trả lời rõ ràng và tự tin.`
     setIsVoicePreviewPlaying(true)
     setVoicePreviewMessage('Đang phát thử giọng đọc đề...')
@@ -397,7 +397,7 @@ export function PracticePage() {
       isEnglish
         ? `Hello. The ${selectedCourse.name} practice session is ready. Please answer clearly and confidently.`
         : previewText,
-      getTtsVoiceForCourse(selectedCourse.code, selectedCourse.name),
+      getTtsVoiceForCourse(selectedCourse.code, selectedCourse.name, undefined, selectedCourse.academicProgramCode),
       0.94,
     )
       .then(() => {
@@ -496,6 +496,7 @@ export function PracticePage() {
       courseId: selectedCourse.id,
       courseName: selectedCourse.name,
       courseCode: selectedCourse.code,
+      academicProgramCode: selectedCourse.academicProgramCode,
       mode: feedbackMode,
       selectedDifficulties: feedbackMode === 'PER_QUESTION' ? selectedDifficulties : [],
       questionCount: feedbackMode === 'FULL_SESSION' ? questionCount : null,

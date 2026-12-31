@@ -22,7 +22,9 @@ public sealed class CreateDraftQuestionCommandValidator : AbstractValidator<Crea
         RuleFor(v => v.CloId)
             .Must(id => !id.HasValue || id.Value != Guid.Empty)
             .WithMessage("CloId không được là Guid.Empty.")
-            .Must((cmd, id) => id.HasValue || IsEnglishCourse(cmd.CourseId))
+            .Must((cmd, id) => id.HasValue
+                || IsEnglishCourse(cmd.CourseId)
+                || (!IsExamUsageScope(cmd.UsageScope) && cmd.QuestionTypeId.HasValue && cmd.QuestionTypeId.Value != Guid.Empty))
             .WithMessage("Câu hỏi bắt buộc phải gắn với một CLO của môn học.");
         RuleFor(v => v.StructureId)
             .Must(id => !id.HasValue || id.Value != Guid.Empty)

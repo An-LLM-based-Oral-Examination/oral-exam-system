@@ -16,6 +16,7 @@ import { useUrlQueryState } from '@/hooks/useUrlQueryState'
 import {
   extractProblemDetails,
   mapProblemFieldErrors,
+  omitRedundantFieldProblem,
   type NormalizedProblem,
 } from '@/lib/problemDetails'
 import { cn } from '@/lib/utils'
@@ -253,18 +254,18 @@ export function AdminConfigsPage() {
             : item,
         ),
       )
-      const msg = `Đã cập nhật cấu hình [${targetKey}].`
+      const displayLabel = rule?.label ?? targetKey
+      const msg = `Đã cập nhật cấu hình "${displayLabel}".`
       toast.success(msg)
       setEditConfig(null)
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Không thể cập nhật cấu hình.')
-      setFieldErrors(
-        mapProblemFieldErrors(err, CONFIG_FIELDS, {
-          value: 'value',
-          description: 'description',
-        }),
-      )
-      setDialogProblem(parsed)
+      const mapped = mapProblemFieldErrors(err, CONFIG_FIELDS, {
+        value: 'value',
+        description: 'description',
+      })
+      setFieldErrors(mapped)
+      setDialogProblem(omitRedundantFieldProblem(parsed, mapped))
     } finally {
       actionPendingRef.current = false
       setIsUpdating(false)

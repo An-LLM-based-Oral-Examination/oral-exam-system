@@ -2,15 +2,30 @@ using System.Text.Json;
 
 namespace OralExamination.Infrastructure.Services;
 
-internal static class GradingModelIdentity
+public static class GradingModelIdentity
 {
     // Read only the provider envelope, never model-generated answer text or URL parameters.
     public static string Read(string json, string property, string? fallback)
     {
-        using var doc = JsonDocument.Parse(json);
-        if (doc.RootElement.TryGetProperty(property, out var value)
-            && value.ValueKind == JsonValueKind.String && Valid(value.GetString()))
-            return value.GetString()!;
+        if (!string.IsNullOrWhiteSpace(json))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(json);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object
+                    && doc.RootElement.TryGetProperty(property, out var value)
+                    && value.ValueKind == JsonValueKind.String
+                    && Valid(value.GetString()))
+                {
+                    return value.GetString()!;
+                }
+            }
+            catch (JsonException)
+            {
+                // Provider returned truncated or non-JSON error payload; fall back safely.
+            }
+        }
+
         return Valid(fallback) ? fallback! : "UNAVAILABLE";
     }
 

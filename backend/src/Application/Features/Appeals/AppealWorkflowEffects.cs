@@ -100,6 +100,7 @@ internal static class AppealWorkflowEffects
         var courses = courseIds.Count == 0
             ? new Dictionary<Guid, Course>()
             : await context.Courses.AsNoTracking()
+                .Include(c => c.AcademicProgram)
                 .Where(c => courseIds.Contains(c.Id))
                 .ToDictionaryAsync(c => c.Id, cancellationToken);
 
@@ -132,17 +133,17 @@ internal static class AppealWorkflowEffects
         IReadOnlyDictionary<Guid, Course>? coursesById = null,
         IReadOnlyDictionary<Guid, Semester>? semestersById = null,
         bool includeInitialExaminerIds = false,
-        bool includePaperStatus = false)
+        bool includePaperStatus = false,
+        DateTime? nowUtcOverride = null)
     {
         var session = sessionOverride ?? appeal.Ticket?.Shift?.Session ?? appeal.Session;
         var resolvedCourseId = courseOverride?.Id
             ?? (session is not null && session.CourseId != Guid.Empty ? session.CourseId : (Guid?)null);
 
         var course = courseOverride
-            ?? session?.Course
-            ?? (resolvedCourseId.HasValue && coursesById is not null
-                ? coursesById.GetValueOrDefault(resolvedCourseId.Value)
-                : null);
+            ?? (resolvedCourseId.HasValue && coursesById is not null && coursesById.TryGetValue(resolvedCourseId.Value, out var lookedUpCourse)
+                ? lookedUpCourse
+                : session?.Course);
 
         var resolvedSemesterId = semesterOverride?.Id
             ?? ResolveEffectiveSemesterId(session, course);
@@ -152,6 +153,13 @@ internal static class AppealWorkflowEffects
             ?? (resolvedSemesterId.HasValue && semestersById is not null
                 ? semestersById.GetValueOrDefault(resolvedSemesterId.Value)
                 : null);
+
+        var (pendingHours, isOverdueSla) = OfficialExamOperationalStageHelper.ComputeAppealPendingSla(
+            appeal.Status,
+            appeal.CreatedAt,
+            appeal.UpdatedAt,
+            appeal.ResolvedAt,
+            nowUtcOverride ?? DateTime.UtcNow);
 
         return new AppealResponseDto
         {
@@ -165,6 +173,9 @@ internal static class AppealWorkflowEffects
             CourseId = resolvedCourseId,
             CourseCode = course?.Code,
             CourseName = course?.Name,
+            AcademicProgramId = course?.AcademicProgramId,
+            AcademicProgramCode = course?.AcademicProgram?.Code,
+            AcademicProgramName = course?.AcademicProgram?.Name,
             SemesterId = resolvedSemesterId,
             SemesterCode = semester?.Code,
             SubmissionId = appeal.SubmissionId,
@@ -188,7 +199,9 @@ internal static class AppealWorkflowEffects
             DecisionNotes = appeal.DecisionNotes,
             CreatedAt = appeal.CreatedAt,
             UpdatedAt = appeal.UpdatedAt,
-            ResolvedAt = appeal.ResolvedAt
+            ResolvedAt = appeal.ResolvedAt,
+            PendingHours = pendingHours,
+            IsOverdueSla = isOverdueSla
         };
     }
 

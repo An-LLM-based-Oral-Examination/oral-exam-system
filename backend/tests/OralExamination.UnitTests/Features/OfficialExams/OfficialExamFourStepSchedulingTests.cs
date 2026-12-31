@@ -423,7 +423,8 @@ public sealed class OfficialExamFourStepSchedulingTests
         var examiner5 = CreateUser(UserRole.Lecturer, "LEC", 5);
         var student = CreateUser(UserRole.Student, "SV", 1);
 
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31) };
+        var examDay = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1));
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = examDay.AddDays(-30), EndDate = examDay.AddDays(30) };
         var course = new Course { Id = Guid.NewGuid(), Code = "DBI202", Name = "Databases", SemesterId = semester.Id, IsActive = true };
         var session = new OfficialExamSession
         {
@@ -431,7 +432,7 @@ public sealed class OfficialExamFourStepSchedulingTests
             CourseId = course.Id,
             SemesterId = semester.Id,
             Title = "Kỳ thi DBI202",
-            ExamDate = new DateOnly(2026, 12, 15),
+            ExamDate = examDay,
             Status = "scheduled"
         };
 
@@ -544,7 +545,8 @@ public sealed class OfficialExamFourStepSchedulingTests
     {
         await using var context = CreateContext();
         var officer = CreateUser(UserRole.ExaminationOfficer, "EO", 1);
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31) };
+        var examDay = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1));
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = examDay.AddDays(-30), EndDate = examDay.AddDays(30) };
         var course = new Course { Id = Guid.NewGuid(), Code = "DBI202", Name = "Databases", SemesterId = semester.Id, IsActive = true };
         var cls = new Class
         {
@@ -562,7 +564,7 @@ public sealed class OfficialExamFourStepSchedulingTests
             CourseId = course.Id,
             SemesterId = semester.Id,
             Title = "Kỳ thi FA26 - DBI202",
-            ExamDate = new DateOnly(2026, 12, 15),
+            ExamDate = examDay,
             Status = "scheduled"
         };
 

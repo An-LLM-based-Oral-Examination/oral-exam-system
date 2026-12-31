@@ -59,17 +59,31 @@ public sealed class GetQuestionAudioPreviewUrlQueryHandler(
             .AsSplitQuery()
             .FirstOrDefaultAsync(q => q.Id == request.QuestionId && !q.IsDeleted, cancellationToken);
 
-        if (question is null || question.Course is null || !question.Course.IsActive)
+        var practiceQuestion = question is null
+            ? await context.PracticeQuestions.AsNoTracking()
+                .Include(q => q.Course)
+                    .ThenInclude(c => c.AcademicProgram)
+                .Include(q => q.Items)
+                .AsSplitQuery()
+                .FirstOrDefaultAsync(q => q.Id == request.QuestionId && !q.IsDeleted, cancellationToken)
+            : null;
+
+        if ((question is null && practiceQuestion is null)
+            || (question is not null && (question.Course is null || !question.Course.IsActive))
+            || (practiceQuestion is not null && (practiceQuestion.Course is null || !practiceQuestion.Course.IsActive)))
         {
             return Result<QuestionAudioPreviewUrlResponseDto>.Failure(
                 "NOT_FOUND: QUESTION_NOT_FOUND: Không tìm thấy câu hỏi tương ứng.");
         }
 
+        var targetCourse = question?.Course ?? practiceQuestion!.Course;
+        var targetCourseId = question?.CourseId ?? practiceQuestion!.CourseId;
+
         var isAdmin = string.Equals(actor.Role, UserRole.Admin, StringComparison.OrdinalIgnoreCase);
         var isDeptHead = string.Equals(actor.Role, UserRole.DepartmentHead, StringComparison.OrdinalIgnoreCase);
         var isLecturer = string.Equals(actor.Role, UserRole.Lecturer, StringComparison.OrdinalIgnoreCase);
 
-        if (isDeptHead && !AcademicCourseOwnership.IsOwnedBy(question.Course, actor.Id))
+        if (isDeptHead && !AcademicCourseOwnership.IsOwnedBy(targetCourse, actor.Id))
         {
             return Result<QuestionAudioPreviewUrlResponseDto>.Failure(
                 "FORBIDDEN: Trưởng bộ môn không phụ trách môn học của câu hỏi này.");
@@ -79,53 +93,62 @@ public sealed class GetQuestionAudioPreviewUrlQueryHandler(
         {
             var canAccessCourse = await QuestionCourseAccess
                 .AllowedCourseIds(context, UserRole.Lecturer, actor.Id)
-                .ContainsAsync(question.CourseId, cancellationToken);
+                .ContainsAsync(targetCourseId, cancellationToken);
             if (!canAccessCourse)
             {
                 return Result<QuestionAudioPreviewUrlResponseDto>.Failure(
                     "FORBIDDEN: Giảng viên không phụ trách môn học của câu hỏi này.");
             }
 
-            if (question.IsPaperCopy)
+            if (question is not null)
             {
-                var canSeePaperCopy = await context.ExamSetQuestions.AsNoTracking()
-                    .AnyAsync(esq =>
-                        esq.ExamQuestionId == question.Id
-                        && (esq.ExamSet.CreatedBy == actor.Id
-                            || (esq.ExamSet.IsSampleSet && esq.ExamSet.IsActive && esq.ExamSet.Status != ExamSetStatus.Rejected)),
-                        cancellationToken);
-                if (!canSeePaperCopy)
+                if (question.IsPaperCopy)
                 {
-                    return Result<QuestionAudioPreviewUrlResponseDto>.Failure(
-                        "FORBIDDEN: Bạn không có quyền truy cập âm thanh của bản sao câu hỏi này.");
+                    var canSeePaperCopy = await context.ExamSetQuestions.AsNoTracking()
+                        .AnyAsync(esq =>
+                            esq.ExamQuestionId == question.Id
+                            && (esq.ExamSet.CreatedBy == actor.Id
+                                || (esq.ExamSet.IsSampleSet && esq.ExamSet.IsActive && esq.ExamSet.Status != ExamSetStatus.Rejected)),
+                            cancellationToken);
+                    if (!canSeePaperCopy)
+                    {
+                        return Result<QuestionAudioPreviewUrlResponseDto>.Failure(
+                            "FORBIDDEN: Bạn không có quyền truy cập âm thanh của bản sao câu hỏi này.");
+                    }
+                }
+                else if (question.SubmittedBy != actor.Id)
+                {
+                    var isBankVisible = question.ApprovalStatus == ApprovalStatus.Approved
+                        && question.IsActive
+                        && (question.BankCurationStatus == BankCurationStatus.BankReady
+                            || question.BankCurationStatus == BankCurationStatus.CuratedIntoBank);
+                    if (!isBankVisible)
+                    {
+                        return Result<QuestionAudioPreviewUrlResponseDto>.Failure(
+                            "FORBIDDEN: Bạn không có quyền nghe âm thanh của câu hỏi riêng tư hoặc chưa duyệt.");
+                    }
+
+                    var isInActiveSampleSet = await context.ExamSetQuestions.AsNoTracking()
+                        .AnyAsync(esq =>
+                            ((esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId) == question.Id
+                             || (question.OriginQuestionId.HasValue
+                                 && (esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId) == question.OriginQuestionId.Value))
+                            && esq.ExamSet.IsSampleSet
+                            && esq.ExamSet.IsActive
+                            && esq.ExamSet.Status != ExamSetStatus.Rejected,
+                            cancellationToken);
+                    if (isInActiveSampleSet)
+                    {
+                        return Result<QuestionAudioPreviewUrlResponseDto>.Failure(
+                            "FORBIDDEN: Không được phép truy cập âm thanh câu hỏi thuộc Đề mẫu đang hoạt động.");
+                    }
                 }
             }
-            else if (question.SubmittedBy != actor.Id)
+            else if (practiceQuestion!.SubmittedBy != actor.Id
+                && !(practiceQuestion.ApprovalStatus == ApprovalStatus.Approved && practiceQuestion.IsActive))
             {
-                var isBankVisible = question.ApprovalStatus == ApprovalStatus.Approved
-                    && question.IsActive
-                    && (question.BankCurationStatus == BankCurationStatus.BankReady
-                        || question.BankCurationStatus == BankCurationStatus.CuratedIntoBank);
-                if (!isBankVisible)
-                {
-                    return Result<QuestionAudioPreviewUrlResponseDto>.Failure(
-                        "FORBIDDEN: Bạn không có quyền nghe âm thanh của câu hỏi riêng tư hoặc chưa duyệt.");
-                }
-
-                var isInActiveSampleSet = await context.ExamSetQuestions.AsNoTracking()
-                    .AnyAsync(esq =>
-                        ((esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId) == question.Id
-                         || (question.OriginQuestionId.HasValue
-                             && (esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId) == question.OriginQuestionId.Value))
-                        && esq.ExamSet.IsSampleSet
-                        && esq.ExamSet.IsActive
-                        && esq.ExamSet.Status != ExamSetStatus.Rejected,
-                        cancellationToken);
-                if (isInActiveSampleSet)
-                {
-                    return Result<QuestionAudioPreviewUrlResponseDto>.Failure(
-                        "FORBIDDEN: Không được phép truy cập âm thanh câu hỏi thuộc Đề mẫu đang hoạt động.");
-                }
+                return Result<QuestionAudioPreviewUrlResponseDto>.Failure(
+                    "FORBIDDEN: Bạn không có quyền nghe âm thanh của câu hỏi luyện tập chưa được phê duyệt.");
             }
         }
         else if (!isAdmin && !isDeptHead)
@@ -140,6 +163,15 @@ public sealed class GetQuestionAudioPreviewUrlQueryHandler(
             {
                 return Result<QuestionAudioPreviewUrlResponseDto>.Failure(
                     "BAD_REQUEST: QUESTION_ITEM_NOT_FOUND: Mã câu hỏi con (itemId) không hợp lệ.");
+            }
+
+            if (question is null)
+            {
+                var practiceItemExists = practiceQuestion!.Items.Any(i => i.Id == request.ItemId.Value);
+                return Result<QuestionAudioPreviewUrlResponseDto>.Failure(
+                    practiceItemExists
+                        ? "NOT_FOUND: QUESTION_AUDIO_NOT_FOUND: Câu hỏi con luyện tập này chưa có tệp âm thanh TTS."
+                        : "NOT_FOUND: QUESTION_ITEM_NOT_FOUND: Không tìm thấy câu hỏi con thuộc câu hỏi này.");
             }
 
             var item = question.Items.FirstOrDefault(i => i.Id == request.ItemId.Value);
@@ -159,16 +191,17 @@ public sealed class GetQuestionAudioPreviewUrlQueryHandler(
         }
         else
         {
-            if (string.IsNullOrWhiteSpace(question.AudioObjectKey))
+            var questionAudioKey = question?.AudioObjectKey ?? practiceQuestion!.AudioObjectKey;
+            if (string.IsNullOrWhiteSpace(questionAudioKey))
             {
                 return Result<QuestionAudioPreviewUrlResponseDto>.Failure(
                     "NOT_FOUND: QUESTION_AUDIO_NOT_FOUND: Câu hỏi này chưa đính kèm tệp âm thanh ngữ liệu.");
             }
 
-            objectKey = question.AudioObjectKey.Trim();
+            objectKey = questionAudioKey.Trim();
         }
 
-        if (!QuestionAuthoringV4Validator.IsCourseScopedQuestionAudioKey(objectKey, question.CourseId))
+        if (!QuestionAuthoringV4Validator.IsCourseScopedQuestionAudioKey(objectKey, targetCourseId))
         {
             return Result<QuestionAudioPreviewUrlResponseDto>.Failure(
                 "FORBIDDEN: INVALID_AUDIO_OBJECT_KEY: Khóa âm thanh không thuộc không gian lưu trữ hợp lệ của môn học này.");

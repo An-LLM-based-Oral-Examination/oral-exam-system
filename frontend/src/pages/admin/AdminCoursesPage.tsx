@@ -22,6 +22,7 @@ import { useUrlQueryState } from '@/hooks/useUrlQueryState'
 import {
   extractProblemDetails,
   mapProblemFieldErrors,
+  omitRedundantFieldProblem,
   type NormalizedProblem,
 } from '@/lib/problemDetails'
 import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
@@ -432,14 +433,13 @@ export function AdminCoursesPage() {
       await loadData()
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Lưu chương trình đào tạo thất bại.')
-      setProgramFieldErrors(
-        mapProblemFieldErrors(err, PROGRAM_FIELDS, {
-          code: 'code',
-          name: 'name',
-          departmentHeadUserId: 'departmentHeadUserId',
-        }),
-      )
-      setProgramDialogProblem(parsed)
+      const mapped = mapProblemFieldErrors(err, PROGRAM_FIELDS, {
+        code: 'code',
+        name: 'name',
+        departmentHeadUserId: 'departmentHeadUserId',
+      })
+      setProgramFieldErrors(mapped)
+      setProgramDialogProblem(omitRedundantFieldProblem(parsed, mapped))
     } finally {
       mutationPendingRef.current = false
       setIsSavingProgram(false)
@@ -587,20 +587,19 @@ export function AdminCoursesPage() {
       await loadData()
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Lưu môn học thất bại.')
-      setCourseFieldErrors(
-        mapProblemFieldErrors(err, COURSE_FIELDS, {
-          code: 'code',
-          name: 'name',
-          credits: 'credits',
-          maxMockExamsPerDay: 'maxMockExamsPerDay',
-          maxLivePracticePerDay: 'maxLivePracticePerDay',
-          clearMaxLivePracticePerDay: 'maxLivePracticePerDay',
-          academicProgramId: 'academicProgramId',
-          semesterId: 'semesterId',
-          departmentHeadUserId: 'departmentHeadUserId',
-        }),
-      )
-      setCourseDialogProblem(parsed)
+      const mapped = mapProblemFieldErrors(err, COURSE_FIELDS, {
+        code: 'code',
+        name: 'name',
+        credits: 'credits',
+        maxMockExamsPerDay: 'maxMockExamsPerDay',
+        maxLivePracticePerDay: 'maxLivePracticePerDay',
+        clearMaxLivePracticePerDay: 'maxLivePracticePerDay',
+        academicProgramId: 'academicProgramId',
+        semesterId: 'semesterId',
+        departmentHeadUserId: 'departmentHeadUserId',
+      })
+      setCourseFieldErrors(mapped)
+      setCourseDialogProblem(omitRedundantFieldProblem(parsed, mapped))
     } finally {
       mutationPendingRef.current = false
       setIsSavingCourse(false)

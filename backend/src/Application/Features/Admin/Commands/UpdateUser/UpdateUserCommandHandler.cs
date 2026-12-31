@@ -75,7 +75,7 @@ public sealed partial class UpdateUserCommandHandler(IApplicationDbContext conte
         {
             if (string.IsNullOrWhiteSpace(request.StudentCode))
             {
-                return Result<AdminUserItemDto>.Failure("VALIDATION: Mã sinh viên là bắt buộc đối với vai trò student.");
+                return Result<AdminUserItemDto>.Failure("VALIDATION: Mã sinh viên là bắt buộc đối với vai trò Sinh viên.");
             }
 
             nextStudentCode = request.StudentCode.Trim().ToUpperInvariant();

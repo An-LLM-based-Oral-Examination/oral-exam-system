@@ -114,7 +114,11 @@ public sealed class QuestionReviewRequestService(IApplicationDbContext context)
             var snapshot = ReviewQuestionSnapshot.Parse(item.SnapshotJson);
             if (snapshot is null && item.UsageScope == "practice")
             {
-                var q = await context.PracticeQuestions.AsNoTracking().Include(q => q.Clo).Include(q => q.Rubric).ThenInclude(r => r.Criteria)
+                var q = await context.PracticeQuestions.AsNoTracking()
+                    .Include(q => q.Clo)
+                    .Include(q => q.Items)
+                    .Include(q => q.Rubric).ThenInclude(r => r.Criteria)
+                    .AsSplitQuery()
                     .FirstOrDefaultAsync(q => q.Id == item.QuestionId, ct);
                 if (q is not null) snapshot = ReviewQuestionSnapshot.From(q);
             }
@@ -152,7 +156,12 @@ public sealed class QuestionReviewRequestService(IApplicationDbContext context)
         if (request.Version != input.Version || items.Any(i => i.Decision != "PENDING"))
             return Result<bool>.Failure("CONFLICT: Yêu cầu đã thay đổi. Vui lòng tải lại.");
         var questionIds = items.Select(i => i.QuestionId).ToList();
-        var practice = await context.PracticeQuestions.Include(q => q.Rubric).ThenInclude(r => r.Criteria).Include(q => q.Clo)
+        var practice = await context.PracticeQuestions
+            .Include(q => q.Rubric).ThenInclude(r => r.Criteria)
+            .Include(q => q.Clo)
+            .Include(q => q.QuestionType)
+            .Include(q => q.Items)
+            .AsSplitQuery()
             .Where(q => questionIds.Contains(q.Id) && !q.IsDeleted).ToDictionaryAsync(q => q.Id, ct);
         var exam = await context.ExamQuestions
             .Include(q => q.Rubric).ThenInclude(r => r.Criteria)
@@ -185,6 +194,10 @@ public sealed class QuestionReviewRequestService(IApplicationDbContext context)
                     return Result<bool>.Failure("FORBIDDEN: Không được tự phê duyệt câu hỏi thi thật của chính mình.");
                 var error = ReviewQuestionDecisionCommandHandler.ValidateQuestionBeforeApprove(
                     p?.SampleAnswer ?? e?.SampleAnswer, p?.Rubric ?? e?.Rubric, p?.ImageUrl ?? e?.ImageUrl, p?.Source ?? e?.Source);
+                if (error is null && p is not null)
+                {
+                    error = PracticeQuestionAuthoringHelper.ValidatePersistedPracticeQuestionBeforeApprove(p);
+                }
                 if (error is not null)
                 {
                     var prefixedError = error.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase)

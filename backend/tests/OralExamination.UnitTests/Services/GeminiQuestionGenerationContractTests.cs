@@ -213,4 +213,132 @@ public class GeminiQuestionGenerationContractTests
         await act.Should().ThrowAsync<ArgumentException>();
         transport.Calls.Should().Be(0);
     }
+
+    [Theory]
+    [InlineData("gemini")]
+    [InlineData("cloudflare")]
+    public async Task SourceFirstEnglish_ParsesItemsRoleplayAndMultimodalImage_OnBothProviders(string provider)
+    {
+        var batch = JsonNode.Parse("""
+            [{
+              "cloCode": "",
+              "title": "Coffee Shop Complaint Roleplay",
+              "content": "You ordered a hot latte but received an iced tea. Politely explain the mistake and ask for a replacement.",
+              "difficulty": "medium",
+              "bloomLevel": "Apply",
+              "modelAnswer": "Excuse me, I ordered a hot latte earlier, but this cup has iced tea. Could you please remake a hot latte for me?",
+              "keyPoints": ["States the order mistake politely", "Requests a hot latte replacement"],
+              "hasFollowUp": false,
+              "followUpPrompt": null,
+              "authoringConfigJson": {
+                "presentation": {
+                  "version": 1,
+                  "studentRole": "Customer",
+                  "examinerRole": "Barista",
+                  "cues": ["Explain the wrong drink", "Request a replacement politely"]
+                }
+              },
+              "items": [],
+              "rubric": {
+                "name": "Roleplay Communication Rubric",
+                "description": "Assess clarity and polite tone",
+                "totalMaxScore": 10.00,
+                "criteria": [
+                  {"criterionName": "Task Completion", "maxScore": 6.00, "weight": 0.60, "bloomLevel": "Apply", "description": "Covers both cues clearly", "orderIndex": 1, "bandDescriptorsJson": [{"band": "8-10", "descriptor": "Natural and complete"}]},
+                  {"criterionName": "Politeness & Vocabulary", "maxScore": 4.00, "weight": 0.40, "bloomLevel": "Understand", "description": "Uses polite service language", "orderIndex": 2}
+                ]
+              }
+            }]
+            """)!.AsArray();
+
+        var parameters = new AiQuestionGenerationParams(
+            "ENT301",
+            "Business English",
+            [],
+            ["Customer Service"],
+            1,
+            UsageScope.Exam,
+            [BloomLevel.Apply],
+            0, 1, 0,
+            [],
+            QuestionTypeId: Guid.NewGuid(),
+            QuestionTypeCode: "AI_ROLEPLAY",
+            QuestionTypeName: "AI Roleplay",
+            ArchetypeCode: QuestionArchetype.AiRoleplay,
+            CefrLevel: "B2",
+            ImageObjectKey: "questions/202612/sample.png",
+            ImageMimeType: provider == "gemini" ? "image/png" : null,
+            ImageBase64Data: provider == "gemini" ? "iVBORw0KGgo=" : null,
+            BlueprintGuidelines: ["Keep scenario under 60 words."],
+            BlueprintScoringNotes: ["Score communicative appropriateness."]);
+
+        using var transport = new Transport(provider, batch.ToJsonString());
+        var result = await Service(transport).GenerateQuestionsAsync(parameters);
+
+        result.Should().ContainSingle();
+        var draft = result[0];
+        draft.CefrLevel.Should().Be("B2");
+        draft.ArchetypeCode.Should().Be(QuestionArchetype.AiRoleplay);
+        draft.AuthoringConfigJson.Should().Contain("Barista").And.Contain("Customer");
+        draft.Rubric.Criteria[0].BandDescriptorsJson.Should().Contain("Natural and complete");
+        transport.Prompts.Should().NotBeEmpty();
+        foreach (var prompt in transport.Prompts)
+        {
+            prompt.Should().Contain("CEFR level \"B2\"")
+                .And.Contain("Keep scenario under 60 words.")
+                .And.NotContain("Bạn là giảng viên");
+        }
+    }
+
+    [Fact]
+    public async Task SourceFirstCloze_RejectsInvalidBlankAlignment_WithoutSyntheticRepair()
+    {
+        var malformedCloze = JsonNode.Parse("""
+            [{
+              "cloCode": "",
+              "title": "Bad Cloze",
+              "content": "Clean [1:en____] helps [2:re____] waste.",
+              "difficulty": "medium",
+              "bloomLevel": "Understand",
+              "modelAnswer": "Clean energy helps reduce waste in modern cities and supports long-term sustainability goals.",
+              "keyPoints": ["energy", "reduce"],
+              "hasFollowUp": false,
+              "followUpPrompt": null,
+              "items": [
+                {"orderIndex": 1, "promptText": "wrongword", "expectedAnswer": "wrongword", "internalWeight": 1.00},
+                {"orderIndex": 2, "promptText": "reduce", "expectedAnswer": "reduce", "internalWeight": 1.00}
+              ],
+              "rubric": {
+                "name": "Cloze Rubric",
+                "description": "Assess reading accuracy",
+                "totalMaxScore": 10.00,
+                "criteria": [
+                  {"criterionName": "Blank Accuracy", "maxScore": 6.00, "weight": 0.60, "bloomLevel": "Understand", "description": "Correct target words", "orderIndex": 1},
+                  {"criterionName": "Pronunciation", "maxScore": 4.00, "weight": 0.40, "bloomLevel": "Apply", "description": "Clear reading aloud", "orderIndex": 2}
+                ]
+              }
+            }]
+            """)!.AsArray();
+
+        var parameters = new AiQuestionGenerationParams(
+            "ENT201",
+            "Intermediate English",
+            [],
+            ["Environment"],
+            1,
+            UsageScope.Practice,
+            [BloomLevel.Understand],
+            0, 1, 0,
+            [],
+            QuestionTypeId: Guid.NewGuid(),
+            QuestionTypeCode: "READ_ALOUD_CLOZE",
+            QuestionTypeName: "Read Aloud Cloze",
+            ArchetypeCode: QuestionArchetype.OralClozeReadAloud,
+            CefrLevel: "B1",
+            SubItemCount: 2);
+
+        using var transport = new Transport("gemini", malformedCloze.ToJsonString());
+        Func<Task> act = () => Service(transport).GenerateQuestionsAsync(parameters);
+        await act.Should().ThrowAsync<HttpRequestException>();
+    }
 }

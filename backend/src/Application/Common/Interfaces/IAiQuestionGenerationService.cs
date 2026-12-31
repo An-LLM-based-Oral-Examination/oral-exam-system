@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -24,7 +25,22 @@ public sealed record AiQuestionGenerationParams(
     int MediumCount,
     int HardCount,
     List<AiQuestionCloContext> SelectedClos,
-    AiQuestionGenerationGuidance? Guidance = null
+    AiQuestionGenerationGuidance? Guidance = null,
+    Guid? QuestionTypeId = null,
+    string? QuestionTypeCode = null,
+    string? QuestionTypeName = null,
+    string? ArchetypeCode = null,
+    string? CefrLevel = null,
+    int? SubItemCount = null,
+    string? SourcePassage = null,
+    string? AudioObjectKey = null,
+    string? VerifiedTranscript = null,
+    string? ImageObjectKey = null,
+    string? ImageMimeType = null,
+    string? ImageBase64Data = null,
+    IReadOnlyList<string>? BlueprintGuidelines = null,
+    IReadOnlyList<string>? BlueprintScoringNotes = null,
+    string? BlueprintSlotRules = null
 );
 
 public sealed record AiQuestionCloContext(string Code, string Description, string BloomLevel);

@@ -18,7 +18,7 @@ public static class QuestionAuthoringV4Validator
     private static readonly Regex CourseAudioFileNameRegex = new(
         @"\A[0-9a-fA-F]{32}\.(webm|mp3|wav|ogg|m4a|flac)\z",
         RegexOptions.Compiled | RegexOptions.CultureInvariant,
-        TimeSpan.FromMilliseconds(100));
+        TimeSpan.FromMilliseconds(500));
 
     public static bool IsCourseScopedQuestionAudioKey(string? objectKey, Guid courseId)
     {
@@ -34,7 +34,14 @@ public static class QuestionAuthoringV4Validator
         }
 
         var fileNameSegment = objectKey[expectedPrefix.Length..];
-        return CourseAudioFileNameRegex.IsMatch(fileNameSegment);
+        try
+        {
+            return CourseAudioFileNameRegex.IsMatch(fileNameSegment);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return false;
+        }
     }
 
     public static (string? NormalizedKey, string? ErrorCode, string? ErrorMessage) ValidateAudioObjectKey(string? rawKey, Guid courseId)

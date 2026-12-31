@@ -17,7 +17,7 @@ public sealed class GetSemesterCourseCatalogQueryHandler(
         if (request.SemesterId == Guid.Empty)
         {
             return Result<IReadOnlyList<CourseCatalogItemDto>>.Failure(
-                "VALIDATION: SemesterId không được để trống.");
+                "VALIDATION: Vui lòng chọn học kỳ.");
         }
 
         var semesterExists = await context.Semesters

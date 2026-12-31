@@ -52,6 +52,7 @@ public sealed class GetInClassShiftSubmissionsQueryHandler(
         var rawSubmissions = await context.InClassExamSubmissions
             .AsNoTracking()
             .Include(s => s.Student)
+            .Include(s => s.QuestionItem)
             .Where(s => s.ShiftId == request.ShiftId)
             .OrderByDescending(s => s.SubmittedAt)
             .ToListAsync(cancellationToken);
@@ -61,18 +62,28 @@ public sealed class GetInClassShiftSubmissionsQueryHandler(
             .Distinct()
             .ToList();
 
-        var questionMap = new Dictionary<Guid, (string Title, string Content)>();
+        var questionMap = new Dictionary<Guid, (string Title, string Content, Guid? QuestionTypeId, string? QuestionTypeCode, string? QuestionTypeName, string? ArchetypeCode)>();
         if (questionIds.Count > 0)
         {
             var practiceQs = await context.PracticeQuestions
                 .AsNoTracking()
+                .Include(q => q.QuestionType)
                 .Where(q => questionIds.Contains(q.Id))
-                .Select(q => new { q.Id, q.Title, q.Content })
+                .Select(q => new
+                {
+                    q.Id,
+                    q.Title,
+                    q.Content,
+                    q.QuestionTypeId,
+                    QuestionTypeCode = q.QuestionType != null ? q.QuestionType.Code : null,
+                    QuestionTypeName = q.QuestionType != null ? q.QuestionType.Name : null,
+                    ArchetypeCode = q.QuestionType != null ? q.QuestionType.ArchetypeCode : null
+                })
                 .ToListAsync(cancellationToken);
 
             foreach (var pq in practiceQs)
             {
-                questionMap[pq.Id] = (pq.Title, pq.Content);
+                questionMap[pq.Id] = (pq.Title, pq.Content, pq.QuestionTypeId, pq.QuestionTypeCode, pq.QuestionTypeName, pq.ArchetypeCode);
             }
         }
 
@@ -102,7 +113,16 @@ public sealed class GetInClassShiftSubmissionsQueryHandler(
                     s.FollowUpIndex,
                     s.FollowUpPrompt,
                     s.AiConfidenceScore,
-                    s.Student?.StudentCode
+                    s.Student?.StudentCode,
+                    s.QuestionItemId,
+                    s.QuestionItem?.OrderIndex,
+                    s.QuestionItem?.PromptText,
+                    s.InputModality,
+                    qInfo.QuestionTypeId,
+                    qInfo.QuestionTypeCode,
+                    qInfo.QuestionTypeName,
+                    qInfo.ArchetypeCode,
+            s.ClozeAudio != null
                 );
             })
             .ToList();

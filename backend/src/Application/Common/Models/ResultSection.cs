@@ -7,6 +7,9 @@ public sealed record ResultSectionInput(string Title, int QuestionCount);
 // Snapshot by main-question position. A class shift shares positions, not question IDs.
 public sealed record ResultSection(Guid Id, int Order, string Title)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public decimal? MaxPoints { get; init; }
+
     public const string Invalid = "Mỗi phần cần có tên và số câu dương. Tổng số câu của các phần phải bằng số câu chính của bài.";
 
     public static bool TryCreate(IReadOnlyList<ResultSectionInput>? parts, int count, out string? json)

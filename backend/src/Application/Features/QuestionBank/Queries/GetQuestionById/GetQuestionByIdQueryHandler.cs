@@ -18,11 +18,14 @@ namespace OralExamination.Application.Features.QuestionBank.Queries.GetQuestionB
 
 public sealed class GetQuestionByIdQueryHandler : IRequestHandler<GetQuestionByIdQuery, Result<QuestionDetailDto>>
 {
+    private static readonly TimeSpan PreviewUrlTtl = TimeSpan.FromMinutes(5);
     private readonly IApplicationDbContext _context;
+    private readonly IStorageService? _storageService;
 
-    public GetQuestionByIdQueryHandler(IApplicationDbContext context)
+    public GetQuestionByIdQueryHandler(IApplicationDbContext context, IStorageService? storageService = null)
     {
         _context = context;
+        _storageService = storageService;
     }
 
     public async Task<Result<QuestionDetailDto>> Handle(GetQuestionByIdQuery request, CancellationToken cancellationToken)
@@ -56,6 +59,8 @@ public sealed class GetQuestionByIdQueryHandler : IRequestHandler<GetQuestionByI
                 .Include(q => q.Course)
                     .ThenInclude(c => c.AcademicProgram)
                 .Include(q => q.Clo)
+                .Include(q => q.QuestionType)
+                .Include(q => q.Items)
                 .Include(q => q.Rubric)
                     .ThenInclude(r => r.Criteria)
                 .Include(q => q.SubmittedByUser)
@@ -104,16 +109,20 @@ public sealed class GetQuestionByIdQueryHandler : IRequestHandler<GetQuestionByI
                 : await _context.CourseQuestionTypes
                     .AsNoTracking()
                     .Where(qt => qt.Id == question.QuestionTypeId)
-                    .Select(qt => new { qt.Name, qt.ArchetypeCode })
+                    .Select(qt => new { qt.Code, qt.Name, qt.ArchetypeCode })
                     .FirstOrDefaultAsync(cancellationToken);
+
+            var examPreviewUrl = await TryCreateAudioPreviewUrlAsync(question.CourseId, question.AudioObjectKey, cancellationToken);
 
             return Result<QuestionDetailDto>.Success(
                 MapExamQuestionToDetailDto(
                     question,
                     "exam",
                     maskAuthor: isLecturer && !isOwnQuestion,
+                    questionTypeMeta?.Code,
                     questionTypeMeta?.Name,
-                    questionTypeMeta?.ArchetypeCode));
+                    questionTypeMeta?.ArchetypeCode,
+                    examPreviewUrl));
         }
 
         if (practiceQuestion != null)
@@ -126,19 +135,78 @@ public sealed class GetQuestionByIdQueryHandler : IRequestHandler<GetQuestionByI
                     "FORBIDDEN: Bạn không có quyền xem câu hỏi luyện tập chưa được phê duyệt của giảng viên khác.");
             }
 
+            string? practiceTypeCode = practiceQuestion.QuestionType?.Code;
+            string? practiceTypeName = practiceQuestion.QuestionType?.Name;
+            string? practiceArchetype = practiceQuestion.QuestionType?.ArchetypeCode;
+            if (practiceQuestion.QuestionTypeId.HasValue && practiceQuestion.QuestionType is null)
+            {
+                var qtMeta = await _context.CourseQuestionTypes
+                    .AsNoTracking()
+                    .Where(qt => qt.Id == practiceQuestion.QuestionTypeId.Value)
+                    .Select(qt => new { qt.Code, qt.Name, qt.ArchetypeCode })
+                    .FirstOrDefaultAsync(cancellationToken);
+                if (qtMeta is not null)
+                {
+                    practiceTypeCode = qtMeta.Code;
+                    practiceTypeName = qtMeta.Name;
+                    practiceArchetype = qtMeta.ArchetypeCode;
+                }
+            }
+
+            var practicePreviewUrl = await TryCreateAudioPreviewUrlAsync(
+                practiceQuestion.CourseId,
+                practiceQuestion.AudioObjectKey,
+                cancellationToken);
+
             return Result<QuestionDetailDto>.Success(
-                MapPracticeQuestionToDetailDto(practiceQuestion, "practice", maskAuthor: isLecturer && !isOwnQuestion));
+                MapPracticeQuestionToDetailDto(
+                    practiceQuestion,
+                    "practice",
+                    maskAuthor: isLecturer && !isOwnQuestion,
+                    practiceTypeCode,
+                    practiceTypeName,
+                    practiceArchetype,
+                    practicePreviewUrl));
         }
 
         return Result<QuestionDetailDto>.Failure("Không tìm thấy câu hỏi với mã tương ứng.");
+    }
+
+    private async Task<string?> TryCreateAudioPreviewUrlAsync(
+        Guid courseId,
+        string? audioObjectKey,
+        CancellationToken cancellationToken)
+    {
+        if (_storageService is null || string.IsNullOrWhiteSpace(audioObjectKey))
+        {
+            return null;
+        }
+
+        var trimmedKey = audioObjectKey.Trim();
+        if (!QuestionAuthoringV4Validator.IsCourseScopedQuestionAudioKey(trimmedKey, courseId))
+        {
+            return null;
+        }
+
+        try
+        {
+            var presigned = await _storageService.CreatePresignedDownloadUrlAsync(trimmedKey, PreviewUrlTtl, cancellationToken);
+            return presigned.DownloadUrl;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null;
+        }
     }
 
     private static QuestionDetailDto MapExamQuestionToDetailDto(
         ExamQuestion question,
         string usageScope,
         bool maskAuthor,
+        string? questionTypeCode,
         string? questionTypeName,
-        string? archetypeCode)
+        string? archetypeCode,
+        string? audioPreviewUrl)
     {
         var keyPoints = ParseKeyPoints(question.KeyPoints);
         var rubricDto = MapRubricDto(question.Rubric);
@@ -190,14 +258,34 @@ public sealed class GetQuestionByIdQueryHandler : IRequestHandler<GetQuestionByI
             AuthoringConfigJson: question.AuthoringConfigJson,
             ItemCount: itemDtos.Count,
             Items: itemDtos,
-            AcademicProgramCode: question.Course?.AcademicProgram?.Code
+            AcademicProgramCode: question.Course?.AcademicProgram?.Code,
+            QuestionTypeCode: questionTypeCode ?? question.QuestionType?.Code,
+            AudioPreviewUrl: audioPreviewUrl
         );
     }
 
-    private static QuestionDetailDto MapPracticeQuestionToDetailDto(PracticeQuestion question, string usageScope, bool maskAuthor)
+    private static QuestionDetailDto MapPracticeQuestionToDetailDto(
+        PracticeQuestion question,
+        string usageScope,
+        bool maskAuthor,
+        string? questionTypeCode,
+        string? questionTypeName,
+        string? archetypeCode,
+        string? audioPreviewUrl)
     {
         var keyPoints = ParseKeyPoints(question.KeyPoints);
         var rubricDto = MapRubricDto(question.Rubric);
+        var itemDtos = (question.Items ?? [])
+            .OrderBy(i => i.OrderIndex)
+            .Select(i => new ExamQuestionItemDto(
+                i.Id,
+                i.OrderIndex,
+                i.PromptText,
+                i.ExpectedAnswer,
+                i.ScoringNotes,
+                i.InternalWeight,
+                null))
+            .ToList();
 
         return new QuestionDetailDto(
             question.Id,
@@ -227,13 +315,17 @@ public sealed class GetQuestionByIdQueryHandler : IRequestHandler<GetQuestionByI
             null,
             usageScope,
             question.ApprovedAt,
-            ArchetypeCode: QuestionArchetype.OralStandard,
-            AudioObjectKey: null,
-            HasAudio: false,
-            AuthoringConfigJson: null,
-            ItemCount: 0,
-            Items: [],
-            AcademicProgramCode: question.Course?.AcademicProgram?.Code
+            question.QuestionTypeId,
+            questionTypeName ?? question.QuestionType?.Name,
+            ArchetypeCode: archetypeCode ?? question.QuestionType?.ArchetypeCode ?? QuestionArchetype.OralStandard,
+            AudioObjectKey: question.AudioObjectKey,
+            HasAudio: !string.IsNullOrWhiteSpace(question.AudioObjectKey),
+            AuthoringConfigJson: question.AuthoringConfigJson,
+            ItemCount: itemDtos.Count,
+            Items: itemDtos,
+            AcademicProgramCode: question.Course?.AcademicProgram?.Code,
+            QuestionTypeCode: questionTypeCode ?? question.QuestionType?.Code,
+            AudioPreviewUrl: audioPreviewUrl
         );
     }
 

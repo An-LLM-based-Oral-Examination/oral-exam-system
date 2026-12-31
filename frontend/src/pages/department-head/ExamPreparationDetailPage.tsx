@@ -1061,7 +1061,10 @@ export function ExamPreparationDetailPage() {
                   >
                     <p className="text-xs text-[#1E3A5F]">
                       {displayedModalBlueprint.sections.length} phần
-                      {!isEnglishCourseCode(displayedModalBlueprint.courseCode || preparation.courseCode) && (
+                      {!isEnglishCourseCode(
+                        displayedModalBlueprint.courseCode || preparation.courseCode,
+                        displayedModalBlueprint.academicProgramCode ?? preparation.academicProgramCode,
+                      ) && (
                         <> · Dễ {displayedModalBlueprint.easyCount} · Trung bình {displayedModalBlueprint.mediumCount} · Khó {displayedModalBlueprint.hardCount}</>
                       )}
                     </p>
@@ -1098,7 +1101,7 @@ export function ExamPreparationDetailPage() {
                       setCount={preparation.requiredSetCount}
                       notes={preparation.notes}
                     >
-                      {!isEnglishCourseCode(preparation.courseCode) && (
+                      {!isEnglishCourseCode(preparation.courseCode, preparation.academicProgramCode) && (
                         <p className="text-xs text-[#1E3A5F]">
                           Dễ {blueprint.easyCount} · Trung bình {blueprint.mediumCount} · Khó {blueprint.hardCount} ·{' '}
                           {blueprint.cloIds.length > 0 ? `${blueprint.cloIds.length} CLO` : 'Bất kỳ CLO hoạt động'}
@@ -1220,6 +1223,7 @@ export function ExamPreparationDetailPage() {
               </span>
             )}
             courseCode={preparation.courseCode}
+            academicProgramCode={v3Blueprint?.academicProgramCode ?? preparation.academicProgramCode}
             author={authorName(selected)}
             clos={data.clos}
             readOnly={sessionLocked}

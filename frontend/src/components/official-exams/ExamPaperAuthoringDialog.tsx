@@ -926,6 +926,7 @@ export function ExamPaperAuthoringDialog({
       {bank && (
         <DialogScope name={paperCode.trim() || 'Bộ đề đang soạn'}>
           <PaperBankDialog
+            academicProgramCode={effectiveAcademicProgramCode}
             courseId={preparation.courseId}
             courseCode={preparation.courseCode}
             paperId={draftId ?? paper?.id}

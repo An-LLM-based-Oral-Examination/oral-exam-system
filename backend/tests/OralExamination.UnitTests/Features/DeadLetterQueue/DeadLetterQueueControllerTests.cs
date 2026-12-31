@@ -205,7 +205,7 @@ public class DeadLetterQueueControllerTests
         var forbiddenResult = officialResult.Should().BeOfType<ObjectResult>().Subject;
         forbiddenResult.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
         var problem = forbiddenResult.Value.Should().BeOfType<ProblemDetails>().Subject;
-        problem.Title.Should().Be("Forbidden");
+        problem.Title.Should().Be("Không có quyền truy cập");
         problem.Detail.Should().Contain("Quản trị viên chỉ quản lý");
         problem.Detail.Should().NotStartWith("FORBIDDEN:");
     }
@@ -366,7 +366,7 @@ public class DeadLetterQueueControllerTests
         var forbiddenResult = actionResult.Should().BeOfType<ObjectResult>().Subject;
         forbiddenResult.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
         var problem = forbiddenResult.Value.Should().BeOfType<ProblemDetails>().Subject;
-        problem.Title.Should().Be("Forbidden");
+        problem.Title.Should().Be("Không có quyền truy cập");
         problem.Detail.Should().Contain("Chỉ có Quản trị viên (Admin)");
         problem.Detail.Should().NotStartWith("FORBIDDEN:");
     }

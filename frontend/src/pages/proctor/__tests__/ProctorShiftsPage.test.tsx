@@ -63,7 +63,7 @@ const sampleShifts = [
   },
 ]
 
-describe('ProctorShiftsPage — Shift list, status tabs, search & lowercase role', () => {
+describe('ProctorShiftsPage — Current shifts and history', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockUseAuth.mockReturnValue({
@@ -77,7 +77,7 @@ describe('ProctorShiftsPage — Shift list, status tabs, search & lowercase role
     } as never)
   })
 
-  it('loads assigned shifts with lowercase proctor role, filters via status tabs, and renders exact CTA links', async () => {
+  it('shows only current shifts with their status tabs and exact CTA links', async () => {
     mockGetShifts.mockResolvedValue(sampleShifts)
 
     render(
@@ -86,7 +86,7 @@ describe('ProctorShiftsPage — Shift list, status tabs, search & lowercase role
       </MemoryRouter>,
     )
 
-    expect(screen.getByRole('heading', { name: 'Ca coi thi của tôi' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Lịch phân công' })).toBeInTheDocument()
     expect(await screen.findByText('Ca 1 · PRN231 FE')).toBeInTheDocument()
     expect(mockGetShifts).toHaveBeenCalledWith({ proctorUserId: 'proctor-1' })
 
@@ -96,10 +96,9 @@ describe('ProctorShiftsPage — Shift list, status tabs, search & lowercase role
       'href',
       '/proctor/attendance?shiftId=shift-scheduled',
     )
-    expect(screen.getByRole('link', { name: 'Xem lại: Ca 3 · SWT301 FE' })).toHaveAttribute(
-      'href',
-      '/proctor/attendance?shiftId=shift-done',
-    )
+    expect(screen.queryByText('Ca 3 · SWT301 FE')).not.toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: /Đã kết thúc/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /Tất cả/i })).toHaveTextContent('2')
 
     // Filter by status tab
     fireEvent.click(screen.getByRole('tab', { name: /Sắp tới/i }))
@@ -128,7 +127,38 @@ describe('ProctorShiftsPage — Shift list, status tabs, search & lowercase role
     expect(mockGetShifts).toHaveBeenCalledTimes(2)
   })
 
-  it('orders active shifts before scheduled and completed shifts and renders empty state when none assigned', async () => {
+  it('shows completed, published and cancelled shifts only in history, with working tabs', async () => {
+    mockGetShifts.mockResolvedValue([
+      ...sampleShifts,
+      { ...sampleShifts[2], id: 'shift-published', shiftName: 'Ca 4 · PRN231 RE', status: 'published' },
+      { ...sampleShifts[2], id: 'shift-cancelled', shiftName: 'Ca 5 · SWD392 RE', status: 'cancelled' },
+    ])
+
+    render(
+      <MemoryRouter initialEntries={['/proctor/history']}>
+        <ProctorShiftsPage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByRole('heading', { name: 'Lịch sử coi thi' })).toBeInTheDocument()
+    expect(await screen.findByText('Ca 3 · SWT301 FE')).toBeInTheDocument()
+    expect(screen.getByText('Ca 4 · PRN231 RE')).toBeInTheDocument()
+    expect(screen.getByText('Ca 5 · SWD392 RE')).toBeInTheDocument()
+    expect(screen.queryByText('Ca 1 · PRN231 FE')).not.toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: /Đang diễn ra/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /Tất cả/i })).toHaveTextContent('3')
+    expect(screen.getByRole('link', { name: 'Xem lại: Ca 3 · SWT301 FE' })).toHaveAttribute(
+      'href', '/proctor/attendance?shiftId=shift-done',
+    )
+
+    fireEvent.click(screen.getByRole('tab', { name: /Đã kết thúc/i }))
+    expect(screen.queryByText('Ca 5 · SWD392 RE')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('tab', { name: /Đã hủy/i }))
+    expect(screen.getByText('Ca 5 · SWD392 RE')).toBeInTheDocument()
+    expect(screen.queryByText('Ca 3 · SWT301 FE')).not.toBeInTheDocument()
+  })
+
+  it('orders active shifts before scheduled shifts and shows a page-specific empty state', async () => {
     mockGetShifts.mockResolvedValueOnce([sampleShifts[2], sampleShifts[1], sampleShifts[0]])
 
     const firstRender = render(
@@ -139,7 +169,7 @@ describe('ProctorShiftsPage — Shift list, status tabs, search & lowercase role
 
     await screen.findByText('Ca 1 · PRN231 FE')
     const headings = screen.getAllByRole('heading', { level: 3 }).map((el) => el.textContent)
-    expect(headings).toEqual(['Ca 1 · PRN231 FE', 'Ca 2 · SWD392 FE', 'Ca 3 · SWT301 FE'])
+    expect(headings).toEqual(['Ca 1 · PRN231 FE', 'Ca 2 · SWD392 FE'])
     firstRender.unmount()
 
     mockGetShifts.mockResolvedValueOnce([])
@@ -148,6 +178,9 @@ describe('ProctorShiftsPage — Shift list, status tabs, search & lowercase role
         <ProctorShiftsPage />
       </MemoryRouter>,
     )
-    expect(await screen.findByText('Chưa có ca thi được phân công')).toBeInTheDocument()
+    expect(await screen.findByText('Chưa có ca coi thi hiện tại')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Xem lịch sử coi thi/i })).toHaveAttribute(
+      'href', '/proctor/history',
+    )
   })
 })

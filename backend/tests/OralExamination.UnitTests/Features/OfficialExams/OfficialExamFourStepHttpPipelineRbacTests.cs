@@ -108,8 +108,8 @@ public sealed class OfficialExamFourStepHttpPipelineRbacTests : IDisposable
             Id = Guid.NewGuid(),
             Code = "FA26",
             Name = "Fall 2026",
-            StartDate = new DateOnly(2026, 9, 1),
-            EndDate = new DateOnly(2026, 12, 31),
+            StartDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-30)),
+            EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(30)),
             IsActive = true
         };
 
@@ -139,7 +139,7 @@ public sealed class OfficialExamFourStepHttpPipelineRbacTests : IDisposable
             CourseId = _ownedCourse.Id,
             SemesterId = _semester.Id,
             Title = "Kỳ thi FA26 - DBI202",
-            ExamDate = new DateOnly(2026, 12, 15),
+            ExamDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1)),
             Status = "scheduled"
         };
 

@@ -1,3 +1,5 @@
+using System.IO;
+using OralExamination.Application.Common;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -11,6 +13,7 @@ using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.InClassShifts;
 using OralExamination.Application.Features.InClassShifts.Commands.EnterInClassShift;
 using OralExamination.Application.Features.InClassShifts.DTOs;
+using OralExamination.Application.Features.Practice.Common;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
@@ -19,7 +22,9 @@ namespace OralExamination.Application.Features.InClassShifts.Commands.SubmitInCl
 public sealed class SubmitInClassShiftAnswerCommandHandler(
     IApplicationDbContext context,
     IGradingQueueChannel gradingQueueChannel,
-    IValidator<SubmitInClassShiftAnswerCommand> validator)
+    IValidator<SubmitInClassShiftAnswerCommand> validator,
+    IInClassShiftSecurityMonitor? securityMonitor = null,
+    ISpeechToTextService? speech = null)
     : IRequestHandler<SubmitInClassShiftAnswerCommand, Result<SubmitInClassAnswerResponse>>
 {
     public async Task<Result<SubmitInClassAnswerResponse>> Handle(
@@ -32,11 +37,17 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
             return Result<SubmitInClassAnswerResponse>.Failure(validation.Errors[0].ErrorMessage);
         }
 
+        if (securityMonitor is not null)
+        {
+            await securityMonitor.EnsureShiftHydratedAsync(context, request.ShiftId, cancellationToken);
+        }
+
         var outcome = await context.ExecuteInClassSubmissionWithSnapshotAsync(
             request.ShiftId,
             request.StudentId,
             request.QuestionId,
             request.IsFollowUp ? request.FollowUpIndex : 0,
+            request.QuestionItemId,
             (snapshot, ct) => HandleSerialized(request, snapshot, ct),
             cancellationToken);
 
@@ -102,6 +113,11 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
         }
 
         var closed = shiftStatus is "CLOSED" or "ENDED";
+        if (closed)
+        {
+            securityMonitor?.ClearShiftHolds(snapshot.ShiftId);
+        }
+
         if (snapshot.IsLocked || shiftStatus == "FINALIZED")
         {
             return Failure(InClassShiftErrors.ShiftLocked);
@@ -124,6 +140,13 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
             return Failure(InClassShiftErrors.ParticipantNotFound);
         }
 
+        if (!closed &&
+            securityMonitor is not null &&
+            securityMonitor.IsParticipantOnHold(snapshot.ShiftId, request.StudentId, out var holdReason))
+        {
+            return Failure(InClassShiftErrors.BuildParticipantOnHoldError(holdReason));
+        }
+
         // Khóa vĩnh viễn sau POST /finish hoặc khi participant đã ở trạng thái kết thúc/vắng mặt.
         if (participant.FinishedAt.HasValue ||
             string.Equals(participant.Status, "GRADED", StringComparison.OrdinalIgnoreCase) ||
@@ -136,7 +159,7 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
 
         // Kẹp hạn chót cá nhân theo Min(JoinedAt + ExamDurationMinutes, shift.EndTime) + ClosedAnswerGrace (2 phút).
         var personalEndsAt = InClassShiftLifecycle.GetPersonalExamEndsAt(
-            participant.JoinedAt,
+            participant.PartClockStart ?? participant.JoinedAt,
             snapshot.ExamDurationMinutes,
             snapshot.EndTime);
         if (utcNow > personalEndsAt.Add(InClassShiftLifecycle.ClosedAnswerGrace))
@@ -189,6 +212,9 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
         // 1. Chặn nộp trùng lặp cùng 1 câu hỏi / lượt follow-up trong cùng 1 ca thi
         var existingSubmission = snapshot.ExistingSubmission;
         var normalizedTranscript = request.TranscriptText.Trim();
+        if (request.SaveWritingDraft && existingSubmission is not null)
+            return Failure(InClassShiftErrors.DuplicateSubmission);
+
         if (existingSubmission is not null)
         {
             // Tuyệt đối không cho phép ghi đè bài nộp trống (Transcript == "") sinh ra từ POST /finish hoặc auto-submit.
@@ -197,7 +223,13 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
                 return Failure($"CONFLICT: {InClassShiftErrors.AlreadyParticipated}");
             }
 
-            if (string.Equals(existingSubmission.Transcript, normalizedTranscript, StringComparison.Ordinal))
+            var original = existingSubmission.QuestionItemId.HasValue
+                ? await context.InClassExamSubmissions.Where(s => s.Id == existingSubmission.Id)
+                    .Select(s => s.ClozeAudio).FirstOrDefaultAsync(cancellationToken)
+                : null;
+            if (original != null
+                ? request.ClozeAudio != null && original.SequenceEqual(request.ClozeAudio)
+                : request.ClozeAudio == null && string.Equals(existingSubmission.Transcript, normalizedTranscript, StringComparison.Ordinal))
             {
                 return Success(new SubmitInClassAnswerResponse(
                     existingSubmission.Id,
@@ -208,7 +240,9 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
                     existingSubmission.SubmittedAt,
                     existingSubmission.IsFollowUp,
                     existingSubmission.ParentSubmissionId,
-                    existingSubmission.FollowUpIndex));
+                    existingSubmission.FollowUpIndex,
+                    existingSubmission.QuestionItemId,
+                    existingSubmission.InputModality));
             }
 
             return Failure(InClassShiftErrors.DuplicateSubmission);
@@ -232,9 +266,83 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
         }
 
         // 3. Kiểm tra câu hỏi nộp lên bắt buộc phải tồn tại, đã được duyệt (APPROVED) trong PracticeQuestions của môn học (cô lập R8)
+        var slots = InClassBlueprint.Read(snapshot.ResultSectionsJson);
+        var position = assignedQuestionIds.IndexOf(request.QuestionId);
+        if (!InClassBlueprint.Allows(slots, position,
+            (utcNow - (participant.PartClockStart ?? participant.JoinedAt)).TotalSeconds)
+            || (slots.Length > 0 && slots[position].Order <= (participant.ClosedPartCount ?? 0)))
+            return Failure("Câu hỏi nằm ngoài thời gian làm bài của phần thi.");
+
         if (!snapshot.IsValidQuestion)
         {
             return Failure(InClassShiftErrors.InvalidCourseQuestion);
+        }
+
+        // The locked snapshot already verified the question and course. Only typed
+        // questions and questions with items need the full modality metadata.
+        var targetQuestion = snapshot.StandardOralInputMode != null
+            ? new PracticeQuestion { Id = request.QuestionId }
+            : await context.PracticeQuestions
+                .AsNoTracking()
+                .Include(q => q.QuestionType)
+                .Include(q => q.Items)
+                .Include(q => q.Course)
+                .AsSplitQuery()
+                .FirstOrDefaultAsync(q => q.Id == request.QuestionId, cancellationToken);
+
+        if (targetQuestion is null)
+        {
+            return Failure(InClassShiftErrors.InvalidCourseQuestion);
+        }
+
+        if (request.SaveWritingDraft)
+        {
+            if (targetQuestion.QuestionType?.ArchetypeCode != QuestionArchetype.TextWriting ||
+                request.IsFollowUp || request.QuestionItemId.HasValue || closed || utcNow >= personalEndsAt)
+                return Failure("VALIDATION: Không thể lưu nháp cho câu hỏi này.");
+
+            var owner = await context.InClassShiftParticipants.SingleAsync(
+                x => x.ShiftId == request.ShiftId && x.StudentId == request.StudentId, cancellationToken);
+            var drafts = owner.ReadWritingDrafts();
+            if (normalizedTranscript.Length == 0) drafts.Remove(request.QuestionId);
+            else drafts[request.QuestionId] = normalizedTranscript;
+            owner.WritingDraftsJson = drafts.Count == 0 ? null : System.Text.Json.JsonSerializer.Serialize(drafts);
+            await context.SaveChangesAsync(cancellationToken);
+            return Success(new SubmitInClassAnswerResponse(Guid.Empty, request.ShiftId, request.StudentId,
+                request.QuestionId, "DRAFT", utcNow, InputModality: "TEXT"));
+        }
+
+        var isWord = targetQuestion.QuestionType?.ArchetypeCode == QuestionArchetype.OralClozeReadAloud && targetQuestion.Items.Count > 0;
+        if (isWord && (request.InputModality == "TEXT" || !request.QuestionItemId.HasValue || !WebCloze.Valid(request.ClozeAudio)))
+            return Failure("UNPROCESSABLE: INVALID_QUESTION_ITEM: Cần bản ghi âm riêng cho từng từ.");
+        var (resolvedModality, modalityError) = PracticeQuestionDtoHelper.ResolveAndValidateSubmissionModalityAndItem(
+            targetQuestion,
+            request.QuestionItemId,
+            request.InputModality,
+            isWord ? null : normalizedTranscript,
+            request.StudentId,
+            snapshot.StandardOralInputMode ?? targetQuestion.Course?.ExamInputMode, allowClozePerItem: true);
+
+        if (modalityError is not null)
+        {
+            return Failure(modalityError);
+        }
+
+        var questionArchetype = targetQuestion.QuestionType?.ArchetypeCode ?? QuestionArchetype.OralStandard;
+        if (isWord)
+        {
+            if (resolvedModality != "VOICE" || !request.QuestionItemId.HasValue ||
+                !WebCloze.Valid(request.ClozeAudio) || speech is null || request.IsFollowUp)
+                return Failure("VALIDATION: Cần bản ghi âm riêng cho từng từ.");
+            using var input = new MemoryStream(request.ClozeAudio!);
+            var result = await speech.TranscribeDetailedAsync(input, WebCloze.FileName(request.ClozeAudio!), null, cancellationToken);
+            normalizedTranscript = (string.IsNullOrWhiteSpace(result.RawText) ? result.Text : result.RawText).Trim();
+            if (normalizedTranscript.Length == 0) return Failure(InClassShiftErrors.EmptyTranscript);
+        }
+        if (request.IsFollowUp &&
+            (request.QuestionItemId.HasValue || InClassScoreAggregator.DoesArchetypeForbidFollowUp(questionArchetype)))
+        {
+            return Failure("VALIDATION: ARCHETYPE_FOLLOW_UP_FORBIDDEN: Dạng bài này không hỗ trợ câu hỏi phụ (Follow-up).");
         }
 
         // Cam kết Zero-R2 Invariant: Tuyệt đối KHÔNG lưu file ghi âm R2, chỉ lưu TranscriptText (Persist-First < 100ms)
@@ -244,30 +352,55 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
             ShiftId = snapshot.ShiftId,
             StudentId = request.StudentId,
             QuestionId = request.QuestionId,
+            QuestionItemId = request.QuestionItemId,
+            InputModality = resolvedModality,
             IsFollowUp = request.IsFollowUp,
             ParentSubmissionId = request.ParentSubmissionId,
             FollowUpIndex = effectiveFollowUpIndex,
+            ClozeAudio = isWord ? request.ClozeAudio : null,
             Transcript = normalizedTranscript,
             Status = "SUBMITTED",
             SubmittedAt = utcNow
         };
 
-        var followUpEnabled = snapshot.HasFollowUp && snapshot.MaxFollowUpQuestions > 0;
+        var followUpEnabled = snapshot.HasFollowUp
+            && snapshot.MaxFollowUpQuestions > 0
+            && !request.QuestionItemId.HasValue
+            && !InClassScoreAggregator.DoesArchetypeForbidFollowUp(questionArchetype);
         var currentTurnRequiresFollowUp = followUpEnabled && effectiveFollowUpIndex < snapshot.MaxFollowUpQuestions;
         string nextParticipantStatus;
 
-        if (assignedQuestionIds.Count <= 1)
+        var isSingleMultiItemUnassigned = assignedQuestionIds.Count == 0
+            && string.Equals(questionArchetype, QuestionArchetype.StimulusMultiOral, StringComparison.OrdinalIgnoreCase)
+            && targetQuestion.Items is { Count: > 1 };
+
+        if ((assignedQuestionIds.Count == 0 && !isSingleMultiItemUnassigned) ||
+            (assignedQuestionIds.Count == 1 && snapshot.StandardOralInputMode != null && !request.IsFollowUp))
         {
             nextParticipantStatus = currentTurnRequiresFollowUp ? "IN_PROGRESS" : "SUBMITTED";
         }
         else
         {
+            var effectiveQuestionIds = assignedQuestionIds.Count > 0
+                ? assignedQuestionIds
+                : [request.QuestionId];
+
+            var multiItemIdsByQuestion = await InClassScoreAggregator.LoadMultiItemIdsByQuestionAsync(
+                context,
+                effectiveQuestionIds,
+                cancellationToken);
+
+            var requiredMainSlots = InClassScoreAggregator.BuildRequiredMainSlots(
+                effectiveQuestionIds,
+                multiItemIdsByQuestion);
+
             var existingStudentSubs = await context.InClassExamSubmissions
                 .AsNoTracking()
                 .Where(s => s.ShiftId == snapshot.ShiftId && s.StudentId == request.StudentId)
                 .Select(s => new
                 {
                     s.QuestionId,
+                    s.QuestionItemId,
                     s.IsFollowUp,
                     s.FollowUpIndex,
                     s.Status,
@@ -279,6 +412,7 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
                 .Append(new
                 {
                     submission.QuestionId,
+                    submission.QuestionItemId,
                     submission.IsFollowUp,
                     submission.FollowUpIndex,
                     submission.Status,
@@ -286,19 +420,34 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
                 })
                 .ToList();
 
-            var submittedMainIds = allTurns
+            var submittedMainSlotKeys = allTurns
                 .Where(s => !s.IsFollowUp)
-                .Select(s => s.QuestionId)
+                .Select(s => new InClassRequiredSlot(s.QuestionId, s.QuestionItemId))
                 .ToHashSet();
 
-            var allMainSubmitted = assignedQuestionIds.All(submittedMainIds.Contains);
+            var allMainSubmitted = requiredMainSlots.All(submittedMainSlotKeys.Contains);
 
             var anyQuestionHasPendingFollowUpWork = false;
-            if (followUpEnabled && allMainSubmitted)
+            if (snapshot.HasFollowUp && snapshot.MaxFollowUpQuestions > 0 && allMainSubmitted)
             {
+                var archetypesByQuestionId = await context.PracticeQuestions
+                    .AsNoTracking()
+                    .Include(q => q.QuestionType)
+                    .Where(q => effectiveQuestionIds.Contains(q.Id))
+                    .ToDictionaryAsync(
+                        q => q.Id,
+                        q => q.QuestionType != null ? q.QuestionType.ArchetypeCode : QuestionArchetype.OralStandard,
+                        cancellationToken);
+
                 var turnsByQuestion = allTurns.GroupBy(s => s.QuestionId).ToDictionary(g => g.Key, g => g.ToList());
-                foreach (var qid in assignedQuestionIds)
+                foreach (var qid in effectiveQuestionIds)
                 {
+                    var qArch = archetypesByQuestionId.GetValueOrDefault(qid, QuestionArchetype.OralStandard);
+                    if (InClassScoreAggregator.DoesArchetypeForbidFollowUp(qArch) || multiItemIdsByQuestion.ContainsKey(qid))
+                    {
+                        continue;
+                    }
+
                     if (!turnsByQuestion.TryGetValue(qid, out var qTurns) || qTurns.Count == 0)
                     {
                         anyQuestionHasPendingFollowUpWork = true;
@@ -349,7 +498,9 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
             IsFollowUp = request.IsFollowUp,
             ParentAnswerId = request.ParentSubmissionId,
             TaskType = "InClass",
-            InClassSubmissionId = submission.Id
+            InClassSubmissionId = submission.Id,
+            QuestionItemId = submission.QuestionItemId,
+            InputModality = submission.InputModality
         };
 
         var response = new SubmitInClassAnswerResponse(
@@ -361,7 +512,9 @@ public sealed class SubmitInClassShiftAnswerCommandHandler(
             submission.SubmittedAt,
             submission.IsFollowUp,
             submission.ParentSubmissionId,
-            submission.FollowUpIndex
+            submission.FollowUpIndex,
+            submission.QuestionItemId,
+            submission.InputModality
         );
 
         return new SubmissionMutationOutcome(

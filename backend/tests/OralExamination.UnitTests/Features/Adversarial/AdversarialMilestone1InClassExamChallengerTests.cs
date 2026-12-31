@@ -383,7 +383,7 @@ public class AdversarialMilestone1InClassExamChallengerTests
 
     #region 3. Invariant 8: Zero Audio R2 in InClassExamSubmission
 
-    [Fact(DisplayName = "ADV-M1-09: InClassExamSubmission TUYỆT ĐỐI KHÔNG CÓ cột audio_r2_url hoặc bất kỳ thuộc tính âm thanh nào")]
+    [Fact(DisplayName = "ADV-M1-09: InClassExamSubmission chỉ lưu bản ghi Cloze nội bộ, không lưu đường dẫn R2")]
     public void InClassExamSubmission_Must_Not_Contain_Audio_Properties()
     {
         var submissionType = typeof(InClassExamSubmission);
@@ -396,7 +396,7 @@ public class AdversarialMilestone1InClassExamChallengerTests
                         p.IndexOf("recording", StringComparison.OrdinalIgnoreCase) >= 0)
             .ToList();
 
-        audioProps.Should().BeEmpty(
+        audioProps.Should().Equal(new[] { nameof(InClassExamSubmission.ClozeAudio) },
             "Cam kết Kỹ thuật Bất biến số 8: Ca thi trong lớp TUYỆT ĐỐI KHÔNG lưu audio lên Cloudflare R2");
 
         // 2. Kiểm tra EF Core Model Property mapping
@@ -409,7 +409,7 @@ public class AdversarialMilestone1InClassExamChallengerTests
                         p.IndexOf("r2", StringComparison.OrdinalIgnoreCase) >= 0)
             .ToList();
 
-        efAudioProps.Should().BeEmpty();
+        efAudioProps.Should().Equal(new[] { nameof(InClassExamSubmission.ClozeAudio) });
 
         // 3. Kiểm tra Model Snapshot hoặc Migrations Designer
         var snapshotPath = Path.Combine(AppContext.BaseDirectory, "../../../../../src/Infrastructure/Migrations/OralExamDbContextModelSnapshot.cs");
@@ -429,7 +429,9 @@ public class AdversarialMilestone1InClassExamChallengerTests
                 if (endIdx > 0)
                 {
                     inClassSubmBlock = inClassSubmBlock.Substring(0, endIdx);
-                    inClassSubmBlock.Should().NotContain("audio");
+                    inClassSubmBlock.Should().Contain("cloze_audio");
+                    inClassSubmBlock.Replace("cloze_audio", "").Replace("ClozeAudio", "")
+                        .Should().NotContainEquivalentOf("audio");
                     inClassSubmBlock.Should().NotContain("r2");
                 }
             }

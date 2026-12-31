@@ -119,7 +119,7 @@ public sealed class AdminUserSpreadsheetService : IAdminUserSpreadsheetService
             {
                 return new AdminUserImportParseResult(
                     [],
-                    ["Tệp .xlsx không hợp lệ (sai chữ ký nhị phân Magic Bytes 50 4B 03 04)."],
+                    ["Tệp .xlsx không đúng định dạng bảng tính Excel chuẩn hoặc đã bị hỏng. Vui lòng lưu tệp dưới dạng Excel Workbook (.xlsx) rồi thử lại."],
                     AdminUserImportFileErrorKind.UnsupportedMediaType);
             }
 

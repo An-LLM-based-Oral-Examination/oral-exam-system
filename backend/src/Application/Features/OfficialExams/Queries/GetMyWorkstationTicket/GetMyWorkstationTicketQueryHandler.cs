@@ -139,10 +139,13 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
         var nowUtc = TicketSectionClockHelper.AsUtc(request.AtUtc);
         var hasReachedShiftStart = ticket.Shift.StartTime == default
             || nowUtc >= TicketSectionClockHelper.AsUtc(ticket.Shift.StartTime);
+        var isBeforeShiftEnd = ticket.Shift.EndTime == default
+            || nowUtc < TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime);
         var canExposeQuestions =
             sessionTokenSatisfied && ticket.ResumeState is not ("HOLD" or "RESUME_READY" or "BLOCKED" or "SYNC_ONLY" or "SEALED_SYNC")
             && !ticket.IsLocked
             && hasReachedShiftStart
+            && isBeforeShiftEnd
             && string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
             && ticket.Shift.IsExamPublished
             && string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal);
@@ -272,10 +275,12 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
         {
             examSetCode = ticket.SessionSet.ExamSet?.SetCode;
 
-            var mediaBundle = await TicketMediaPreCacheHelper.BuildFromExamSetQuestionsAsync(
-                _storageService,
-                examSetQuestions,
-                cancellationToken);
+            var mediaBundle = hasStartedExam
+                ? await TicketMediaPreCacheHelper.BuildFromExamSetQuestionsAsync(
+                    _storageService,
+                    examSetQuestions,
+                    cancellationToken)
+                : TicketMediaPreCacheBundle.Empty;
             mediaPreCache = mediaBundle.MediaPreCache;
 
             var savedWritingDrafts = await _context.ExamQuestionSubmissions
@@ -512,7 +517,7 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
         var activeSlot = TicketSlotClockHelper.GetActiveTimedSlot(rawSlotStates);
         var activeSlotRemainingSeconds = TicketSectionClockHelper.ComputeRemainingSeconds(activeSlot?.DeadlineUtc, nowUtc);
 
-        var followUps = canExposeQuestions
+        var followUps = canExposeQuestions && hasStartedExam
             ? await _context.ExamQuestionSubmissions
                 .AsNoTracking()
                 .Where(s => s.TicketId == ticket.Id && (s.IsFollowUp || s.GeneratedFollowUpPrompt != null || (s.AudioVerifiedAt != null && (s.RecordingFinalized || s.SelectedTakeNumber == null))))
@@ -532,7 +537,7 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
                 .ToListAsync(cancellationToken)
             : new List<WorkstationFollowUpItemDto>();
 
-        var submittedQuestionItemIds = canExposeQuestions
+        var submittedQuestionItemIds = canExposeQuestions && hasStartedExam
             ? await _context.ExamQuestionSubmissions
                 .AsNoTracking()
                 .Where(s => s.TicketId == ticket.Id
@@ -558,8 +563,68 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
             ExamTicketStatus.Published or
             ExamTicketStatus.Locked;
 
+        ExamStructure? fallbackCourseStructure = null;
+        if (!ticket.SessionSetId.HasValue
+            && ticket.Shift.Session?.ExamStructure is null
+            && ticket.Shift.Session?.CourseId is Guid sessionCourseId
+            && sessionCourseId != Guid.Empty)
+        {
+            fallbackCourseStructure = await _context.ExamStructures
+                .AsNoTracking()
+                .Where(structure => structure.CourseId == sessionCourseId
+                    && structure.StructureKind == ExamStructureKind.Official
+                    && structure.IsActive)
+                .OrderByDescending(structure => structure.Version)
+                .ThenByDescending(structure => structure.CreatedAt)
+                .FirstOrDefaultAsync(cancellationToken);
+        }
+
         var remainingStrikes = Math.Max(0, OfficialExamRules.WindowBlurLockThreshold - blurCount);
         var remainingExamSeconds = TicketSectionClockHelper.ComputeRemainingSeconds(effectiveExamDeadline, nowUtc);
+
+        var latestSessionIncident = await _context.OperationalIncidents()
+            .AsNoTracking()
+            .Where(i => i.TicketId == ticket.Id && i.Kind == "SESSION_INTERRUPTED")
+            .OrderByDescending(i => i.ConsumedAt ?? i.ReportedAt)
+            .Select(i => new { i.Id, i.Status, i.DetectedAt })
+            .FirstOrDefaultAsync(cancellationToken);
+        string? workstationRecoveryMode = null;
+        int? workstationFrozenRemainingSeconds = null;
+        int? workstationFrozenRemainingSlotSeconds = null;
+        DateTime? workstationShiftEndTimeUtc = ticket.Shift.EndTime != default
+            ? TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime)
+            : null;
+        DateTime? workstationShiftCeilingUtc = ticket.Shift.EndTime != default
+            ? TicketSectionClockHelper.AsUtc(ExamShiftWindow.EndFor(ticket, ticket.Shift))
+            : null;
+        if (latestSessionIncident is not null)
+        {
+            var incidentCause = await _context.AuditLogs
+                .AsNoTracking()
+                .Where(a => a.EntityName == "ExamRecoveryCause" && a.EntityId == latestSessionIncident.Id)
+                .OrderByDescending(a => a.CreatedAt)
+                .Select(a => a.Action)
+                .FirstOrDefaultAsync(cancellationToken);
+            workstationRecoveryMode = RecoveryHandler.ResolveRecoveryMode(incidentCause);
+            var activeSectionDto = sectionStates?.FirstOrDefault(s => string.Equals(s.Status, TicketSectionStatus.InProgress, StringComparison.Ordinal));
+            var activeDeadline = activeSectionDto?.DeadlineUtc ?? effectiveExamDeadline;
+            var referenceUtc = ticket.ResumeState is "HOLD" or "RESUME_READY" && workstationRecoveryMode == "FREEZE"
+                ? TicketSectionClockHelper.AsUtc(latestSessionIncident.DetectedAt)
+                : nowUtc;
+            workstationFrozenRemainingSeconds = RecoveryHandler.ComputeClampedFrozenRemainingSeconds(
+                activeDeadline,
+                referenceUtc,
+                workstationShiftCeilingUtc,
+                nowUtc);
+            if (activeSlot?.DeadlineUtc is not null)
+            {
+                workstationFrozenRemainingSlotSeconds = RecoveryHandler.ComputeClampedFrozenRemainingSeconds(
+                    activeSlot.DeadlineUtc,
+                    referenceUtc,
+                    workstationShiftCeilingUtc,
+                    nowUtc);
+            }
+        }
 
         return Result<StudentWorkstationTicketResponse>.Success(new StudentWorkstationTicketResponse(
             ticket.Id,
@@ -618,7 +683,14 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
             DirectCheckInVerificationConfirmedAtUtc: ticket.DirectCheckInVerificationConfirmedAt,
             ResumeState: ticket.ResumeState,
             CompensatedSeconds: ticket.CompensatedSeconds,
-            RequiredKioskVersion: _kioskSecurityOptions.RequiredVersion,
-            ExamConfigVersion: TicketConfiguration.Version(ticket)));
+            RequiredKioskVersion: string.IsNullOrWhiteSpace(_kioskSecurityOptions.RequiredVersion)
+                ? KioskSecurityOptions.DefaultRequiredVersion
+                : _kioskSecurityOptions.RequiredVersion,
+            ExamConfigVersion: TicketConfiguration.Version(ticket, fallbackCourseStructure),
+            RecoveryMode: workstationRecoveryMode,
+            FrozenRemainingSeconds: workstationFrozenRemainingSeconds,
+            FrozenRemainingSlotSeconds: workstationFrozenRemainingSlotSeconds,
+            ShiftEndTimeUtc: workstationShiftEndTimeUtc,
+            StorageNamespace: TicketConfiguration.StorageNamespace(ticket)));
     }
 }

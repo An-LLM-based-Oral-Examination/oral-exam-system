@@ -27,10 +27,12 @@ public sealed class UpdateTicketAttendanceCommandHandler
     : IRequestHandler<UpdateTicketAttendanceCommand, Result<TicketProctorActionResponseDto>>
 {
     private readonly IApplicationDbContext _context;
+    private readonly TimeProvider _clock;
 
-    public UpdateTicketAttendanceCommandHandler(IApplicationDbContext context)
+    public UpdateTicketAttendanceCommandHandler(IApplicationDbContext context, TimeProvider? clock = null)
     {
         _context = context;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public async Task<Result<TicketProctorActionResponseDto>> Handle(
@@ -105,23 +107,6 @@ public sealed class UpdateTicketAttendanceCommandHandler
                 "CONFLICT: Sinh viên đã nộp bài thi, không thể hoàn tác trạng thái điểm danh.");
         }
 
-        if (!request.IsPresent)
-        {
-            var hasClockOrSubmissionArtifacts = ticket.DeviceUnlockCount > 0
-                || ticket.ExamStartedAt.HasValue
-                || ticket.SubmittedAt.HasValue
-                || ticket.ExamDeadlineUtc.HasValue
-                || await _context.TicketSectionStates.AsNoTracking().AnyAsync(s => s.TicketId == ticket.Id, cancellationToken)
-                || await _context.TicketSlotStates.AsNoTracking().AnyAsync(s => s.TicketId == ticket.Id, cancellationToken)
-                || await _context.ExamQuestionSubmissions.AsNoTracking().AnyAsync(s => s.TicketId == ticket.Id, cancellationToken);
-
-            if (hasClockOrSubmissionArtifacts)
-            {
-                return Result<TicketProctorActionResponseDto>.Failure(
-                    "CONFLICT: Vé thi đã khởi chạy đồng hồ làm bài, đã từng mở khóa thiết bị BYOD hoặc đã phát sinh dữ liệu bài thi, không thể hoàn tác điểm danh về trạng thái vắng mặt.");
-            }
-        }
-
         if (request.SeatNumber.HasValue)
         {
             if (request.SeatNumber.Value < OfficialExamRules.MinSeat || request.SeatNumber.Value > ticket.Shift.MaxSeats)
@@ -153,35 +138,35 @@ public sealed class UpdateTicketAttendanceCommandHandler
             }
         }
 
-        var now = DateTime.UtcNow;
+        var now = _clock.GetUtcNow().UtcDateTime;
 
-        if (request.IsPresent)
+        if (ticket.Shift.StartTime != default)
         {
-            if (!ticket.SessionSetId.HasValue)
+            if (now < ExamShiftWindow.AttendanceOpensAtUtc(ticket.Shift))
+            {
+                return Result<TicketProctorActionResponseDto>.Failure(OfficialExamErrors.AttendanceWindowNotOpen);
+            }
+
+            if (now > ExamShiftWindow.AttendanceClosesAtUtc(ticket.Shift))
+            {
+                return Result<TicketProctorActionResponseDto>.Failure(OfficialExamErrors.AttendanceWindowClosed);
+            }
+        }
+
+        if (!request.IsPresent)
+        {
+            var hasClockOrSubmissionArtifacts = ticket.DeviceUnlockCount > 0
+                || ticket.ExamStartedAt.HasValue
+                || ticket.SubmittedAt.HasValue
+                || ticket.ExamDeadlineUtc.HasValue
+                || await _context.TicketSectionStates.AsNoTracking().AnyAsync(s => s.TicketId == ticket.Id, cancellationToken)
+                || await _context.TicketSlotStates.AsNoTracking().AnyAsync(s => s.TicketId == ticket.Id, cancellationToken)
+                || await _context.ExamQuestionSubmissions.AsNoTracking().AnyAsync(s => s.TicketId == ticket.Id, cancellationToken);
+
+            if (hasClockOrSubmissionArtifacts)
             {
                 return Result<TicketProctorActionResponseDto>.Failure(
-                    "CONFLICT: Vé thi chưa được gán bộ đề thi (ExamSet), không thể điểm danh vào thi.");
-            }
-
-            if (ticket.Shift.StartTime != default)
-            {
-                var earliestAttendanceUtc = OfficialExamSchedulingHelper.NormalizeUtc(ticket.Shift.StartTime)
-                    .Subtract(ExamShiftWindow.PreShiftCheckInLeadTime);
-                if (now < earliestAttendanceUtc)
-                {
-                    return Result<TicketProctorActionResponseDto>.Failure(
-                        "CONFLICT: Chưa đến khung giờ mở điểm danh (chỉ được điểm danh từ 15 phút trước giờ bắt đầu ca thi).");
-                }
-            }
-
-            if (ticket.Shift.EndTime != default)
-            {
-                var shiftEndUtc = OfficialExamSchedulingHelper.NormalizeUtc(ticket.Shift.EndTime);
-                if (now > shiftEndUtc)
-                {
-                    return Result<TicketProctorActionResponseDto>.Failure(
-                        "CONFLICT: Ca thi đã qua thời điểm kết thúc, không thể điểm danh thí sinh vào thi.");
-                }
+                    OfficialExamErrors.CannotRevokeAttendanceAfterExamStart);
             }
         }
 
@@ -192,13 +177,18 @@ public sealed class UpdateTicketAttendanceCommandHandler
             ticket.SeatNumber = request.SeatNumber.Value;
         }
 
-        ticket.Status = request.IsPresent ? ExamTicketStatus.InProgress : ExamTicketStatus.Scheduled;
         if (request.IsPresent)
         {
-            ticket.CheckedInAt = now;
+            if (!string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
+            {
+                ticket.CheckedInAt = now;
+            }
+            ticket.Status = ExamTicketStatus.InProgress;
         }
         else
         {
+            ticket.Status = ExamTicketStatus.Scheduled;
+            ticket.CheckedInAt = DateTime.SpecifyKind(DateTime.MinValue, DateTimeKind.Utc);
             ticket.DeviceId = null;
             ticket.DeviceLockedAt = null;
             ticket.DeviceSessionTokenHash = null;

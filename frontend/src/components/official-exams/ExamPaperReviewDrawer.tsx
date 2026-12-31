@@ -82,6 +82,7 @@ function PaperReviewPopup(
 export function ExamPaperReviewDrawer({
   paper,
   courseCode,
+  academicProgramCode,
   author,
   clos,
   readOnly,
@@ -100,6 +101,7 @@ export function ExamPaperReviewDrawer({
   sidePanelActions?: ComponentProps<typeof SideDrawer>['footer']
   paper: ExamPaper
   courseCode?: string | null
+  academicProgramCode?: string | null
   author: string
   clos: CourseClo[]
   readOnly: boolean
@@ -108,7 +110,10 @@ export function ExamPaperReviewDrawer({
   onNext?: () => void
   onReviewed: (id: string, status: PaperStatus, notes: string) => void
 }) {
-  const isEnglishCourse = isEnglishCourseCode(courseCode ?? paper.courseCode)
+  const isEnglishCourse = isEnglishCourseCode(
+    courseCode || paper.courseCode,
+    academicProgramCode ?? paper.academicProgramCode,
+  )
   const questions = [...paper.questions].sort((a, b) => a.orderIndex - b.orderIndex)
   const [questionIndex, setQuestionIndex] = useState('0')
   const [similarity, setSimilarity] = useState<PaperSimilarityReport>()

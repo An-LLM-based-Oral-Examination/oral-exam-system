@@ -249,7 +249,7 @@ public class AdversarialMilestone1ModelIntegrityChallengerTests
         result.IsValid.Should().BeFalse();
         result.Errors.Should().Contain(e => e.PropertyName == nameof(UpdateCourseConfigurationCommand.ExamInputMode));
         result.Errors.First(e => e.PropertyName == nameof(UpdateCourseConfigurationCommand.ExamInputMode))
-            .ErrorMessage.Should().Contain("Phương thức thi ExamInputMode không hợp lệ");
+            .ErrorMessage.Should().Contain("Phương thức làm bài thi không hợp lệ");
     }
 
     #endregion

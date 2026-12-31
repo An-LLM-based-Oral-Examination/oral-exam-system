@@ -87,7 +87,7 @@ public static class ExamPaperRules
             && a.LecturerId == actor
             && a.StructureId == set.StructureId
             && a.CourseId == set.CourseId
-            && (a.SessionId == null || (a.Session != null && a.Session.Status == "scheduled")), ct);
+            && (a.SessionId == null || (a.Session != null && (a.Session.Status == "scheduled" || a.Session.Status == "in_progress"))), ct);
     }
 
     private static bool IsEnglishCourse(Course? course) =>

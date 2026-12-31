@@ -8,6 +8,7 @@ public partial class PracticeQuestion
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid CourseId { get; set; }
     public Guid? CloId { get; set; }
+    public Guid? QuestionTypeId { get; set; }
     public Guid RubricId { get; set; }
     public string Title { get; set; } = null!;
     public string Content { get; set; } = null!;
@@ -19,6 +20,8 @@ public partial class PracticeQuestion
     public string? FollowUpPrompt { get; set; }
     public string? ImageUrl { get; set; }
     public string? ImageDescription { get; set; }
+    public string? AudioObjectKey { get; set; }
+    public string? AuthoringConfigJson { get; set; }
     public string ApprovalStatus { get; set; } = OralExamination.Domain.Enums.ApprovalStatus.Approved;
     public string Source { get; set; } = OralExamination.Domain.Enums.QuestionSource.Manual;
     public Guid? ApprovedBy { get; set; }
@@ -31,9 +34,11 @@ public partial class PracticeQuestion
 
     public virtual Course Course { get; set; } = null!;
     public virtual CourseClo? Clo { get; set; }
+    public virtual CourseQuestionType? QuestionType { get; set; }
     public virtual Rubric Rubric { get; set; } = null!;
     public virtual User? ApprovedByUser { get; set; }
     public virtual User? SubmittedByUser { get; set; }
+    public virtual ICollection<PracticeQuestionItem> Items { get; set; } = new List<PracticeQuestionItem>();
     public virtual ICollection<PracticeAnswer> PracticeAnswers { get; set; } = new List<PracticeAnswer>();
     public virtual ICollection<MockExamAnswer> MockExamAnswers { get; set; } = new List<MockExamAnswer>();
 }

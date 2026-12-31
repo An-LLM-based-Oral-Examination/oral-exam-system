@@ -30,6 +30,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
     public virtual DbSet<Rubric> Rubrics { get; set; }
     public virtual DbSet<RubricCriterion> RubricCriteria { get; set; }
     public virtual DbSet<PracticeQuestion> PracticeQuestions { get; set; }
+    public DbSet<PracticeQuestionItem> PracticeQuestionItems => Set<PracticeQuestionItem>();
     public virtual DbSet<ExamQuestion> ExamQuestions { get; set; }
     public DbSet<ExamQuestionItem> ExamQuestionItems => Set<ExamQuestionItem>();
     public virtual DbSet<PracticeSession> PracticeSessions { get; set; }
@@ -67,6 +68,8 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
     public virtual DbSet<AuditLog> AuditLogs { get; set; }
     public virtual DbSet<SystemConfig> SystemConfigs { get; set; } = null!;
     public virtual DbSet<InClassExamShift> InClassExamShifts { get; set; } = null!;
+    public DbSet<InClassShiftTypeAllocation> InClassShiftTypeAllocations => Set<InClassShiftTypeAllocation>();
+    public DbSet<InClassShiftSelectedQuestion> InClassShiftSelectedQuestions => Set<InClassShiftSelectedQuestion>();
     public virtual DbSet<InClassShiftPassword> InClassShiftPasswords { get; set; } = null!;
     public virtual DbSet<InClassShiftParticipant> InClassShiftParticipants { get; set; } = null!;
     public virtual DbSet<InClassExamSubmission> InClassExamSubmissions { get; set; } = null!;
@@ -553,11 +556,13 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
                 t.HasCheckConstraint("ck_practice_questions_diff", "difficulty IN ('easy', 'medium', 'hard')");
                 t.HasCheckConstraint("ck_practice_questions_bloom", "bloom_level IN ('Remember', 'Understand', 'Apply', 'Analyze', 'Evaluate', 'Create')");
                 t.HasCheckConstraint("ck_practice_questions_approval_status", "approval_status IN ('DRAFT', 'SUBMITTED_FOR_REVIEW', 'APPROVED', 'NEEDS_REVISION', 'REJECTED')");
+                t.HasCheckConstraint("ck_practice_questions_authoring_config_size", "authoring_config_json IS NULL OR octet_length(authoring_config_json::text) <= 8192");
             });
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
             entity.Property(e => e.CourseId).HasColumnName("course_id").IsRequired();
             entity.Property(e => e.CloId).HasColumnName("clo_id");
+            entity.Property(e => e.QuestionTypeId).HasColumnName("question_type_id");
             entity.Property(e => e.RubricId).HasColumnName("rubric_id").IsRequired();
             entity.Property(e => e.Title).HasColumnName("title").HasMaxLength(300).IsRequired();
             entity.Property(e => e.Content).HasColumnName("content").IsRequired();
@@ -569,10 +574,14 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.FollowUpPrompt).HasColumnName("follow_up_prompt");
             entity.Property(e => e.ImageUrl).HasColumnName("image_url").HasMaxLength(1000);
             entity.Property(e => e.ImageDescription).HasColumnName("image_description");
+            entity.Property(e => e.AudioObjectKey).HasColumnName("audio_object_key").HasMaxLength(512);
+            entity.Property(e => e.AuthoringConfigJson).HasColumnName("authoring_config_json").HasColumnType("jsonb");
             entity.Property(e => e.IsActive).HasColumnName("is_active").HasDefaultValue(true).ValueGeneratedNever();
             entity.Property(e => e.IsDeleted).HasColumnName("is_deleted").HasDefaultValue(false).ValueGeneratedNever();
             entity.Property(e => e.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("CURRENT_TIMESTAMP");
             entity.HasIndex(e => new { e.CourseId, e.Difficulty, e.IsActive }).HasDatabaseName("ix_practice_questions_course");
+            entity.HasIndex(e => new { e.CourseId, e.QuestionTypeId, e.Difficulty, e.IsActive })
+                .HasDatabaseName("ix_practice_questions_course_type_diff_active");
             entity.HasIndex(e => e.RubricId).HasDatabaseName("ix_practice_questions_rubric");
             entity.Property(e => e.ApprovalStatus).HasColumnName("approval_status").HasMaxLength(30).HasDefaultValue("APPROVED").IsRequired();
             entity.Property(e => e.Source).HasColumnName("source").HasMaxLength(50).HasDefaultValue("manual").IsRequired();
@@ -612,6 +621,48 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
                 .WithMany()
                 .HasForeignKey(d => d.CloId)
                 .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne(d => d.QuestionType)
+                .WithMany(t => t.PracticeQuestions)
+                .HasForeignKey(d => new { d.QuestionTypeId, d.CourseId })
+                .HasPrincipalKey(t => new { t.Id, t.CourseId })
+                .IsRequired(false)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("fk_practice_questions_question_type_course");
+        });
+
+        // 8b. practice_question_items (3NF — #58)
+        modelBuilder.Entity<PracticeQuestionItem>(entity =>
+        {
+            entity.ToTable("practice_question_items", t =>
+            {
+                t.HasCheckConstraint("ck_practice_question_items_order", "order_index >= 1");
+                t.HasCheckConstraint("ck_practice_question_items_weight", "internal_weight > 0");
+            });
+
+            entity.HasKey(e => e.Id);
+            entity.HasAlternateKey(e => new { e.Id, e.PracticeQuestionId })
+                .HasName("uq_practice_question_items_id_question");
+
+            entity.Property(e => e.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
+            entity.Property(e => e.PracticeQuestionId).HasColumnName("practice_question_id").IsRequired();
+            entity.Property(e => e.OrderIndex).HasColumnName("order_index").HasDefaultValue(1).IsRequired();
+            entity.Property(e => e.PromptText).HasColumnName("prompt_text").IsRequired();
+            entity.Property(e => e.ExpectedAnswer).HasColumnName("expected_answer").IsRequired();
+            entity.Property(e => e.ScoringNotes).HasColumnName("scoring_notes");
+            entity.Property(e => e.InternalWeight).HasColumnName("internal_weight").HasPrecision(6, 4).HasDefaultValue(1.0000m).IsRequired();
+            entity.Property(e => e.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("CURRENT_TIMESTAMP").IsRequired();
+            entity.Property(e => e.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("CURRENT_TIMESTAMP").IsRequired();
+
+            entity.HasIndex(e => new { e.PracticeQuestionId, e.OrderIndex })
+                .IsUnique()
+                .HasDatabaseName("uq_practice_question_items_question_order");
+
+            entity.HasOne(e => e.PracticeQuestion)
+                .WithMany(q => q.Items)
+                .HasForeignKey(e => e.PracticeQuestionId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("fk_practice_question_items_question");
         });
 
         // 9. exam_questions
@@ -709,6 +760,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.LastActivityAt).HasColumnName("last_activity_at").HasDefaultValueSql("CURRENT_TIMESTAMP");
             entity.Property(e => e.SelectedDifficulties).HasColumnName("selected_difficulties").HasColumnType("jsonb").HasDefaultValueSql("'[]'::jsonb");
             entity.Property(e => e.SelectedQuestionIdsJson).HasColumnName("selected_question_ids").HasColumnType("jsonb").HasDefaultValueSql("'[]'::jsonb");
+            entity.Property(e => e.SelectedQuestionTypeIdsJson).HasColumnName("selected_question_type_ids").HasColumnType("jsonb").HasDefaultValueSql("'[]'::jsonb").IsRequired();
             entity.Property(e => e.LivePersona).HasColumnName("live_persona").HasMaxLength(32);
             entity.Property(e => e.LiveDurationSeconds).HasColumnName("live_duration_seconds");
             entity.Property(e => e.LiveOffTopicStrikes).HasColumnName("live_off_topic_strikes").HasDefaultValue(0).IsRequired();
@@ -740,14 +792,17 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             {
                 t.HasCheckConstraint("ck_practice_answers_status", "status IN ('pending', 'grading', 'graded', 'failed')");
                 t.HasCheckConstraint("ck_practice_answers_follow_up_parent", "(is_follow_up = false AND parent_answer_id IS NULL) OR (is_follow_up = true AND parent_answer_id IS NOT NULL)");
+                t.HasCheckConstraint("ck_practice_answers_input_modality", "input_modality IN ('VOICE', 'TEXT')");
             });
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
             entity.Property(e => e.SessionId).HasColumnName("session_id").IsRequired();
             entity.Property(e => e.QuestionId).HasColumnName("question_id").IsRequired();
+            entity.Property(e => e.QuestionItemId).HasColumnName("question_item_id");
             entity.Property(e => e.StudentId).HasColumnName("student_id").IsRequired();
             entity.Property(e => e.OrderIndex).HasColumnName("order_index").HasDefaultValue(1);
             entity.Property(e => e.AnswerText).HasColumnName("answer_text").IsRequired();
+            entity.Property(e => e.InputModality).HasColumnName("input_modality").HasMaxLength(16).HasDefaultValue("VOICE").IsRequired();
             entity.Property(e => e.IsFollowUp).HasColumnName("is_follow_up").HasDefaultValue(false);
             entity.Property(e => e.ParentAnswerId).HasColumnName("parent_answer_id");
             entity.Property(e => e.PromptText).HasColumnName("prompt_text");
@@ -757,11 +812,15 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.HasIndex(e => e.SessionId).HasDatabaseName("ix_practice_answers_session");
             entity.HasIndex(e => new { e.SessionId, e.OrderIndex, e.SubmittedAt }).HasDatabaseName("ix_practice_answers_session_order");
             entity.HasIndex(e => e.QuestionId).HasDatabaseName("ix_practice_answers_question");
+            entity.HasIndex(e => new { e.QuestionItemId, e.QuestionId })
+                .HasFilter("question_item_id IS NOT NULL")
+                .HasDatabaseName("ix_practice_answers_question_item");
             entity.HasIndex(e => e.StudentId).HasDatabaseName("ix_practice_answers_student");
             entity.HasIndex(e => e.ParentAnswerId).HasDatabaseName("ix_practice_answers_parent");
             entity.HasIndex(e => new { e.Status, e.SubmittedAt }).HasDatabaseName("ix_practice_answers_status_submitted");
-            entity.HasIndex(e => new { e.SessionId, e.QuestionId })
+            entity.HasIndex(e => new { e.SessionId, e.QuestionId, e.QuestionItemId })
                 .IsUnique()
+                .AreNullsDistinct(false)
                 .HasFilter("is_follow_up = false AND parent_answer_id IS NULL")
                 .HasDatabaseName("uq_practice_answers_session_question_main");
             entity.HasIndex(e => new { e.SessionId, e.ParentAnswerId })
@@ -778,6 +837,14 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
                 .WithMany(p => p.PracticeAnswers)
                 .HasForeignKey(d => d.QuestionId)
                 .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne(d => d.QuestionItem)
+                .WithMany(i => i.PracticeAnswers)
+                .HasForeignKey(d => new { d.QuestionItemId, d.QuestionId })
+                .HasPrincipalKey(i => new { i.Id, i.PracticeQuestionId })
+                .IsRequired(false)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("fk_practice_answers_question_item_question");
 
             entity.HasOne(d => d.Student)
                 .WithMany(p => p.PracticeAnswers)
@@ -1038,6 +1105,8 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.StartedAt).HasColumnName("started_at").HasDefaultValueSql("CURRENT_TIMESTAMP");
             entity.Property(e => e.ExpiresAt).HasColumnName("expires_at").IsRequired();
             entity.Property(e => e.PausedAt).HasColumnName("paused_at").IsConcurrencyToken();
+            entity.Property(e => e.ClosedPartCount).HasColumnName("closed_part_count");
+            entity.Property(e => e.GradingClaimedAt).HasColumnName("grading_claimed_at");
             entity.Property(e => e.SubmittedAt).HasColumnName("submitted_at");
             entity.Property(e => e.Status).HasColumnName("status").HasMaxLength(20).HasDefaultValue("in_progress");
             entity.Property(e => e.TotalScore).HasColumnName("total_score").HasPrecision(4, 2);
@@ -1063,13 +1132,16 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.ToTable("mock_exam_answers", t =>
             {
                 t.HasCheckConstraint("ck_mock_answers_status", "status IN ('pending', 'answered', 'graded', 'failed')");
+                t.HasCheckConstraint("ck_mock_answers_input_modality", "input_modality IN ('VOICE', 'TEXT')");
             });
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
             entity.Property(e => e.SessionId).HasColumnName("session_id").IsRequired();
             entity.Property(e => e.QuestionId).HasColumnName("question_id").IsRequired();
+            entity.Property(e => e.QuestionItemId).HasColumnName("question_item_id");
             entity.Property(e => e.OrderIndex).HasColumnName("order_index").HasDefaultValue(1);
             entity.Property(e => e.AnswerText).HasColumnName("answer_text");
+            entity.Property(e => e.InputModality).HasColumnName("input_modality").HasMaxLength(16).HasDefaultValue("VOICE").IsRequired();
             entity.Property(e => e.InitialVoiceTranscript).HasColumnName("initial_voice_transcript");
             entity.Property(e => e.TimeTakenSeconds).HasColumnName("time_taken_seconds").HasDefaultValue(0);
             entity.Property(e => e.Status).HasColumnName("status").HasMaxLength(20).HasDefaultValue("answered");
@@ -1080,6 +1152,14 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.HasIndex(e => e.SessionId).HasDatabaseName("ix_mock_exam_answers_session");
             entity.HasIndex(e => new { e.SessionId, e.OrderIndex }).HasDatabaseName("ix_mock_exam_answers_session_order");
             entity.HasIndex(e => e.QuestionId).HasDatabaseName("ix_mock_exam_answers_question");
+            entity.HasIndex(e => new { e.QuestionItemId, e.QuestionId })
+                .HasFilter("question_item_id IS NOT NULL")
+                .HasDatabaseName("ix_mock_exam_answers_question_item");
+            entity.HasIndex(e => new { e.SessionId, e.QuestionId, e.QuestionItemId })
+                .IsUnique()
+                .AreNullsDistinct(false)
+                .HasFilter("is_follow_up = false AND parent_answer_id IS NULL")
+                .HasDatabaseName("uq_mock_exam_answers_session_question_item");
             entity.HasIndex(e => e.ParentAnswerId).HasDatabaseName("ix_mock_exam_answers_parent");
 
             entity.HasOne(d => d.Session)
@@ -1091,6 +1171,14 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
                 .WithMany(p => p.MockExamAnswers)
                 .HasForeignKey(d => d.QuestionId)
                 .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne(d => d.QuestionItem)
+                .WithMany(i => i.MockExamAnswers)
+                .HasForeignKey(d => new { d.QuestionItemId, d.QuestionId })
+                .HasPrincipalKey(i => new { i.Id, i.PracticeQuestionId })
+                .IsRequired(false)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("fk_mock_exam_answers_question_item_question");
 
             entity.HasOne(d => d.ParentAnswer)
                 .WithMany(p => p.FollowUpAnswers)
@@ -1761,7 +1849,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             {
                 t.HasCheckConstraint("ck_in_class_exam_shifts_status", "status IN ('SCHEDULED', 'IN_PROGRESS', 'FINALIZED', 'CLOSED')");
                 t.HasCheckConstraint("ck_in_class_exam_shifts_time", "end_time >= start_time");
-                t.HasCheckConstraint("ck_in_class_exam_shifts_pool_mode", "question_pool_mode IN ('ALL_COURSE_BANK', 'SELECTED_CLOS', 'SELECTED_POOL')");
+                t.HasCheckConstraint("ck_in_class_exam_shifts_pool_mode", "question_pool_mode IN ('ALL_COURSE_BANK', 'SELECTED_CLOS', 'SELECTED_POOL', 'QUESTION_TYPES')");
                 t.HasCheckConstraint("ck_in_class_exam_shifts_total_questions", "total_questions_per_student >= 1 AND total_questions_per_student <= 10");
                 t.HasCheckConstraint("ck_in_class_exam_shifts_exam_duration", "exam_duration_minutes IS NULL OR (exam_duration_minutes >= 1 AND exam_duration_minutes <= 60)");
                 t.HasCheckConstraint("ck_in_class_exam_shifts_max_followup", "max_follow_up_questions >= 0 AND max_follow_up_questions <= 5");
@@ -1806,6 +1894,64 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
                 .WithMany(p => p.InstructedInClassShifts)
                 .HasForeignKey(d => d.LecturerId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // 30b. in_class_shift_type_allocations (3NF — #59)
+        modelBuilder.Entity<InClassShiftTypeAllocation>(entity =>
+        {
+            entity.ToTable("in_class_shift_type_allocations", t =>
+            {
+                t.HasCheckConstraint("ck_in_class_shift_type_allocations_count", "question_count BETWEEN 1 AND 10");
+            });
+
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
+            entity.Property(e => e.ShiftId).HasColumnName("shift_id").IsRequired();
+            entity.Property(e => e.QuestionTypeId).HasColumnName("question_type_id").IsRequired();
+            entity.Property(e => e.QuestionCount).HasColumnName("question_count").IsRequired();
+
+            entity.HasIndex(e => new { e.ShiftId, e.QuestionTypeId })
+                .IsUnique()
+                .HasDatabaseName("uq_in_class_shift_type_allocations_shift_type");
+            entity.HasIndex(e => e.QuestionTypeId)
+                .HasDatabaseName("ix_in_class_shift_type_allocations_question_type");
+
+            entity.HasOne(e => e.Shift)
+                .WithMany(s => s.TypeAllocations)
+                .HasForeignKey(e => e.ShiftId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("fk_in_class_shift_type_allocations_shift");
+
+            entity.HasOne(e => e.QuestionType)
+                .WithMany(qt => qt.InClassShiftTypeAllocations)
+                .HasForeignKey(e => e.QuestionTypeId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("fk_in_class_shift_type_allocations_question_type");
+        });
+
+        // 30c. in_class_shift_selected_questions (3NF — #60)
+        modelBuilder.Entity<InClassShiftSelectedQuestion>(entity =>
+        {
+            entity.ToTable("in_class_shift_selected_questions");
+
+            entity.HasKey(e => new { e.ShiftId, e.PracticeQuestionId });
+            entity.Property(e => e.ShiftId).HasColumnName("shift_id").IsRequired();
+            entity.Property(e => e.PracticeQuestionId).HasColumnName("practice_question_id").IsRequired();
+
+            entity.HasIndex(e => e.PracticeQuestionId)
+                .HasDatabaseName("ix_in_class_shift_selected_questions_question");
+
+            entity.HasOne(e => e.Shift)
+                .WithMany(s => s.SelectedQuestions)
+                .HasForeignKey(e => e.ShiftId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("fk_in_class_shift_selected_questions_shift");
+
+            entity.HasOne(e => e.PracticeQuestion)
+                .WithMany()
+                .HasForeignKey(e => e.PracticeQuestionId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("fk_in_class_shift_selected_questions_question");
         });
 
         // 31. in_class_shift_passwords
@@ -1856,6 +2002,9 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.FinishedAt).HasColumnName("finished_at");
             entity.Property(e => e.Status).HasColumnName("status").HasMaxLength(20).HasDefaultValue("JOINED").IsRequired();
 
+            entity.Property(e => e.ClosedPartCount).HasColumnName("closed_part_count");
+            entity.Property(e => e.WritingDraftsJson).HasColumnName("writing_drafts").HasColumnType("jsonb");
+            entity.Property(e => e.PartClockStart).HasColumnName("part_clock_start");
             entity.Property(e => e.SuspensionReason).HasColumnName("suspension_reason").HasMaxLength(500);
             entity.Property(e => e.SuspendedBy).HasColumnName("suspended_by");
             entity.Property(e => e.SuspendedAt).HasColumnName("suspended_at").IsConcurrencyToken();
@@ -1895,12 +2044,15 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             {
                 t.HasCheckConstraint("ck_in_class_exam_submissions_status", "status IN ('SUBMITTED', 'AI_GRADED', 'AUDITED')");
                 t.HasCheckConstraint("ck_in_class_exam_submissions_followup_index", "follow_up_index >= 0 AND follow_up_index <= 5");
+                t.HasCheckConstraint("ck_in_class_exam_submissions_input_modality", "input_modality IN ('VOICE', 'TEXT')");
             });
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
             entity.Property(e => e.ShiftId).HasColumnName("shift_id").IsRequired();
             entity.Property(e => e.StudentId).HasColumnName("student_id").IsRequired();
             entity.Property(e => e.QuestionId).HasColumnName("question_id").IsRequired();
+            entity.Property(e => e.QuestionItemId).HasColumnName("question_item_id");
+            entity.Property(e => e.InputModality).HasColumnName("input_modality").HasMaxLength(16).HasDefaultValue("VOICE").IsRequired();
             entity.Property(e => e.IsFollowUp).HasColumnName("is_follow_up").HasDefaultValue(false).IsRequired();
             entity.Property(e => e.ParentSubmissionId).HasColumnName("parent_submission_id");
             entity.Property(e => e.FollowUpIndex).HasColumnName("follow_up_index").HasDefaultValue(0).IsRequired();
@@ -1917,10 +2069,15 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.SubmittedAt).HasColumnName("submitted_at").HasDefaultValueSql("CURRENT_TIMESTAMP");
             entity.Property(e => e.GradedAt).HasColumnName("graded_at");
 
-            // Unique constraint trên (ShiftId, StudentId, QuestionId, FollowUpIndex) hỗ trợ làm N câu hỏi + follow-up nhưng chống nộp đúp cùng 1 lượt
-            entity.HasIndex(e => new { e.ShiftId, e.StudentId, e.QuestionId, e.FollowUpIndex })
+            // Unique constraint trên (ShiftId, StudentId, QuestionId, QuestionItemId, FollowUpIndex) hỗ trợ làm N câu hỏi + câu con + follow-up nhưng chống nộp đúp cùng 1 lượt
+            entity.HasIndex(e => new { e.ShiftId, e.StudentId, e.QuestionId, e.QuestionItemId, e.FollowUpIndex })
                 .IsUnique()
+                .AreNullsDistinct(false)
                 .HasDatabaseName("uq_in_class_exam_submissions_shift_student");
+
+            entity.HasIndex(e => new { e.QuestionItemId, e.QuestionId })
+                .HasFilter("question_item_id IS NOT NULL")
+                .HasDatabaseName("ix_in_class_exam_submissions_question_item");
 
             // ESR Index: Equality (ShiftId, StudentId) -> Sort (SubmittedAt DESC)
             entity.HasIndex(e => new { e.ShiftId, e.StudentId, e.SubmittedAt })
@@ -1950,6 +2107,14 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
                 .WithMany()
                 .HasForeignKey(d => d.QuestionId)
                 .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne(d => d.QuestionItem)
+                .WithMany(i => i.InClassExamSubmissions)
+                .HasForeignKey(d => new { d.QuestionItemId, d.QuestionId })
+                .HasPrincipalKey(i => new { i.Id, i.PracticeQuestionId })
+                .IsRequired(false)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("fk_in_class_submissions_question_item_question");
 
             entity.HasOne(d => d.ParentSubmission)
                 .WithMany()

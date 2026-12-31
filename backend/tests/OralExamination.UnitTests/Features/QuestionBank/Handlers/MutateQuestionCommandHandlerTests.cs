@@ -182,21 +182,22 @@ public sealed class MutateQuestionCommandHandlerTests
         await using var context = CreateContext();
         var (lecturer, _, course, question) = await SeedAsync(context, ApprovalStatus.Draft);
         course.Code = courseCode;
+        var qType = new CourseQuestionType
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            Code = "ORAL",
+            Name = "Oral",
+            DisplayOrder = 1,
+            IsActive = true,
+            CreatedBy = lecturer.Id
+        };
+        context.CourseQuestionTypes.Add(qType);
+        question.QuestionTypeId = qType.Id;
         var questionId = question.Id;
         ExamQuestion? exam = null;
         if (isExam)
         {
-            var qType = new CourseQuestionType
-            {
-                Id = Guid.NewGuid(),
-                CourseId = course.Id,
-                Code = "ORAL",
-                Name = "Oral",
-                DisplayOrder = 1,
-                IsActive = true,
-                CreatedBy = lecturer.Id
-            };
-            context.CourseQuestionTypes.Add(qType);
             exam = new ExamQuestion
             {
                 Id = Guid.NewGuid(),
@@ -216,7 +217,7 @@ public sealed class MutateQuestionCommandHandlerTests
         }
         await context.SaveChangesAsync();
 
-        var draft = Draft(cloId: null) with { Difficulty = "", BloomLevel = "" };
+        var draft = Draft(cloId: null) with { Difficulty = "", BloomLevel = "", QuestionTypeId = qType.Id };
         var result = await new MutateQuestionCommandHandler(context).Handle(
             new MutateQuestionCommand(questionId, lecturer.Id, lecturer.Role, QuestionMutationKind.Update, draft),
             CancellationToken.None);

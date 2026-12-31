@@ -83,7 +83,7 @@ public sealed class GetInClassShiftCurrentPasswordQueryHandler(
             {
                 Id = Guid.NewGuid(),
                 ShiftId = shift.Id,
-                PlainCode = details.Password,
+                PlainCode = TotpPasswordHelper.RedactedPlainCode,
                 PasswordHash = passwordHasher.Hash(details.Password),
                 ValidFrom = details.ValidFrom,
                 ValidTo = details.ValidTo,

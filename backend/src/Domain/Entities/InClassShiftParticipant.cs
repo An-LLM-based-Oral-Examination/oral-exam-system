@@ -4,6 +4,14 @@ namespace OralExamination.Domain.Entities;
 
 public partial class InClassShiftParticipant
 {
+    public string? WritingDraftsJson { get; set; }
+
+    public System.Collections.Generic.Dictionary<Guid, string> ReadWritingDrafts() =>
+        WritingDraftsJson is null ? new() :
+            System.Text.Json.JsonSerializer.Deserialize<System.Collections.Generic.Dictionary<Guid, string>>(WritingDraftsJson) ?? new();
+
+    public int? ClosedPartCount { get; set; }
+    public DateTime? PartClockStart { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid ShiftId { get; set; }
     public Guid StudentId { get; set; }

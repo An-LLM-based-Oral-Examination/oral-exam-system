@@ -1,3 +1,4 @@
+import { isLanguageCourse } from '@/lib/courseLanguage'
 import { NotePopover } from '@/components/common/NotePopover'
 import { ErrorState } from '@/components/common/ErrorState'
 import { drawerButtons } from '@/design/drawerButtons'
@@ -127,7 +128,7 @@ export default function QuestionReviewRequestsPage() {
     (value) => changeFilter('keyword', value),
     params.get('keyword') ?? '',
   )
-  const [courses, setCourses] = useState<Array<{ value: string; label: string }>>([])
+  const [courses, setCourses] = useState<Array<{ value: string; label: string; academicProgramCode?: string | null }>>([])
   const [statusCounts, setStatusCounts] = useState<Record<string, number>>({})
   const [data, setData] = useState<ReviewRequestPage>()
   const [detail, setDetail] = useState<ReviewRequestDetail>()
@@ -154,7 +155,7 @@ export default function QuestionReviewRequestsPage() {
       .then((rows) => {
         if (!controller.signal.aborted)
           setCourses(
-            rows.map((course) => ({ value: course.id, label: `${course.code} – ${course.name}` })),
+            rows.map((course) => ({ value: course.id, academicProgramCode: course.academicProgramCode, label: `${course.code} – ${course.name}` })),
           )
       })
       .catch(() => {})
@@ -285,6 +286,10 @@ export default function QuestionReviewRequestsPage() {
   const viewableItems = visibleQuestions.filter((item) => item.question)
   const viewingIndex = viewableItems.findIndex((item) => item.id === viewing?.id)
   const summary = !loading && !error ? detail?.summary : undefined
+  const english = isLanguageCourse(
+    summary?.courseCode,
+    courses.find((course) => course.value === summary?.courseId)?.academicProgramCode,
+  )
   const filterQuery = params.size ? `?${params.toString()}` : ''
 
   return (
@@ -679,7 +684,7 @@ export default function QuestionReviewRequestsPage() {
                               {item.question?.cloCode && (
                                 <span className={ds.infoChip}>{item.question.cloCode}</span>
                               )}
-                              {item.question?.difficulty && (
+                              {!english && item.question?.difficulty && (
                                 <span className={ds.mutedChip}>
                                   {difficultyLabels[item.question.difficulty] ??
                                     item.question.difficulty}
@@ -722,6 +727,7 @@ export default function QuestionReviewRequestsPage() {
                           </div>
                           <QuestionRowMetrics
                             className={showSelection ? 'col-start-2 lg:col-start-auto' : undefined}
+                            hideBloom={english}
                             bloom={item.question?.bloomLevel}
                             score={
                               item.question
@@ -777,8 +783,10 @@ export default function QuestionReviewRequestsPage() {
               </>
             }
             meta={[
-              difficultyLabels[viewing.question.difficulty] ?? viewing.question.difficulty,
-              viewing.question.bloomLevel,
+              ...(english ? [] : [
+                difficultyLabels[viewing.question.difficulty] ?? viewing.question.difficulty,
+                viewing.question.bloomLevel,
+              ]),
               viewing.question.source
                 ? viewing.question.source === 'flm_api'
                   ? 'Nguồn AI'

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { extractProblemDetails, mapProblemFieldErrors } from './problemDetails'
+import {
+  extractProblemDetails,
+  mapProblemFieldErrors,
+  omitRedundantFieldProblem,
+} from './problemDetails'
 
 describe('problemDetails helpers', () => {
   it('extracts flattened apiClient ProblemDetails with status flags and traceId', () => {
@@ -114,5 +118,69 @@ describe('problemDetails helpers', () => {
     )
     expect(upgrade.status).toBe(426)
     expect(upgrade.detail).toMatch(/cập nhật ứng dụng Desktop Kiosk/i)
+  })
+
+  it('suppresses standard English HTTP titles when detail is missing or suppressed by TECHNICAL_PATTERNS', () => {
+    const unavailable = extractProblemDetails(
+      { status: 503, title: 'Service Unavailable' },
+      'Dịch vụ tạm thời gián đoạn, vui lòng thử lại.',
+    )
+    expect(unavailable.detail).toBe('Dịch vụ tạm thời gián đoạn, vui lòng thử lại.')
+
+    const unauthorized = extractProblemDetails(
+      { status: 401, title: 'Unauthorized' },
+      'Fallback',
+    )
+    expect(unauthorized.detail).toBe(
+      'Phiên đăng nhập đã hết hạn hoặc không hợp lệ. Vui lòng đăng nhập lại.',
+    )
+
+    const rateLimited = extractProblemDetails(
+      { status: 429, title: 'Too Many Requests' },
+      'Fallback',
+    )
+    expect(rateLimited.detail).toBe(
+      'Hệ thống đang giới hạn tần suất truy cập. Vui lòng thử lại sau ít phút.',
+    )
+
+    const sqlWithEnglishTitle = extractProblemDetails(
+      {
+        status: 500,
+        title: 'Internal Server Error',
+        detail: 'Npgsql.PostgresException: 23505: duplicate key value',
+      },
+      'Không thể xử lý yêu cầu lúc này. Vui lòng thử lại.',
+    )
+    expect(sqlWithEnglishTitle.detail).toBe('Không thể xử lý yêu cầu lúc này. Vui lòng thử lại.')
+    expect(sqlWithEnglishTitle.detail).not.toMatch(/Internal Server Error|PostgresException/i)
+  })
+
+  it('omits top dialog banner problem only when its detail duplicates an already-mapped inline field error', () => {
+    const fieldOnlyPayload = {
+      status: 400,
+      title: 'One or more validation errors occurred.',
+      errors: { Email: ['Email không đúng định dạng.'] },
+    }
+    const parsedDup = extractProblemDetails(fieldOnlyPayload, 'Không thể lưu.')
+    const mappedDup = mapProblemFieldErrors(fieldOnlyPayload, ['email'] as const)
+    expect(parsedDup.detail).toBe('Email không đúng định dạng.')
+    expect(omitRedundantFieldProblem(parsedDup, mappedDup)).toBeNull()
+
+    const distinctSummaryPayload = {
+      status: 422,
+      detail: 'Dữ liệu cấu hình vi phạm quy tắc học thuật.',
+      errors: { Email: ['Email không đúng định dạng.'] },
+    }
+    const parsedDistinct = extractProblemDetails(distinctSummaryPayload, 'Không thể lưu.')
+    const mappedDistinct = mapProblemFieldErrors(distinctSummaryPayload, ['email'] as const)
+    expect(omitRedundantFieldProblem(parsedDistinct, mappedDistinct)).toEqual(parsedDistinct)
+
+    const unmappedFieldPayload = {
+      status: 400,
+      errors: { OtherField: ['Thiếu thông tin bắt buộc.'] },
+    }
+    const parsedUnmapped = extractProblemDetails(unmappedFieldPayload, 'Không thể lưu.')
+    const mappedUnmapped = mapProblemFieldErrors(unmappedFieldPayload, ['email'] as const)
+    expect(omitRedundantFieldProblem(parsedUnmapped, mappedUnmapped)).toEqual(parsedUnmapped)
   })
 })
