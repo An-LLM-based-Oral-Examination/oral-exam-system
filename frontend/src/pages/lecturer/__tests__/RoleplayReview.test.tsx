@@ -35,8 +35,12 @@ afterEach(() => {
   vi.resetAllMocks()
 })
 
-function review(original = false) {
+function review(original = false, aiComment = '') {
   const first = {
+    criterionDetails: aiComment ? [{
+      criterionId: 'r', criterionName: 'Range', maxScore: 10, aiScore: 7, auditedScore: 8,
+      comment: 'Đã xem lại', aiComment,
+    }] : [],
     submissionId: 's1', examQuestionId: 'q', archetypeCode: 'AI_ROLEPLAY',
     transcriptWhisper: 'Hello', roleplayReplyText: 'How can I help?',
     roleplayHasOriginalAudio: original, roleplayResponseMode: original ? 'AUDIO_ONLY' : 'TEXT_ONLY',
@@ -58,7 +62,7 @@ it('links all descendants and the final reply, with no eager TTS or unrelated an
   const view = review()
   expect(screen.getAllByRole('article').map(item => item.querySelector('p')?.textContent))
     .toEqual(['Hello', 'How can I help?', 'My laptop', 'Sure', 'Thanks', 'Goodbye'])
-  expect(screen.getByLabelText('Người nói')).toHaveValue('student')
+  expect(screen.getByRole('button', { name: 'Người nói' })).toHaveTextContent('Chỉ sinh viên')
   expect(ai).not.toHaveBeenCalled()
   fireEvent.click(screen.getByText('Nghe liên tục'))
   await screen.findByText('Tạm dừng')
@@ -78,8 +82,9 @@ it('links all descendants and the final reply, with no eager TTS or unrelated an
 
 it('plays the original AI after the student and reuses prefetched audio', async () => {
   const view = review(true)
-  expect(screen.getByLabelText('Người nói')).toHaveValue('both')
-  fireEvent.change(screen.getByLabelText('Tốc độ phát'), { target: { value: '1.5' } })
+  expect(screen.getByRole('button', { name: 'Người nói' })).toHaveTextContent('Cả hai phía')
+  fireEvent.click(screen.getByRole('button', { name: 'Tốc độ phát' }))
+  fireEvent.click(screen.getByRole('option', { name: '1.5×' }))
   fireEvent.click(screen.getByText('Nghe liên tục'))
   await screen.findByText('Tạm dừng')
   expect(ai).toHaveBeenCalledTimes(1)
@@ -102,4 +107,12 @@ it('keeps the transcript and student audio available after failed review speech'
   await screen.findByText('Tạm dừng')
   expect(student).toHaveBeenCalledTimes(1)
   view.unmount()
+})
+
+it('shows rubric feedback without legacy per-turn notes and preserves lecturer comments', () => {
+  review(true, 'Nhận xét AI\n[Lượt 2] Hỏi về máy\n[Lượt 8] Không có')
+  expect(screen.getByText(/Đã xem lại/)).toBeVisible()
+  expect(screen.getByText('Nhận xét AI')).toBeVisible()
+  expect(screen.queryByText(/Hỏi về máy|Không có/)).toBeNull()
+  expect(screen.queryByLabelText(/Nghe lượt/)).toBeNull()
 })

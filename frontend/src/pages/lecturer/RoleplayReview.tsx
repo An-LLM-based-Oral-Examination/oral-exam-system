@@ -1,8 +1,8 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
-import { Bot, Pause, Play, SkipBack, SkipForward, UserRound } from 'lucide-react'
+import { Bot, Pause, Play, SkipBack, SkipForward, Square, UserRound, Volume2 } from 'lucide-react'
+import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { PronunciationAssessmentPanel } from '@/components/audio/PronunciationAssessmentPanel'
 import type { WaveformSeekRequest } from '@/components/audio/WaveformPlayer'
-import { formatTimelineTime } from '@/lib/evidenceTimeline'
 import { cn } from '@/lib/utils'
 import { officialExamService } from '@/services/officialExam.service'
 import type { AuditFollowUpEvidenceItem, AuditMainSubmissionItem } from '@/types/officialExam.types'
@@ -26,12 +26,13 @@ function stop(player: Player | null) {
   if (!player) return
   window.clearTimeout(player.timer)
   if (player.audio) {
-    player.audio.onended = player.audio.onerror = player.audio.ontimeupdate = player.audio.onloadedmetadata = null
+    player.audio.onended = player.audio.onerror = player.audio.onloadedmetadata = null
     player.audio.pause()
     player.audio.removeAttribute('src')
   }
   if (player.url) URL.revokeObjectURL(player.url)
 }
+
 
 interface RoleplayReviewProps {
   ticketId: string
@@ -62,13 +63,12 @@ export function RoleplayReview({
   const [current, setCurrent] = useState('')
   const [phase, setPhase] = useState<'idle' | 'loading' | 'playing' | 'paused'>('idle')
   const [failed, setFailed] = useState<Set<string>>(new Set())
-  const [position, setPosition] = useState(0)
-  const [duration, setDuration] = useState(0)
   const [speed, setSpeed] = useState(1)
   const rate = useRef(1)
   const player = useRef<Player | null>(null)
   const cache = useRef(new Map<string, Promise<Blob>>())
   const controller = useRef<AbortController | null>(null)
+  const controls = useRef<HTMLDivElement>(null)
   const elements = useRef(new Map<string, HTMLElement>())
   const index = queue.findIndex(clip => clip.id === current)
 
@@ -104,8 +104,6 @@ export function RoleplayReview({
     player.current = null
     setPhase('idle')
     setCurrent('')
-    setDuration(0)
-    setPosition(0)
   }
 
   async function play(clip: Clip, list: Clip[], offset = 0) {
@@ -115,7 +113,14 @@ export function RoleplayReview({
     const next = list[list.indexOf(clip) + 1]
     setCurrent(clip.id)
     setPhase('loading')
-    elements.current.get(clip.id)?.scrollIntoView?.({ block: 'nearest' })
+    const card = elements.current.get(clip.id)
+    if (card && controls.current) {
+      card.style.scrollMarginTop = 'calc(var(--review-navigation-height, 0px) + ' + (controls.current.offsetHeight + 16) + 'px)'
+      card.scrollIntoView?.({
+        block: 'start',
+        behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+      })
+    }
     function advance(error: boolean) {
       if (player.current !== session || session.timer !== undefined) return
       if (error) setFailed(previous => new Set(previous).add(clip.id))
@@ -131,10 +136,8 @@ export function RoleplayReview({
       session.audio = audio
       audio.playbackRate = rate.current
       audio.onloadedmetadata = () => {
-        if (Number.isFinite(audio.duration)) setDuration(audio.duration)
         if (offset > 0) audio.currentTime = offset
       }
-      audio.ontimeupdate = () => setPosition(audio.currentTime)
       audio.onended = () => advance(false)
       audio.onerror = () => advance(true)
       await audio.play()
@@ -150,7 +153,8 @@ export function RoleplayReview({
   }
 
   const playMarker = useEffectEvent((request: WaveformSeekRequest) => {
-    void play(clips[0], [clips[0]], request.timeSec)
+    const target = clips.find(clip => !clip.ai)
+    if (target) void play(target, [target], request.timeSec)
     onSeekHandled(request.nonce)
   })
   useEffect(() => { if (seek) playMarker(seek) }, [seek])
@@ -171,42 +175,36 @@ export function RoleplayReview({
 
   return (
     <section aria-label="Hội thoại nhập vai" className="min-w-0 space-y-3">
-      <div className="sticky top-0 z-10 space-y-2 rounded-xl border border-[#ADCDEE] bg-[#F3F9FF] p-3">
+      <div ref={controls} className="@container sticky top-[var(--review-navigation-height,0px)] z-10 space-y-2 rounded-xl border border-[#ADCDEE] bg-[#F3F9FF] p-3">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="mr-auto font-bold text-[#0F2854]">Hội thoại nhập vai</h3>
-          <select className={button} aria-label="Người nói" value={mode} onChange={event => {
-            reset()
-            const choice = event.target.value === 'both' ? 'both' : 'student'
-            setMode(choice)
-            try { sessionStorage.setItem(preferenceKey, choice) } catch { /* Optional preference. */ }
-          }}>
-            <option value="student">Chỉ sinh viên</option>
-            <option value="both">Cả hai phía</option>
-          </select>
+          <FilterDropMenu label="Người nói" value={mode} className="w-40 max-w-full"
+            options={[{ value: 'both', label: 'Cả hai phía' }, { value: 'student', label: 'Chỉ sinh viên' }]}
+            onChange={value => {
+              if (value === mode) return
+              reset()
+              const choice = value === 'both' ? 'both' : 'student'
+              setMode(choice)
+              try { sessionStorage.setItem(preferenceKey, choice) } catch { /* Optional preference. */ }
+            }} />
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className={button} aria-label="Lượt trước" disabled={index <= 0}
+        <div className="grid max-w-[344px] grid-cols-[2.5rem_minmax(7.75rem,1fr)_2.5rem] @min-[316px]:grid-cols-[2.5rem_minmax(0,1fr)_2.5rem_6rem] items-center gap-2">
+          <button type="button" className={cn(button, 'size-10 shrink-0 justify-center p-0')} aria-label="Lượt trước" disabled={index <= 0}
             onClick={() => void play(queue[index - 1], queue)}><SkipBack size={16} /></button>
-          <button type="button" className={button} onClick={toggle}>
+          <button type="button" className={cn(button, 'h-10 min-w-0 justify-center whitespace-nowrap px-1 [&>svg]:shrink-0')} onClick={toggle}>
             {phase === 'playing' ? <Pause size={16} /> : <Play size={16} />}
             {phase === 'loading' ? 'Dừng' : phase === 'playing' ? 'Tạm dừng' : phase === 'paused' ? 'Tiếp tục' : 'Nghe liên tục'}
           </button>
-          <button type="button" className={button} aria-label="Lượt sau" disabled={index < 0 || index >= queue.length - 1}
+          <button type="button" className={cn(button, 'size-10 shrink-0 justify-center p-0')} aria-label="Lượt sau" disabled={index < 0 || index >= queue.length - 1}
             onClick={() => void play(queue[index + 1], queue)}><SkipForward size={16} /></button>
-          <select className={button} aria-label="Tốc độ phát" value={speed} onChange={event => {
-            rate.current = Number(event.target.value)
-            setSpeed(rate.current)
-            if (player.current?.audio) player.current.audio.playbackRate = rate.current
-          }}>
-            {[0.75, 1, 1.25, 1.5].map(value => <option key={value} value={value}>{value}×</option>)}
-          </select>
-          <span role="status" className="text-xs font-semibold text-[#365579]">{phase === 'loading' ? 'Đang tải…' :
-            formatTimelineTime(position) + ' / ' + formatTimelineTime(duration)}</span>
-          <input type="range" className="min-w-24 flex-1" aria-label="Tua bản ghi" min={0} max={duration}
-            step={0.1} value={Math.min(position, duration)} disabled={!duration} onChange={event => {
-              if (player.current?.audio) player.current.audio.currentTime = Number(event.target.value)
-              setPosition(Number(event.target.value))
+          <FilterDropMenu label="Tốc độ phát" value={String(speed)} className="col-span-full w-24 @min-[316px]:col-span-1" menuMinWidth={112}
+            options={['0.75', '1', '1.25', '1.5'].map(value => ({ value, label: value + '×' }))}
+            onChange={value => {
+              rate.current = Number(value)
+              setSpeed(rate.current)
+              if (player.current?.audio) player.current.audio.playbackRate = rate.current
             }} />
+          <span role="status" className="sr-only">{phase === 'loading' ? 'Đang tải…' : ''}</span>
         </div>
       </div>
       {clips.map(clip => {
@@ -216,16 +214,16 @@ export function RoleplayReview({
         const pronunciation = row.pronunciationAssessment || (row.pronunciationAssessmentStatus && row.pronunciationAssessmentStatus !== 'NOT_ENABLED')
         return <article key={id} ref={el => { if (el) elements.current.set(id, el); else elements.current.delete(id) }}
           aria-current={active || undefined}
-          className={cn('w-[92%] scroll-mt-36 space-y-2 rounded-xl border p-3 text-sm text-[#142B48]',
+          className={cn('w-[92%] motion-safe:transition-shadow motion-safe:duration-200 space-y-2 rounded-xl border p-3 text-sm text-[#142B48]',
             ai ? 'mr-auto border-[#A6DCCD] bg-[#EFFBF6]' : 'ml-auto border-[#ADCDEE] bg-[#EFF7FF]',
             active && 'ring-2 ring-[#1C4D8D]')}>
-          <div className="flex flex-wrap items-center justify-between gap-1.5">
-            <strong className={cn('flex items-center gap-1.5', ai ? 'text-[#117560]' : 'text-[#1C4D8D]')}>
+          <div className="flex items-center justify-between gap-1.5">
+            <strong className={cn('flex min-w-0 items-center gap-1.5 wrap-anywhere [&>svg]:shrink-0', ai ? 'text-[#117560]' : 'text-[#1C4D8D]')}>
               {ai ? <Bot size={16} /> : <UserRound size={16} />}{label} · Lượt {turn}
             </strong>
-            <button type="button" className={button} aria-label={(active ? 'Dừng ' : 'Nghe riêng ') + label + ' lượt ' + turn}
+            <button type="button" className={cn(button, 'size-9 shrink-0 justify-center p-0')} title={active ? 'Dừng' : 'Nghe riêng'} aria-label={(active ? 'Dừng ' : 'Nghe riêng ') + label + ' lượt ' + turn}
               onClick={() => active ? reset() : void play(clip, [clip])}>
-              {active ? 'Dừng' : 'Nghe riêng'}
+              {active ? <Square size={15} fill="currentColor" /> : <Volume2 size={18} />}
             </button>
           </div>
           <p className="text-[15px] leading-relaxed whitespace-pre-wrap wrap-anywhere">{text}</p>
@@ -239,9 +237,7 @@ export function RoleplayReview({
             <PronunciationAssessmentPanel compact assessment={row.pronunciationAssessment} status={row.pronunciationAssessmentStatus}
               maxWordPoints={maximum} onSeekToMs={ms => void play(clip, [clip], ms / 1000)} />
           </details>}
-          {!ai && turn > 1 && row.cotTrace && <details><summary className="cursor-pointer font-semibold">Nhận xét của AI cho lượt này</summary>
-            <p className="whitespace-pre-wrap">{row.cotTrace}</p>
-          </details>}
+
         </article>
       })}
     </section>
