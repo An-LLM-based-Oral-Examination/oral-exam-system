@@ -148,6 +148,7 @@ public sealed class AuditCriterionEvidenceItemDto
     public decimal? AiScore { get; set; }
     public decimal? AuditedScore { get; set; }
     public string? Comment { get; set; }
+    public string? AiComment { get; set; }
     public List<RubricBandDescriptorDto>? BandDescriptors { get; set; }
 }
 

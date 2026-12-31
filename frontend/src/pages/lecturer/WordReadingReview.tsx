@@ -1,7 +1,7 @@
 import { hasClozeBlank } from '@/lib/archetypeExamFormatting'
 import { ReviewContext } from '@/components/question/ReviewContext'
 import { ExamPrompt } from '@/components/question/ExamPrompt'
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { AlertTriangle, Pencil, Check, Headphones, Hourglass } from 'lucide-react'
 import { WaveformPlayer, type WaveformSeekRequest } from '@/components/audio/WaveformPlayer'
 import { PronunciationAssessmentPanel } from '@/components/audio/PronunciationAssessmentPanel'
@@ -40,6 +40,41 @@ export function WordReadingReview({
   const [seekState, setSeekState] = useState<
     (WaveformSeekRequest & { submissionId: string }) | null
   >(null)
+  const listRef = useRef<HTMLElement>(null)
+  const previousWord = useRef(selected.submissionId)
+  const previousHeight = useRef(0)
+
+  useLayoutEffect(() => {
+    const list = listRef.current
+    if (!list) return
+    const changed = previousWord.current !== selected.submissionId
+    const oldPanel = Array.from(list.querySelectorAll<HTMLElement>('[data-word-detail]'))
+      .find(item => item.dataset.wordDetail === previousWord.current)
+    previousWord.current = selected.submissionId
+    const current = list.querySelector<HTMLElement>('[data-expanded="true"]')
+    if (!current) return
+    const height = current.scrollHeight
+    const from = previousHeight.current
+    previousHeight.current = height
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
+      previousHeight.current = current.scrollHeight
+    })
+    observer?.observe(current)
+    const animations: Animation[] = []
+    const reveal = () => current.parentElement?.scrollIntoView?.({ block: 'nearest', behavior: 'instant' })
+    if (changed && current.animate && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      const timing = { duration: 260, easing: 'cubic-bezier(.22, .8, .3, 1)' }
+      if (oldPanel) animations.push(oldPanel.animate([{ height: from + 'px' }, { height: '0px' }], timing))
+      const opening = current.animate([{ height: '0px', opacity: 0 }, { height: height + 'px', opacity: 1 }], timing)
+      opening.onfinish = () => current.parentElement?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+      animations.push(opening)
+    } else if (changed) reveal()
+    return () => {
+      observer?.disconnect()
+      animations.forEach(animation => animation.cancel())
+    }
+  }, [selected.submissionId])
+
   const seekNonceRef = useRef(0)
   const image = parentQuestion?.questionImageUrl
     ? parentQuestion
@@ -71,6 +106,7 @@ export function WordReadingReview({
       <ReviewContext key={selected.submissionId} row={selected} />
 
       <section
+        ref={listRef}
         aria-label="Chấm từng từ"
         className={cn(ds.dividedRows, 'overflow-hidden rounded-xl border border-[#C6DCF6]')}
       >
@@ -111,7 +147,7 @@ export function WordReadingReview({
           const canEdit = Boolean(onEdit) && (allowMissingEdit || !blank) && !processing
 
           return (
-            <div key={word.submissionId} className={cn(active && !blank && 'bg-[#F2F7FF]')}>
+            <div key={word.submissionId} className={cn('scroll-mt-[calc(var(--review-navigation-height,0px)+12px)] motion-safe:transition-colors motion-safe:duration-200', active && !blank && 'bg-[#F2F7FF]')}>
               <div className="flex flex-wrap items-center gap-2 px-3 py-3">
                 <button
                   type="button"
@@ -167,6 +203,7 @@ export function WordReadingReview({
                   </button>
                 )}
               </div>
+              <div data-word-detail={word.submissionId} data-expanded={active && !blank} className="overflow-clip">
               {active && !blank && (
                 <div className="space-y-2 px-3 pb-3">
                   {warnings.length > 0 && !processing && (
@@ -234,6 +271,7 @@ export function WordReadingReview({
                   )}
                 </div>
               )}
+              </div>
             </div>
           )
         })}

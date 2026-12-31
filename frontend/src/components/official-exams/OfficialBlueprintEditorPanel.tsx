@@ -82,6 +82,7 @@ import type { BloomLevel, QuestionDifficulty } from '@/types/rubric.types'
 interface OfficialBlueprintEditorPanelProps {
   selectedVersion?: string | null
   onDismiss?: () => void
+  onRubricView?: (close: (() => void) | null) => void
   onSavingChange?: (saving: boolean) => void
   courseId: string
   courseCode: string
@@ -749,6 +750,7 @@ export function OfficialBlueprintEditorPanel({
   academicProgramCode,
   selectedVersion,
   onDismiss,
+  onRubricView,
   onSavingChange,
   startInOverview = false,
   onOpenClosTab,
@@ -756,6 +758,8 @@ export function OfficialBlueprintEditorPanel({
   onChanged,
   onDirtyChange,
 }: OfficialBlueprintEditorPanelProps) {
+  const rubricWorkspace = useRef<HTMLDivElement>(null)
+  const [showRubric, setShowRubric] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [activeBlueprint, setActiveBlueprint] = useState<OfficialBlueprintDto | null>(null)
@@ -2447,23 +2451,23 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
       {pendingDiscardAction && (
         <FormDialog
           title="Bỏ các thay đổi chưa lưu?"
-          eyebrow="Cảnh báo mất dữ liệu"
           icon={AlertTriangle}
-          size="md"
-          nested={Boolean(previewVersion)}
+          size="sm"
+          nested
+          bodyClassName="bg-white px-5 py-4"
           onClose={() => setPendingDiscardAction(null)}
           footer={
-            <div className="flex items-center justify-end gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#DCE8F2] bg-[#F8FBFD] px-5 py-3">
               <button
                 type="button"
-                className={ds.outlineButton}
+                className={ds.primaryButton}
                 onClick={() => setPendingDiscardAction(null)}
               >
                 Tiếp tục chỉnh sửa
               </button>
               <button
                 type="button"
-                className={ds.primaryButton}
+                className={ds.outlineButton}
                 onClick={() => {
                   const action = pendingDiscardAction
                   setPendingDiscardAction(null)
@@ -2476,8 +2480,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
           }
         >
           <p className="text-sm text-[#1E3A5F]">
-            Khung đề hiện tại đang có chỉnh sửa chưa lưu. Nếu tiếp tục, các thay đổi vừa nhập sẽ bị
-            xóa.
+            Các chỉnh sửa trong khung đề sẽ bị mất.
           </p>
         </FormDialog>
       )}
@@ -2682,13 +2685,15 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
           />
         </div>
       ) : (
+        <>
+        <div ref={rubricWorkspace} className={showRubric ? 'min-h-0 flex-1' : 'hidden'} />
         <form
           onSubmit={(e) => {
             e.preventDefault()
-            void handleSave()
+            if (!showRubric) void handleSave()
           }}
           className={cn(
-            'flex min-h-0 flex-col',
+            showRubric ? 'hidden' : 'flex min-h-0 flex-col',
             '[&_[placeholder]]:placeholder:font-normal [&_[placeholder]]:placeholder:text-slate-500',
             onDismiss
               ? 'flex-1 overflow-y-auto lg:overflow-hidden [@media(max-height:560px)]:overflow-y-auto'
@@ -3155,15 +3160,11 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                           </div>{' '}
                           {renderFieldError(`sec-duration-${section.localId}`)}
                         </div>
-                        <p className={cn(
-                          'flex items-start gap-1.5 text-xs leading-5 sm:col-span-2 sm:mt-1',
-                          section.hasStrictSlotTimers ? 'text-amber-800' : 'text-[#49698C]',
-                        )}>
-                          <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
-                          {section.hasStrictSlotTimers
-                            ? 'Các lượt thi mới dùng chung thời gian của phần. Khi lưu, hệ thống sẽ bỏ cấu hình tính giờ riêng từng câu.'
-                            : 'Các câu dùng chung thời gian của phần. Sinh viên có thể chuyển câu và trả lời ngay.'}
-                        </p>
+                        {section.hasStrictSlotTimers && (
+                          <p className="text-xs text-amber-800 sm:col-span-2">
+                            Khi lưu, các lượt thi mới sẽ dùng chung thời gian của phần.
+                          </p>
+                        )}
                       </div>
 
                       {isVisible && section.slots.some(
@@ -3173,6 +3174,11 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                       ) && (
                         <div className="border-t border-[#DCE8F2] pt-2.5">
                           <BlueprintSectionRubricEditor
+                            workspace={rubricWorkspace}
+                            onWorkspaceChange={(close) => {
+                              setShowRubric(Boolean(close))
+                              onRubricView?.(close)
+                            }}
                             courseId={courseId}
                             sectionLocalId={section.localId}
                             sectionTitle={section.title}
@@ -3428,12 +3434,6 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                                 <h3 className="text-lg font-bold text-[#0F2854]">
                                   Câu {currentGlobalOrder}
                                 </h3>
-                                <p
-                                  className="truncate text-xs font-medium text-[#486281]"
-                                  title={section.title}
-                                >
-                                  {formatSectionHeading(sectionIndex + 1, section.title)}
-                                </p>
                               </div>
 
                               <div className="flex items-center gap-2">
@@ -3522,7 +3522,6 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                                         ...questionTypes.map((t) => ({
                                           value: t.id,
                                           label: t.name,
-                                          description: t.code || undefined,
                                         })),
                                       ]}
                                       onChange={(v) =>
@@ -3805,7 +3804,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                                               type="number"
                                               min={key === 'count' ? currentPassages : 1}
                                               max={20}
-                                              className={cn(ds.field, compactNumberClass)}
+                                              className={cn(ds.field, compactNumberClass, 'w-24')}
                                               value={inputValue}
                                               placeholder="Đề cũ"
                                               onChange={(event) => {
@@ -4871,6 +4870,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
             </button>
           </div>
         </form>
+        </>
       )}
 
       {previewVersion && (
@@ -5044,7 +5044,9 @@ export function CourseBlueprintList(props: OfficialBlueprintEditorPanelProps) {
     ? versions.filter((v) => groupOf(v) === groupOf(view)).sort((a, b) => b.version - a.version)
     : []
   const [saving, setSaving] = useState(false)
+  const closeRubric = useRef<(() => void) | null>(null)
   function dismiss() {
+    if (closeRubric.current) return closeRubric.current()
     if (!saving) {
       if (dirty) setDiscard(true)
       else close()
@@ -5076,7 +5078,6 @@ export function CourseBlueprintList(props: OfficialBlueprintEditorPanelProps) {
             ? undefined
             : activeCount + '/' + blueprints.length + ' đang dùng'
         }
-        hint="Thiết lập cấu trúc, thời lượng và phân bổ điểm cho đề thi."
         action={
           <div className="flex flex-wrap items-center gap-2">
             {catalog.visibilitySwitch}
@@ -5298,7 +5299,7 @@ export function CourseBlueprintList(props: OfficialBlueprintEditorPanelProps) {
               : ' · Khung đề thi')
           }
           icon={Layers}
-          size="2xl"
+          size="6xl"
           spacing="custom"
           maxHeight="h-[92dvh] max-h-[92dvh]"
           bodyClassName="flex flex-col overflow-hidden p-0"
@@ -5310,6 +5311,7 @@ export function CourseBlueprintList(props: OfficialBlueprintEditorPanelProps) {
             startInOverview={false}
             selectedVersion={editor}
             onDismiss={dismiss}
+            onRubricView={(close) => { closeRubric.current = close }}
             onSavingChange={setSaving}
             onDirtyChange={track}
             onChanged={() => {

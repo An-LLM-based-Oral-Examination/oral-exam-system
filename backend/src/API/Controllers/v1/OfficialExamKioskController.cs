@@ -183,6 +183,24 @@ public sealed class OfficialExamKioskController(
     }
 
     /// <summary>
+    /// Đăng ký hạn mức nghe ngoại tuyến theo thiết bị (plays rỗng) hoặc đối soát tổng lượt đã nghe.
+    /// </summary>
+    [HttpPost("tickets/{ticketId:guid}/offline-audio")]
+    [ProducesResponseType(typeof(OfflineAudioResponse), StatusCodes.Status200OK)]
+    public async Task<IActionResult> OfflineAudio(
+        Guid ticketId, [FromBody] OfflineAudioRequest request, CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null) return Unauthorized();
+        if (CheckMinimumKioskVersion() is IActionResult versionError) return versionError;
+
+        var result = await sender.Send(new OfflineAudioCommand(actorId.Value, ticketId, request,
+            ResolveHeader(OfficialExamDeviceGuard.DeviceIdHeaderName),
+            ResolveHeader(OfficialExamDeviceGuard.SessionTokenHeaderName)), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : KioskProblem(result.Error);
+    }
+
+    /// <summary>
     /// Tiêu thụ 1 lượt nghe Audio ngữ liệu nguyên tử cho Slot trên Kiosk (MF-04 v4.1).
     /// </summary>
     [HttpPost("tickets/{ticketId:guid}/slots/{slotId:guid}/consume-audio-play")]

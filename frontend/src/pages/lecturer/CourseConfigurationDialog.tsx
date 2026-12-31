@@ -304,12 +304,6 @@ export function CourseConfigurationDialog({
                   }))
                 }
               />
-              <span className="mt-1 text-xs text-[#49627D] sm:col-start-1 sm:row-start-3">
-                1–180 phút
-              </span>
-              <span className="mt-1 text-xs text-[#49627D] sm:col-start-2 sm:row-start-3">
-                10–300 giây · Mặc định 60 giây
-              </span>
             </div>
 
             <div>

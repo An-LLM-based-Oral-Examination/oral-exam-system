@@ -1,17 +1,16 @@
-import { useRef, useState } from 'react'
+import { useRef, useState, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
 import {
-  AlertCircle,
+  ArrowLeft,
   Check,
-  ChevronDown,
+  Ellipsis,
   FileSpreadsheet,
-  LoaderCircle,
+  Pencil,
   Plus,
   Scale,
-  Sparkles,
   Trash2,
 } from 'lucide-react'
-import { toast } from '@/components/common/toastStore'
-import { fieldLabelClass } from '@/components/common/formFieldClasses'
+import { FilterDropMenu } from '../common/FilterDropMenu'
 import { ds } from '@/design/system'
 import { roundWeight } from '@/lib/questionValidation'
 import {
@@ -22,27 +21,52 @@ import {
 import { userMessage } from '@/lib/userMessage'
 import { cn } from '@/lib/utils'
 import { officialBlueprintService } from '@/services/officialBlueprint.service'
-import type { BlueprintRubricDto, RubricBandDescriptor } from '@/types/mf04V3.types'
+import type { BlueprintRubricDto as Rubric } from '@/types/mf04V3.types'
 
-interface BlueprintSectionRubricEditorProps {
+interface Props {
   courseId: string
   sectionLocalId: string
   sectionTitle: string
   isEnglishCourse: boolean
-  rubric: BlueprintRubricDto | null
+  rubric: Rubric | null
   disabled?: boolean
   scope?: 'section' | 'slot'
-  onChange: (rubric: BlueprintRubricDto | null) => void
+  onChange: (rubric: Rubric | null) => void
+  workspace?: RefObject<HTMLDivElement | null>
+  onWorkspaceChange?: (close: (() => void) | null) => void
 }
 
-const DEFAULT_BANDS: RubricBandDescriptor[] = [
-  { band: '10', descriptor: '' },
-  { band: '8', descriptor: '' },
-  { band: '6', descriptor: '' },
-  { band: '4', descriptor: '' },
-  { band: '2', descriptor: '' },
-  { band: '<2', descriptor: '' },
+const templates = [
+  {
+    value: 'mono',
+    label: 'Speaking – Monologue (4 tiêu chí)',
+    build: buildMonologueSpeakingBlueprintRubric,
+  },
+  {
+    value: 'interactive',
+    label: 'Speaking – Interactive (5 tiêu chí)',
+    build: buildInteractiveSpeakingBlueprintRubric,
+  },
+  { value: 'writing', label: 'Writing (4 tiêu chí)', build: buildPenWritingBlueprintRubric },
 ]
+const outline = cn(ds.outlineButton, 'min-h-9 px-3 text-xs')
+const link =
+  'inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-bold text-[#1C4D8D] hover:bg-[#E7F3FB] disabled:opacity-50'
+const label = 'grid min-w-0 content-start gap-1 text-xs font-semibold text-[#49698C]'
+const field = cn(ds.field, 'w-full min-w-0 text-sm font-normal')
+const descriptionField = cn(field, '[field-sizing:content] h-auto min-h-10 resize-none py-2')
+const total = (r: Rubric) =>
+  r.criteria.reduce((sum, c) => sum + Math.round((c.maxScore || 0) * 100), 0) / 100
+const criterion = (index: number, score = 0) => ({
+  id: null,
+  criterionName: 'Tiêu chí ' + (index + 1),
+  description: '',
+  maxScore: score,
+  weight: roundWeight(score),
+  bloomLevel: null,
+  orderIndex: index + 1,
+  bandDescriptors: null,
+})
 
 export function BlueprintSectionRubricEditor({
   courseId,
@@ -53,506 +77,518 @@ export function BlueprintSectionRubricEditor({
   disabled = false,
   scope = 'section',
   onChange,
-}: BlueprintSectionRubricEditorProps) {
-  const isSlotScope = scope === 'slot'
-  const fileInputRef = useRef<HTMLInputElement>(null)
-  const [importing, setImporting] = useState(false)
-  const [importError, setImportError] = useState('')
-
-  const totalScore = rubric
-    ? rubric.criteria.reduce((sum, c) => sum + (Number.isFinite(c.maxScore) ? c.maxScore : 0), 0)
-    : 0
-  const isTotalExact = rubric !== null && Math.abs(totalScore - 10) < 0.001
-  const allScoresValid =
-    rubric !== null &&
-    rubric.criteria.length >= 2 &&
-    rubric.criteria.every(
-      (c) => Number.isFinite(c.maxScore) && c.maxScore >= 0.01 && c.maxScore <= 10,
-    )
-
-  const handleImportXlsx = async (file?: File) => {
-    if (!file || disabled || importing) return
-    if (!file.name.toLowerCase().endsWith('.xlsx')) {
-      setImportError('Chỉ hỗ trợ tệp Excel định dạng .xlsx.')
-      return
-    }
-    if (file.size > 2 * 1024 * 1024) {
-      setImportError('Tệp Excel Rubric tối đa 2 MB.')
-      return
-    }
-    setImporting(true)
-    setImportError('')
+  workspace,
+  onWorkspaceChange,
+}: Props) {
+  const input = useRef<HTMLInputElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [menu, setMenu] = useState(false)
+  const [detail, setDetail] = useState<{ data: Rubric; readOnly: boolean } | null>(null)
+  const locked = disabled || busy
+  function close() {
+    setDetail(null)
+    onWorkspaceChange?.(null)
+    requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }))
+  }
+  function open(data: Rubric, readOnly = false) {
+    setMenu(false)
+    setError('')
+    setDetail({ data, readOnly })
+    onWorkspaceChange?.(close)
+  }
+  async function importFile(file?: File) {
+    if (!file || locked) return
+    if (!file.name.toLowerCase().endsWith('.xlsx')) return setError('Chỉ hỗ trợ tệp .xlsx.')
+    if (file.size > 2 * 1024 * 1024) return setError('Tệp Excel tối đa 2 MB.')
+    setBusy(true)
+    setError('')
     try {
       const parsed = await officialBlueprintService.parseRubricXlsx(courseId, file)
-      onChange(parsed)
-      toast.success(`Đã nhập Barem Rubric "${parsed.name}" (${parsed.criteria.length} tiêu chí).`)
-    } catch (err) {
-      setImportError(userMessage(err, 'Không đọc được bảng Rubric từ tệp Excel.'))
+      if (input.current) open(parsed)
+    } catch (e) {
+      setError(userMessage(e, 'Không đọc được bảng tiêu chí.'))
     } finally {
-      setImporting(false)
-      if (fileInputRef.current) fileInputRef.current.value = ''
+      setBusy(false)
     }
   }
+  if (detail) {
+    const view = (
+      <RubricDetail
+        initial={detail.data}
+        readOnly={detail.readOnly}
+        onClose={close}
+        onApply={(next) => {
+          onChange(next)
+          close()
+        }}
+      />
+    )
+    return workspace?.current ? createPortal(view, workspace.current) : view
+  }
+  const choose = isEnglishCourse && (
+    <FilterDropMenu
+      label={rubric ? 'Đổi mẫu' : 'Chọn mẫu'}
+      value=""
+      options={templates}
+      disabled={locked}
+      menuMinWidth={300}
+      wrapOptions
+      triggerShape="rounded"
+      className="min-w-40 flex-1"
+      onChange={(value) => {
+        const item = templates.find((t) => t.value === value)
+        if (!item) return
+        setError('')
+        if (rubric) open(item.build())
+        else onChange(item.build())
+      }}
+    />
+  )
+  const upload = (
+    <button
+      className={outline}
+      type="button"
+      disabled={locked}
+      onClick={() => input.current?.click()}
+    >
+      <FileSpreadsheet className="size-4" />
+      {busy ? 'Đang nhập…' : 'Nhập Excel'}
+    </button>
+  )
+  return (
+    <div className="min-w-0 space-y-2" id={'sec-rubric-name-' + sectionLocalId} tabIndex={-1}>
+      <input
+        hidden
+        ref={input}
+        type="file"
+        accept=".xlsx"
+        aria-label="Tệp tiêu chí"
+        onChange={(e) => {
+          const file = e.currentTarget.files?.[0]
+          e.currentTarget.value = ''
+          void importFile(file)
+        }}
+      />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="flex items-center gap-2 text-sm font-bold text-[#0F2854]">
+          <Scale className="size-4" />
+          {scope === 'slot' ? 'Tiêu chí chấm riêng của câu' : 'Tiêu chí chấm chung của phần'}
+        </h4>
+        {rubric && (
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              className={link}
+              disabled={locked}
+              onClick={() => open(rubric, true)}
+            >
+              Xem chi tiết
+            </button>
+            <button
+              type="button"
+              className={outline}
+              ref={trigger}
+              disabled={locked}
+              onClick={() => open(rubric)}
+            >
+              <Pencil className="size-3.5" />
+              Chỉnh sửa
+            </button>
+            <button
+              className={link}
+              aria-expanded={menu}
+              aria-label="Tùy chọn tiêu chí"
+              type="button"
+              disabled={locked}
+              onClick={() => setMenu(!menu)}
+            >
+              <Ellipsis
+                className={cn(
+                  'size-5 transition-transform duration-200 motion-reduce:transition-none',
+                  menu && 'rotate-90',
+                )}
+              />
+            </button>
+          </div>
+        )}
+      </div>
+      <div
+        inert={Boolean(rubric && !menu)}
+        className={cn(
+          'grid transition-[grid-template-rows,opacity,margin] duration-200 ease-out motion-reduce:transition-none',
+          rubric && !menu ? 'mb-0 grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100',
+        )}
+      >
+        <div className="min-h-0 overflow-hidden">
+          <div className="flex flex-wrap items-center gap-2 p-0.5">
+            {choose}
+            {upload}
+            {rubric ? (
+              <button
+                type="button"
+                disabled={locked}
+                className={cn(link, 'text-[#c2415b]')}
+                onClick={() => {
+                  setMenu(false)
+                  setError('')
+                  onChange(null)
+                }}
+              >
+                <Trash2 className="size-4" />
+                Gỡ tiêu chí
+              </button>
+            ) : (
+              <button
+                type="button"
+                ref={trigger}
+                className={outline}
+                disabled={locked}
+                onClick={() =>
+                  open({
+                    id: null,
+                    name: sectionTitle.trim() ? 'Rubric — ' + sectionTitle.trim() : 'Rubric',
+                    description: '',
+                    totalMaxScore: 10,
+                    criteria: [criterion(0, 5), criterion(1, 5)],
+                  })
+                }
+              >
+                <Plus className="size-4" />
+                Tạo mới
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+      {error && (
+        <p role="alert" className="text-xs text-[#c2415b]">
+          {error}
+        </p>
+      )}
+      {rubric && (
+        <div className="overflow-hidden rounded-xl border border-[#B8D1EA] bg-white text-sm text-[#0F2854]">
+          <div className="space-y-1 px-4 py-2 wrap-anywhere">
+            <p className="font-bold">{rubric.name}</p>
+            {rubric.description && <p className="text-xs text-[#49698C]">{rubric.description}</p>}
+          </div>
+          <table className="w-full text-right tabular-nums [&_td]:px-4 [&_td]:py-1 [&_th]:px-4 [&_th]:py-1.5">
+            <thead className="bg-[#F1F7FC] text-xs text-[#49698C]">
+              <tr>
+                <th className="text-left">Tiêu chí</th>
+                <th>Điểm</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#DCE8F2]">
+              {rubric.criteria.map((c, i) => (
+                <tr key={i}>
+                  <td className="text-left wrap-anywhere">{c.criterionName}</td>
+                  <td>{c.maxScore}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot className="border-t border-[#B8D1EA] bg-[#F8FBFD] font-bold">
+              <tr>
+                <td className="text-left">Tổng</td>
+                <td>{total(rubric)}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      )}
+    </div>
+  )
+}
 
-  const distributeEvenly = () => {
-    if (!rubric || rubric.criteria.length === 0) return
-    const count = rubric.criteria.length
-    const baseCents = Math.floor(1000 / count)
-    const remainder = 1000 % count
-    onChange({
-      ...rubric,
-      criteria: rubric.criteria.map((c, idx) => {
-        const score = (baseCents + (idx < remainder ? 1 : 0)) / 100
-        return { ...c, maxScore: score, weight: roundWeight(score) }
+function RubricDetail({
+  initial,
+  readOnly,
+  onClose,
+  onApply,
+}: {
+  initial: Rubric
+  readOnly: boolean
+  onClose: () => void
+  onApply: (next: Rubric) => void
+}) {
+  const [draft, setDraft] = useState(initial)
+  const [view, setView] = useState(readOnly)
+  const [index, setIndex] = useState(0)
+  const [message, setMessage] = useState('')
+  const rows = draft.criteria
+  const current = rows[index]
+  const bands = current?.bandDescriptors ?? []
+  const score = total(draft)
+  function patch(next: Partial<Rubric>) {
+    setMessage('')
+    setDraft({ ...draft, ...next })
+  }
+  function edit(change: Partial<Rubric['criteria'][number]>) {
+    patch({ criteria: rows.map((c, i) => (i === index ? { ...c, ...change } : c)) })
+  }
+  function distribute() {
+    patch({
+      criteria: rows.map((c, i) => {
+        const maxScore = (Math.floor(1000 / rows.length) + (i < 1000 % rows.length ? 1 : 0)) / 100
+        return { ...c, maxScore, weight: roundWeight(maxScore) }
       }),
     })
   }
-
-  const updateCriterion = (idx: number, patch: Partial<BlueprintRubricDto['criteria'][number]>) => {
-    if (!rubric) return
-    onChange({
-      ...rubric,
-      criteria: rubric.criteria.map((item, i) => (i === idx ? { ...item, ...patch } : item)),
+  function apply() {
+    if (!draft.name.trim()) return setMessage('Thiếu tên Rubric.')
+    if (rows.length < 2 || rows.length > 10) return setMessage('Cần từ 2 đến 10 tiêu chí.')
+    const invalid = rows.findIndex(
+      (c) =>
+        !c.criterionName.trim() ||
+        !(c.maxScore >= 0.01 && c.maxScore <= 10) ||
+        c.bandDescriptors?.some((b) => !b.descriptor.trim()),
+    )
+    if (invalid >= 0) {
+      setIndex(invalid)
+      return setMessage('Tiêu chí ' + (invalid + 1) + ' thiếu tên, điểm hoặc mô tả mức điểm.')
+    }
+    if (score !== 10) return setMessage('Tổng điểm phải bằng 10.')
+    onApply({
+      ...draft,
+      criteria: rows.map((c, i) => ({ ...c, orderIndex: i + 1, weight: roundWeight(c.maxScore) })),
     })
   }
-
-  const updateBandDescriptor = (critIdx: number, bandIdx: number, descriptor: string) => {
-    if (!rubric) return
-    const currentBands = rubric.criteria[critIdx]?.bandDescriptors ?? []
-    const nextBands = currentBands.map((b, i) => (i === bandIdx ? { ...b, descriptor } : b))
-    updateCriterion(critIdx, { bandDescriptors: nextBands })
-  }
-
-  const removeBandDescriptor = (critIdx: number, bandIdx: number) => {
-    if (!rubric) return
-    const currentBands = rubric.criteria[critIdx]?.bandDescriptors ?? []
-    const nextBands = currentBands.filter((_, i) => i !== bandIdx)
-    updateCriterion(critIdx, { bandDescriptors: nextBands.length > 0 ? nextBands : null })
-  }
-
-  const initCustomRubric = () => {
-    onChange({
-      id: null,
-      name: sectionTitle.trim()
-        ? `Rubric — ${sectionTitle.trim()}`
-        : isSlotScope
-          ? 'Rubric riêng của vị trí'
-          : 'Rubric chung của Phần',
-      description: '',
-      totalMaxScore: 10,
-      criteria: [
-        {
-          id: null,
-          criterionName: 'Tiêu chí 1',
-          description: '',
-          maxScore: 5,
-          weight: 0.5,
-          bloomLevel: null,
-          orderIndex: 1,
-          bandDescriptors: null,
-        },
-        {
-          id: null,
-          criterionName: 'Tiêu chí 2',
-          description: '',
-          maxScore: 5,
-          weight: 0.5,
-          bloomLevel: null,
-          orderIndex: 2,
-          bandDescriptors: null,
-        },
-      ],
-    })
-  }
-
   return (
-    <div className="min-w-0 space-y-3">
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".xlsx"
-        className="hidden"
-        aria-label={`Nhập tệp Excel Rubric cho phần ${sectionTitle || sectionLocalId}`}
-        onChange={(e) => void handleImportXlsx(e.target.files?.[0])}
-      />
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="w-full min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <Scale className="size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
-            <h5 className="mr-auto text-sm font-bold text-[#0F2854]">
-              {isSlotScope ? 'Tiêu chí chấm riêng của câu' : 'Tiêu chí chấm chung của phần'}
-            </h5>
-            {rubric && (
-              <span
-                className={cn(
-                  'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-bold tabular-nums',
-                  isTotalExact && allScoresValid
-                    ? 'border-[#8bd6bd] bg-[#eaf9f4] text-[#14765c]'
-                    : 'border-[#c2415b] bg-[#fff0f1] text-[#9f1239]',
-                )}
-              >
-                {isTotalExact && allScoresValid ? (
-                  <Check className="size-3" aria-hidden="true" />
-                ) : (
-                  <AlertCircle className="size-3" aria-hidden="true" />
-                )}
-                {totalScore.toFixed(2)} / 10.00 đ · {rubric.criteria.length} tiêu chí
-              </span>
-            )}
-          </div>
-          <p className="mt-1 text-xs leading-5 text-[#49698C]">
-            {isSlotScope
-              ? rubric
-                ? 'Câu này dùng tiêu chí riêng thay cho tiêu chí chung của phần.'
-                : 'Nếu không thiết lập riêng, câu này sẽ dùng tiêu chí chung của phần (nếu có).'
-              : rubric
-                ? 'Giảng viên không thể sửa các tiêu chí này khi soạn đề. AI áp dụng cho các câu không có tiêu chí riêng, trừ câu đọc từ khuyết.'
-                : 'Thiết lập một lần để giảng viên không phải nhập lại tiêu chí cho từng câu.'}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          {isEnglishCourse && (
+    <div className="flex h-full min-h-0 flex-col text-sm text-[#0F2854]">
+      <div className="flex shrink-0 items-center justify-between border-b border-[#DCE8F2] px-4 py-2">
+        <button type="button" autoFocus className={link} onClick={onClose}>
+          <ArrowLeft className="size-4" />
+          Khung đề
+        </button>
+        <strong>{view ? 'Chi tiết Rubric' : 'Chỉnh sửa Rubric'}</strong>
+        <span className="font-bold tabular-nums">{score} / 10 đ</span>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto md:flex md:flex-col">
+        <div className="grid max-h-[30dvh] shrink-0 items-start gap-3 overflow-y-auto border-b border-[#DCE8F2] p-4 md:grid-cols-[2fr_3fr]">
+          {view ? (
             <>
-              <button
-                type="button"
-                disabled={disabled || importing}
-                onClick={() => {
-                  setImportError('')
-                  onChange(buildMonologueSpeakingBlueprintRubric())
-                }}
-                className={cn(ds.outlineButton, 'h-9 min-h-9 rounded-xl px-3 text-xs')}
-              >
-                <Sparkles className="size-3.5" aria-hidden="true" />
-                Mẫu Speaking 4 tiêu chí
-              </button>
-              <button
-                type="button"
-                disabled={disabled || importing}
-                onClick={() => {
-                  setImportError('')
-                  onChange(buildInteractiveSpeakingBlueprintRubric())
-                }}
-                className={cn(ds.outlineButton, 'h-9 min-h-9 rounded-xl px-3 text-xs')}
-              >
-                <Sparkles className="size-3.5" aria-hidden="true" />
-                Mẫu Speaking 5 tiêu chí
-              </button>
-              <button
-                type="button"
-                disabled={disabled || importing}
-                onClick={() => {
-                  setImportError('')
-                  onChange(buildPenWritingBlueprintRubric())
-                }}
-                className={cn(ds.outlineButton, 'h-9 min-h-9 rounded-xl px-3 text-xs')}
-              >
-                <Sparkles className="size-3.5" aria-hidden="true" />
-                Mẫu Writing 4 tiêu chí
-              </button>
+              <strong className="wrap-anywhere">{draft.name}</strong>
+              <p className="wrap-anywhere text-[#49698C]">{draft.description}</p>
+            </>
+          ) : (
+            <>
+              <label className={label}>
+                Tên Rubric
+                <input
+                  maxLength={200}
+                  className={field}
+                  value={draft.name}
+                  onChange={(e) => patch({ name: e.target.value })}
+                />
+              </label>
+              <label className={label}>
+                Mô tả
+                <textarea
+                  rows={1}
+                  maxLength={500}
+                  className={descriptionField}
+                  value={draft.description ?? ''}
+                  onChange={(e) => patch({ description: e.target.value })}
+                />
+              </label>
             </>
           )}
-          <button
-            type="button"
-            disabled={disabled || importing}
-            onClick={() => fileInputRef.current?.click()}
-            className={cn(ds.outlineButton, 'h-9 min-h-9 rounded-xl px-3 text-xs')}
-          >
-            {importing ? (
-              <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
-            ) : (
-              <FileSpreadsheet className="size-3.5" aria-hidden="true" />
+        </div>
+        <div className="grid min-h-0 flex-1 md:grid-cols-[28%_1fr]">
+          <div className="space-y-1 overflow-y-auto border-r border-[#DCE8F2] bg-[#F8FBFD] p-3">
+            {rows.map((c, i) => (
+              <button
+                key={i}
+                type="button"
+                aria-pressed={index === i}
+                className={cn(
+                  'flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left hover:bg-[#E7F3FB]',
+                  index === i && 'bg-[#E7F3FB] font-bold text-[#1C4D8D]',
+                )}
+                onClick={() => setIndex(i)}
+              >
+                <span className="wrap-anywhere">{c.criterionName || 'Tiêu chí ' + (i + 1)}</span>
+                <span className="shrink-0 tabular-nums">{c.maxScore || 0} đ</span>
+              </button>
+            ))}
+            {!view && (
+              <div className="flex flex-wrap justify-between border-t border-[#DCE8F2] pt-2">
+                <button
+                  type="button"
+                  className={link}
+                  disabled={rows.length >= 10}
+                  onClick={() => {
+                    patch({ criteria: [...rows, criterion(rows.length)] })
+                    setIndex(rows.length)
+                  }}
+                >
+                  <Plus className="size-4" />
+                  Thêm tiêu chí
+                </button>
+                <button type="button" className={link} disabled={!rows.length} onClick={distribute}>
+                  Chia đều điểm
+                </button>
+              </div>
             )}
-            {importing ? 'Đang đọc Excel…' : 'Nhập Excel (.xlsx)'}
-          </button>
-          {!rubric ? (
-            <button
-              type="button"
-              disabled={disabled || importing}
-              onClick={initCustomRubric}
-              className={cn(ds.outlineButton, 'h-9 min-h-9 rounded-xl px-3 text-xs')}
-            >
-              <Plus className="size-3.5" aria-hidden="true" />
-              Tạo tiêu chí
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={disabled || importing}
-              onClick={() => {
-                setImportError('')
-                onChange(null)
-              }}
-              className={cn(ds.dangerOutlineButton, 'h-9 min-h-9 rounded-xl px-3 text-xs')}
-            >
-              <Trash2 className="size-3.5" aria-hidden="true" />
-              {isSlotScope ? 'Gỡ tiêu chí riêng' : 'Gỡ tiêu chí chung'}
-            </button>
+          </div>
+          {current && (
+            <div key={index} className="min-w-0 space-y-4 overflow-y-auto p-5">
+              {view ? (
+                <>
+                  <h4 className="text-base font-bold wrap-anywhere">
+                    {current.criterionName} · {current.maxScore} đ
+                  </h4>
+                  <p className="wrap-anywhere whitespace-pre-wrap">{current.description}</p>
+                </>
+              ) : (
+                <>
+                  <div className="flex items-end gap-3">
+                    <label className={cn(label, 'flex-1')}>
+                      Tên tiêu chí
+                      <input
+                        className={field}
+                        maxLength={200}
+                        value={current.criterionName}
+                        onChange={(e) => edit({ criterionName: e.target.value })}
+                      />
+                    </label>
+                    <label className={cn(label, 'w-24')}>
+                      Điểm tối đa
+                      <input
+                        className={field}
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        max="10"
+                        value={Number.isFinite(current.maxScore) ? current.maxScore : ''}
+                        onChange={(e) => edit({ maxScore: e.target.valueAsNumber })}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className={link}
+                      aria-label="Xóa tiêu chí"
+                      disabled={rows.length <= 2}
+                      onClick={() => {
+                        patch({ criteria: rows.filter((_, i) => i !== index) })
+                        setIndex(Math.min(index, rows.length - 2))
+                      }}
+                    >
+                      <Trash2 className="size-4" />
+                    </button>
+                  </div>
+                  <label className={label}>
+                    Mô tả tiêu chí
+                    <textarea
+                      className={descriptionField}
+                      rows={1}
+                      maxLength={500}
+                      value={current.description ?? ''}
+                      onChange={(e) => edit({ description: e.target.value })}
+                    />
+                  </label>
+                </>
+              )}
+              {(bands.length > 0 || !view) && (
+                <div className="flex items-center justify-between border-b border-[#DCE8F2] pb-2">
+                  <strong>Mô tả từng mức điểm</strong>
+                  {!view && (
+                    <button
+                      type="button"
+                      className={link}
+                      onClick={() =>
+                        edit({
+                          bandDescriptors: bands.length
+                            ? null
+                            : ['10', '8', '6', '4', '2', '<2'].map((band) => ({
+                                band,
+                                descriptor: '',
+                              })),
+                        })
+                      }
+                    >
+                      {bands.length ? 'Xóa các mức điểm' : 'Thêm các mức điểm'}
+                    </button>
+                  )}
+                </div>
+              )}
+              {bands.length > 0 && (
+                <div className="divide-y divide-[#DCE8F2] overflow-hidden rounded-xl border border-[#DCE8F2] bg-white">
+                  {bands.map((b, i) => (
+                    <div
+                      className={cn(
+                        'grid min-h-12 items-center gap-3 px-3 py-2.5',
+                        view
+                          ? 'grid-cols-[3rem_minmax(0,1fr)]'
+                          : 'grid-cols-[3rem_minmax(0,1fr)_auto]',
+                      )}
+                      key={b.band}
+                    >
+                      <strong className="rounded-lg bg-[#E7F3FB] px-1 py-1 text-center wrap-anywhere tabular-nums">
+                        {b.band}
+                      </strong>
+                      {view ? (
+                        <p className="wrap-anywhere whitespace-pre-wrap">{b.descriptor}</p>
+                      ) : (
+                        <>
+                          <textarea
+                            aria-label={'Mô tả mức điểm ' + b.band}
+                            rows={1}
+                            maxLength={1500}
+                            className={descriptionField}
+                            value={b.descriptor}
+                            onChange={(e) =>
+                              edit({
+                                bandDescriptors: bands.map((item, j) =>
+                                  j === i ? { ...item, descriptor: e.target.value } : item,
+                                ),
+                              })
+                            }
+                          />
+                          <button
+                            type="button"
+                            aria-label={'Xóa mức điểm ' + b.band}
+                            className={link}
+                            onClick={() =>
+                              edit({
+                                bandDescriptors:
+                                  bands.length === 1 ? null : bands.filter((_, j) => i !== j),
+                              })
+                            }
+                          >
+                            <Trash2 className="size-4" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
         </div>
       </div>
-
-      {importError && (
-        <p role="alert" className="text-xs font-semibold text-[#9f1239]">
-          {importError}
-        </p>
-      )}
-
-      {rubric && (
-        <div className="space-y-2.5 border-t border-[#DCE8F2] pt-2.5">
-          <div className="grid min-w-0 gap-3 sm:grid-cols-2">
-            <label className="block min-w-0">
-              <span className={fieldLabelClass()}>
-                Tên rubric <span className="text-[#c2415b]">*</span>
-              </span>
-              <input
-                id={`sec-rubric-name-${sectionLocalId}`}
-                type="text"
-                maxLength={200}
-                disabled={disabled}
-                value={rubric.name}
-                onChange={(e) => onChange({ ...rubric, name: e.target.value })}
-                placeholder="Ví dụ: Đánh giá kỹ năng trình bày"
-                className={cn(ds.field, 'mt-1.5 min-h-11 text-sm')}
-              />
-            </label>
-            <label className="block min-w-0">
-              <span className={fieldLabelClass()}>
-                Mô tả <span className="font-normal text-[#49698C] normal-case">(Tùy chọn)</span>
-              </span>
-              <input
-                value={rubric.description ?? ''}
-                disabled={disabled}
-                maxLength={500}
-                onChange={(e) => onChange({ ...rubric, description: e.target.value })}
-                placeholder="Mục tiêu đánh giá của rubric"
-                className={cn(ds.field, 'mt-1.5 min-h-11 text-sm')}
-              />
-            </label>
-          </div>
-          <div className="space-y-3">
-            {rubric.criteria.map((criterion, idx) => {
-              const bands = criterion.bandDescriptors ?? []
-              const scoreInvalid =
-                !isTotalExact ||
-                !Number.isFinite(criterion.maxScore) ||
-                criterion.maxScore < 0.01 ||
-                criterion.maxScore > 10
-              return (
-                <div
-                  key={criterion.id ?? `crit-${criterion.orderIndex}-${idx}`}
-                  className="relative min-w-0"
-                >
-                  <details
-                    open={isSlotScope || idx === 0}
-                    className={cn(
-                      'min-w-0 rounded-2xl border p-3.5',
-                      scoreInvalid ? 'border-[#e58fa1] bg-[#fffafa]' : 'border-[#9EB7D2] bg-white',
-                    )}
-                  >
-                    <summary className="cursor-pointer rounded-lg py-1 pr-10 text-sm font-semibold wrap-anywhere text-[#0F2854]">
-                      {criterion.criterionName || 'Tiêu chí ' + (idx + 1)} ·{' '}
-                      <span
-                        className={cn(
-                          'tabular-nums',
-                          scoreInvalid &&
-                            'rounded border border-[#c2415b] bg-[#fff1f3] px-1.5 py-0.5 font-extrabold text-[#9f1239]',
-                        )}
-                      >
-                        {Number.isFinite(criterion.maxScore) ? criterion.maxScore : '—'} điểm
-                      </span>
-                    </summary>
-                    <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_100px]">
-                      <label className="min-w-0">
-                        <span className={fieldLabelClass()}>
-                          Tiêu chí {idx + 1} <span className="text-[#c2415b]">*</span>
-                        </span>
-                        <input
-                          type="text"
-                          maxLength={200}
-                          disabled={disabled}
-                          aria-label={`Tên tiêu chí ${idx + 1}`}
-                          value={criterion.criterionName}
-                          placeholder={`Tên tiêu chí ${idx + 1} (VD: Range, Accuracy...)`}
-                          onChange={(e) => updateCriterion(idx, { criterionName: e.target.value })}
-                          className={cn(ds.field, 'mt-1 h-10 text-sm font-semibold')}
-                        />
-                      </label>
-                      <label>
-                        <span className={fieldLabelClass(scoreInvalid)}>
-                          Điểm <span className="text-[#c2415b]">*</span>
-                        </span>
-                        <input
-                          type="number"
-                          min={0.01}
-                          max={10}
-                          step={0.01}
-                          disabled={disabled}
-                          aria-invalid={scoreInvalid}
-                          aria-label={`Điểm tiêu chí ${idx + 1}`}
-                          value={Number.isFinite(criterion.maxScore) ? criterion.maxScore : ''}
-                          onChange={(e) => {
-                            const parsed = Number(e.target.value)
-                            updateCriterion(idx, {
-                              maxScore: Number.isFinite(parsed) ? parsed : 0,
-                              weight: Number.isFinite(parsed) ? roundWeight(parsed) : 0,
-                            })
-                          }}
-                          className={cn(
-                            ds.field,
-                            'mt-1 h-10 text-center font-mono text-sm font-black',
-                            scoreInvalid &&
-                              'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] ring-2 ring-[#f3bdc9]',
-                          )}
-                        />
-                      </label>
-                    </div>
-                    <textarea
-                      rows={2}
-                      maxLength={500}
-                      disabled={disabled}
-                      aria-label={`Mô tả ngắn tiêu chí ${idx + 1}`}
-                      value={criterion.description ?? ''}
-                      placeholder="Mô tả yêu cầu đạt điểm (tùy chọn)"
-                      onChange={(e) => updateCriterion(idx, { description: e.target.value })}
-                      className={cn(ds.field, 'mt-3 h-auto resize-y py-2 text-xs leading-relaxed')}
-                    />
-                    <details className="group/bands mt-2 border-t border-[#DCE8F2] pt-2">
-                      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold text-[#1C4D8D]">
-                        <span className="flex items-center gap-1.5">
-                          <ChevronDown
-                            className="size-4 shrink-0 group-open/bands:rotate-180"
-                            aria-hidden
-                          />
-                          {bands.length
-                            ? 'Mô tả từng mức điểm (' + bands.length + ')'
-                            : 'Mô tả từng mức điểm (tùy chọn)'}
-                        </span>
-                        {!disabled &&
-                          (bands.length === 0 ? (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.preventDefault()
-                                e.currentTarget.closest('details')?.setAttribute('open', '')
-                                updateCriterion(idx, {
-                                  bandDescriptors: DEFAULT_BANDS.map((b) => ({ ...b })),
-                                })
-                              }}
-                              className="rounded-lg border border-[#9EB7D2] bg-white px-2 py-1 text-xs font-bold text-[#1C4D8D] hover:bg-[#E7F3FB]"
-                            >
-                              Thêm mức điểm
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.preventDefault()
-                                updateCriterion(idx, { bandDescriptors: null })
-                              }}
-                              className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-xs font-bold text-rose-700 hover:bg-rose-100"
-                            >
-                              Xóa các mức điểm
-                            </button>
-                          ))}
-                      </summary>
-                      {bands.length > 0 && (
-                        <div className="mt-2 space-y-1.5 border-t border-[#E2ECF5] pt-2">
-                          {bands.map((b, bIdx) => (
-                            <div
-                              key={`${b.band}-${bIdx}`}
-                              className="grid grid-cols-[54px_minmax(0,1fr)_auto] items-start gap-2"
-                            >
-                              <span className="mt-1 inline-flex justify-center rounded bg-[#E7F3FB] px-1.5 py-0.5 font-mono text-xs font-bold text-[#0F2854]">
-                                {b.band}
-                              </span>
-                              <textarea
-                                rows={2}
-                                disabled={disabled}
-                                maxLength={1500}
-                                aria-label={`Mô tả mức điểm ${b.band} cho ${criterion.criterionName || `Tiêu chí ${idx + 1}`}`}
-                                value={b.descriptor}
-                                onChange={(e) => updateBandDescriptor(idx, bIdx, e.target.value)}
-                                placeholder="Mô tả yêu cầu để đạt mức điểm này"
-                                className={cn(ds.field, 'h-auto py-2 text-sm leading-5')}
-                              />
-                              {!disabled && (
-                                <button
-                                  type="button"
-                                  aria-label={`Xóa mức điểm ${b.band} của ${criterion.criterionName || `Tiêu chí ${idx + 1}`}`}
-                                  title="Xóa mức điểm này"
-                                  onClick={() => removeBandDescriptor(idx, bIdx)}
-                                  className="mt-1 inline-flex size-6 items-center justify-center rounded border border-rose-200 bg-white text-xs font-bold text-rose-600 hover:bg-rose-50"
-                                >
-                                  ×
-                                </button>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </details>
-                  </details>{' '}
-                  <button
-                    type="button"
-                    disabled={disabled || rubric.criteria.length <= 2}
-                    aria-label={`Xóa tiêu chí ${idx + 1}`}
-                    onClick={() =>
-                      onChange({
-                        ...rubric,
-                        criteria: rubric.criteria
-                          .filter((_, i) => i !== idx)
-                          .map((item, nextIdx) => ({ ...item, orderIndex: nextIdx + 1 })),
-                      })
-                    }
-                    className="absolute top-3 right-3 flex size-8 items-center justify-center rounded-lg border border-rose-500 bg-red-50 text-red-700 transition-colors focus-visible:outline-2 focus-visible:outline-[#b43d49] enabled:hover:border-red-500 enabled:hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-35"
-                  >
-                    <Trash2 className="size-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              )
-            })}
-          </div>
-          <div className="flex flex-wrap items-center justify-center gap-2">
-            {(!isTotalExact || !allScoresValid) && (
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={distributeEvenly}
-                className="inline-flex h-9 items-center rounded-lg border border-[#c2415b] bg-[#fff1f3] px-2.5 text-xs font-bold text-[#9f1239] hover:bg-[#fdecec]"
-              >
-                Chia đều 10.00 đ
-              </button>
-            )}
-            <button
-              type="button"
-              disabled={disabled || rubric.criteria.length >= 10}
-              onClick={() =>
-                onChange({
-                  ...rubric,
-                  criteria: [
-                    ...rubric.criteria,
-                    {
-                      id: null,
-                      criterionName: '',
-                      description: '',
-                      maxScore: 0,
-                      weight: 0,
-                      bloomLevel: null,
-                      orderIndex: rubric.criteria.length + 1,
-                      bandDescriptors: null,
-                    },
-                  ],
-                })
-              }
-              className="inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#9EB7D2] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition-colors enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Plus className="size-3.5" aria-hidden="true" />
-              Thêm tiêu chí
-            </button>
-          </div>
-        </div>
-      )}
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-[#B8D1EA] bg-[#F8FBFD] px-4 py-3">
+        {message && (
+          <p role="alert" className="mr-auto text-xs text-[#c2415b]">
+            {message}
+          </p>
+        )}
+        <button type="button" className={outline} onClick={onClose}>
+          {view ? 'Đóng' : 'Hủy'}
+        </button>
+        {view ? (
+          <button type="button" className={ds.primaryButton} onClick={() => setView(false)}>
+            Chỉnh sửa
+          </button>
+        ) : (
+          <button type="button" className={ds.primaryButton} onClick={apply}>
+            <Check className="size-4" />
+            Áp dụng thay đổi
+          </button>
+        )}
+      </div>
     </div>
   )
 }

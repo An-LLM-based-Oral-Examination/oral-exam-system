@@ -1988,7 +1988,12 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                           <ShieldAlert className="size-4 shrink-0 text-[#BB3044]" />
                           <ul className="min-w-0 space-y-1 wrap-anywhere [&:has(li+li)]:list-disc [&:has(li+li)]:pl-4">
                             {!groupedQuestion && lowConfidence && (
-                              <li><strong>Độ tin cậy AI thấp ({lowConfidence}).</strong> Kiểm tra phát âm hoặc chất lượng ghi âm.</li>
+                              <li>
+                                <strong>Độ tin cậy AI thấp ({lowConfidence}).</strong>{' '}
+                                {activeArchetype === 'AI_ROLEPLAY'
+                                  ? 'Đối chiếu nhận xét với bản ghi hội thoại.'
+                                  : 'Kiểm tra phát âm hoặc chất lượng ghi âm.'}
+                              </li>
                             )}
                             {!groupedQuestion && Array.from(warningDetails, (line) => <li key={line}><strong>{activeSubLabel || 'Bài làm'} · </strong>{line}</li>)}
                             {unassignedWarning && <li><strong>Cảnh báo toàn bài · </strong>{unassignedWarning}</li>}

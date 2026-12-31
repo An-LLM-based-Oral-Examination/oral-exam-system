@@ -634,9 +634,6 @@ export function CourseQuestionTypesPanel({
                   setFormError('')
                 }}
               />
-              <p className="mt-1.5 text-xs leading-relaxed text-[#365579]">
-                {getArchetypeMeta(archetypeCode).description}
-              </p>
               {editingItem && (editingItem.usageCount > 0 || editingItem.canDelete === false) && (
                 <p className="mt-1.5 rounded-xl border border-[#efd092] bg-[#fff8eb] px-3 py-2 text-xs font-medium text-[#855209]">
                   Loại câu hỏi này đang được tham chiếu
@@ -665,11 +662,6 @@ export function CourseQuestionTypesPanel({
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#CBD8E6] pt-3">
                 <div className="min-w-0 flex-1 basis-52">
                   <p className="text-sm font-bold text-[#0F2854]">Trạng thái sử dụng</p>
-                  <p className="mt-1 text-xs text-[#365579]">
-                    {isActive
-                      ? 'Có thể chọn khi tạo khung đề và câu hỏi mới.'
-                      : 'Ẩn khỏi danh sách chọn khi tạo khung đề và câu hỏi mới.'}
-                  </p>
                 </div>
                 <FilterSwitch
                   checked={isActive}

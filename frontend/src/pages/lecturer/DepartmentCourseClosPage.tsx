@@ -381,9 +381,6 @@ export default function DepartmentCourseClosPage({
           <fieldset disabled={busy} className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-[#CBD8E6] pt-3 disabled:opacity-60">
             <div className="min-w-0 flex-1 basis-52">
               <p className="text-sm font-bold text-[#0F2854]">Trạng thái sử dụng</p>
-              <p className="mt-1 text-xs text-[#365579]">
-                {form.isActive ? 'Có thể chọn CLO khi tạo câu hỏi mới.' : 'Ẩn CLO khỏi danh sách chọn khi tạo câu hỏi mới.'}
-              </p>
             </div>
             <FilterSwitch
               checked={form.isActive}

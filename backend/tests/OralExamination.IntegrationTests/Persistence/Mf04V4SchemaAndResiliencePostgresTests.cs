@@ -558,6 +558,29 @@ public sealed class Mf04V4SchemaAndResiliencePostgresTests(PostgresFixture fixtu
             .SingleAsync(s => s.TicketId == ticketId && s.SlotId == slotId);
         persistedState.AudioPlayCount.Should().Be(retrySameAttempt ? 1 : 2);
         persistedState.LastAudioPlayedAt.Should().NotBeNull();
+
+        if (retrySameAttempt)
+        {
+            // Two local journals racing for the final play must not each receive an allowance.
+            var grants = await Task.WhenAll(Enumerable.Range(0, 2).Select(async _ =>
+            {
+                await using var ctx = database.CreateContext();
+                return await new OfflineAudioCommandHandler(ctx).Handle(
+                    new(studentId, ticketId, new(Guid.NewGuid(), []), deviceId, sessionToken), default);
+            }));
+            var granted = grants.Single(r => r.IsSuccess).Value;
+            grants.Single(r => !r.IsSuccess).Error.Should().Contain("AUDIO_LEASE_CONFLICT");
+            granted.Slots.Single().Should().Be(new OfflineAudioCounter(slotId, 1, 2, 1));
+            var reports = await Task.WhenAll(Enumerable.Range(0, 3).Select(async _ =>
+            {
+                await using var ctx = database.CreateContext();
+                return await new OfflineAudioCommandHandler(ctx).Handle(
+                    new(studentId, ticketId, new(granted.LeaseId, [new(slotId, 2)]), deviceId, sessionToken), default);
+            }));
+            reports.Should().OnlyContain(r => r.IsSuccess && r.Value.Slots.Single().RemainingAudioPlays == 0);
+            (await verifyCtx.AuditLogs.CountAsync(a => a.EntityId == persistedState.Id &&
+                a.Action == "KIOSK_SLOT_AUDIO_RECONCILED")).Should().Be(1);
+        }
     }
 
     [Fact]

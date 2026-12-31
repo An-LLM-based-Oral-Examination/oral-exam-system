@@ -1736,6 +1736,95 @@ public sealed partial class Mf04V4KioskClockAudioAndWritingTests
         audio.Items!.Should().HaveCount(2).And.OnlyContain(i => i.PromptText == "" && i.PromptTtsPresignedUrl != null);
     }
 
+    [Fact]
+    public async Task OfflineAudio_ReservesFutureSlots_AndReconcilesOnlyPlayedOrdinals()
+    {
+        var fx = await SeedV4FixtureAsync(sec2StrictTimers: false, legacyTicket: false, configureBeforeSave: (_, _, _, db) =>
+        {
+            var future = db.ExamSetQuestions.Local.Single(q => q.OrderIndex == 3);
+            future.StructureSlot!.MaxAudioPlays = 1;
+            future.ExamQuestion.AudioObjectKey = "exam-media/questions/future.mp3";
+        });
+        await using var db = fx.Db;
+        const string device = "BYOD-OFFLINE-AUDIO-001";
+        var checkIn = await new CheckInExamTicketCommandHandler(db, new CheckInExamTicketCommandValidator())
+            .Handle(new CheckInExamTicketCommand(fx.Student.Id, fx.Ticket.Id, "127.0.0.1", fx.StartUtc, device, "4.1.0"), default);
+        var token = checkIn.Value.ActiveSessionToken!;
+        var clock = new MutableTimeProvider(new DateTimeOffset(fx.StartUtc.AddSeconds(15), TimeSpan.Zero));
+        var handler = new OfflineAudioCommandHandler(db, clock);
+        var lease = Guid.NewGuid();
+        OfflineAudioCommand Send(params OfflineAudioPlay[] plays) =>
+            new(fx.Student.Id, fx.Ticket.Id, new(lease, plays), device, token);
+        var first = fx.Slot1A.Id;
+        var future = fx.Slot2A.Id;
+
+        (await handler.Handle(Send(new OfflineAudioPlay(first, 1)), default)).IsSuccess.Should().BeFalse();
+        (await handler.Handle(Send() with { KioskSessionToken = "wrong" }, default)).IsSuccess.Should().BeFalse();
+        (await handler.Handle(Send() with { ActorUserId = Guid.NewGuid() }, default)).IsSuccess.Should().BeFalse();
+        var granted = await handler.Handle(Send(), default);
+        granted.IsSuccess.Should().BeTrue(granted.Error);
+        granted.Value.Slots.Should().BeEquivalentTo(new[]
+        {
+            new OfflineAudioCounter(first, 0, 2, 2),
+            new OfflineAudioCounter(future, 0, 1, 1)
+        });
+        db.ChangeTracker.Clear();
+        (await handler.Handle(Send(), default)).Value.Should().BeEquivalentTo(granted.Value);
+        (await db.TicketSlotStates.SingleAsync(s => s.SlotId == future)).StartedAt.Should().BeNull();
+        (await handler.Handle(Send() with { Request = new(Guid.NewGuid(), []) }, default))
+            .Error.Should().Contain("AUDIO_LEASE_CONFLICT");
+        var online = await new ConsumeSlotAudioPlayCommandHandler(db, clock).Handle(
+            new(fx.Student.Id, fx.Ticket.Id, first, Guid.NewGuid(), device, token), default);
+        online.Error.Should().Contain("AUDIO_LEASE_CONFLICT");
+
+        var invalid = Send(new(first, 1), new(future, 2));
+        (await handler.Handle(invalid, default)).Error.Should().Be(OfficialExamErrors.AudioPlayLimitExceeded);
+        (await handler.Handle(Send(new(first, 1), new(first, 1)), default)).IsSuccess.Should().BeFalse();
+        (await handler.Handle(Send(new OfflineAudioPlay(fx.Slot1B.Id, 1)), default)).IsSuccess.Should().BeFalse();
+        (await db.TicketSlotStates.SingleAsync(s => s.SlotId == first)).AudioPlayCount.Should().Be(0);
+
+        // A valid new device session must not inherit the previous device's pending quota,
+        // even if it presents the previous lease ID.
+        var ticket = await db.StudentExamTickets.SingleAsync(s => s.Id == fx.Ticket.Id);
+        var newToken = OfficialExamDeviceGuard.GenerateSessionToken();
+        ticket.DeviceId = "BYOD-OFFLINE-AUDIO-002";
+        ticket.DeviceSessionTokenHash = OfficialExamDeviceGuard.HashSessionToken(newToken);
+        await db.SaveChangesAsync();
+        (await handler.Handle(Send() with { DeviceId = ticket.DeviceId, KioskSessionToken = newToken }, default))
+            .Error.Should().Contain("AUDIO_LEASE_CONFLICT");
+        (await handler.Handle(Send(new OfflineAudioPlay(first, 1)), default)).IsSuccess.Should().BeFalse();
+        ticket.DeviceId = device;
+        ticket.DeviceSessionTokenHash = OfficialExamDeviceGuard.HashSessionToken(token);
+        await db.SaveChangesAsync();
+
+        var slot = await db.TicketSlotStates.SingleAsync(s => s.SlotId == first);
+        slot.Status = TicketSlotStatus.Completed;
+        var section = await db.TicketSectionStates.SingleAsync(s => s.Id == slot.SectionStateId);
+        section.Status = TicketSectionStatus.Completed;
+        await db.SaveChangesAsync();
+        (await handler.Handle(Send(new OfflineAudioPlay(first, 2)), default)).IsSuccess.Should().BeTrue();
+        clock.Set(new DateTimeOffset(fx.StartUtc.AddMinutes(70), TimeSpan.Zero));
+        (await handler.Handle(Send(), default)).IsSuccess.Should().BeFalse();
+        ticket.Status = ExamTicketStatus.Submitted;
+        await db.SaveChangesAsync();
+        (await handler.Handle(Send(), default)).Error.Should().Be(OfficialExamErrors.TicketNotInProgress);
+        var report = Send(new(first, 2), new(future, 1));
+        var synced = await handler.Handle(report, default);
+        synced.IsSuccess.Should().BeTrue(synced.Error);
+        synced.Value.Slots.Should().OnlyContain(s => s.RemainingAudioPlays == 0);
+        db.ChangeTracker.Clear();
+        (await handler.Handle(report, default)).Value.Should().BeEquivalentTo(synced.Value);
+        (await handler.Handle(Send(new OfflineAudioPlay(first, 1)), default)).Value.Should().BeEquivalentTo(synced.Value);
+        (await db.AuditLogs.CountAsync(a => a.Action == "KIOSK_SLOT_AUDIO_RESERVED")).Should().Be(2);
+        (await db.AuditLogs.CountAsync(a => a.Action == "KIOSK_SLOT_AUDIO_RECONCILED")).Should().Be(2);
+        (await db.TicketSlotStates.SingleAsync(s => s.SlotId == first)).Status.Should().Be(TicketSlotStatus.Completed);
+        var submittedTicket = await db.StudentExamTickets.SingleAsync(s => s.Id == fx.Ticket.Id);
+        submittedTicket.Status.Should().Be(ExamTicketStatus.Submitted);
+        submittedTicket.IsLocked = true;
+        await db.SaveChangesAsync();
+        (await handler.Handle(report, default)).Error.Should().Be(OfficialExamErrors.TicketLocked);
+    }
+
     [Fact(DisplayName = "V4K-05: Đếm lượt nghe Audio nguyên tử (MaxAudioPlays, AUDIO_PLAY_LIMIT_EXCEEDED, SLOT_AUDIO_NOT_CONFIGURED, SLOT_LOCKED, untimed slot)")]
     public async Task ConsumeSlotAudioPlay_EnforcesLimit_ConfigAndClockGuards()
     {

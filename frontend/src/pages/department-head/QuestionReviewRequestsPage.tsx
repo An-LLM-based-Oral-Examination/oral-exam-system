@@ -792,20 +792,6 @@ export default function QuestionReviewRequestsPage() {
                 </span>
               </>
             }
-            meta={[
-              difficultyLabels[viewing.question.difficulty] ?? viewing.question.difficulty,
-              viewing.question.bloomLevel,
-              viewing.question.source
-                ? viewing.question.source === 'flm_api'
-                  ? 'Nguồn AI'
-                  : 'Soạn thủ công'
-                : null,
-              viewing.question.cloCode,
-              summary && dateLabel(summary.submittedAt),
-              summary?.lecturerName,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
             onPrevious={
               viewingIndex > 0 ? () => setViewing(viewableItems[viewingIndex - 1]) : undefined
             }

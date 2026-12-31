@@ -14,7 +14,7 @@ export function ConfidenceBadge({ score }: { score?: number | null }) {
             : 'bg-[#D6F5E6] text-[#086445]',
       )}
     >
-      <span className="sr-only">Độ tin cậy AI </span>
+      {score != null ? <span className="mr-1">AI tin cậy</span> : <span className="sr-only">Độ tin cậy AI </span>}
       {score == null ? (
         <span title="Chưa có dữ liệu về độ tin cậy AI">
           <span
