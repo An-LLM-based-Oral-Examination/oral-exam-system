@@ -56,6 +56,7 @@ vi.mock('@/services/officialExam.service', () => ({
     getAuditEvidence: vi.fn(),
     overrideScore: vi.fn(),
     lockTicket: vi.fn(),
+    confirmTicketAudit: vi.fn(),
     exportShiftExcel: vi.fn(),
     exportShiftPdf: vi.fn(),
   },
@@ -1360,10 +1361,10 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
       kioskLockedTicket,
       readyTicket,
     ])
-    vi.mocked(officialExamService.lockTicket).mockResolvedValue({
+    vi.mocked(officialExamService.confirmTicketAudit).mockResolvedValue({
       ticketId: 'ticket-ready-lock',
-      status: 'LOCKED',
-      isLocked: true,
+      ticketStatus: 'AUDITED',
+      isLocked: false,
     } as never)
 
     render(
@@ -1374,36 +1375,41 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
       </MemoryRouter>,
     )
 
-    // Vé Kiosk tự khóa hiển thị nhãn riêng và KHÓA nút Khóa điểm vé thi
+    // Vé Kiosk tự khóa hiển thị nhãn riêng và khóa nút lưu xác nhận hậu kiểm
     expect((await screen.findAllByText('Kiosk tự khóa (chờ xử lý)')).length).toBeGreaterThanOrEqual(
       1,
     )
-    const lockBtn = screen.getByRole('button', { name: /^Xác nhận$/i })
+    const lockBtn = screen.getByRole('button', { name: 'Lưu xác nhận hậu kiểm' })
     expect(lockBtn).toBeDisabled()
 
-    // Chọn vé AUDITED đủ điều kiện -> bấm Khóa điểm phải hiện ConfirmDialog trước khi gọi lockTicket
+    // Chọn vé AUDITED đủ điều kiện -> xác nhận hậu kiểm nhưng vẫn để điểm mở tới khi khóa sổ toàn ca
     fireEvent.click(screen.getByRole('button', { name: /SE180702/ }))
-    const enabledLockBtn = screen.getByRole('button', { name: /^Xác nhận$/i })
+    const enabledLockBtn = screen.getByRole('button', { name: 'Lưu xác nhận hậu kiểm' })
     expect(enabledLockBtn).toBeEnabled()
     fireEvent.click(enabledLockBtn)
 
     expect(officialExamService.lockTicket).not.toHaveBeenCalled()
     if (pendingWord) {
       const dialog = within(await screen.findByRole('alertdialog'))
-      expect(dialog.getByText('Vẫn còn 1 từ cần kiểm tra')).toBeVisible()
+      expect(dialog.getByRole('heading').textContent).toMatch(/cần xác nhận/)
       fireEvent.click(dialog.getByRole('button', { name: 'Kiểm tra lại' }))
       expect(officialExamService.lockTicket).not.toHaveBeenCalled()
       fireEvent.click(enabledLockBtn)
-      fireEvent.click(await screen.findByRole('button', { name: 'Giữ điểm và xác nhận' }))
-      await waitFor(() => expect(officialExamService.lockTicket).toHaveBeenCalledWith('ticket-ready-lock', ['word-to-check']))
+      const confirmation = within(await screen.findByRole('alertdialog'))
+      fireEvent.click(confirmation.getByRole('button', { name: 'Lưu xác nhận hậu kiểm' }))
+      await waitFor(() => expect(officialExamService.confirmTicketAudit).toHaveBeenCalledWith(
+        'ticket-ready-lock',
+        { acceptedPronunciationIds: ['word-to-check'] },
+      ))
       return
     }
-    expect(await screen.findByText('Xác nhận hậu kiểm bài thi?')).toBeInTheDocument()
-    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Xác nhận' }))
+    expect(await screen.findByText('Lưu xác nhận hậu kiểm?')).toBeInTheDocument()
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Lưu xác nhận hậu kiểm' }))
 
     await waitFor(() =>
-      expect(officialExamService.lockTicket).toHaveBeenCalledWith('ticket-ready-lock'),
+      expect(officialExamService.confirmTicketAudit).toHaveBeenCalledWith('ticket-ready-lock', {}),
     )
+    expect(officialExamService.lockTicket).not.toHaveBeenCalled()
   })
 
   it('7. Wave 2C: ExamAuthoringPage lists TBM bank authoring assignments (sessionId=null), opens authoring dialog bound to assignmentId, and enables Chỉnh sửa for REJECTED proactive papers', async () => {

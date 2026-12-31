@@ -154,6 +154,8 @@ vi.mock('@/services/question.service', () => ({
     getQuestionById: vi.fn(),
     generateFromClo: vi.fn(),
     uploadQuestionImage: vi.fn(),
+    uploadQuestionAudio: vi.fn(),
+    transcribeStimulusAudio: vi.fn(),
     createDraft: vi.fn(),
     createPracticeQuestion: vi.fn(),
     updateDraft: vi.fn(),
@@ -461,6 +463,31 @@ describe('Wave 2B Core Frontend Fixes (MF-03, MF-01, MF-02, MF-05, Admin)', () =
     const qtDropdown = await screen.findByRole('button', { name: /Chọn Loại câu hỏi thi thật/i })
     fireEvent.click(qtDropdown)
     fireEvent.click(await screen.findByText(/Listening Multi-Question/i))
+    fireEvent.change(screen.getByLabelText('Trình độ CEFR'), { target: { value: 'B1' } })
+
+    vi.mocked(questionService.uploadQuestionAudio).mockResolvedValue({
+      audioObjectKey: 'questions/source/ent203-listening.mp3',
+      previewUrl: 'https://example.test/ent203-listening.mp3',
+      expiresAt: '2026-12-30T00:00:00Z',
+      contentType: 'audio/mpeg',
+      sizeBytes: 2048,
+    })
+    vi.mocked(questionService.transcribeStimulusAudio).mockResolvedValue({
+      courseId: entCourseId,
+      audioObjectKey: 'questions/source/ent203-listening.mp3',
+      transcript: 'The listening passage used for this question.',
+      rawTranscript: 'The listening passage used for this question.',
+      provider: 'speech',
+      usedFallback: false,
+      confidenceScore: 0.98,
+    })
+    fireEvent.change(screen.getByLabelText('Tải tệp âm thanh học liệu MP3 hoặc WAV'), {
+      target: { files: [new File(['audio'], 'listening.mp3', { type: 'audio/mpeg' })] },
+    })
+    expect(await screen.findByLabelText('Transcript học liệu nghe')).toHaveValue(
+      'The listening passage used for this question.',
+    )
+    fireEvent.click(screen.getByLabelText(/Tôi đã nghe và rà soát transcript/))
 
     // English course with 0 CLOs must NOT block AI generation
     const genBtn = screen.getByRole('button', { name: /Tạo bộ câu hỏi bằng AI/i })
@@ -472,6 +499,10 @@ describe('Wave 2B Core Frontend Fixes (MF-03, MF-01, MF-02, MF-05, Admin)', () =
         expect.objectContaining({
           courseId: entCourseId,
           selectedCloCodes: [],
+          targetBank: 'OFFICIAL',
+          questionTypeId: 'qt-multi',
+          audioObjectKey: 'questions/source/ent203-listening.mp3',
+          verifiedTranscript: 'The listening passage used for this question.',
         }),
       )
     })
@@ -484,7 +515,7 @@ describe('Wave 2B Core Frontend Fixes (MF-03, MF-01, MF-02, MF-05, Admin)', () =
     expect(saveDraftsBtn).toBeDisabled()
     expect(questionService.createDraft).not.toHaveBeenCalled()
 
-    // Switch back to flow picker -> Manual Cloze mode and verify freeform passage with 0 blanks is blocked
+    // A Cloze draft can be saved while the passage is incomplete, but it cannot be sent for review yet.
     fireEvent.click(screen.getByRole('button', { name: /Quay lại/i }))
     fireEvent.click(await screen.findByRole('button', { name: /Đổi cách tạo/i }))
     fireEvent.click(await screen.findByRole('button', { name: /Soạn câu hỏi thủ công/i }))
@@ -497,11 +528,26 @@ describe('Wave 2B Core Frontend Fixes (MF-03, MF-01, MF-02, MF-05, Admin)', () =
     fireEvent.change(screen.getByLabelText(/^Tiêu đề/i), {
       target: { value: 'Cloze without blank' },
     })
+    fireEvent.change(screen.getByLabelText(/Nội dung câu hỏi · Đoạn 1/i), {
+      target: { value: 'A passage is still being written.' },
+    })
+    vi.mocked(questionService.createDraft).mockResolvedValue({ questionId: 'draft-cloze-1' })
     fireEvent.click(screen.getByRole('button', { name: /Lưu thành bản nháp/i }))
     expect(
-      await screen.findByText(/Vui lòng bôi đen tạo ít nhất 1 chỗ khuyết trong đoạn văn/i),
+      await screen.findByText(/Đã lưu bản nháp câu hỏi vào kho đề thi thật/i),
     ).toBeInTheDocument()
-    expect(questionService.createDraft).not.toHaveBeenCalled()
+    expect(questionService.createDraft).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'Cloze without blank',
+        content: 'A passage is still being written.',
+      }),
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Gửi Trưởng Bộ môn duyệt/i }))
+    expect(
+      await screen.findByText(/Mỗi đoạn cần ít nhất một marker hợp lệ và số marker phải khớp/i),
+    ).toBeInTheDocument()
+    expect(questionService.batchSubmitForReview).not.toHaveBeenCalled()
   })
 
   it('[P1-26] useSignalR bumps reconnectVersion on connection close so consumers re-poll grading status', async () => {

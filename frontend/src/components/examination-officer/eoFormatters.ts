@@ -1,9 +1,28 @@
 import { formatViDateTime } from '@/lib/formatViDateTime'
+import type { SemesterOption } from '@/types/class.types'
 import { eoUi } from './eoUi'
 
 export interface StatusMeta {
   label: string
   chipClass: string
+}
+
+export function isSemesterOpenForSetup(
+  semester: Pick<SemesterOption, 'isActive' | 'endDate'>,
+  now: Date = new Date(),
+): boolean {
+  const endDate = semester.endDate?.slice(0, 10) ?? ''
+  if (!semester.isActive || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) return false
+
+  const vietnamDateParts = new Intl.DateTimeFormat('en', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now)
+  const partsByType = new Map(vietnamDateParts.map((part) => [part.type, part.value]))
+  const todayInVietnam = `${partsByType.get('year')}-${partsByType.get('month')}-${partsByType.get('day')}`
+  return todayInVietnam <= endDate
 }
 
 export function formatEoDateTime(value?: string | null): string {
@@ -106,6 +125,27 @@ export function getSessionStatusMeta(status?: string | null): StatusMeta {
       return { label: 'Quá lịch thi', chipClass: eoUi.pillWarning }
     case 'scheduled':
       return { label: 'Đã lên lịch', chipClass: eoUi.pillBrand }
+    default:
+      return { label: 'Chưa xác định', chipClass: eoUi.pillNeutral }
+  }
+}
+
+export function getOperationalStageMeta(stage?: string | null): StatusMeta {
+  switch ((stage ?? '').trim().toUpperCase()) {
+    case 'CANCELLED':
+      return { label: 'Đợt thi đã hủy', chipClass: eoUi.pillDanger }
+    case 'CONCLUDED':
+      return { label: 'Đã hoàn tất', chipClass: eoUi.pillSuccess }
+    case 'READY':
+      return { label: 'Sẵn sàng thi', chipClass: eoUi.pillSuccess }
+    case 'IN_PROGRESS':
+      return { label: 'Đang diễn ra', chipClass: eoUi.pillBrand }
+    case 'AWAITING_AUDIT':
+      return { label: 'Chờ hậu kiểm', chipClass: eoUi.pillWarning }
+    case 'AWAITING_PUBLISH':
+      return { label: 'Chờ công bố', chipClass: eoUi.pillWarning }
+    case 'PREPARING':
+      return { label: 'Đang chuẩn bị', chipClass: eoUi.pillBrand }
     default:
       return { label: 'Chưa xác định', chipClass: eoUi.pillNeutral }
   }

@@ -24,6 +24,7 @@ import {
 import {
   collectBusyScheduleForWindow,
   DEFAULT_SUGGESTED_SHIFT_GAP_MINUTES,
+  getBlueprintDurationError,
   isShiftWindowInsideSemester,
   mergeBusyScheduleSources,
   normalizeRoomKey,
@@ -33,7 +34,7 @@ import {
 } from './shiftStaffHelpers'
 import { ExamRoomSelect } from './ExamRoomSelect'
 import { ShiftTimeRangePicker } from './ShiftTimeRangePicker'
-import { getNextShiftGroupName, groupExamShifts } from './shiftGroups'
+import { getNextShiftGroupName, getShiftGroupKey, groupExamShifts } from './shiftGroups'
 
 interface RoomDraftRow {
   roomLab: string
@@ -49,6 +50,7 @@ interface BatchShiftCreatorModalProps {
   defaultExamDate?: string
   recommendedRooms: number
   blueprintDurationMinutes?: number | null
+  requiredBlueprintDurationMinutes?: number | null
   unallocatedStudentCount?: number
   handedOverExamSetCount?: number
   semesterBounds?: {
@@ -65,9 +67,9 @@ interface BatchShiftCreatorModalProps {
   examiners: ShiftStaffCandidate[]
   existingShifts?: ExamShift[]
   busySchedules?: BusyScheduleShift[]
-  selectedGroup?: { name: string; startTime: string; endTime: string }
+  selectedGroup?: { key?: string; name: string; startTime: string; endTime: string }
   onClose: () => void
-  onCreated: (groupName: string) => Promise<void> | void
+  onCreated: (groupName: string, createdShifts: ExamShift[]) => Promise<void> | void
 }
 
 function suggestBatchRoomLab(
@@ -149,6 +151,7 @@ function BatchShiftCreatorModalContent({
   defaultExamDate,
   recommendedRooms,
   blueprintDurationMinutes = null,
+  requiredBlueprintDurationMinutes = null,
   unallocatedStudentCount = 0,
   handedOverExamSetCount = 0,
   semesterBounds,
@@ -162,6 +165,10 @@ function BatchShiftCreatorModalContent({
   onCreated,
 }: BatchShiftCreatorModalProps) {
   const selectedGroup = selected ?? (preset ? { ...preset, name: preset.shiftGroupName } : undefined)
+  const selectedGroupKey = selectedGroup
+    ? (selectedGroup.key ??
+      getShiftGroupKey(selectedGroup.startTime, selectedGroup.endTime))
+    : undefined
   const effectiveDurationMinutes = Math.max(
     45,
     blueprintDurationMinutes && blueprintDurationMinutes > 0 ? blueprintDurationMinutes : 60,
@@ -453,6 +460,12 @@ function BatchShiftCreatorModalContent({
     if (shiftDurationMinutes < 45) {
       return `Độ dài ca thi (${Math.floor(shiftDurationMinutes)} phút) phải tối thiểu 45 phút.`
     }
+    const blueprintDurationError = getBlueprintDurationError(
+      startTime,
+      endTime,
+      requiredBlueprintDurationMinutes,
+    )
+    if (blueprintDurationError) return blueprintDurationError
     const semesterCheck = isShiftWindowInsideSemester(startTime, endTime, semesterBounds)
     if (!semesterCheck.valid) {
       return semesterCheck.reason === 'end'
@@ -543,9 +556,7 @@ function BatchShiftCreatorModalContent({
           (shift) => shift.status.trim().toLowerCase() !== 'cancelled',
         )
         const latestGroup = groupExamShifts(activeLatestShifts).find(
-          (group) =>
-            group.name.toLocaleLowerCase('vi-VN') ===
-            selectedGroup.name.toLocaleLowerCase('vi-VN'),
+          (group) => group.key === selectedGroupKey,
         )
         if (
           !latestGroup ||
@@ -611,7 +622,7 @@ function BatchShiftCreatorModalContent({
           `Đã tạo ${response.createdRoomCount} phòng thi (${response.totalCapacityCreated} ghế).`,
         )
       }
-      await Promise.resolve(onCreated(shiftGroupName))
+      await Promise.resolve(onCreated(shiftGroupName, response.shifts ?? []))
       onClose()
     } catch (submitError) {
       const message = userMessage(submitError, 'Không thể tạo thêm phòng thi.')
@@ -697,6 +708,7 @@ function BatchShiftCreatorModalContent({
             disabled={busy || Boolean(selectedGroup)}
             minDurationMinutes={45}
             recommendedDurationMinutes={blueprintDurationMinutes}
+            requiredDurationMinutes={requiredBlueprintDurationMinutes}
             semesterBounds={semesterBounds}
             onChange={(nextStart, nextEnd) => {
               setStartTime(nextStart)

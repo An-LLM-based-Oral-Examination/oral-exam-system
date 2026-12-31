@@ -534,6 +534,7 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
         courseId: 'course-1',
         courseCode: 'SWP391',
         semesterId: 'sem-1',
+        examStructureId: 'structure-1',
         examAttemptType: 'FE',
         title: 'SWP391 FE Fall 2026',
         examDate: '2026-12-20T00:00:00Z',
@@ -563,6 +564,16 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
       proctors: [],
       examiners: [],
     })
+    vi.mocked(classService.listSemesters).mockResolvedValue([
+      {
+        id: 'sem-1',
+        code: 'FA26',
+        name: 'Fall 2026',
+        startDate: '2026-09-01',
+        endDate: '2099-12-31',
+        isActive: true,
+      },
+    ])
     vi.mocked(examPreparationService.list).mockResolvedValue([])
     vi.mocked(examPreparationService.request).mockResolvedValue({
       id: 'prep-early-1',
@@ -597,7 +608,7 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
 
     // Early exam preparation request: Step 3 request button stays enabled even with 0 shifts
     const requestPrepBtn = screen.getByRole('button', { name: /Yêu cầu chuẩn bị đề/i })
-    expect(requestPrepBtn).toBeEnabled()
+    await waitFor(() => expect(requestPrepBtn).toBeEnabled())
     expect(screen.getByText(/Đợt thi chưa có ca thi hoạt động nào/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Sang Bước 2 · Tạo Ca/i })).toBeEnabled()
   })

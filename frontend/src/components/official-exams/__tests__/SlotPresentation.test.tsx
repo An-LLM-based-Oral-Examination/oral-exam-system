@@ -7,7 +7,15 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { rulesError } from '@/lib/paperPresentation'
 import { SlotRulesEditor } from '../SlotRulesEditor'
 import { PaperPresentationFields } from '../PaperPresentationFields'
-import { paperConfig, readPresentation, roleError } from '@/lib/paperPresentation'
+import {
+  clozeQuestionError,
+  mergePresentation,
+  paperConfig,
+  presentationGroupsError,
+  questionPresentationError,
+  readPresentation,
+  roleError,
+} from '@/lib/paperPresentation'
 import {
   initialSlotItems,
   emptyQuestion,
@@ -128,5 +136,142 @@ describe('PEN blueprint to paper', () => {
     )
     expect(roleError(json, rules)).toBeUndefined()
     expect(readPresentation(json).cues).toEqual(['Ask', 'Thank'])
+  })
+
+  it('requires bounded AI roleplay roles and non-empty cues', () => {
+    const emptyRoles = JSON.stringify({ presentation: { studentRole: ' ', examinerRole: 'AI' } })
+    expect(roleError(emptyRoles, null, true)).toContain('Điền vai sinh viên')
+    const noCues = JSON.stringify({
+      presentation: { studentRole: 'Customer', examinerRole: 'Assistant', cues: [] },
+    })
+    expect(roleError(noCues, { minCues: 0, maxCues: 10 }, true)).toBeUndefined()
+
+    const invalidCues = JSON.stringify({
+      presentation: { studentRole: 'Customer', examinerRole: 'Assistant', cues: ['Ask', ' '] },
+    })
+    expect(roleError(invalidCues, { minCues: 2, maxCues: 2 }, true)).toContain('số gợi ý')
+
+    const validRoleplay = JSON.stringify({
+      presentation: { studentRole: 'Customer', examinerRole: 'Assistant', cues: ['Ask', 'Thank'] },
+    })
+    expect(roleError(validRoleplay, { minCues: 1, maxCues: 2 }, true)).toBeUndefined()
+  })
+
+  it('allows incomplete Roleplay presentation in drafts but requires both roles on submission', () => {
+    const emptyRoleplay = JSON.stringify({ presentation: { cues: [] } })
+
+    expect(questionPresentationError('AI_ROLEPLAY', emptyRoleplay, '', [], false)).toBeUndefined()
+    expect(questionPresentationError('AI_ROLEPLAY', emptyRoleplay, '', [])).toContain(
+      'Điền vai sinh viên',
+    )
+    expect(
+      roleError(
+        JSON.stringify({
+          presentation: {
+            studentRole: 'Customer',
+            examinerRole: 'Assistant',
+            cues: ['Ask about the need', '', 'Confirm the details'],
+          },
+        }),
+        { minCues: 1, maxCues: 2 },
+        false,
+      ),
+    ).toBeUndefined()
+    expect(
+      mergePresentation(emptyRoleplay, { cues: ['Ask about the need', ' ', 'Confirm the details'] }),
+    ).toContain('"cues":["Ask about the need","Confirm the details"]')
+  })
+
+  it('checks serialized presentation groups against child item count and order', () => {
+    const raw = JSON.stringify({
+      presentation: { groups: [{ label: 'Reading', count: 2 }, { label: 'Listening', count: 1 }] },
+    })
+    const items = [1, 2, 3].map((orderIndex) => ({
+      orderIndex,
+      promptText: `Question ${orderIndex}`,
+      expectedAnswer: `Answer ${orderIndex}`,
+      internalWeight: 1,
+    }))
+    expect(presentationGroupsError(raw, items)).toBeUndefined()
+    expect(presentationGroupsError(raw, items.slice(0, 2))).toContain('Tổng số câu con')
+    expect(presentationGroupsError(raw, items.slice(0, 2), false)).toBeUndefined()
+    expect(
+      presentationGroupsError(raw, [items[0], { ...items[1], orderIndex: 3 }, items[2]]),
+    ).toContain('Thứ tự câu hỏi con')
+    expect(questionPresentationError('STIMULUS_MULTI_ORAL', '{}', '', items)).toBeUndefined()
+  })
+
+  it('checks Cloze marker order, paragraph coverage, target words and expected answers', () => {
+    const validItems = [
+      { orderIndex: 1, promptText: 'reading', expectedAnswer: 'reading', internalWeight: 1 },
+      { orderIndex: 2, promptText: 'speaking', expectedAnswer: 'speaking', internalWeight: 1 },
+    ]
+    const validContent = 'She enjoys [1:rea____].\n\nHe practices [2:spe_____].'
+    expect(clozeQuestionError(validContent, validItems)).toBeUndefined()
+    expect(clozeQuestionError('She enjoys [2:rea____].', validItems)).toContain('marker')
+    expect(
+      clozeQuestionError('She enjoys [1:rea____].\n\nHe practices without a marker.', validItems),
+    ).toContain('Mỗi đoạn')
+    expect(
+      clozeQuestionError('She enjoys [1:rea____].', [{ ...validItems[0], expectedAnswer: 'wrong' }]),
+    ).toContain('đáp án chuẩn')
+    expect(
+      clozeQuestionError('She enjoys [1:rea____] and [2:rea____', [validItems[0]]),
+    ).toContain('marker')
+    expect(
+      clozeQuestionError('She enjoys [100:rea____].', [validItems[0]]),
+    ).toContain('marker')
+    expect(clozeQuestionError(validContent, [{ ...validItems[0], internalWeight: 2 }, validItems[1]])).toContain(
+      'đáp án chuẩn',
+    )
+  })
+
+  it('allows incomplete Cloze passage content in drafts while retaining marker and entered-item checks', () => {
+    expect(clozeQuestionError('A passage is still being written.', [], false)).toBeUndefined()
+    expect(clozeQuestionError('A passage with [1:rea____] started.', [], false)).toBeUndefined()
+    expect(clozeQuestionError('A passage with an unmatched [ bracket.', [], false)).toContain('marker')
+    expect(
+      clozeQuestionError('A passage with [1:rea____] started.', [
+        { orderIndex: 1, promptText: 'reading', expectedAnswer: '', internalWeight: 1 },
+      ], false),
+    ).toBeUndefined()
+    expect(clozeQuestionError('Broken marker [1:reading____', [], false)).toContain('marker')
+  })
+
+  it('treats non-object authoring config JSON as empty config', () => {
+    expect(readPresentation('null')).toEqual({
+      studentRole: undefined,
+      examinerRole: undefined,
+      textFormat: undefined,
+      groups: undefined,
+      cues: undefined,
+    })
+    expect(roleError('true', null, true)).toContain('Điền vai sinh viên')
+  })
+
+  it('marks both AI roleplay participant fields as required', () => {
+    render(
+      <PaperPresentationFields
+        archetypeCode="AI_ROLEPLAY"
+        disabled={false}
+        onChange={vi.fn()}
+      />,
+    )
+    expect(screen.getByLabelText('Vai sinh viên')).toBeRequired()
+    expect(screen.getByLabelText('Vai giám khảo AI')).toBeRequired()
+  })
+
+  it('keeps Roleplay fields optional while the question is still a draft', () => {
+    render(
+      <PaperPresentationFields
+        archetypeCode="AI_ROLEPLAY"
+        requireComplete={false}
+        disabled={false}
+        onChange={vi.fn()}
+      />,
+    )
+    expect(screen.getByLabelText('Vai sinh viên')).not.toBeRequired()
+    expect(screen.getByLabelText('Vai giám khảo AI')).not.toBeRequired()
+    expect(screen.getByRole('textbox', { name: /Gợi ý hội thoại/ })).not.toBeRequired()
   })
 })

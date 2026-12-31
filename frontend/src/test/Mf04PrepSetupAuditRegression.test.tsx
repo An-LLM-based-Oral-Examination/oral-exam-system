@@ -104,7 +104,7 @@ describe('MF-04 Prep & Setup Audit Regressions (FE)', () => {
     expect(container.firstChild).toBeNull()
   })
 
-  it('#217-🟡5: RoomStudentsModal allows edit/remove on delayed unopened shift before endTime and locks once ended', async () => {
+  it('#217-🟡5: RoomStudentsModal locks the roster once startTime has passed and never offers past rooms as targets', async () => {
     const delayedShift: ExamShift = {
       id: 'shift-delayed',
       sessionId: 'session-1',
@@ -130,6 +130,7 @@ describe('MF-04 Prep & Setup Audit Regressions (FE)', () => {
       startTime: '2099-11-20T08:00:00Z',
       endTime: '2099-11-20T10:00:00Z',
     }
+    const validRoom3: ExamShift = { ...validRoom2, id: 'shift-valid-3', shiftName: 'Ca 3', roomLab: 'Lab 304' }
     const endedShift: ExamShift = {
       ...delayedShift,
       id: 'shift-ended',
@@ -189,8 +190,8 @@ describe('MF-04 Prep & Setup Audit Regressions (FE)', () => {
       <RoomStudentsModal
         open
         sessionId="session-1"
-        shift={delayedShift}
-        shifts={[delayedShift, validRoom2, endedShift]}
+        shift={validRoom2}
+        shifts={[delayedShift, validRoom2, validRoom3, endedShift]}
         onClose={vi.fn()}
         onChanged={vi.fn()}
       />,
@@ -201,21 +202,21 @@ describe('MF-04 Prep & Setup Audit Regressions (FE)', () => {
     expect(editBtn).toBeEnabled()
     expect(screen.getByRole('button', { name: /^Gỡ$/i })).toBeEnabled()
 
-    // Ended shift must be excluded from transfer target options
+    // Rooms past their start time must be excluded from transfer target options
     fireEvent.click(editBtn)
     fireEvent.click(
       screen.getByRole('button', { name: 'Chuyển phòng cho sinh viên SE181001' }),
     )
-    expect(await screen.findByRole('option', { name: /Lab 301 · Ca trễ/ })).toBeInTheDocument()
-    expect(screen.getByRole('option', { name: /Lab 303 · Ca 2/ })).toBeInTheDocument()
+    expect(await screen.findByRole('option', { name: /Lab 304 · Ca 3/ })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /Lab 301 · Ca trễ/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('option', { name: /Lab 302 · Ca đã hết giờ/ })).not.toBeInTheDocument()
 
-    // Switching to an ended unopened shift hides Edit & Remove
+    // Switching to a delayed unopened shift hides Edit & Remove
     rerender(
       <RoomStudentsModal
         open
         sessionId="session-1"
-        shift={endedShift}
+        shift={delayedShift}
         shifts={[delayedShift, endedShift]}
         onClose={vi.fn()}
         onChanged={vi.fn()}
@@ -296,7 +297,7 @@ describe('MF-04 Prep & Setup Audit Regressions (FE)', () => {
     const preset45Btn = screen.getByRole('button', { name: /45\s*phút|45p/i })
     fireEvent.click(preset45Btn)
     expect(
-      screen.getByText(/Khung đề hiện tại của môn là 60 phút/i),
+      screen.getByText(/ngắn hơn khung đề tham chiếu 60 phút/i),
     ).toBeInTheDocument()
 
     const endTimeInput = screen.getByLabelText(/Giờ kết thúc nhóm ca/i)

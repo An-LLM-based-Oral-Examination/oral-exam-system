@@ -316,7 +316,10 @@ function Incident({
         <RecoveryCause cause={item.cause} evidenceCode={item.evidenceCode} />
       )}
       {item.status === 'DENIED' && <p>Vé đã khóa. Sinh viên không thể vào lại.</p>}
-      {interrupted && item.status === 'RESUMED' && item.compensationSeconds != null && (
+      {interrupted && item.status === 'RESUMED' && item.recoveryMode === 'FREEZE' && (
+        <p className="text-xs text-slate-600">Đã đóng băng giờ từ {formatTime(item.detectedAt)} trong giới hạn ca thi.</p>
+      )}
+      {interrupted && item.status === 'RESUMED' && !item.recoveryMode && item.compensationSeconds != null && (
         <p>
           Đã bù {Math.floor(item.compensationSeconds / 60)} phút {item.compensationSeconds % 60}{' '}
           giây

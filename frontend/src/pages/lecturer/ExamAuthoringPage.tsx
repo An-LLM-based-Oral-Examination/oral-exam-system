@@ -439,14 +439,31 @@ export function ExamAuthoringPage() {
     ...(resource?.bankAssignments ?? []),
   ]
   const remaining = (a: CourseAuthoringAssignmentDto) => Math.max(0, a.setCount - a.approved - a.pending)
+  const preparationFor = (a: CourseAuthoringAssignmentDto) =>
+    a.sessionId
+      ? (resource?.preparations ?? []).find((preparation) => preparation.sessionId === a.sessionId)
+      : undefined
+  const isClosedRequest = (a: CourseAuthoringAssignmentDto) => {
+    const preparation = preparationFor(a)
+    if (!preparation) return false
+    return preparation.status === 'HANDED_OVER' || Boolean(
+      preparation.isUsingOutdatedBlueprint ||
+      (preparation.activeCourseBlueprintId && a.structureId &&
+        preparation.activeCourseBlueprintId !== a.structureId) ||
+      (preparation.activeCourseBlueprintVersion != null && a.structureVersion != null &&
+        preparation.activeCourseBlueprintVersion !== a.structureVersion),
+    )
+  }
   const acceptsPapers = (a: CourseAuthoringAssignmentDto) => remaining(a) > 0 &&
     Boolean(a.structureId) && Date.parse(a.deadline) > now &&
-    !(resource?.preparations ?? []).some((p) => p.sessionId === a.sessionId && p.status === 'HANDED_OVER')
+    !isClosedRequest(a)
   const todo = requests.filter(acceptsPapers).sort((a, b) => Date.parse(a.deadline) - Date.parse(b.deadline))
   const selectedCreateRequest = todo.find((request) => request.id === createRequestId)
   const isDueSoon = (a: CourseAuthoringAssignmentDto) => Date.parse(a.deadline) - now <= 72 * 3600000
   const dueSoonCount = todo.filter(isDueSoon).length
-  const overdueRequests = requests.filter((request) => remaining(request) > 0 && Date.parse(request.deadline) <= now)
+  const overdueRequests = requests.filter((request) =>
+    remaining(request) > 0 && !isClosedRequest(request) && Date.parse(request.deadline) <= now,
+  )
   const requestGroups = [
     { label: 'Sắp đến hạn', tone: 'text-amber-800', Icon: CalendarClock, items: todo.filter(isDueSoon) },
     { label: 'Còn thiếu', tone: 'text-[#1C4D8D]', Icon: ClipboardList, items: todo.filter((request) => !isDueSoon(request)) },
@@ -454,7 +471,7 @@ export function ExamAuthoringPage() {
     { label: 'Hoàn thành', tone: 'text-[#17654C]', Icon: CircleCheck, items: requests.filter((request) => remaining(request) === 0 && request.pending === 0) },
     { label: 'Quá hạn', tone: 'text-rose-800', Icon: TriangleAlert, items: overdueRequests },
     { label: 'Đã đóng', tone: 'text-[#4C6077]', Icon: LockKeyhole, items: requests.filter((request) => remaining(request) > 0 &&
-      !acceptsPapers(request) && !(Date.parse(request.deadline) <= now)) },
+      (isClosedRequest(request) || (!acceptsPapers(request) && Date.parse(request.deadline) > now))) },
   ]
   const orderedRequests = requestGroups.flatMap(({ label, tone, Icon, items }) => items.map((request) => ({ request, label, tone, Icon })))
   useEffect(() => {

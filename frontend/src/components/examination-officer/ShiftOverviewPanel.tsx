@@ -1,5 +1,6 @@
 import { Fragment, useMemo, useState } from 'react'
 import {
+  AlertTriangle,
   Ban,
   ChevronDown,
   History,
@@ -27,6 +28,7 @@ import {
   getShiftStatusMeta,
   getTicketStatusMeta,
 } from './eoFormatters'
+import { OverdueSlaBadge } from './OverdueSlaBadge'
 
 type OverviewStudentFilter =
   'all' | 'no-answer' | 'suspended' | 'absent' | 'violation' | 'unfinalized'
@@ -200,6 +202,7 @@ export function ShiftOverviewPanel({
           ) : overview.isExamPublished ? (
             <span className={eoUi.pillBrand}>Đã mở đề thi</span>
           ) : null}
+          <OverdueSlaBadge isOverdue={overview.isOverdueSla} pendingHours={overview.pendingHours} />
           {showReassignButton ? (
             <button
               type="button"
@@ -224,14 +227,16 @@ export function ShiftOverviewPanel({
             label: 'Giám thị coi thi',
             name: overview.proctorName,
             email: overview.proctorEmail,
+            teachingOverlapCount: 0,
           },
           {
             role: 'Giám khảo',
             label: 'Giám khảo hậu kiểm',
             name: overview.examinerName,
             email: overview.examinerEmail,
+            teachingOverlapCount: overview.examinerTeachingOverlapCount ?? 0,
           },
-        ].map(({ role, label, name, email }) => (
+        ].map(({ role, label, name, email, teachingOverlapCount }) => (
           <div
             key={role}
             className={cn(
@@ -259,6 +264,12 @@ export function ShiftOverviewPanel({
             <p className="truncate text-xs text-[#314D70]" title={email || undefined}>
               {email || '—'}
             </p>
+            {role === 'Giám khảo' && teachingOverlapCount > 0 ? (
+              <p className="mt-1 flex items-start gap-1.5 text-xs font-medium text-amber-800">
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                Đang dạy {teachingOverlapCount} sinh viên trong phòng này; nên ưu tiên người chấm chéo lớp.
+              </p>
+            ) : null}
           </div>
         ))}
         {showOfficerDetails && (

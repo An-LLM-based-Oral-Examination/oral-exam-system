@@ -19,6 +19,8 @@ interface BufferScreenProps {
   onReRecord?: () => void
   isSubmitting?: boolean
   isVoiceOnly?: boolean
+  /** Số ký tự tối thiểu; câu trả lời một từ (điền khuyết, ý con) dùng giá trị nhỏ hơn. */
+  minLength?: number
   errorMessage?: string
   warningMessage?: string
 }
@@ -50,6 +52,7 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
   onReRecord,
   isSubmitting = false,
   isVoiceOnly = false,
+  minLength = 10,
   errorMessage,
   warningMessage,
 }) => {
@@ -156,9 +159,9 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
         return
       }
 
-      if (finalText.length < 10) {
+      if (finalText.length < minLength) {
         if (fromDeadline) {
-          if (!isBaselineInaudible && baseline.length >= 10) {
+          if (!isBaselineInaudible && baseline.length >= minLength) {
             hasSubmittedRef.current = true
             setValidationMessage('')
             onConfirmSubmitRef.current(baseline)
@@ -169,8 +172,8 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
         }
         setValidationMessage(
           isVoiceOnly
-            ? 'Bản ghi âm quá ngắn (cần ít nhất 10 ký tự). Vui lòng bấm Thu âm lại.'
-            : 'Câu trả lời cần ít nhất 10 ký tự trước khi nộp.',
+            ? `Bản ghi âm quá ngắn (cần ít nhất ${minLength} ký tự). Vui lòng bấm Thu âm lại.`
+            : `Câu trả lời cần ít nhất ${minLength} ký tự trước khi nộp.`,
         )
         return
       }
@@ -197,7 +200,7 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
       setValidationMessage('')
       onConfirmSubmitRef.current(finalText)
     },
-    [handleReRecord, isVoiceOnly],
+    [handleReRecord, isVoiceOnly, minLength],
   )
 
   useEffect(() => {
@@ -489,7 +492,7 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
             size="md"
             onClick={() => handleConfirm(false)}
             isLoading={isSubmitting}
-            disabled={transcript.trim().length < 10 || (isVoiceOnly && isInitialInaudible)}
+            disabled={transcript.trim().length < minLength || (isVoiceOnly && isInitialInaudible)}
             className="h-10 w-full rounded-xl bg-[#1C4D8D] px-5 text-sm font-bold text-white shadow-[0_10px_24px_rgba(36,94,234,0.22)] hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] focus:ring-[#1C4D8D] disabled:shadow-none sm:w-auto motion-reduce:transform-none"
           >
             <CheckCircle className="size-4" aria-hidden="true" />

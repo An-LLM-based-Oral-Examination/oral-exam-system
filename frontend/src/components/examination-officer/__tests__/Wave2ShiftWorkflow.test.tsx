@@ -20,6 +20,7 @@ import {
   groupShiftsIntoShiftGroups,
   suggestNextShiftGroupName,
   suggestNextShiftWindowFromExisting,
+  toDateTimeLocalValue,
 } from '../shiftStaffHelpers'
 import type { BusyScheduleShift, ExamShift } from '@/types/officialExam.types'
 
@@ -39,6 +40,8 @@ vi.mock('@/services/officialExam.service', () => ({
     getEligibleCourses: vi.fn(),
     getEnrollmentEstimate: vi.fn(),
     getSessionCandidates: vi.fn(),
+    getRetakeCandidatesFromFe: vi.fn(),
+    addSessionCandidates: vi.fn(),
     getShiftStaff: vi.fn(),
     getBusySchedules: vi.fn(),
     reorganizeSessionShifts: vi.fn(),
@@ -748,6 +751,7 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
         expect.objectContaining({
           operation: 'MERGE_INTO_SHIFT',
           dryRun: false,
+          renumberPreOpenShifts: true,
           sourceShiftIds: ['shift-ca2'],
           roomOverrides: [
             {
@@ -952,6 +956,83 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
     expect(within(outOfClassRow!).getByText('Ngoài lớp học phần')).toBeInTheDocument()
   })
 
+  it('loads published FE retake candidates for RE and adds the selected roster through the existing candidate API', async () => {
+    vi.mocked(officialExamService.getSessionCandidates).mockResolvedValue({
+      sessionId: 'session-re',
+      examAttemptType: 'RE',
+      totalCount: 0,
+      allocatedCount: 0,
+      unallocatedCount: 0,
+      pageNumber: 1,
+      pageSize: 100,
+      items: [],
+    })
+    vi.mocked(officialExamService.getRetakeCandidatesFromFe).mockResolvedValue({
+      reSessionId: 'session-re',
+      feSessionId: 'session-fe',
+      feSessionTitle: 'PRN231 · Thi lần 1',
+      candidates: [
+        {
+          studentId: 'student-absent',
+          studentCode: 'SE180010',
+          fullName: 'Sinh viên vắng thi',
+          email: 'absent@fpt.edu.vn',
+          feScore: 0,
+          retakeReason: 'ABSENT',
+        },
+      ],
+      unpublishedFeTicketCount: 3,
+      warningMessage: null,
+    })
+    vi.mocked(officialExamService.addSessionCandidates).mockResolvedValue({
+      sessionId: 'session-re',
+      examAttemptType: 'RE',
+      addedCount: 1,
+      addedStudentCodes: ['SE180010'],
+      alreadyExistsStudentCodes: [],
+      notFoundStudentCodes: [],
+      totalCandidateCount: 1,
+      recommendedTotalRooms: 1,
+      addedAt: '2026-12-29T08:00:00.000Z',
+    })
+
+    render(
+      <CandidateRosterImportPanel
+        sessionId="session-re"
+        examAttemptType="RE"
+        onRosterChanged={vi.fn()}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Lấy tự động từ đợt FE' }))
+    expect(await screen.findByText(/Đợt FE còn 3 vé chưa công bố điểm/)).toBeInTheDocument()
+    expect(await screen.findByText('SE180010 · Sinh viên vắng thi')).toBeInTheDocument()
+    expect(screen.getByText('Vắng thi')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm 1 SV đã chọn' }))
+
+    await waitFor(() =>
+      expect(officialExamService.addSessionCandidates).toHaveBeenCalledWith('session-re', {
+        studentIds: ['student-absent'],
+      }),
+    )
+    expect(await screen.findByText('Đã thêm 1 thí sinh vắng thi/chưa đạt từ đợt FE vào danh sách RE.')).toBeInTheDocument()
+    expect(screen.queryByText('SE180010 · Sinh viên vắng thi')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /SV đã chọn/ })).not.toBeInTheDocument()
+    vi.mocked(officialExamService.getSessionCandidates).mockResolvedValue({
+      sessionId: 'session-re', examAttemptType: 'RE', totalCount: 1, allocatedCount: 0,
+      unallocatedCount: 1, pageNumber: 1, pageSize: 100,
+      items: [{
+        studentId: 'student-absent', studentCode: 'SE180010', fullName: 'Sinh viên vắng thi',
+        email: null, importedAt: '2026-12-29T08:00:00.000Z', isAllocated: false,
+        ticketId: null, shiftId: null, roomLab: null, seatNumber: null, ticketStatus: null,
+      }],
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Lấy tự động từ đợt FE' }))
+    expect(await screen.findByText('Không còn thí sinh từ đợt FE để thêm vào danh sách thi lại.')).toBeInTheDocument()
+    expect(screen.queryByText('SE180010 · Sinh viên vắng thi')).not.toBeInTheDocument()
+    expect(officialExamService.addSessionCandidates).toHaveBeenCalledTimes(1)
+  })
+
   it('RequestExamPreparationDialog cleanly surfaces server error without dead SHIFTS_REQUIRED_BEFORE_PREPARATION branch', async () => {
     vi.mocked(examPreparationService.request).mockRejectedValue({
       response: {
@@ -1150,6 +1231,126 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
     ).toBeInTheDocument()
   })
 
+  it('keeps the selected shared shift group aligned with the refreshed server schedule after extending its end time', async () => {
+    const startCa1 = '2099-10-10T01:00:00.000Z'
+    const endCa1 = '2099-10-10T02:00:00.000Z'
+    const startCa2 = '2099-10-10T03:00:00.000Z'
+    const endCa2 = '2099-10-10T04:00:00.000Z'
+    const extendedEndCa2 = '2099-10-10T04:30:00.000Z'
+    const initialShifts = [
+      makeShift({
+        id: 'ca1-r1',
+        shiftName: 'Ca 1 - Phòng 101',
+        roomLab: 'Phòng 101',
+        startTime: startCa1,
+        endTime: endCa1,
+        originalStartTime: startCa1,
+        originalEndTime: endCa1,
+      }),
+      makeShift({
+        id: 'ca1-r2',
+        shiftName: 'Ca 1 - Phòng 102',
+        roomLab: 'Phòng 102',
+        startTime: startCa1,
+        endTime: endCa1,
+        originalStartTime: startCa1,
+        originalEndTime: endCa1,
+      }),
+      makeShift({
+        id: 'ca2-r1',
+        shiftName: 'Ca 2 - Phòng 201',
+        roomLab: 'Phòng 201',
+        startTime: startCa2,
+        endTime: endCa2,
+        originalStartTime: startCa2,
+        originalEndTime: endCa2,
+        proctorUserId: 'proc-1',
+        examinerUserId: 'exam-1',
+      }),
+      makeShift({
+        id: 'ca2-r2',
+        shiftName: 'Ca 2 - Phòng 202',
+        roomLab: 'Phòng 202',
+        startTime: startCa2,
+        endTime: endCa2,
+        originalStartTime: startCa2,
+        originalEndTime: endCa2,
+        proctorUserId: 'proc-2',
+        examinerUserId: 'exam-2',
+      }),
+    ]
+    const refreshedShifts = initialShifts.map((shift) =>
+      shift.id.startsWith('ca2-')
+        ? { ...shift, endTime: extendedEndCa2, originalEndTime: extendedEndCa2 }
+        : shift,
+    )
+    let shiftLoadCount = 0
+    vi.mocked(officialExamService.getSessions).mockResolvedValue([
+      {
+        id: 'session-1',
+        courseId: 'course-1',
+        courseCode: 'ENT101',
+        semesterId: 'sem-1',
+        title: 'ENT101 · FE Fall 2099',
+        examAttemptType: 'FE',
+        examDate: '2099-10-10',
+        examDistributionMode: 'SHARED_PER_SHIFT',
+        hasFollowUp: false,
+        maxFollowUpQuestions: 0,
+        examInputMode: 'VoiceOnly',
+        transcriptBufferSeconds: 60,
+        status: 'scheduled',
+        candidateCount: 40,
+        allocatedCandidateCount: 40,
+      },
+    ])
+    vi.mocked(officialExamService.getShifts).mockImplementation(async () => {
+      shiftLoadCount += 1
+      return shiftLoadCount === 1 ? initialShifts : refreshedShifts
+    })
+    vi.mocked(officialExamService.getExamSets).mockResolvedValue([])
+    vi.mocked(officialExamService.getEnrollmentEstimate).mockResolvedValue(null as never)
+    vi.mocked(officialExamService.updateShift).mockResolvedValue(undefined)
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/exams/session-1?step=2']}>
+        <Routes>
+          <Route
+            path="/examination-officer/exams/:sessionId"
+            element={<ExaminationOfficerExamDetailPage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    const groupSelect = await screen.findByLabelText('Ca thi cần xem')
+    fireEvent.click(groupSelect)
+    fireEvent.click(await screen.findByRole('option', { name: /^Ca 2/ }))
+    expect(await screen.findByText(/Ca 2 · 2 phòng/)).toBeInTheDocument()
+
+    const editButtons = await screen.findAllByRole('button', { name: 'Chỉnh sửa phòng và lịch' })
+    fireEvent.click(editButtons[0])
+    const editDialog = await screen.findByRole('dialog', { name: /Chỉnh sửa phòng và lịch/i })
+    fireEvent.change(within(editDialog).getByLabelText(/^Kết thúc/i), {
+      target: { value: toDateTimeLocalValue(extendedEndCa2) },
+    })
+    expect(
+      await within(editDialog).findByText(/Gia hạn giờ kết thúc sẽ đồng bộ cho 2 phòng cùng ca/),
+    ).toBeInTheDocument()
+
+    fireEvent.click(within(editDialog).getByRole('button', { name: /Lưu cập nhật phòng/i }))
+
+    await waitFor(() => {
+      expect(officialExamService.updateShift).toHaveBeenCalledWith(
+        'ca2-r1',
+        expect.objectContaining({ endTime: extendedEndCa2 }),
+      )
+      expect(officialExamService.getShifts).toHaveBeenCalledTimes(2)
+    })
+    expect(await screen.findByText(/Ca 2 · 2 phòng/)).toBeInTheDocument()
+    expect(groupSelect).toHaveTextContent('Ca 2')
+  })
+
   it('ExaminationOfficerGradePublicationPage renders unallocated student warning, pending Kiosk sync warning, and unresolved DLQ warning (A4 + D9.2)', async () => {
     vi.mocked(officialExamService.getAuditEvidence).mockResolvedValue([
       {
@@ -1258,6 +1459,17 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
       status: 'scheduled',
       assignedTicketsCount: 1,
     })
+    const editableSiblingRoom = makeShift({
+      id: 'shift-editable-sibling',
+      shiftName: 'Ca 2',
+      roomLab: 'Phòng 204',
+      startTime: farStart,
+      endTime: farEnd,
+      proctorUserId: 'proc-2',
+      examinerUserId: 'exam-2',
+      status: 'scheduled',
+      assignedTicketsCount: 1,
+    })
     const completedSyncRoom = makeShift({
       id: 'shift-completed-sync',
       shiftName: 'Ca 1',
@@ -1293,6 +1505,7 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
     vi.mocked(officialExamService.getShifts).mockResolvedValue([
       soonRoom,
       editableRoom,
+      editableSiblingRoom,
       completedSyncRoom,
     ])
     vi.mocked(officialExamService.getExamSets).mockResolvedValue([])
@@ -1385,6 +1598,9 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
     expect(screen.getByText(/1 lỗi chấm DLQ/i)).toBeInTheDocument()
 
     // Within 15m pre-start cutoff: Xóa phòng thi is disabled and Hủy phòng thi requires reason
+    const cutoffRoom = screen.getByText(/1 lỗi chấm DLQ/i).closest('article')
+    expect(cutoffRoom).not.toBeNull()
+    fireEvent.click(within(cutoffRoom!).getByRole('button', { name: /Thao tác khác tại/ }))
     const deleteBtns = screen.getAllByRole('button', { name: /Xóa phòng thi/i })
     expect(deleteBtns[0]).toBeDisabled()
     const cancelBtn = screen.getByRole('button', { name: /Hủy phòng thi/i })
@@ -1405,9 +1621,21 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
     // Switch group selector to Ca 2 -> Edit Room on editableRoom blocks cross-course < 15m turnaround and out-of-semester date
     fireEvent.click(screen.getByRole('button', { name: 'Ca thi cần xem' }))
     fireEvent.click(await screen.findByRole('option', { name: 'Ca 2' }))
-    const editBtn = await screen.findByRole('button', { name: 'Chỉnh sửa phòng và lịch' })
-    fireEvent.click(editBtn)
+    const editButtons = await screen.findAllByRole('button', { name: 'Chỉnh sửa phòng và lịch' })
+    fireEvent.click(editButtons[0])
     const editDialog = await screen.findByRole('dialog', { name: /Chỉnh sửa phòng và lịch/i })
+    const currentEndValue = (within(editDialog).getByLabelText(/^Kết thúc/i) as HTMLInputElement).value
+    const extendedEndDate = new Date(currentEndValue)
+    extendedEndDate.setMinutes(extendedEndDate.getMinutes() + 30)
+    const extendedEndValue = toDateTimeLocalValue(extendedEndDate.toISOString())
+    fireEvent.change(within(editDialog).getByLabelText(/^Kết thúc/i), {
+      target: { value: extendedEndValue },
+    })
+    expect(
+      await within(editDialog).findByText(
+        'Gia hạn giờ kết thúc sẽ đồng bộ cho 2 phòng cùng ca (Phòng 202, Phòng 204). Hệ thống sẽ kiểm tra lịch của từng phòng trước khi lưu.',
+      ),
+    ).toBeInTheDocument()
 
     fireEvent.click(within(editDialog).getByRole('button', { name: 'Phòng thi' }))
     fireEvent.click(await screen.findByRole('option', { name: /Phòng 101/ }))

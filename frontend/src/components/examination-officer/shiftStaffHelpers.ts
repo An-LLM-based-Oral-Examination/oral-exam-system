@@ -3,6 +3,7 @@ import { officialExamService } from '@/services/officialExam.service'
 import type { BusyScheduleShift, ExamAttemptType, ExamShift } from '@/types/officialExam.types'
 import { DEFAULT_SHIFT_KIOSK_POLICY, type ShiftKioskPolicy } from './shiftKioskPolicy'
 import { DEFAULT_SHIFT_CAPACITY } from '@/lib/shiftCapacity'
+import { getShiftNumber } from './shiftGroups'
 
 export interface CreateShiftRoomRow {
   id: string
@@ -54,6 +55,27 @@ export function computeDurationMinutes(startTime: string, endTime: string): numb
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return null
   const diffMinutes = Math.round((end.getTime() - start.getTime()) / 60_000)
   return diffMinutes > 0 ? diffMinutes : null
+}
+
+export function getBlueprintDurationError(
+  startTime: string,
+  endTime: string,
+  requiredDurationMinutes?: number | null,
+): string | null {
+  if (
+    typeof requiredDurationMinutes !== 'number' ||
+    !Number.isFinite(requiredDurationMinutes) ||
+    requiredDurationMinutes <= 0
+  ) {
+    return null
+  }
+  const startMs = new Date(startTime).getTime()
+  const endMs = new Date(endTime).getTime()
+  if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) return null
+  const actualDurationMinutes = Math.floor((endMs - startMs) / 60_000)
+  const requiredDuration = Math.ceil(requiredDurationMinutes)
+  if (actualDurationMinutes >= requiredDuration) return null
+  return `Thời lượng ca thi (${actualDurationMinutes} phút) ngắn hơn Khung đề đã gắn (${requiredDuration} phút). Hãy tăng thời lượng trước khi lưu.`
 }
 
 export function shiftEndPreservingDuration(
@@ -565,20 +587,13 @@ export function suggestNextShiftGroupName(
   )
   let maxNumber = 0
   const inspectName = (name?: string | null) => {
-    const match = /\bCa\s*(\d+)/i.exec(name ?? '')
-    if (match) {
-      const num = Number(match[1])
-      if (Number.isFinite(num) && num > maxNumber) maxNumber = num
-    }
+    maxNumber = Math.max(maxNumber, getShiftNumber(name) ?? 0)
   }
   for (const shift of activeShifts) {
     inspectName(shift.shiftName)
   }
   for (const name of extraNames) {
     inspectName(name)
-  }
-  if (maxNumber > 0) {
-    return `Ca ${maxNumber + 1}`
   }
   const distinctWindows = new Set<string>()
   for (const shift of activeShifts) {
@@ -588,7 +603,7 @@ export function suggestNextShiftGroupName(
       distinctWindows.add(`${Date.parse(start) || start}/${Date.parse(end) || end}`)
     }
   }
-  const nextNumber = Math.max(distinctWindows.size, extraNames.filter((n) => n.trim().length > 0).length) + 1
+  const nextNumber = Math.max(maxNumber, distinctWindows.size, extraNames.filter((n) => n.trim().length > 0).length) + 1
   return `Ca ${nextNumber}`
 }
 
@@ -647,6 +662,15 @@ export interface ShiftGroupContainer {
   assignedStudents: number
   hasPreOpenRoom: boolean
   preOpenRoomIds: string[]
+}
+
+/** Phòng còn sửa được danh sách: chưa mở đề và chưa tới giờ bắt đầu (cùng luật khóa với máy chủ). */
+export function isPreOpenShift(shift: ExamShift, nowMs: number): boolean {
+  return (
+    (shift.status ?? '').trim().toLowerCase() === 'scheduled' &&
+    !shift.isExamPublished &&
+    Date.parse(shift.startTime) > nowMs
+  )
 }
 
 export function groupShiftsIntoShiftGroups(shifts: readonly ExamShift[]): ShiftGroupContainer[] {
@@ -863,6 +887,8 @@ export async function resolveShiftStaffPools(
         userId: member.userId,
         fullName: member.fullName,
         detail: member.detail || member.email || undefined,
+        teachingClassOverlapCount: member.teachingClassOverlapCount ?? 0,
+        hasTeachingClassOverlap: member.hasTeachingClassOverlap ?? false,
       }))
 
     const proctorById = new Map<string, ShiftStaffCandidate>()
@@ -873,6 +899,8 @@ export async function resolveShiftStaffPools(
         userId: member.userId,
         fullName: member.fullName,
         detail: member.detail || member.email || undefined,
+        teachingClassOverlapCount: member.teachingClassOverlapCount ?? 0,
+        hasTeachingClassOverlap: member.hasTeachingClassOverlap ?? false,
       })
     }
     for (const examiner of examiners) {

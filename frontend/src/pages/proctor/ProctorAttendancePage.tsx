@@ -518,7 +518,12 @@ export function ProctorAttendancePage() {
     return mergedAlerts.filter((alert) => alert.ticketId === selectedSeat.ticketId)
   }, [mergedAlerts, selectedSeat])
 
+  const attendanceRestriction = monitor?.isAttendanceLocked
+    ? 'Sổ điểm danh đã khóa.'
+    : monitor?.isAttendanceWindowOpen === false ? 'Chưa đến giờ điểm danh.' : ''
+
   const updateSeat = async (seat: ProctorSeatItem, present: boolean) => {
+    if (attendanceRestriction || (!present && seat.examStartedAt)) return
     if (!seat.ticketId || !canRecordAttendance || actionPendingRef.current || busy) return
     actionPendingRef.current = true
     setBusy(true)
@@ -534,6 +539,7 @@ export function ProctorAttendancePage() {
       await loadAttendanceFor(monitor?.shiftId || shiftId, { force: true })
     } catch (actionError) {
       toast.error(getErrorMessage(actionError))
+      void refreshAttendanceQuietly(shiftId)
     } finally {
       actionPendingRef.current = false
       setBusy(false)
@@ -699,6 +705,7 @@ export function ProctorAttendancePage() {
             seatStatusUpper === 'AUDITED' ||
             seatStatusUpper === 'PUBLISHED'
           const isSeatAttendanceLocked =
+            Boolean(attendanceRestriction) ||
             isShiftAttendanceClosed ||
             selectedSeat.isSuspended ||
             NON_EDITABLE_ATTENDANCE_STATUSES.has(seatStatusUpper)
@@ -713,7 +720,7 @@ export function ProctorAttendancePage() {
             !selectedSeat.deviceId &&
             !(selectedSeat.deviceUnlockCount && selectedSeat.deviceUnlockCount > 0) &&
             !selectedSeat.isSuspended &&
-            !isShiftAttendanceClosed,
+            !attendanceRestriction && !isShiftAttendanceClosed,
           )
           const statusMeta = seatState(selectedSeat, recovery)
           const row = recovery?.tickets?.get(selectedSeat.ticketId ?? '')
@@ -883,9 +890,9 @@ export function ProctorAttendancePage() {
                     </div>
                     {isSeatAttendanceLocked ? (
                       <p className="rounded-xl border border-[#f2d091] bg-[#fff9eb] px-2.5 py-2 text-xs font-semibold text-[#8c5a00]">
-                        {isShiftAttendanceClosed
+                        {attendanceRestriction || (isShiftAttendanceClosed
                           ? 'Ca thi đã kết thúc hoặc bị hủy — không thể cập nhật điểm danh.'
-                          : 'Vé đã nộp/khóa — không thể điểm danh.'}
+                          : 'Vé đã nộp/khóa — không thể điểm danh.')}
                       </p>
                     ) : null}
                   </div>
@@ -998,6 +1005,12 @@ export function ProctorAttendancePage() {
       >
         {monitor && <RoomStatusFilter items={filters} value={filter} onChange={setFilter} />}
       </RoomMonitorHeader>
+      {monitor?.attendanceOpensAtUtc && monitor.attendanceClosesAtUtc && (
+        <p role="status" className="rounded-xl border bg-white px-3 py-2 text-sm">
+          Điểm danh từ {formatClock(monitor.attendanceOpensAtUtc)} đến {formatClock(monitor.attendanceClosesAtUtc)}.
+          {attendanceRestriction && <strong> {attendanceRestriction}</strong>}
+        </p>
+      )}
       {pendingDisciplineTicketIds.size > 0 && (
         <p
           role="status"

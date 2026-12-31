@@ -24,6 +24,110 @@ describe('kiosk shift policy contract', () => {
   })
 })
 
+describe('CT-8 operational service contracts', () => {
+  beforeEach(() => vi.restoreAllMocks())
+
+  it('uses guarded unpublish, system-fault cancellation, FE retake, whole-session publish, and export endpoints', async () => {
+    const post = vi
+      .spyOn(apiClient, 'post')
+      .mockResolvedValueOnce({
+        data: {
+          success: true,
+          shiftId,
+          isExamPublished: false,
+          message: 'Đã thu hồi mở đề.',
+        },
+      } as never)
+      .mockResolvedValueOnce({
+        data: { success: true },
+      } as never)
+      .mockResolvedValueOnce({
+        data: {
+          sessionId,
+          publishedShiftCount: 2,
+          totalPublishedTickets: 18,
+          publishedAt: '2026-11-20T12:00:00.000Z',
+          sessionStatus: 'COMPLETED',
+          message: 'Đã công bố điểm toàn đợt.',
+        },
+      } as never)
+    const get = vi
+      .spyOn(apiClient, 'get')
+      .mockResolvedValueOnce({
+        data: {
+          reSessionId: sessionId,
+          feSessionId: 'fe-session-1',
+          feSessionTitle: 'PRN231 · FE',
+          candidates: [
+            {
+              studentId: 'student-1',
+              studentCode: 'SE170001',
+              fullName: 'Nguyen Van A',
+              email: 'student@example.edu.vn',
+              feScore: 3.5,
+              retakeReason: 'Absent',
+            },
+          ],
+        },
+      } as never)
+      .mockResolvedValueOnce({
+        data: new Blob(['xlsx']),
+        headers: {
+          'content-disposition': 'attachment; filename="session-grades.xlsx"',
+          'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        },
+      } as never)
+
+    await expect(officialExamService.unpublishShift(shiftId)).resolves.toMatchObject({
+      success: true,
+      shiftId,
+      isExamPublished: false,
+    })
+    await expect(officialExamService.getRetakeCandidatesFromFe(sessionId)).resolves.toMatchObject({
+      feSessionId: 'fe-session-1',
+      candidates: [{ studentId: 'student-1', feScore: 3.5, retakeReason: 'Absent' }],
+    })
+    const systemFaultReason = 'Sự cố hệ thống diện rộng làm phòng thi không thể tiếp tục.'
+    await expect(officialExamService.cancelShiftForSystemFault(shiftId, systemFaultReason)).resolves.toBeUndefined()
+    await expect(officialExamService.publishSessionGrades(sessionId)).resolves.toMatchObject({
+      sessionId,
+      publishedShiftCount: 2,
+      totalPublishedTickets: 18,
+    })
+    await expect(officialExamService.exportSessionExcel(sessionId)).resolves.toMatchObject({
+      fileName: `official-exam-session-${sessionId}.xlsx`,
+      contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    })
+
+    expect(post).toHaveBeenNthCalledWith(1, `/official-exams/shifts/${shiftId}/unpublish`)
+    expect(post).toHaveBeenNthCalledWith(
+      2,
+      `/official-exams/shifts/${shiftId}/cancel-system-fault`,
+      { reason: systemFaultReason },
+      { timeout: 90_000 },
+    )
+    expect(post).toHaveBeenNthCalledWith(
+      3,
+      `/official-exams/sessions/${sessionId}/publish-grades`,
+      undefined,
+      { timeout: 120_000 },
+    )
+    expect(get).toHaveBeenNthCalledWith(
+      1,
+      `/official-exams/sessions/${sessionId}/retake-candidates-from-fe`,
+      undefined,
+    )
+    expect(get).toHaveBeenNthCalledWith(
+      2,
+      `/official-exams/sessions/${sessionId}/export-excel`,
+      {
+        responseType: 'blob',
+        timeout: 120_000,
+      },
+    )
+  })
+})
+
 const sessionPayload = {
   id: sessionId,
   courseId: '00000000-0000-4000-8000-000000000023',
@@ -94,6 +198,25 @@ describe('officialExamService MF-04 contract', () => {
     })
   })
 
+  it('preserves backend operational stage and SLA data for the session header', async () => {
+    vi.spyOn(apiClient, 'get').mockResolvedValueOnce({
+      data: [{
+        ...sessionPayload,
+        operationalStage: 'AWAITING_AUDIT',
+        pendingHours: 49.5,
+        isOverdueSla: true,
+      }],
+    } as never)
+
+    await expect(officialExamService.getSessions()).resolves.toMatchObject([
+      {
+        operationalStage: 'AWAITING_AUDIT',
+        pendingHours: 49.5,
+        isOverdueSla: true,
+      },
+    ])
+  })
+
   it('normalizes official sessions when examStructureId is null', async () => {
     vi.spyOn(apiClient, 'get').mockResolvedValue({
       data: [{ ...sessionPayload, examStructureId: null }],
@@ -101,6 +224,75 @@ describe('officialExamService MF-04 contract', () => {
 
     await expect(officialExamService.getSessions()).resolves.toMatchObject([
       { id: sessionId, examStructureId: null },
+    ])
+  })
+
+  it('preserves AI roleplay grading status and shift buffer warnings from the API', async () => {
+    vi.spyOn(apiClient, 'get')
+      .mockResolvedValueOnce({
+        data: [{ ...shiftPayload, bufferWarning: 'Nên bố trí thêm thời gian đệm.' }],
+      } as never)
+      .mockResolvedValueOnce({
+        data: [
+          {
+            ticketId,
+            studentCode: 'SE170001',
+            fullName: 'Nguyen Van A',
+            seatNumber: 1,
+            status: 'AI_GRADED',
+            isLocked: false,
+            mainSubmissions: [
+              {
+                submissionId: 'roleplay-main-1',
+                examQuestionId: 'roleplay-question-1',
+                orderIndex: 1,
+                archetypeCode: 'AI_ROLEPLAY',
+                gradingStatus: 'ai_graded',
+                followUpGenerationStatus: 'SKIPPED_SYSTEM_ERROR',
+                gradingFailureCode: 'AI_ROLEPLAY_ZERO_TURNS_REQUIRES_RESCHEDULE',
+              },
+            ],
+            followUpItems: [
+              {
+                submissionId: 'roleplay-followup-1',
+                parentSubmissionId: 'roleplay-main-1',
+                examQuestionId: 'roleplay-question-1',
+                followUpIndex: 1,
+                gradingStatus: 'pending',
+                followUpGenerationStatus: 'SKIPPED_SYSTEM_ERROR',
+                gradingFailureCode: 'AI_ROLEPLAY_ZERO_TURNS_REQUIRES_RESCHEDULE',
+                isSuspicious: true,
+                suspiciousReason: 'AI system interruption',
+              },
+            ],
+          },
+        ],
+      } as never)
+
+    await expect(officialExamService.getShifts()).resolves.toMatchObject([
+      { id: shiftId, bufferWarning: 'Nên bố trí thêm thời gian đệm.' },
+    ])
+    await expect(officialExamService.getAuditEvidence(shiftId)).resolves.toMatchObject([
+      {
+        ticketId,
+        mainSubmissions: [
+          {
+            gradingStatus: 'ai_graded',
+            followUpGenerationStatus: 'SKIPPED_SYSTEM_ERROR',
+            gradingFailureCode: 'AI_ROLEPLAY_ZERO_TURNS_REQUIRES_RESCHEDULE',
+          },
+        ],
+        followUpItems: [
+          {
+            submissionId: 'roleplay-followup-1',
+            gradingStatus: 'pending',
+            followUpGenerationStatus: 'SKIPPED_SYSTEM_ERROR',
+            gradingFailureCode: 'AI_ROLEPLAY_ZERO_TURNS_REQUIRES_RESCHEDULE',
+            isSuspicious: true,
+            suspiciousReason: 'AI system interruption',
+          },
+        ],
+      },
     ])
   })
 
@@ -123,6 +315,8 @@ describe('officialExamService MF-04 contract', () => {
           recommendedTotalRooms: 1,
           willRevokeTicketCount: 3,
           preservedTicketCount: 1,
+          unenrolledWarningCodes: ['SE170001'],
+          passedInFeCodes: ['SE170002'],
           rows: [],
           issues: [],
         },
@@ -145,6 +339,8 @@ describe('officialExamService MF-04 contract', () => {
     ).resolves.toMatchObject({
       willRevokeTicketCount: 3,
       preservedTicketCount: 1,
+      unenrolledWarningCodes: ['SE170001'],
+      passedInFeCodes: ['SE170002'],
     })
     await expect(
       officialExamService.commitCandidateImport(sessionId, file, 'REPLACE'),
@@ -781,6 +977,102 @@ describe('officialExamService MF-04 contract', () => {
       dataReconciliationConfirmed: false,
       requireDeviceChange: true,
     })
+
+    post.mockResolvedValueOnce({
+      data: {
+        ticketId,
+        shiftId,
+        studentCode: 'SE170001',
+        seatNumber: 4,
+        previousDeviceId: 'BYOD-OLD-123456789',
+        deviceUnlockCount: 5,
+        unlockedBy: 'eo-1',
+        unlockedAt: '2026-11-20T08:40:00.000Z',
+        reason: 'Máy cũ hỏng hoàn toàn, đã đổi máy dự phòng.',
+        deadDeviceReplaced: true,
+        freezeApplied: true,
+        reconciliation05ARequired: true,
+        recoveryIncidentId: 'incident-1',
+      },
+    } as never)
+
+    await expect(
+      officialExamService.unlockTicketDevice(
+        ticketId,
+        'Máy cũ hỏng hoàn toàn, đã đổi máy dự phòng.',
+        false,
+        true,
+        true,
+      ),
+    ).resolves.toMatchObject({
+      deadDeviceReplaced: true,
+      freezeApplied: true,
+      reconciliation05ARequired: true,
+      recoveryIncidentId: 'incident-1',
+    })
+    expect(post).toHaveBeenLastCalledWith(`/official-exams/tickets/${ticketId}/unlock-device`, {
+      reason: 'Máy cũ hỏng hoàn toàn, đã đổi máy dự phòng.',
+      dataReconciliationConfirmed: false,
+      requireDeviceChange: true,
+      forceDeadDeviceReplacement: true,
+    })
+  })
+
+  it('confirms audit without locking the ticket and forwards accepted pronunciation decisions', async () => {
+    const post = vi.spyOn(apiClient, 'post').mockResolvedValueOnce({
+      data: {
+        auditId: 'audit-1',
+        ticketId,
+        lecturerId: 'lecturer-1',
+        originalAiScore: 7.5,
+        auditedScore: 7.5,
+        overrideReason: '[CONFIRMED] Giám khảo đã kiểm tra và xác nhận kết quả hậu kiểm bài thi.',
+        ticketStatus: 'AUDITED',
+        isLocked: false,
+        auditedAt: '2026-11-20T09:45:00.000Z',
+      },
+    } as never)
+
+    await expect(
+      officialExamService.confirmTicketAudit(ticketId, {
+        acceptedPronunciationIds: ['pronunciation-1'],
+      }),
+    ).resolves.toMatchObject({ ticketId, ticketStatus: 'AUDITED', isLocked: false })
+    expect(post).toHaveBeenCalledWith(`/official-exams/tickets/${ticketId}/confirm-audit`, {
+      acceptedPronunciationIds: ['pronunciation-1'],
+    })
+  })
+
+  it('resolves 05-A reconciliation with an explicit decision and trimmed reason', async () => {
+    const post = vi.spyOn(apiClient, 'post').mockResolvedValueOnce({
+      data: {
+        ticketId,
+        shiftId,
+        resolutionDecision: 'FORCE_ZERO',
+        ticketStatus: 'AUDITED',
+        resolvedAuditCount: 2,
+        resolvedAtUtc: '2026-11-20T10:00:00.000Z',
+        reason: 'Đã xác minh thiếu bằng chứng do máy hỏng hoàn toàn.',
+      },
+    } as never)
+
+    await expect(
+      officialExamService.resolveTicketReconciliation(ticketId, {
+        resolutionDecision: 'FORCE_ZERO',
+        reason: '  Đã xác minh thiếu bằng chứng do máy hỏng hoàn toàn.  ',
+      }),
+    ).resolves.toMatchObject({
+      ticketId,
+      resolutionDecision: 'FORCE_ZERO',
+      resolvedAuditCount: 2,
+    })
+    expect(post).toHaveBeenCalledWith(
+      `/official-exams/tickets/${ticketId}/resolve-reconciliation`,
+      {
+        resolutionDecision: 'FORCE_ZERO',
+        reason: 'Đã xác minh thiếu bằng chứng do máy hỏng hoàn toàn.',
+      },
+    )
   })
 
   it('M4-6: does not fabricate feSession from existingSessionId when only reSession exists', async () => {
@@ -1003,6 +1295,9 @@ describe('officialExamService MF-04 contract', () => {
         examinerUserId: 'e1',
         examinerName: 'Examiner 1',
         examinerEmail: 'e1@fpt.edu.vn',
+        examinerTeachingOverlapCount: 2,
+        pendingHours: 49.5,
+        isOverdueSla: true,
         examOfficerName: 'EO 1',
         summary: {
           totalTickets: 1,
@@ -1020,6 +1315,7 @@ describe('officialExamService MF-04 contract', () => {
           canMarkAbsent: false,
           canFinalizeGrading: true,
           canPublishGrades: false,
+          pending05AReconciliationCount: 1,
         },
         students: [
           {
@@ -1043,6 +1339,7 @@ describe('officialExamService MF-04 contract', () => {
             overrideReason: null,
             submittedAt: '2026-11-20T09:00:00.000Z',
             gradesPublishedAt: null,
+            hasPending05AReconciliation: true,
           },
         ],
         recentAuditLogs: [
@@ -1107,6 +1404,11 @@ describe('officialExamService MF-04 contract', () => {
 
     const overview = await officialExamService.getShiftOverview(shiftId)
     expect(overview.summary.canReassignStaff).toBe(true)
+    expect(overview.summary.pending05AReconciliationCount).toBe(1)
+    expect(overview.students[0].hasPending05AReconciliation).toBe(true)
+    expect(overview.examinerTeachingOverlapCount).toBe(2)
+    expect(overview.pendingHours).toBe(49.5)
+    expect(overview.isOverdueSla).toBe(true)
     expect(overview.students[0].studentCode).toBe('SE170001')
     expect(overview.recentAuditLogs).toHaveLength(1)
     expect(get).toHaveBeenCalledWith(`/official-exams/shifts/${shiftId}/overview`)

@@ -5,6 +5,7 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { ExamCardsSkeleton } from '@/components/examination-officer/PortalVipPrimitives'
 import { StatusTabs } from '@/components/common/StatusTabs'
 import { eoUi } from '@/components/examination-officer/eoUi'
+import { OverdueSlaBadge } from '@/components/examination-officer/OverdueSlaBadge'
 import { stripVietnameseDiacritics } from '@/components/examination-officer/eoMotion'
 import { appealsService } from '@/services/appeals.service'
 import { classService } from '@/services/class.service'
@@ -17,6 +18,10 @@ import { pickCurrentSemester, sortSemestersNewestFirst } from '@/lib/semester'
 import { courseCodeTone } from '@/lib/courseCodeTone'
 import { userMessage } from '@/lib/userMessage'
 import { cn } from '@/lib/utils'
+import {
+  getAcademicProgramFilterOptions,
+  matchesAcademicProgram,
+} from '@/components/examination-officer/academicProgramFilters'
 import { groupAppealsByCourse, isCancelledAppeal, normalizeAppealStatus } from './eoAppealHelpers'
 
 type CourseStatusFilter = 'ALL' | 'ASSIGNMENT' | 'IN_GRADING' | 'LEGACY' | 'DONE'
@@ -74,6 +79,7 @@ function getAppealCounts(appeals: Appeal[]) {
 }
 
 function CourseCard({ group }: { group: ReturnType<typeof groupAppealsByCourse>['groups'][number] }) {
+  const overdueAppeals = group.appeals.filter((appeal) => appeal.isOverdueSla)
   const counts = getAppealCounts(group.appeals)
   const progress = counts.activeCount > 0 ? Math.round((counts.completed / counts.activeCount) * 100) : 0
   const badge =
@@ -116,6 +122,15 @@ function CourseCard({ group }: { group: ReturnType<typeof groupAppealsByCourse>[
         <h3 className="mt-3 line-clamp-2 min-h-[2.75rem] text-base leading-snug font-bold text-[#0F2854]">
           {group.courseName}
         </h3>
+        {overdueAppeals.length > 0 ? (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs font-semibold text-[#B8344B]">
+            <OverdueSlaBadge
+              isOverdue
+              pendingHours={Math.max(...overdueAppeals.map((appeal) => appeal.pendingHours ?? 48))}
+            />
+            <span>{overdueAppeals.length} đơn</span>
+          </div>
+        ) : null}
         <div className="mt-auto pt-3">
           <p className="text-xs font-medium text-[#314D70]">
             {counts.activeCount === 0
@@ -153,6 +168,7 @@ export function ExaminationOfficerAppealCoursesPage() {
   const [semesters, setSemesters] = useState<SemesterOption[]>([])
   const [search, setSearch] = useState('')
   const [semesterFilter, setSemesterFilter] = useState('ALL')
+  const [academicProgramFilter, setAcademicProgramFilter] = useState('ALL')
   const userPickedSemesterRef = useRef(false)
   const [statusFilter, setStatusFilter] = useState<CourseStatusFilter>('ALL')
   const [showUnmatchedDetails, setShowUnmatchedDetails] = useState(false)
@@ -213,7 +229,20 @@ export function ExaminationOfficerAppealCoursesPage() {
     }
   }, [load])
 
-  const grouped = useMemo(() => groupAppealsByCourse(appeals, sessions, semesters), [appeals, sessions, semesters])
+  const academicProgramOptions = useMemo(
+    () => getAcademicProgramFilterOptions(appeals),
+    [appeals],
+  )
+
+  const programScopedAppeals = useMemo(
+    () => appeals.filter((appeal) => matchesAcademicProgram(appeal, academicProgramFilter)),
+    [academicProgramFilter, appeals],
+  )
+
+  const grouped = useMemo(
+    () => groupAppealsByCourse(programScopedAppeals, sessions, semesters),
+    [programScopedAppeals, sessions, semesters],
+  )
 
   const semesterScopedGroups = useMemo(
     () =>
@@ -439,6 +468,22 @@ export function ExaminationOfficerAppealCoursesPage() {
               wrapOptions
               buttonClassName={eoUi.filterButton}
             />
+            {academicProgramOptions.length > 1 ? (
+              <FilterDropMenu
+                label="Lọc theo ngành"
+                value={academicProgramFilter}
+                options={academicProgramOptions}
+                onChange={(nextProgramId) => {
+                  setAcademicProgramFilter(nextProgramId)
+                  setStatusFilter('ALL')
+                }}
+                className="w-full shrink-0 sm:w-60"
+                matchTriggerWidth
+                followTrigger
+                wrapOptions
+                buttonClassName={eoUi.filterButton}
+              />
+            ) : null}
           </div>
         </div>
         <div className="space-y-2 border-b border-[#CBD8E6] bg-white px-4 py-3 sm:px-5">

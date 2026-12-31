@@ -134,7 +134,7 @@ export function WordReadingReview({
             !word.pronunciationAssessment?.words?.some(
               (w) =>
                 w.suspectedMissingEnding ||
-                w.accuracyScore < (word.clozeFullCreditAccuracyThreshold ?? 70) ||
+                (w.accuracyScore != null && w.accuracyScore < (word.clozeFullCreditAccuracyThreshold ?? 70)) ||
                 ['omission', 'mispronunciation'].includes(w.errorType?.toLowerCase() ?? ''),
             )
           ) {

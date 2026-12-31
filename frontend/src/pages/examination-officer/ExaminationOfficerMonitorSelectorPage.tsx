@@ -24,6 +24,10 @@ import {
 } from '@/components/examination-officer/eoFormatters'
 import { ExamCardsSkeleton } from '@/components/examination-officer/PortalVipPrimitives'
 import { userMessage } from '@/lib/userMessage'
+import {
+  getAcademicProgramFilterOptions,
+  matchesAcademicProgram,
+} from '@/components/examination-officer/academicProgramFilters'
 
 const SELECTOR_PAGE_SIZE = 12
 
@@ -100,6 +104,7 @@ function RoomSelector() {
   const [semesterFallbackNotice, setSemesterFallbackNotice] = useState('')
   const [shifts, setShifts] = useState<ExamShift[]>([])
   const [sessions, setSessions] = useState<OfficialExamSession[]>([])
+  const academicProgramFilter = searchParams.get('program')?.trim() || 'ALL'
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<MonitorTabValue>('ALL')
   const [pageNumber, setPageNumber] = useState(1)
@@ -256,12 +261,28 @@ function RoomSelector() {
     return shifts.filter((shift) => shiftMatchesSemester(shift, activeSemester, sessionsById))
   }, [activeSemester, sessionsById, shifts])
 
+  const academicProgramOptions = useMemo(
+    () => getAcademicProgramFilterOptions(sessions),
+    [sessions],
+  )
+
+  const programScopedShifts = useMemo(
+    () =>
+      semesterScopedShifts.filter((shift) => {
+        const session = sessionsById.get(shift.sessionId)
+        return session
+          ? matchesAcademicProgram(session, academicProgramFilter)
+          : academicProgramFilter === 'ALL'
+      }),
+    [academicProgramFilter, semesterScopedShifts, sessionsById],
+  )
+
   const tabCounts = useMemo(() => {
     let inProgress = 0
     let scheduled = 0
     let completed = 0
     let cancelled = 0
-    for (const shift of semesterScopedShifts) {
+    for (const shift of programScopedShifts) {
       const status = shift.status.trim().toLowerCase()
       if (status === 'in_progress') inProgress += 1
       else if (status === 'scheduled') scheduled += 1
@@ -273,13 +294,13 @@ function RoomSelector() {
       scheduled,
       completed,
       cancelled,
-      all: semesterScopedShifts.length,
+      all: programScopedShifts.length,
     }
-  }, [semesterScopedShifts])
+  }, [programScopedShifts])
 
   const filteredShifts = useMemo(() => {
     const term = search.trim().toLowerCase()
-    const matched = semesterScopedShifts.filter((shift) => {
+    const matched = programScopedShifts.filter((shift) => {
       const sessionTitle = sessionsById.get(shift.sessionId)?.title ?? ''
       const matchesStatus =
         statusFilter === 'ALL' || shift.status.trim().toLowerCase() === statusFilter
@@ -312,7 +333,7 @@ function RoomSelector() {
       }
       return startB - startA
     })
-  }, [referenceNowMs, search, semesterScopedShifts, sessionsById, statusFilter])
+  }, [programScopedShifts, referenceNowMs, search, sessionsById, statusFilter])
 
   const pageCount = Math.max(1, Math.ceil(filteredShifts.length / SELECTOR_PAGE_SIZE))
   const safePageNumber = Math.min(pageNumber, pageCount)
@@ -334,6 +355,19 @@ function RoomSelector() {
       (previous) => {
         const next = new URLSearchParams(previous)
         next.set('semester', nextSemesterId)
+        return next
+      },
+      { replace: true },
+    )
+  }
+
+  const handleAcademicProgramChange = (nextProgramId: string) => {
+    setPageNumber(1)
+    setSearchParams(
+      (previous) => {
+        const next = new URLSearchParams(previous)
+        if (nextProgramId === 'ALL') next.delete('program')
+        else next.set('program', nextProgramId)
         return next
       },
       { replace: true },
@@ -376,6 +410,19 @@ function RoomSelector() {
                 options={semesterOptions}
                 onChange={handleSemesterChange}
                 className="w-full shrink-0 sm:w-56"
+                matchTriggerWidth
+                followTrigger
+                wrapOptions
+                buttonClassName={eoUi.filterButton}
+              />
+            ) : null}
+            {academicProgramOptions.length > 1 ? (
+              <FilterDropMenu
+                label="Lọc theo ngành"
+                value={academicProgramFilter}
+                options={academicProgramOptions}
+                onChange={handleAcademicProgramChange}
+                className="w-full shrink-0 sm:w-60"
                 matchTriggerWidth
                 followTrigger
                 wrapOptions
@@ -468,7 +515,7 @@ function RoomSelector() {
         ) : null}
 
         <div
-          key={`${statusFilter}-${semesterFilter}-${safePageNumber}`}
+          key={`${statusFilter}-${semesterFilter}-${academicProgramFilter}-${safePageNumber}`}
           className={cn(eoUi.cardGridWell, 'grid gap-3.5 md:grid-cols-2 xl:grid-cols-3')}
         >
           {loading && shifts.length === 0 ? (

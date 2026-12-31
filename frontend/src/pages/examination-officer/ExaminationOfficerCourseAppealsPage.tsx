@@ -6,6 +6,7 @@ import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { StatusTabs } from '@/components/common/StatusTabs'
 import { toast } from '@/components/common/toastStore'
 import { eoUi } from '@/components/examination-officer/eoUi'
+import { OverdueSlaBadge } from '@/components/examination-officer/OverdueSlaBadge'
 import { appealsService } from '@/services/appeals.service'
 import { classService } from '@/services/class.service'
 import { officialExamService } from '@/services/officialExam.service'
@@ -925,6 +926,7 @@ export function ExaminationOfficerCourseAppealsPage() {
                     <div role="cell" className="min-w-0">
                       <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-[#526D8F] xl:hidden">Trạng thái</p>
                       <span className={appealStatusLabel(appeal).className}>{appealStatusLabel(appeal).text}</span>
+                      <OverdueSlaBadge isOverdue={appeal.isOverdueSla} pendingHours={appeal.pendingHours} className="mt-1.5" />
                     </div>
                     <div role="cell" className="flex min-w-0 flex-col gap-2">
                       <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-[#526D8F] xl:hidden">Giảng viên chấm lại</p>

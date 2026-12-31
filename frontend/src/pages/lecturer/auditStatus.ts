@@ -208,6 +208,20 @@ export function hasCompleteScore(candidate: AuditEvidenceItem) {
   return candidate.finalScore !== null || candidate.aiScore !== null
 }
 
+/**
+ * Vé đã được giám khảo xác nhận hậu kiểm. Từ KT-14, "Lưu xác nhận hậu kiểm" không khóa vé nên
+ * `isManuallyReviewed` (chỉ tính vé khóa lẻ) vẫn là false; nhận biết qua nhãn [CONFIRMED].
+ * Sửa điểm lại sẽ thay nhãn này, nên vé cần được lưu xác nhận lần nữa.
+ */
+export function isReviewedCandidate(
+  candidate: Pick<AuditEvidenceItem, 'status' | 'isLocked' | 'isManuallyReviewed' | 'overrideReason'>,
+): boolean {
+  return Boolean(candidate.isManuallyReviewed) || (
+    (candidate.isLocked || candidate.status.trim().toUpperCase() === 'AUDITED') &&
+    /^\s*\[CONFIRMED\]/i.test(candidate.overrideReason ?? '')
+  )
+}
+
 export function isPendingEvaluation(candidate: AuditEvidenceItem) {
   if (isSuspendedCandidate(candidate) || isAbsentOverrideReason(candidate.overrideReason)) {
     return false
@@ -265,7 +279,7 @@ export function reviewGroup(candidate: AuditEvidenceItem, shiftEnded: boolean, p
   if (isSuspendedCandidate(candidate) || isAbsentCandidate(candidate, shiftEnded)) return null
   if (!isKioskAutoLocked(candidate) && !candidate.hasNoAnswers && !candidate.submissionId && !candidate.mainSubmissions?.length) return null
   if (!published && !candidate.isLocked && pendingPronunciationCount(candidate)) return 'attention'
-  if (candidate.isManuallyReviewed) return 'reviewed'
+  if (isReviewedCandidate(candidate)) return 'reviewed'
   // Saving the last word must keep this ticket in the drawer until the lecturer locks it,
   // unless Azure PA auto-approved all Cloze items cleanly without any manual edits.
   const clozedSubs = (candidate.mainSubmissions ?? []).filter(

@@ -63,13 +63,14 @@ function UnlockDeviceDialogContent({
   )
   const [reason, setReason] = useState('')
   const [reconciliationConfirmed, setReconciliationConfirmed] = useState(false)
+  const [deadDeviceReplacementConfirmed, setDeadDeviceReplacementConfirmed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const pendingRef = useRef(false)
 
   const trimmedLength = reason.trim().length
-  const isLengthInvalid =
-    trimmedLength < MIN_UNLOCK_REASON_LENGTH || trimmedLength > MAX_UNLOCK_REASON_LENGTH
+  const minimumReasonLength = deadDeviceReplacementConfirmed ? 15 : MIN_UNLOCK_REASON_LENGTH
+  const isLengthInvalid = trimmedLength < minimumReasonLength || trimmedLength > MAX_UNLOCK_REASON_LENGTH
   const requiresReconciliation = Boolean(
     target.hasStartedExam || target.examStartedAt?.trim(),
   )
@@ -80,6 +81,7 @@ function UnlockDeviceDialogContent({
     setRequireDeviceChange(resolveDefaultRequireDeviceChange(target))
     setReason('')
     setReconciliationConfirmed(false)
+    setDeadDeviceReplacementConfirmed(false)
     setError('')
     onClose()
   }
@@ -88,8 +90,8 @@ function UnlockDeviceDialogContent({
     event.preventDefault()
     if (pendingRef.current || busy) return
     const trimmed = reason.trim()
-    if (trimmed.length < MIN_UNLOCK_REASON_LENGTH) {
-      setError(`Lý do mở khóa thiết bị cần ít nhất ${MIN_UNLOCK_REASON_LENGTH} ký tự.`)
+    if (trimmed.length < minimumReasonLength) {
+      setError(`Lý do mở khóa thiết bị cần ít nhất ${minimumReasonLength} ký tự.`)
       return
     }
     if (trimmed.length > MAX_UNLOCK_REASON_LENGTH) {
@@ -105,17 +107,27 @@ function UnlockDeviceDialogContent({
     setBusy(true)
     setError('')
     try {
-      const result = await officialExamService.unlockTicketDevice(
+      const unlockRequest = [
         target.ticketId,
         trimmed,
         requiresReconciliation ? reconciliationConfirmed : false,
         requireDeviceChange,
-      )
-      toast.success(
+      ] as const
+      const result = deadDeviceReplacementConfirmed
+        ? await officialExamService.unlockTicketDevice(...unlockRequest, true)
+        : await officialExamService.unlockTicketDevice(...unlockRequest)
+      const effects = [
         `Đã mở khóa thiết bị cho ${result.studentCode || target.studentCode} (lần mở khóa #${result.deviceUnlockCount}).`,
-      )
+      ]
+      if (result.deadDeviceReplaced) effects.push('Đã ghi nhận thay máy cũ hỏng hoàn toàn.')
+      if (result.freezeApplied) effects.push('Đồng hồ thi đã được đóng băng theo sự cố.')
+      if (result.reconciliation05ARequired) {
+        effects.push('Hồ sơ 05-A cần được đối soát trước khi công bố điểm.')
+      }
+      toast.success(effects.join(' '))
       setReason('')
       setReconciliationConfirmed(false)
+      setDeadDeviceReplacementConfirmed(false)
       await Promise.resolve(onUnlocked(result))
       onClose()
     } catch (submitError) {
@@ -269,6 +281,31 @@ function UnlockDeviceDialogContent({
           </div>
         </fieldset>
 
+        {requireDeviceChange ? (
+          <label
+            htmlFor="unlock-device-dead-replacement"
+            className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950"
+          >
+            <input
+              id="unlock-device-dead-replacement"
+              type="checkbox"
+              checked={deadDeviceReplacementConfirmed}
+              disabled={busy}
+              onChange={(event) => {
+                setDeadDeviceReplacementConfirmed(event.target.checked)
+                if (error) setError('')
+              }}
+              className="mt-0.5 size-4 shrink-0 accent-[#1C4D8D]"
+            />
+            <span>
+              <strong className="block">Máy cũ hỏng hoàn toàn, không thể truy cập</strong>
+              <span className="mt-1 block leading-relaxed">
+                Chỉ xác nhận khi máy cũ đã chết nguồn và không thể đối chiếu trực tiếp. Hệ thống sẽ ghi nhận thay máy, áp dụng đóng băng theo sự cố và có thể yêu cầu đối soát hồ sơ 05-A trước khi công bố.
+              </span>
+            </span>
+          </label>
+        ) : null}
+
         {error ? (
           <div
             role="alert"
@@ -308,6 +345,9 @@ function UnlockDeviceDialogContent({
             aria-invalid={Boolean(error) && !isReconciliationError}
           />
         </label>
+        <p className="text-[11px] text-[#526D8F]">
+          Lý do cần tối thiểu {minimumReasonLength} ký tự.
+        </p>
 
         {requiresReconciliation ? (
           <div

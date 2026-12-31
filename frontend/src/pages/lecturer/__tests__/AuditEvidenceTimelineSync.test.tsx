@@ -131,12 +131,12 @@ describe('AuditEvidencePage Smart Evidence Timeline 2-way sync (Phase 2)', () =>
     fireEvent.click(await screen.findByRole('tab', { name: /^Tất cả.*1/ }))
     expect(await screen.findByText('Chờ hoàn tất')).toBeInTheDocument()
     expect(officialExamService.finalizeShiftGrading).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Hoàn tất hậu kiểm' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Hoàn tất & Khóa sổ toàn ca' }))
     const modal = await screen.findByRole('alertdialog')
-    fireEvent.click(within(modal).getByRole('button', { name: 'Hoàn tất hậu kiểm' }))
+    fireEvent.click(within(modal).getByRole('button', { name: 'Hoàn tất & Khóa sổ toàn ca' }))
     expect(await screen.findByText('Đã hoàn tất hậu kiểm')).toBeInTheDocument()
     expect(officialExamService.finalizeShiftGrading).toHaveBeenCalledExactlyOnceWith(shift.id)
-    expect(screen.queryByRole('button', { name: 'Hoàn tất hậu kiểm' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Hoàn tất & Khóa sổ toàn ca' })).toBeNull()
   })
 
   it('normalizes timelineMarkers safely and drops invalid entries', () => {

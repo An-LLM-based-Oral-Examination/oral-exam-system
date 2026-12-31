@@ -16,6 +16,7 @@ import type {
   NextPracticeQuestion,
   NextPracticeQuestionResponse,
   PracticeAnswerDetail,
+  PracticeAnswerMetadata,
   PracticeAnswerStatus,
   PracticeDifficulty,
   PracticeEvaluationDetail,
@@ -229,13 +230,42 @@ function assertGuid(value: string, fieldName: string): void {
   }
 }
 
-function assertAnswerText(value: string): void {
-  if (value.trim().length < 10) {
+function assertAnswerText(value: string, allowsShortAnswer = false): void {
+  if (value.trim().length < (allowsShortAnswer ? 1 : 10)) {
     throw {
       status: 400,
       title: 'Dữ liệu đầu vào không hợp lệ',
       detail: 'Bản transcript câu trả lời phải có ít nhất 10 ký tự.',
     }
+  }
+}
+
+/** Ý con và Điền khuyết (luôn gửi kèm inputModality) có thể chỉ gồm một từ. */
+function allowsShortAnswer(answer: PracticeAnswerMetadata): boolean {
+  return Boolean(answer.questionItemId || answer.inputModality)
+}
+
+function questionMetadata(candidate: JsonRecord) {
+  const items = field(candidate, 'items')
+  const detail = 'Dữ liệu loại câu hoặc câu hỏi con không hợp lệ.'
+  if (items != null && !Array.isArray(items)) return invalidApiResponse(detail)
+  if (!items && !field(candidate, 'archetypeCode') && !field(candidate, 'questionTypeId')) return {}
+  return {
+    questionTypeId: nullableGuid(candidate, 'questionTypeId', detail),
+    questionTypeCode: nullableString(candidate, 'questionTypeCode', detail),
+    questionTypeName: nullableString(candidate, 'questionTypeName', detail),
+    archetypeCode: nullableString(candidate, 'archetypeCode', detail),
+    audioPreviewUrl: nullableString(candidate, 'audioPreviewUrl', detail),
+    authoringConfigJson: nullableString(candidate, 'authoringConfigJson', detail),
+    items: (items ?? []).map((value: unknown) => {
+      const item = requireRecord(value, detail)
+      return {
+        id: requireGuid(item, 'id', detail),
+        orderIndex: requireInteger(item, 'orderIndex', detail),
+        promptText: requireString(item, 'promptText', detail),
+        internalWeight: requireNumber(item, 'internalWeight', detail),
+      }
+    }),
   }
 }
 
@@ -289,6 +319,7 @@ function normalizeQuestion(payload: unknown): PracticeQuestion {
   const bloomLevel = nullableString(candidate, 'bloomLevel', 'Mức Bloom câu hỏi không hợp lệ.')
   return {
     questionId: requireGuid(candidate, 'questionId', 'Câu hỏi luyện tập thiếu questionId hợp lệ.'),
+    ...questionMetadata(candidate),
     content: requireNonEmptyString(candidate, 'content', 'Câu hỏi luyện tập thiếu nội dung.'),
     imageUrl: nullableString(candidate, 'imageUrl', 'URL hình ảnh câu hỏi không hợp lệ.'),
     imageAlt: nullableStringFromKeys(
@@ -339,6 +370,7 @@ function normalizeNextQuestion(payload: unknown): NextPracticeQuestion {
 
   return {
     id: requireGuid(candidate, 'id', 'Câu hỏi tiếp theo thiếu id hợp lệ.'),
+    ...questionMetadata(candidate),
     content: requireNonEmptyString(candidate, 'content', 'Câu hỏi tiếp theo thiếu nội dung.'),
     imageUrl: nullableString(candidate, 'imageUrl', 'URL hình ảnh câu hỏi tiếp theo không hợp lệ.'),
     imageAlt: nullableStringFromKeys(
@@ -395,6 +427,11 @@ export function normalizePracticeAnswerDetail(payload: unknown): PracticeAnswerD
   return {
     answerId: requireGuid(candidate, 'answerId', 'Kết quả chấm thiếu answerId hợp lệ.'),
     questionId: requireGuid(candidate, 'questionId', 'Kết quả chấm thiếu questionId hợp lệ.'),
+    ...(field(candidate, 'questionItemId') != null && {
+      questionItemId: nullableGuid(candidate, 'questionItemId', 'Mã câu hỏi con không hợp lệ.'),
+    }),
+    ...(field(candidate, 'inputModality') === 'VOICE' && { inputModality: 'VOICE' as const }),
+    ...(field(candidate, 'inputModality') === 'TEXT' && { inputModality: 'TEXT' as const }),
     answerText: requireString(candidate, 'answerText', 'Kết quả chấm thiếu nội dung trả lời.'),
     isFollowUp: requireBoolean(candidate, 'isFollowUp', 'Cờ câu hỏi phụ không hợp lệ.'),
     parentAnswerId: nullableGuid(candidate, 'parentAnswerId', 'Mã câu trả lời cha không hợp lệ.'),
@@ -695,7 +732,7 @@ async function submitAnswer(
   assertGuid(payload.questionId, 'questionId')
   assertGuid(payload.studentId, 'studentId')
   if (payload.parentAnswerId) assertGuid(payload.parentAnswerId, 'parentAnswerId')
-  assertAnswerText(payload.answerText)
+  assertAnswerText(payload.answerText, allowsShortAnswer(payload))
 
   try {
     const response = await apiClient.post<unknown>(
@@ -722,7 +759,7 @@ async function submitBatch(sessionId: string, payload: SubmitPracticeBatchReques
     assertGuid(answer.questionId, 'questionId')
     if (answer.parentAnswerId) assertGuid(answer.parentAnswerId, 'parentAnswerId')
     if (answer.answerText.trim().length > 0) {
-      assertAnswerText(answer.answerText)
+      assertAnswerText(answer.answerText, allowsShortAnswer(answer))
     }
   }
 

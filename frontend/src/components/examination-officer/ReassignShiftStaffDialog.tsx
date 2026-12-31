@@ -105,6 +105,11 @@ function StaffField({
   const conflict = conflicts.get(value)
   const role = id === 'reassign-shift-proctor' ? 'Giám thị' : 'Giám khảo'
   const statusId = id + '-status'
+  const selectedCandidate = candidates.find((candidate) => candidate.userId === value)
+  const teachingClassOverlapCount = selectedCandidate?.teachingClassOverlapCount ?? 0
+  const hasTeachingClassOverlap = Boolean(
+    selectedCandidate?.hasTeachingClassOverlap || teachingClassOverlapCount > 0,
+  )
   return (
     <div className="grid min-w-0 items-start gap-x-4 gap-y-1 text-sm text-[#0F2854] sm:grid-cols-[11rem_minmax(0,1fr)]">
       <label htmlFor={id} className="min-w-0 font-semibold sm:pt-1">
@@ -130,7 +135,11 @@ function StaffField({
               label: `${candidate.fullName}${candidate.detail ? ` · ${candidate.detail}` : ''}`,
               description: conflicts.has(candidate.userId)
                 ? `Trùng lịch · ${conflicts.get(candidate.userId)}`
-                : 'Chưa ghi nhận trùng lịch',
+                : candidate.hasTeachingClassOverlap || (candidate.teachingClassOverlapCount ?? 0) > 0
+                  ? (candidate.teachingClassOverlapCount ?? 0) > 0
+                    ? `Đang dạy ${candidate.teachingClassOverlapCount} sinh viên trong phòng`
+                    : 'Đang dạy sinh viên trong phòng'
+                  : 'Chưa ghi nhận trùng lịch',
               disabled: candidate.userId === excludedId,
             })),
           ]}
@@ -141,10 +150,10 @@ function StaffField({
         <div
           id={statusId}
           aria-live="polite"
-          className="mt-1 flex h-9 min-w-0 items-center text-xs"
+          className="mt-1 min-h-9 min-w-0 space-y-1 text-xs"
         >
           {locked ? (
-            <span className="text-slate-600">
+            <span className="block pt-1 text-slate-600">
               Ca thi đã kết thúc: Giám thị coi thi được giữ cố định.
             </span>
           ) : conflict ? (
@@ -157,6 +166,16 @@ function StaffField({
                 {conflict.includes('cách <')
                   ? `Chưa đủ 15 phút chuyển ca · ${conflict}`
                   : `Đang bận ca khác cùng giờ · ${conflict}`}
+              </span>
+            </span>
+          ) : null}
+          {!locked && hasTeachingClassOverlap ? (
+            <span className="flex w-full items-center gap-1.5 rounded-lg bg-amber-50 px-2 py-1.5 text-amber-900">
+              <AlertTriangle className="size-3.5 shrink-0" />
+              <span>
+                {teachingClassOverlapCount > 0
+                  ? `Đang dạy ${teachingClassOverlapCount} sinh viên trong phòng này. Nên ưu tiên người chấm chéo lớp; vẫn có thể phân công.`
+                  : 'Đang dạy sinh viên trong phòng này. Nên ưu tiên người chấm chéo lớp; vẫn có thể phân công.'}
               </span>
             </span>
           ) : null}

@@ -94,6 +94,7 @@ vi.mock('@/services/officialExam.service', () => ({
     getAuditEvidence: vi.fn(),
     overrideScore: vi.fn(),
     lockTicket: vi.fn(),
+    confirmTicketAudit: vi.fn(),
     exportShiftExcel: vi.fn(),
     exportShiftPdf: vi.fn(),
   },
@@ -1068,12 +1069,13 @@ describe('MF-04 v4.1 — GV Authoring & Evidence Panel', () => {
     )
     fireEvent.click(await screen.findByRole('tab', { name: /Câu 1 · Ý 2/i }))
     expect(screen.queryByText(/Cần duyệt phát âm/)).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu xác nhận hậu kiểm' }))
     const warning = within(await screen.findByRole('alertdialog'))
-    expect(warning.getByText(/Vẫn còn 1 từ/)).toBeVisible()
-    expect(warning.getByRole('button', { name: 'Giữ điểm và xác nhận' })).toBeEnabled()
+    expect(warning.getByRole('heading').textContent).toMatch(/cần xác nhận/)
+    expect(warning.getByRole('button', { name: 'Lưu xác nhận hậu kiểm' })).toBeEnabled()
     fireEvent.click(warning.getByRole('button', { name: 'Kiểm tra lại' }))
     expect(officialExamService.lockTicket).not.toHaveBeenCalled()
+    expect(officialExamService.confirmTicketAudit).not.toHaveBeenCalled()
     const reason = 'Đã nghe và xác nhận phát âm từ weather.'
     fireEvent.change(screen.getByLabelText(/Lý do điều chỉnh/i), { target: { value: reason } })
     fireEvent.click(screen.getByRole('button', { name: /Lưu điểm hậu kiểm/i }))
