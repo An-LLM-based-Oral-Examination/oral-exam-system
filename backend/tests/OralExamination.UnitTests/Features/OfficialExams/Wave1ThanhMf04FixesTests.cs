@@ -825,7 +825,7 @@ public sealed class Wave1ThanhMf04FixesTests
         var head = new User { Id = Guid.NewGuid(), Email = "dh.p11@fpt.edu.vn", FullName = "DH", Role = UserRole.DepartmentHead, IsActive = true };
         var lec = new User { Id = Guid.NewGuid(), Email = "lec.p11@fpt.edu.vn", FullName = "Lec", Role = UserRole.Lecturer, IsActive = true };
         var officer = new User { Id = Guid.NewGuid(), Email = "eo.p11@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
-        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "FA26", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "FA26", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN", SemesterId = sem.Id, DepartmentHeadUserId = head.Id, IsActive = true };
         var clo = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "Desc", BloomLevel = BloomLevel.Apply, IsActive = true };
         var qt = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "ORAL", Name = "Oral", ArchetypeCode = QuestionArchetype.OralStandard, IsActive = true, CreatedBy = head.Id };
@@ -1658,7 +1658,7 @@ public sealed class Wave1ThanhMf04FixesTests
         var officer = new User { Id = Guid.NewGuid(), Email = "eo.rt2@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
         var head = new User { Id = Guid.NewGuid(), Email = "dh.rt2@fpt.edu.vn", FullName = "DH", Role = UserRole.DepartmentHead, IsActive = true };
         var lec = new User { Id = Guid.NewGuid(), Email = "lec.rt2@fpt.edu.vn", FullName = "Lec", Role = UserRole.Lecturer, IsActive = true };
-        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "FA26", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "FA26", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "SWD", SemesterId = sem.Id, DepartmentHeadUserId = head.Id, IsActive = true };
         var clo = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "Desc", BloomLevel = BloomLevel.Apply, IsActive = true };
         var qt = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "ORAL", Name = "Oral", IsActive = true, CreatedBy = head.Id };
@@ -1973,7 +1973,7 @@ public sealed class Wave1ThanhMf04FixesTests
         var officer = new User { Id = Guid.NewGuid(), Email = "eo.da1@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
         var head = new User { Id = Guid.NewGuid(), Email = "dh.da1@fpt.edu.vn", FullName = "DH", Role = UserRole.DepartmentHead, IsActive = true };
         var lec = new User { Id = Guid.NewGuid(), Email = "lec.da1@fpt.edu.vn", FullName = "Lec", Role = UserRole.Lecturer, IsActive = true };
-        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "FA26", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "FA26", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "SWD", SemesterId = sem.Id, DepartmentHeadUserId = head.Id, IsActive = true };
         var clo = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "Desc", BloomLevel = BloomLevel.Apply, IsActive = true };
         var qt = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "ORAL", Name = "Oral", IsActive = true, CreatedBy = head.Id };
@@ -2077,7 +2077,7 @@ public sealed class Wave1ThanhMf04FixesTests
         var officer = new User { Id = Guid.NewGuid(), Email = "eo.da2@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
         var head = new User { Id = Guid.NewGuid(), Email = "dh.da2@fpt.edu.vn", FullName = "DH", Role = UserRole.DepartmentHead, IsActive = true };
         var lec = new User { Id = Guid.NewGuid(), Email = "lec.da2@fpt.edu.vn", FullName = "Lec", Role = UserRole.Lecturer, IsActive = true };
-        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "FA26", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "FA26", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN", SemesterId = sem.Id, DepartmentHeadUserId = head.Id, IsActive = true };
         var clo = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "Desc", BloomLevel = BloomLevel.Apply, IsActive = true };
         var qt = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "ORAL", Name = "Oral", ArchetypeCode = QuestionArchetype.OralStandard, IsActive = true, CreatedBy = head.Id };

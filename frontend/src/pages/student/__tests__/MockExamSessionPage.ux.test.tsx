@@ -275,7 +275,9 @@ describe('MockExamSessionPage UX hardening (M3)', () => {
     expect(leaveDialog).toHaveAttribute('aria-modal', 'true')
     expect(leaveDialog.parentElement).toHaveClass('z-[60]')
     expect(screen.getByRole('button', { name: /^Tiếp tục thi$/i })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /^Rời phòng$/i }))
+    const confirmLeave = screen.getByRole('button', { name: /^Rời phòng$/i })
+    await waitFor(() => expect(confirmLeave).toBeEnabled())
+    fireEvent.click(confirmLeave)
 
     expect(await screen.findByText(/Phòng chờ thi thử/i)).toBeInTheDocument()
   })

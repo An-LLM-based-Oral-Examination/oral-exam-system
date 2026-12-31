@@ -1,3 +1,4 @@
+import { useEffectEvent } from 'react'
 import { ExamAccess } from '@/components/student/ExamAccess'
 import { useClassWritingDrafts } from '@/hooks/useClassWritingDrafts'
 import { ExamSubmissionProgress } from '@/components/student/ExamSubmissionProgress'
@@ -561,12 +562,18 @@ function SessionContent() {
     }
   }, [])
   const wordClips = useRef<Record<string, Blob>>({})
-  const isWordQuestion = (q: (typeof questions)[number]) => Boolean(q.items?.length && inferQuestionArchetype(q) === 'ORAL_CLOZE_READ_ALOUD')
+  const isWordQuestion = useCallback((q: (typeof questions)[number]) => Boolean(q.items?.length && inferQuestionArchetype(q) === 'ORAL_CLOZE_READ_ALOUD'), [])
   const words = useWordDrafts(positionKey, questions.some(isWordQuestion))
+  const { clips: restoredClips, remove: removeClip, ready: clipsReady, save: saveClip } = words
   const recorder = useAudioRecorder({ preserveFullTurnAudio: true, segmentDurationMs: questions[questionIndex] && isWordQuestion(questions[questionIndex]) ? 0 : 20_000, onSegment: handleRecorderSegment, monitorInputLevel: true })
   const transcriptAreaRef = useRef<HTMLTextAreaElement | null>(null)
   const settingsRef = useRef<HTMLDivElement | null>(null)
   const endedRef = useRef(false)
+  const [ended, setEnded] = useState(false)
+  const markEnded = useCallback((value: boolean) => {
+    endedRef.current = value
+    setEnded(value)
+  }, [])
   const shiftRef = useRef(shift)
   const startedAtRef = useRef(startedAt)
   const recorderRef = useRef(recorder)
@@ -640,10 +647,11 @@ function SessionContent() {
       : getTurnKey(question.questionId, currentTurn.followUpIndex)
     : ''
   const editKey = positionKey + ':edit:' + turnKey
+  const [clockMs, setClockMs] = useState(Date.now)
   const editUntil = readProgress<number>(editKey, 0)
   const transcriptLocked = (isClozeQuestion && isMultiItemOral) ||
     question?.examInputMode === 'VoiceOnly' ||
-    (question?.transcriptBufferSeconds != null && Date.now() >= editUntil)
+    (question?.transcriptBufferSeconds != null && clockMs >= editUntil)
   const draft = turnKey ? drafts[turnKey] ?? '' : ''
   const isLast = questionIndex >= questions.length - 1 || outsidePart(questionIndex + 1)
   const maxFollowUps =
@@ -681,10 +689,6 @@ function SessionContent() {
     setReRecording(false)
     setSelectedItemIdByQuestion(old => ({ ...old, [question.questionId]: sub.id }))
   }
-  async function stopForAnswer() {
-    const ok = await stopAndTranscribeRecording()
-    if (ok && wordMode && isMountedRef.current && !endedRef.current) await sendWord()
-  }
   async function sendWord() {
     if (!wordClips.current[turnKey] || submittedRef.current[turnKey]) return
     if (await submitCurrent() !== 'DONE') { words.markFailed(turnKey); return }
@@ -692,28 +696,28 @@ function SessionContent() {
     if (next) selectWord(next.order)
   }
   useEffect(() => {
-    if (hydrating || !words.ready) return
-    wordClips.current = { ...words.clips }
+    if (hydrating || !clipsReady) return
+    wordClips.current = { ...restoredClips }
     const restored = { ...draftsRef.current }
     let changed = false
     for (const q of questions.filter(isWordQuestion)) {
       for (const sub of q.items ?? []) {
         const key = getItemTurnKey(q.questionId, sub.id)
         if (submitted[key]) {
-          if (words.clips[key]) words.remove(key)
+          if (restoredClips[key]) removeClip(key)
           continue
         }
-        if (words.clips[key] && !restored[key]) {
+        if (restoredClips[key] && !restored[key]) {
           restored[key] = 'Đã ghi âm ô ' + sub.orderIndex
           changed = true
-        } else if (!words.clips[key] && restored[key]) {
+        } else if (!restoredClips[key] && restored[key]) {
           delete restored[key]
           changed = true
         }
       }
     }
     if (changed) { draftsRef.current = restored; setDrafts(restored) }
-  }, [hydrating, questions, submitted, words.clips, words.ready, words.remove])
+  }, [hydrating, isWordQuestion, questions, submitted, restoredClips, clipsReady, removeClip])
   const isInteractionLocked = !words.ready ||
     movingPart || partBusy || isRecordingNow || isStartingRecording || isTranscribing || busy || isHeldByLecturer
   const hasTranscript = Boolean(
@@ -755,6 +759,7 @@ function SessionContent() {
   useEffect(() => {
     if (!shift || hydrating) return
     const tick = () => {
+      setClockMs(Date.now())
       const anchor = clockAnchorRef.current
       const elapsedSeconds = Math.max(
         0,
@@ -866,7 +871,7 @@ function SessionContent() {
     }
 
     return pendingMainAnswers
-  }, [])
+  }, [isWordQuestion])
 
   const persistDrafts = useCallback(() => {
     if (!shift || endedRef.current) return
@@ -1056,8 +1061,7 @@ function SessionContent() {
     setAnswerError('')
     setSegmentWarning('')
 
-    let task: Promise<boolean> | null = null
-    task = (async (): Promise<boolean> => {
+    const task = (async (): Promise<boolean> => {
       let stopTimerId: number | undefined
       try {
         const stats = recorderRef.current.getCaptureStats?.()
@@ -1085,7 +1089,7 @@ function SessionContent() {
             return false
           }
           wordClips.current[targetTurnKey] = tailBlob
-          words.save(targetTurnKey, tailBlob)
+          saveClip(targetTurnKey, tailBlob)
           draftsRef.current = { ...draftsRef.current, [targetTurnKey]: 'Đã ghi âm ô ' + targetSubItem.orderIndex }
           setDrafts(draftsRef.current)
           setReRecording(false)
@@ -1143,9 +1147,6 @@ function SessionContent() {
         }
         return false
       } finally {
-        if (stopTranscribePromiseRef.current === task) {
-          stopTranscribePromiseRef.current = null
-        }
         recordingActionInFlightRef.current = false
         if (isMountedRef.current) {
           setIsTranscribing(false)
@@ -1154,8 +1155,12 @@ function SessionContent() {
     })()
 
     stopTranscribePromiseRef.current = task
+    const clearTask = () => {
+      if (stopTranscribePromiseRef.current === task) stopTranscribePromiseRef.current = null
+    }
+    void task.then(clearTask, clearTask)
     return task
-  }, [positionKey, transcribeAudioWithSegments])
+  }, [positionKey, saveClip, transcribeAudioWithSegments])
 
   const cancelActiveRecorder = useCallback(() => {
     recorderStartAttemptRef.current += 1
@@ -1196,6 +1201,11 @@ function SessionContent() {
   const applyParticipantHoldStateRef = useRef(applyParticipantHoldState)
 
   /** Dừng bản ghi đang chạy (hoặc chờ lượt bóc băng đang bay) trước khi gom bài nộp; lỗi STT không chặn nộp bài. */
+  async function stopForAnswer() {
+    const ok = await stopAndTranscribeRecording()
+    if (ok && wordMode && isMountedRef.current && !endedRef.current) await sendWord()
+  }
+
   const settleActiveRecordingBeforeSubmit = useCallback(async () => {
     if (stopTranscribePromiseRef.current) {
       try {
@@ -1488,7 +1498,7 @@ function SessionContent() {
       ) {
         if (remoteCloseHandledRef.current || endedRef.current) return
         remoteCloseHandledRef.current = true
-        endedRef.current = true
+        markEnded(true)
 
         const resolvedQuestions =
           resumeRes.questions.length > 0 ? resumeRes.questions : questionsRef.current
@@ -1737,6 +1747,7 @@ function SessionContent() {
       setHydrating(false)
     }
   }, [
+    markEnded,
     applyParticipantHoldState,
     flushPendingDraftsBestEffort,
     leaveWithMessage,
@@ -1797,7 +1808,7 @@ function SessionContent() {
   const endExam = useCallback(
     (message: string) => {
       if (!shift || endedRef.current) return
-      endedRef.current = true
+      markEnded(true)
       setBusy(true)
       void (async () => {
         const finishedOk = await submitExamForGrading()
@@ -1805,12 +1816,12 @@ function SessionContent() {
           leaveWithMessage(message, shift.id)
           return
         }
-        endedRef.current = false
+        markEnded(false)
         toast.error('Không nộp được bài lên máy chủ. Hãy thử nộp lại.')
         setBusy(false)
       })()
     },
-    [leaveWithMessage, shift, submitExamForGrading],
+    [markEnded, leaveWithMessage, shift, submitExamForGrading],
   )
   const endExamRef = useRef(endExam)
   const submitExamForGradingRef = useRef(submitExamForGrading)
@@ -2029,7 +2040,7 @@ function SessionContent() {
     if (blocker.state !== 'blocked' || !shift || leaveSubmitInFlightRef.current || endedRef.current) return
     leaveSubmitInFlightRef.current = true
     setLeaving(true)
-    endedRef.current = true
+    markEnded(true)
     void (async () => {
       const finishedOk = await submitExamForGradingRef.current()
       leaveSubmitInFlightRef.current = false
@@ -2046,7 +2057,7 @@ function SessionContent() {
         })
         return
       }
-      endedRef.current = false
+      markEnded(false)
       toast.error('Không nộp được bài lên máy chủ. Hãy ở lại phòng và thử nộp lại.')
       blocker.reset?.()
     })()
@@ -2078,7 +2089,7 @@ function SessionContent() {
     const leaveSuspended = () => {
       if (cancelled || remoteCloseHandledRef.current) return
       remoteCloseHandledRef.current = true
-      endedRef.current = true
+      markEnded(true)
       cancelActiveRecorder()
       clearInClassExamDrafts(shiftId)
       leaveWithMessage('Bạn đã bị đình chỉ trong ca kiểm tra này. Vui lòng liên hệ giảng viên.')
@@ -2098,7 +2109,7 @@ function SessionContent() {
           (latest.status === 'CLOSED' || latest.status === 'FINALIZED')
         ) {
           remoteCloseHandledRef.current = true
-          endedRef.current = true
+          markEnded(true)
           window.clearInterval(timer)
           shiftRef.current = latest
           setShift(latest)
@@ -2293,7 +2304,7 @@ function SessionContent() {
           })
       }
     }
-  }, [cancelActiveRecorder, flushPendingDraftsBestEffort, leaveWithMessage, shiftId])
+  }, [markEnded, cancelActiveRecorder, flushPendingDraftsBestEffort, leaveWithMessage, shiftId])
 
   useEffect(() => {
     if (!isRecordingNow) {
@@ -2330,6 +2341,7 @@ function SessionContent() {
     return () => window.removeEventListener('pointerdown', onPointerDown)
   }, [settingsOpen])
 
+  const stopFromKeyboard = useEffectEvent(stopForAnswer)
   useEffect(() => {
     if (!shift) return
     const onKeyDown = (event: KeyboardEvent) => {
@@ -2357,7 +2369,7 @@ function SessionContent() {
         return
       }
       if (isRecordingNow) {
-        void stopForAnswer()
+        void stopFromKeyboard()
         return
       }
       if (wordMode && !words.ready) return
@@ -2371,6 +2383,8 @@ function SessionContent() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [
     blocker.state,
+    wordMode,
+    words.ready,
     busy,
     confirmSubmit,
     hasTranscript,
@@ -2386,7 +2400,6 @@ function SessionContent() {
     shift,
     showFirstMic,
     startAnswerRecording,
-    stopForAnswer,
     submitted,
     turnKey,
   ])
@@ -2445,7 +2458,7 @@ function SessionContent() {
     setReRecording(false)
   }
 
-  const submitCurrent = async (): Promise<'DONE' | 'FOLLOW_UP_READY' | 'FAILED'> => {
+  async function submitCurrent(): Promise<'DONE' | 'FOLLOW_UP_READY' | 'FAILED'> {
     if (!shift || !question || submitted[turnKey]) return 'DONE'
     if (holdStateRef.current.isOnHold) return 'FAILED'
     cancelActiveRecorder()
@@ -2699,7 +2712,14 @@ function SessionContent() {
     endExam('Đã nộp bài. Điểm số và nhận xét sẽ hiển thị sau khi giảng viên chốt bảng điểm ca thi.')
   }
 
-  if (leaving || (busy && endedRef.current)) return <ExamSubmissionProgress inClass sending={sendingExam} />
+  function updateTextDraft(nextValue: string) {
+    if (isWritingQuestion) scheduleEssay(turnKey, nextValue)
+    const nextDrafts = { ...draftsRef.current, [turnKey]: nextValue }
+    draftsRef.current = nextDrafts
+    setDrafts(nextDrafts)
+  }
+
+  if (leaving || (busy && ended)) return <ExamSubmissionProgress inClass sending={sendingExam} />
 
   if (!shift || hydrating) {
     return (
@@ -3115,10 +3135,7 @@ function SessionContent() {
                           disabled={isHeldByLecturer || Boolean(submitted[turnKey]) || busy || partBusy || movingPart || leaving || secondsLeft <= 0}
                           onChange={(event) => {
                             const nextValue = event.target.value
-                            if (isWritingQuestion) scheduleEssay(turnKey, nextValue)
-                            const nextDrafts = { ...draftsRef.current, [turnKey]: nextValue }
-                            draftsRef.current = nextDrafts
-                            setDrafts(nextDrafts)
+                            updateTextDraft(nextValue)
                           }}
                           className="min-h-32 w-full grow resize-y rounded-xl border border-[#c1d7eb] bg-white px-3 py-2 text-base leading-relaxed text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30 disabled:opacity-60"
                         />

@@ -214,7 +214,7 @@ public class DuplicateQuestionAndExamSetTests
         public async Task Initialize(int quota = 1, int assignmentCount = 1)
         {
             Db.Users.AddRange(Head, Author, Officer);
-            var semester = new Semester { Code = "FA26", Name = "Fall", StartDate = new(2026,9,1), EndDate = new(2026,12,31) };
+            var semester = new Semester { Code = "FA26", Name = "Fall", StartDate = new(2026,9,1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)) };
             Db.Semesters.Add(semester);
             Course = new Course { Code = "PRN231", Name = "Development", SemesterId = semester.Id, DepartmentHeadUserId = Head.Id };
             Db.Courses.Add(Course);

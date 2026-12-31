@@ -631,8 +631,9 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
         }))
         .sort((left, right) => left.answeredAt.localeCompare(right.answeredAt))
     : []
-  const editExpired = (id: string) =>
-    Date.now() >= readProgress<number>('mock-edit:' + session.sessionId + ':' + id, Infinity)
+  const [clockMs, setClockMs] = useState(Date.now)
+  const editExpired = (id: string, at = clockMs) =>
+    at >= readProgress<number>('mock-edit:' + session.sessionId + ':' + id, Infinity)
   const mainLocked = reviewedFollowUps.some(answer => Boolean(answer.transcript.trim()))
   const isReviewingAnsweredMain =
     !activeFollowUp &&
@@ -1385,6 +1386,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
     },
     [
       configuredBufferSeconds,
+      session.sessionId,
       replacePlayback,
       session.courseCode,
       session.courseName,
@@ -1722,6 +1724,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
       const anchor = clockAnchorRef.current
       const perfElapsed = Math.max(0, Math.floor((getMockExamMonotonicNowMs() - anchor.perfMs) / 1000))
       const next = Math.max(0, anchor.remainingSeconds - perfElapsed)
+      setClockMs(Date.now())
       setSecondsLeft(next)
       if (next > 0 && next <= 60 && !urgentWarnedRef.current && !warningOpenRef.current) {
         urgentWarnedRef.current = true
@@ -2576,7 +2579,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                           aria-readonly={isVoiceOnly || mainLocked || editExpired(question.id)}
                           disabled={isRecording && isMicOpenForMain}
                           onChange={(event) => {
-                            if (isVoiceOnly || mainLocked || editExpired(question.id)) return
+                            if (isVoiceOnly || mainLocked || editExpired(question.id, Date.now())) return
                             fitTranscriptTextarea(event.currentTarget)
                             const value = event.target.value
                             setDrafts((current) => {
@@ -2674,7 +2677,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                                 aria-readonly={isVoiceOnly || editExpired(item.answerId)}
                                 disabled={isRecording && micOpen}
                                 onChange={(event) => {
-                                  if (isVoiceOnly || editExpired(item.answerId)) return
+                                  if (isVoiceOnly || editExpired(item.answerId, Date.now())) return
                                   fitTranscriptTextarea(event.currentTarget)
                                   const value = event.target.value
                                   setFollowUpDrafts((current) => {
@@ -2757,7 +2760,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                       aria-readonly={isVoiceOnly || editExpired(activeFollowUp.answerId)}
                       disabled={isRecording && isMicOpenForFollowUp(activeFollowUp.answerId)}
                       onChange={(event) => {
-                        if (isVoiceOnly || editExpired(activeFollowUp.answerId)) return
+                        if (isVoiceOnly || editExpired(activeFollowUp.answerId, Date.now())) return
                         fitTranscriptTextarea(event.currentTarget)
                         const value = event.target.value
                         const answerId = activeFollowUp.answerId

@@ -18,7 +18,7 @@ public sealed class ImportExamRosterCommandHandlerTests
         OralExamDbContext context, int handedOverSetCount)
     {
         var officer = new User { Email = "officer@import.test", FullName = "Officer", Role = UserRole.ExaminationOfficer, IsActive = true };
-        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Code = "IMP101", Name = "Import test course", Semester = semester };
         var structure = new ExamStructure { Course = course, Name = "Import structure", TotalQuestions = 1, CreatedBy = officer.Id };
         var session = new OfficialExamSession { Course = course, Semester = semester, ExamStructure = structure, Title = "Import session", ExamDate = new DateOnly(2026, 11, 15) };

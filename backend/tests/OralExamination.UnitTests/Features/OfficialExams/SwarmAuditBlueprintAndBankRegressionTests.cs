@@ -73,7 +73,7 @@ public sealed class SwarmAuditBlueprintAndBankRegressionTests
         var lecturer = new User { Id = Guid.NewGuid(), Email = "lec1@swarm.test", FullName = "Giảng viên 1", Role = UserRole.Lecturer, IsActive = true };
         var otherLecturer = new User { Id = Guid.NewGuid(), Email = "lec2@swarm.test", FullName = "Giảng viên 2", Role = UserRole.Lecturer, IsActive = true };
 
-        var sem1 = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var sem1 = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var sem2 = new Semester { Id = Guid.NewGuid(), Code = "SP27", Name = "Spring 2027", StartDate = new(2027, 1, 1), EndDate = new(2027, 4, 30), IsActive = true };
         var program = new AcademicProgram { Id = Guid.NewGuid(), Code = "SE", Name = "Software Engineering", DepartmentHeadUserId = head.Id };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "Software Architecture", SemesterId = sem1.Id, AcademicProgram = program, DepartmentHeadUserId = head.Id, IsActive = true };

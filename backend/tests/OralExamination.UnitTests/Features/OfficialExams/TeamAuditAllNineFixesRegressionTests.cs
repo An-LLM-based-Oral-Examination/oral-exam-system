@@ -132,7 +132,7 @@ public sealed class TeamAuditAllNineFixesRegressionTests
         await using var db = CreateDbContext();
         var officer = new User { Id = Guid.NewGuid(), Email = "eo@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
         var head = new User { Id = Guid.NewGuid(), Email = "head@fpt.edu.vn", FullName = "Head", Role = UserRole.DepartmentHead, IsActive = true };
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "ENT104", Name = "English", DepartmentHeadUserId = head.Id, IsActive = true };
         var structure = new ExamStructure
         {
@@ -252,7 +252,7 @@ public sealed class TeamAuditAllNineFixesRegressionTests
     {
         await using var db = CreateDbContext();
         var officer = new User { Id = Guid.NewGuid(), Email = "eo@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "NET", IsActive = true };
         var structure = new ExamStructure
         {

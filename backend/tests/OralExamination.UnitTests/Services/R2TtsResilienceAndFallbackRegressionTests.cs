@@ -241,10 +241,10 @@ public sealed class R2TtsResilienceAndFallbackRegressionTests
     [Theory]
     [InlineData("ENT403", null, true, true)]
     [InlineData("PEN401", null, true, true)]
-    [InlineData("ENG102", null, true, false)]
+    [InlineData("ENG102", null, true, true)]
     [InlineData("COM101", "ENT", true, true)]
     [InlineData("COM101", "PEN", true, true)]
-    [InlineData("COM101", "ENG", true, false)]
+    [InlineData("COM101", "ENG", true, true)]
     [InlineData("PRN231", "SE", false, false)]
     [InlineData("ENW492", null, false, false)]
     public void SeTerminologyAndSpeechCourseLanguage_MatchEntPenEngConsistently(

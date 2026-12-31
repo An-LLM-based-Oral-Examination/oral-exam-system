@@ -228,9 +228,12 @@ export function MockBlueprint({
   const [retry, setRetry] = useState(0)
   useEffect(() => {
     if (!open) return
-    setDraft(undefined)
-    setError('')
     const controller = new AbortController()
+    queueMicrotask(() => {
+      if (controller.signal.aborted) return
+      setDraft(undefined)
+      setError('')
+    })
     const signal = controller.signal
     Promise.all([
       api.get<Blueprint[]>('/exam-structures', {

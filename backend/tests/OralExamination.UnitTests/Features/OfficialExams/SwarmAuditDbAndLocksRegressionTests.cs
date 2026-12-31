@@ -585,7 +585,7 @@ public sealed class SwarmAuditDbAndLocksRegressionTests
         await using var db = CreateDb(withOneWayLock: false);
         var officer = new User { Id = Guid.NewGuid(), Email = "eo@imp.test", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
         var student = new User { Id = Guid.NewGuid(), Email = "sv@imp.test", FullName = "SV", StudentCode = "SE99101", Role = UserRole.Student, IsActive = true };
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN", SemesterId = semester.Id, IsActive = true };
         var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = officer.Id, Name = "45m BP", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 45, IsActive = true };
         var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = semester.Id, ExamStructureId = structure.Id, Title = "Import Duration", ExamDate = new(2026, 11, 20) };

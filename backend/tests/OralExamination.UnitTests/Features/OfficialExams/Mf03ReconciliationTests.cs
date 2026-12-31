@@ -83,7 +83,7 @@ public class Mf03ReconciliationTests
         var db = CreateDb();
         await using var _ = db;
         var head = new User { Id = Guid.NewGuid(), Email = "head@reconcile.local", FullName = "Department Head", Role = UserRole.DepartmentHead, IsActive = true };
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31) };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)) };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "Building Cross-Platform", SemesterId = semester.Id, DepartmentHeadUserId = head.Id, IsActive = true };
         var pinnedId = Guid.NewGuid();
         var oldBlueprint = new ExamStructure
@@ -154,10 +154,11 @@ public class Mf03ReconciliationTests
         var lecA = new User { Id = Guid.NewGuid(), Email = "leca@reconcile.local", FullName = "Giảng viên A", Role = UserRole.Lecturer, IsActive = true };
         var lecB = new User { Id = Guid.NewGuid(), Email = "lecb@reconcile.local", FullName = "Giảng viên B", Role = UserRole.Lecturer, IsActive = true };
         var officer = new User { Id = Guid.NewGuid(), Email = "officer@reconcile.local", FullName = "Khảo thí", Role = UserRole.ExaminationOfficer, IsActive = true };
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31) };
+        var examDay = DateTime.UtcNow.Date.AddDays(15);
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)) };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "Building Cross-Platform", SemesterId = semester.Id, DepartmentHeadUserId = head.Id, IsActive = true };
         var clo = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "Design REST API", BloomLevel = BloomLevel.Apply, IsActive = true };
-        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = semester.Id, Title = "Final FE", ExamDate = new DateOnly(2026, 12, 20), Status = "scheduled" };
+        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = semester.Id, Title = "Final FE", ExamDate = DateOnly.FromDateTime(examDay), Status = "scheduled" };
 
         db.Users.AddRange(head, lecA, lecB, officer);
         db.Semesters.Add(semester);
@@ -173,8 +174,8 @@ public class Mf03ReconciliationTests
             SessionId = session.Id,
             ShiftName = "Ca 1",
             RoomLab = "Lab 101",
-            StartTime = new DateTime(2026, 12, 20, 8, 0, 0, DateTimeKind.Utc),
-            EndTime = new DateTime(2026, 12, 20, 10, 0, 0, DateTimeKind.Utc),
+            StartTime = examDay.AddHours(8),
+            EndTime = examDay.AddHours(10),
             Status = ExamShiftWindow.Scheduled,
             MaxSeats = 24
         });

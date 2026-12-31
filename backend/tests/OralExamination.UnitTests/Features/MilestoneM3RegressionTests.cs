@@ -1177,7 +1177,7 @@ public sealed class MilestoneM3RegressionTests
         var lecB = new User { Id = Guid.NewGuid(), Email = "lecb-wiso@fpt.edu.vn", FullName = "Lec B", Role = UserRole.Lecturer, IsActive = true };
         var lecC = new User { Id = Guid.NewGuid(), Email = "lecc-wiso@fpt.edu.vn", FullName = "Lec C", Role = UserRole.Lecturer, IsActive = true };
         var lecD = new User { Id = Guid.NewGuid(), Email = "lecd-wiso@fpt.edu.vn", FullName = "Lec D", Role = UserRole.Lecturer, IsActive = true };
-        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var semPrev = new Semester { Id = Guid.NewGuid(), Code = "SU26", Name = "Summer 2026", StartDate = new DateOnly(2026, 5, 1), EndDate = new DateOnly(2026, 8, 31), IsActive = false };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN233", Name = "PRN Write Isolation", SemesterId = sem.Id, DepartmentHeadUserId = head.Id, IsActive = true };
         var clo = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "Desc", BloomLevel = BloomLevel.Apply, IsActive = true };

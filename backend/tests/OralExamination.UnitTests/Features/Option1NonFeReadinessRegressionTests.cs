@@ -68,7 +68,7 @@ public sealed class Option1NonFeReadinessRegressionTests
             Code = $"FA{Guid.NewGuid():N}"[..8],
             Name = "Fall 2026",
             StartDate = new DateOnly(2026, 9, 1),
-            EndDate = new DateOnly(2026, 12, 31),
+            EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)),
             IsActive = true
         };
         var course = new Course

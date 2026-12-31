@@ -505,7 +505,7 @@ public sealed class SwarmAuditScoringAndKioskRegressionTests
         var activeStudent = MakeUser(UserRole.Student, "sv-act", "SE188051", isActive: true);
         var inactiveStudent = MakeUser(UserRole.Student, "sv-inact", "SE188052", isActive: false);
 
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWP391", Name = "Capstone", Credits = 3, SemesterId = semester.Id, IsActive = true };
         var shortBlueprint = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = officer.Id, Name = "20m", StructureKind = ExamStructureKind.Official, DurationMinutes = 20, IsActive = true };
         var longBlueprint = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = officer.Id, Name = "45m", StructureKind = ExamStructureKind.Official, DurationMinutes = 45, IsActive = true };

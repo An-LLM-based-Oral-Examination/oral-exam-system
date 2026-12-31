@@ -1,3 +1,4 @@
+import { useEffectEvent } from 'react'
 import { mockRoomStyles } from '@/components/mock-exam/mockRoomStyles'
 import { readProgress, saveProgress } from '@/utils/examProgress'
 import { questionButtonClass } from '@/components/student/questionButtonClass'
@@ -216,7 +217,7 @@ export function EnglishMockRoom({ session, sections }: Props) {
   const [deadline, setDeadline] = useState(() => Date.now() + seconds * 1000)
   const [started, setStarted] = useState(seconds)
   const lock = useRef(false)
-  const auto = useRef(false)
+  const [auto, setAuto] = useState(false)
   const word = slot.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' && item
   const aid = answer.answerId
   // Each shared prompt has one question number and separate uploads per item.
@@ -240,10 +241,11 @@ export function EnglishMockRoom({ session, sections }: Props) {
     return warning ? [`Câu ${questionOf[index] + 1} · Writing · ${count}/${target} từ. ${warning}`] : []
   }) : []
   const text = drafts[aid] ?? saved[aid] ?? ''
+  const { clips: wordDrafts, remove: removeWord } = words
   const clips = { ...otherClips, ...words.clips }
   useEffect(() => {
-    for (const key of Object.keys(words.clips)) if (key in saved) words.remove(key)
-  }, [saved, words.clips, words.remove])
+    for (const key of Object.keys(wordDrafts)) if (key in saved) removeWord(key)
+  }, [saved, wordDrafts, removeWord])
   const wordTurns = turns.filter(t => word && t.slot.slotId === slot.slotId && t.item)
   const cells = wordTurns.map(t => {
     const key = t.answer.answerId
@@ -287,6 +289,9 @@ export function EnglishMockRoom({ session, sections }: Props) {
     return () => clearInterval(timer)
   }, [deadline, submission])
 
+  function jumpTo(target: number) {
+    return () => move(target)
+  }
   function move(next: number) {
     if (locked || next === index || !available(next)) return
     const writing = drafts[aid]?.trim()
@@ -348,11 +353,14 @@ export function EnglishMockRoom({ session, sections }: Props) {
     }
   }
 
+  const saveEssay = useEffectEvent(() => {
+    if (!lock.current) void send(turns[index]).catch(() => { /* Retain the draft for retry. */ })
+  })
   const essayDraft = writing ? drafts[aid] : undefined
   useEffect(() => {
     if (!essayDraft?.trim() || locked || submission) return
     const timer = window.setTimeout(() => {
-      if (!lock.current) void send(turns[index]).catch(() => { /* Retain the draft for retry. */ })
+      saveEssay()
     }, 1000)
     return () => window.clearTimeout(timer)
   }, [aid, essayDraft, locked, submission])
@@ -434,7 +442,7 @@ export function EnglishMockRoom({ session, sections }: Props) {
     }
     if (beforeLast && seconds > 0) {
       const remaining = await advancePart('mock', id, partNumber)
-      setDeadline(Date.now() + remaining * 1000)
+      setDeadline(() => Date.now() + remaining * 1000)
       setSeconds(remaining)
       const next = sections.find(p => remaining > (p.endsAtRemainingSeconds ?? 0))
       setIndex(turns.findIndex(t => t.part === next))
@@ -496,12 +504,12 @@ export function EnglishMockRoom({ session, sections }: Props) {
     setStarted(seconds)
   }
   useEffect(() => {
-    if (busy || submission || lock.current || auto.current) return
+    if (busy || submission || lock.current || auto) return
     if (seconds && !changing) return
     let cancelled = false
     queueMicrotask(() => {
       if (cancelled || lock.current) return
-      if (!seconds) auto.current = true
+      if (!seconds) setAuto(true)
       void run(timed ? closePart : () => finish())
     })
     return () => {
@@ -827,7 +835,7 @@ export function EnglishMockRoom({ session, sections }: Props) {
         {busy && <p role="status">Đang xử lý…</p>}
         <button
           className={ds.primaryButton + ' ml-auto'}
-          disabled={locked && (seconds > 0 || busy || !auto.current)}
+          disabled={locked && (seconds > 0 || busy || !auto)}
           onClick={() => setConfirm(true)}
         >
           <Send size={16} />
@@ -845,7 +853,7 @@ export function EnglishMockRoom({ session, sections }: Props) {
           items={review.map(q => ({
             number: q.number + 1, section: q.first.part.title,
             state: q.complete ? 'saved' : hasDraft(q) ? 'draft' : 'missing',
-            jump: !locked && available(q.target) ? () => move(q.target) : undefined,
+            jump: !locked && available(q.target) ? jumpTo(q.target) : undefined,
           }))}
           warnings={[
             ...writingWarnings,

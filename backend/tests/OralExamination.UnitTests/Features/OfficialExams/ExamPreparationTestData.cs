@@ -16,7 +16,7 @@ internal static class ExamPreparationTestData
         var semester = await db.Semesters.FirstOrDefaultAsync(x => x.Id == course.SemesterId);
         if (semester is null)
         {
-            semester = new Semester { Code = "FA26", Name = "Fall", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31) };
+            semester = new Semester { Code = "FA26", Name = "Fall", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)) };
             db.Semesters.Add(semester);
             course.SemesterId = semester.Id;
         }
