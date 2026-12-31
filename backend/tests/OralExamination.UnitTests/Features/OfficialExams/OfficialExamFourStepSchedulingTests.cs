@@ -423,7 +423,9 @@ public sealed class OfficialExamFourStepSchedulingTests
         var examiner5 = CreateUser(UserRole.Lecturer, "LEC", 5);
         var student = CreateUser(UserRole.Student, "SV", 1);
 
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31) };
+        var examDayUtc = DateTime.UtcNow.Date.AddDays(1);
+        var examDate = DateOnly.FromDateTime(examDayUtc);
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = examDate.AddDays(-30), EndDate = examDate.AddDays(30) };
         var course = new Course { Id = Guid.NewGuid(), Code = "DBI202", Name = "Databases", SemesterId = semester.Id, IsActive = true };
         var session = new OfficialExamSession
         {
@@ -431,7 +433,7 @@ public sealed class OfficialExamFourStepSchedulingTests
             CourseId = course.Id,
             SemesterId = semester.Id,
             Title = "Kỳ thi DBI202",
-            ExamDate = new DateOnly(2026, 12, 15),
+            ExamDate = examDate,
             Status = "scheduled"
         };
 
@@ -446,7 +448,7 @@ public sealed class OfficialExamFourStepSchedulingTests
         await context.SaveChangesAsync();
 
         var handler = new BatchOpenExamShiftsCommandHandler(context);
-        var shift1Start = DateTime.UtcNow.Date.AddDays(1).AddMinutes(30);
+        var shift1Start = examDayUtc.AddMinutes(30);
         var shift1End = shift1Start.AddHours(2);
 
         // 1. Vượt trần vật lý 40 ghế/phòng (mặc định 24, tối đa 40) -> 422
@@ -544,7 +546,9 @@ public sealed class OfficialExamFourStepSchedulingTests
     {
         await using var context = CreateContext();
         var officer = CreateUser(UserRole.ExaminationOfficer, "EO", 1);
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31) };
+        var examDayUtc = DateTime.UtcNow.Date.AddDays(1);
+        var examDate = DateOnly.FromDateTime(examDayUtc);
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = examDate.AddDays(-30), EndDate = examDate.AddDays(30) };
         var course = new Course { Id = Guid.NewGuid(), Code = "DBI202", Name = "Databases", SemesterId = semester.Id, IsActive = true };
         var cls = new Class
         {
@@ -562,7 +566,7 @@ public sealed class OfficialExamFourStepSchedulingTests
             CourseId = course.Id,
             SemesterId = semester.Id,
             Title = "Kỳ thi FA26 - DBI202",
-            ExamDate = new DateOnly(2026, 12, 15),
+            ExamDate = examDate,
             Status = "scheduled"
         };
 
@@ -590,7 +594,7 @@ public sealed class OfficialExamFourStepSchedulingTests
         initialEstimate.Value.RecommendedTotalRooms.Should().Be(6);
         initialEstimate.Value.RecommendedAdditionalRooms.Should().Be(6, "khi chưa mở phòng nào cần mở thêm 6 phòng cho 122 SV");
 
-        var s1Start = DateTime.UtcNow.Date.AddDays(1).AddMinutes(30);
+        var s1Start = examDayUtc.AddMinutes(30);
         var s1End = s1Start.AddHours(2);
         var s2Start = s1Start.AddHours(2).AddMinutes(30);
         var s2End = s2Start.AddHours(2);
