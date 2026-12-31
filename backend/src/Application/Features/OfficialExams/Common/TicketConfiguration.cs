@@ -4,6 +4,12 @@ namespace OralExamination.Application.Features.OfficialExams.Common;
 
 public static class TicketConfiguration
 {
+    // Scheduled tickets can carry the allocation timestamp in this non-nullable column.
+    public static DateTime? AttendanceTime(StudentExamTicket ticket) =>
+        ticket.Status == OralExamination.Domain.Enums.ExamTicketStatus.Scheduled ||
+        ticket.CheckedInAt == default || OfficialExamTicketScoreHelper.IsAbsent(ticket)
+            ? null : TicketSectionClockHelper.AsUtc(ticket.CheckedInAt);
+
     // The handed-over structure is versioned. A lobby may precede paper allocation.
     public static string? Version(StudentExamTicket ticket, ExamStructure? fallbackStructure = null)
     {

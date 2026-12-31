@@ -141,7 +141,7 @@ public sealed class ResolveTicketReconciliationCommandHandler(
                     var isShiftEndedOrPastGrace = string.Equals(ticket.Shift.Status, ExamShiftWindow.Completed, StringComparison.OrdinalIgnoreCase)
                         || (string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
                             && ticket.Shift.EndTime != default
-                            && nowUtc >= TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime).Add(ExamShiftWindow.SubmissionGracePeriod));
+                            && nowUtc > TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime).Add(ExamShiftWindow.SubmissionGracePeriod));
                     if (!isShiftEndedOrPastGrace
                         && string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
                     {
@@ -156,7 +156,9 @@ public sealed class ResolveTicketReconciliationCommandHandler(
                             || i.Status == "FORWARDED"
                             || i.Status == "APPROVED"
                             || i.Status == "UPLOAD_REJECTED"
-                            || i.Status == "LATE_ALLOWED"))
+                            || i.Status == "LATE_ALLOWED"
+                            || (i.Status == "RESOLVED" && i.ConsumedAt == null
+                                && (i.Kind == "SYNC_TIMEOUT" || i.Kind == "UPLOAD_PENDING"))))
                     .ToListAsync(ct);
                 foreach (var incident in danglingIncidents)
                 {
@@ -194,6 +196,8 @@ public sealed class ResolveTicketReconciliationCommandHandler(
                             nowUtc,
                             SlotCompletionReason.ExamSubmitted);
                         await RecordingPolicy.SealPendingAsync(context, ticket.Id, null, nowUtc, ct);
+                        if (ticket.Status == ExamTicketStatus.Submitted)
+                            await RoleplayGrading.OnSubmissionAsync(context, ticket.Submissions, nowUtc, ct);
                         if (!string.Equals(ticket.Status, ExamTicketStatus.Locked, StringComparison.Ordinal))
                         {
                             ticket.SubmittedAt ??= nowUtc;
@@ -238,8 +242,7 @@ public sealed class ResolveTicketReconciliationCommandHandler(
                             continue;
                         }
 
-                        var hasVerifiedAudio = sub.AudioVerifiedAt.HasValue
-                            && sub.AudioHashSha256 is { Length: 64 };
+                        var hasVerifiedAudio = OfficialExamReconciliation05AHelper.HasVerifiedAudio(sub);
                         var hasTextOrTranscript = !string.IsNullOrWhiteSpace(sub.WrittenAnswerText)
                             || !string.IsNullOrWhiteSpace(sub.TranscriptWhisper)
                             || !string.IsNullOrWhiteSpace(sub.InitialVoiceTranscript);
@@ -300,7 +303,7 @@ public sealed class ResolveTicketReconciliationCommandHandler(
                         }
                         else if (string.Equals(ticket.Status, ExamTicketStatus.Submitted, StringComparison.Ordinal)
                             && nonDraftAfterSettle.Count > 0
-                            && nonDraftAfterSettle.All(s =>
+                            && nonDraftAfterSettle.Where(OfficialExamTicketScoreHelper.IsScoreTarget).All(s =>
                                 (string.Equals(s.GradingStatus, "ai_graded", StringComparison.OrdinalIgnoreCase)
                                     || string.Equals(s.GradingStatus, "audited", StringComparison.OrdinalIgnoreCase))
                                 && (s.GradingJob is null || string.Equals(s.GradingJob.Status, "completed", StringComparison.OrdinalIgnoreCase))

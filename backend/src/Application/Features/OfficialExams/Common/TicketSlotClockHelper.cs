@@ -152,7 +152,8 @@ public static class TicketSlotClockHelper
     public static bool IsFollowUpAllowedBySlotClock(
         IEnumerable<TicketSlotState>? slotStates,
         Guid? slotId,
-        DateTime nowUtc)
+        DateTime nowUtc,
+        bool timeBasedRoleplay = false)
     {
         if (!slotId.HasValue || slotStates is null)
         {
@@ -177,7 +178,7 @@ public static class TicketSlotClockHelper
         }
 
         return (TicketSectionClockHelper.AsUtc(state.DeadlineUtc.Value) - TicketSectionClockHelper.AsUtc(nowUtc)).TotalSeconds
-            >= OfficialExamRules.FollowUpCutoffSeconds;
+            >= (timeBasedRoleplay ? double.Epsilon : OfficialExamRules.FollowUpCutoffSeconds);
     }
 
     /// <summary>

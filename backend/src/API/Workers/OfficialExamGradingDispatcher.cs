@@ -101,6 +101,9 @@ public sealed class OfficialExamGradingDispatcher : BackgroundService
 
         var candidates = await context.GradingJobs
             .AsNoTracking()
+            .Where(job => !context.ExamQuestionSubmissions.Any(s => s.Id == job.SubmissionId &&
+                s.RoleplayResponseMode != null && s.Ticket.SubmittedAt == null &&
+                !s.Ticket.FinishedRoleplayQuestionIds.Contains(s.ExamQuestionId)))
             .Where(job => job.WaitForSectionStateId == null || context.TicketSectionStates.Any(part =>
                 part.Id == job.WaitForSectionStateId && (part.Status == "COMPLETED" || part.Status == "TIMED_OUT")))
             .Where(job =>
@@ -179,6 +182,11 @@ public sealed class OfficialExamGradingDispatcher : BackgroundService
                     WHERE status IN ('pending', 'processing')
                       AND (next_attempt_at IS NULL OR next_attempt_at <= {nowUtc})
                       AND (locked_until IS NULL OR locked_until <= {nowUtc})
+                      AND NOT EXISTS (
+                            SELECT 1 FROM exam_question_submissions s
+                            JOIN student_exam_tickets t ON t.id = s.ticket_id
+                            WHERE s.id = grading_jobs.submission_id AND s.roleplay_response_mode IS NOT NULL
+                              AND t.submitted_at IS NULL AND NOT (s.exam_question_id = ANY(t.finished_roleplay_question_ids)))
                       AND (wait_for_section_state_id IS NULL OR EXISTS (
                             SELECT 1 FROM ticket_section_states part
                             WHERE part.id = grading_jobs.wait_for_section_state_id

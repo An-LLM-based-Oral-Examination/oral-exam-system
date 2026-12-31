@@ -1628,6 +1628,44 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("text")
                         .HasColumnName("follow_up_prompt");
 
+                    b.Property<string>("GeneratedFollowUpAudioObjectKey")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
+                        .HasColumnName("generated_follow_up_audio_object_key");
+
+                    b.Property<string>("RoleplayResponseMode")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("roleplay_response_mode");
+
+                    b.Property<int>("RoleplayRetryAttempts")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("roleplay_retry_attempts")
+                        .HasDefaultValue(0);
+
+                    b.Property<string>("PendingRoleplayPrompt")
+                        .HasColumnType("text")
+                        .HasColumnName("pending_roleplay_prompt");
+
+                    b.Property<bool>("RoleplaySpeakSlowly")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasColumnName("roleplay_speak_slowly")
+                        .HasDefaultValue(false);
+
+                    b.Property<string>("RoleplayPlaybackState")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasDefaultValue("NOT_PLAYED")
+                        .HasColumnName("roleplay_playback_state");
+
+                    b.Property<DateTime?>("RoleplayAudioAttemptedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("roleplay_audio_attempted_at");
+
                     b.Property<string>("GeneratedFollowUpPrompt")
                         .HasColumnType("text")
                         .HasColumnName("generated_follow_up_prompt");
@@ -1751,13 +1789,15 @@ namespace OralExamination.Infrastructure.Migrations
                         {
                             t.HasCheckConstraint("ck_exam_question_submissions_draft_version", "draft_version >= 0");
 
-                            t.HasCheckConstraint("ck_exam_question_submissions_follow_up_compensated_seconds", "follow_up_compensated_seconds >= 0 AND follow_up_compensated_seconds <= 27");
+                            t.HasCheckConstraint("ck_exam_question_submissions_follow_up_compensated_seconds", "follow_up_compensated_seconds >= 0 AND (roleplay_response_mode IS NOT NULL OR follow_up_compensated_seconds <= 27)");
 
-                            t.HasCheckConstraint("ck_exam_question_submissions_follow_up_consistency", "(is_follow_up = false AND parent_submission_id IS NULL AND follow_up_index = 0 AND follow_up_prompt IS NULL) OR (is_follow_up = true AND parent_submission_id IS NOT NULL AND follow_up_index >= 1 AND follow_up_index <= 5 AND follow_up_prompt IS NOT NULL AND btrim(follow_up_prompt) <> '')");
+                            t.HasCheckConstraint("ck_exam_question_submissions_follow_up_consistency", "(is_follow_up = false AND parent_submission_id IS NULL AND follow_up_index = 0 AND follow_up_prompt IS NULL) OR (is_follow_up = true AND parent_submission_id IS NOT NULL AND follow_up_index >= 1 AND follow_up_prompt IS NOT NULL AND btrim(follow_up_prompt) <> '')");
 
                             t.HasCheckConstraint("ck_exam_question_submissions_follow_up_generation_status", "follow_up_generation_status IS NULL OR follow_up_generation_status IN ('PROCESSING', 'GENERATED', 'SKIPPED_SYSTEM_ERROR', 'SKIPPED_NO_FOLLOWUP')");
 
-                            t.HasCheckConstraint("ck_exam_question_submissions_follow_up_index", "follow_up_index >= 0 AND follow_up_index <= 5");
+                            t.HasCheckConstraint("ck_exam_question_submissions_roleplay", "(roleplay_response_mode IS NULL OR roleplay_response_mode IN ('TEXT_ONLY','AUDIO_ONLY','AUDIO_AND_TEXT')) AND roleplay_playback_state IN ('NOT_PLAYED','PLAYING','COMPLETED')");
+
+                            t.HasCheckConstraint("ck_exam_question_submissions_follow_up_index", "follow_up_index >= 0 AND (follow_up_index <= 5 OR roleplay_response_mode IS NOT NULL)");
 
                             t.HasCheckConstraint("ck_exam_question_submissions_transcript_edit_ratio", "transcript_edit_ratio IS NULL OR (transcript_edit_ratio >= 0 AND transcript_edit_ratio <= 1)");
 
@@ -5100,6 +5140,13 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("integer")
                         .HasDefaultValue(0)
                         .HasColumnName("pending_answer_count");
+
+                    b.Property<Guid[]>("FinishedRoleplayQuestionIds")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid[]")
+                        .HasDefaultValueSql("'{}'::uuid[]")
+                        .HasColumnName("finished_roleplay_question_ids");
 
                     b.Property<string>("ResumeState")
                         .HasMaxLength(24)

@@ -3,20 +3,39 @@ namespace OralExamination.Application.Features.OfficialExams.Common;
 public sealed class KioskSecurityOptions
 {
     public const string DefaultMinimumSupportedVersion = "0.1.0";
-    public const string DefaultRequiredVersion = "0.3.0";
     public const int DefaultEmergencyExitLifetimeSeconds = 120;
 
     public string MinimumSupportedVersion { get; init; } = DefaultMinimumSupportedVersion;
-    public string? RequiredVersion { get; init; }
+    private readonly string? _requiredVersion;
+    public string? RequiredVersion
+    {
+        get => _requiredVersion;
+        init => _requiredVersion = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    }
+
+    private static bool IsBuild(string? value) => value is { Length: <= 64 }
+        && System.Text.RegularExpressions.Regex.IsMatch(value, @"\A[0-9]+\.[0-9]+\.[0-9]+\z")
+        && Version.TryParse(value, out _);
+
+    public string? TicketBuild(string? clientVersion)
+    {
+        const string prefix = "desktop-kiosk-";
+        var build = clientVersion?.StartsWith(prefix, StringComparison.Ordinal) == true
+            ? clientVersion[prefix.Length..] : clientVersion;
+        if (!IsBuild(build) || !KioskVersionPolicy.IsSupported(build, MinimumSupportedVersion))
+            return null;
+        return RequiredVersion is null || RequiredVersion == build ? build : null;
+    }
 
     public string? ValidateEntry(string? clientVersion)
     {
         if (!EnforceMinimumVersion) return null;
+        if (!IsBuild(MinimumSupportedVersion)) return "CONFLICT: KIOSK_VERSION_UNAVAILABLE";
         if (RequiredVersion is null)
-            return KioskVersionPolicy.IsSupported(clientVersion, MinimumSupportedVersion)
+            return TicketBuild(clientVersion) is not null
                 ? null : KioskVersionPolicy.UpgradeRequiredError(MinimumSupportedVersion);
 
-        if (!Version.TryParse(RequiredVersion, out _) ||
+        if (!IsBuild(RequiredVersion) ||
             !KioskVersionPolicy.IsSupported(RequiredVersion, MinimumSupportedVersion))
             return "CONFLICT: KIOSK_VERSION_UNAVAILABLE";
 

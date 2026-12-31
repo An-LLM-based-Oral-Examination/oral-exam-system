@@ -43,6 +43,7 @@ const ticket = z.object({
   ticketId: z.string(),
   hasUnverifiedIncidents: z.boolean().optional(),
   examDeadlineUtc: z.string().nullish(),
+  compensatedSeconds: z.number().int().nonnegative().optional(),
   resumeState: z
     .enum(['ACTIVE', 'HOLD', 'BLOCKED', 'RESUME_READY', 'SYNC_ONLY', 'SEALED_SYNC'])
     .nullish(),

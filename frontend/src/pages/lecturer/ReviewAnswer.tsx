@@ -7,6 +7,7 @@ import { ReviewContext } from '@/components/question/ReviewContext'
 import { ExamPrompt } from '@/components/question/ExamPrompt'
 import { drawerButtons } from '@/design/drawerButtons'
 import { WordReadingReview } from './WordReadingReview'
+import { RoleplayReview } from './RoleplayReview'
 import {
   formatConfidence,
   formatSubmissionTabLabel,
@@ -82,7 +83,17 @@ function filterFollowUpsForSubmission(
   mainCount: number,
 ): AuditFollowUpEvidenceItem[] {
   if (activeSub?.answerStatus === 'MISSING' || allFollowUps.length === 0) return []
-  if (!activeSub || mainCount <= 1) return allFollowUps
+  if (!activeSub) return allFollowUps
+  if (activeSub.archetypeCode === 'AI_ROLEPLAY' && activeSub.roleplayResponseMode) {
+    const ids = new Set([activeSub.submissionId])
+    return [...allFollowUps].sort((a, b) => a.followUpIndex - b.followUpIndex).filter(turn => {
+      if (turn.examQuestionId && turn.examQuestionId !== activeSub.examQuestionId) return false
+      if (turn.parentSubmissionId ? !ids.has(turn.parentSubmissionId) : turn.examQuestionId !== activeSub.examQuestionId) return false
+      ids.add(turn.submissionId)
+      return true
+    })
+  }
+  if (mainCount <= 1) return allFollowUps
   const hasAnyLinkage = allFollowUps.some((fu) =>
     Boolean(fu.parentSubmissionId || fu.examQuestionId),
   )
@@ -409,6 +420,7 @@ function SubmissionAnswer({
     : (activeCandidate?.dualModelGrading ?? null)
   const resolvedDualModel = resolveDualModelGrading(activeDualModelGrading, activeCotTrace)
   const roleplay = activeSub?.archetypeCode === 'AI_ROLEPLAY'
+  const conversation = roleplay && activeSub.roleplayResponseMode
   const activeWrittenAnswerText = activeSub?.writtenAnswerText ?? null
   const reviewSectionClass = embedded
     ? undefined
@@ -779,7 +791,12 @@ function SubmissionAnswer({
           embedded ? 'space-y-4 border-t border-[#9EB7D2] pt-4' : 'grid gap-4 xl:grid-cols-2'
         }
       >
-        {activeIsTextWriting ? (
+        {conversation && !unrecorded ? (
+          <RoleplayReview key={activeTimelineScopeKey} ticketId={activeCandidate.ticketId}
+            first={activeSub} turns={turns} studentLabel={studentLabel} aiLabel={aiLabel}
+            maximum={activeMaxPoints} seek={activeWaveformSeekRequest}
+            onSeekHandled={handleWaveformSeekHandled} />
+        ) : activeIsTextWriting ? (
           <section className={reviewSectionClass}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -897,7 +914,7 @@ function SubmissionAnswer({
           </div>
         )}
 
-        {roleplay && followUpView}
+        {roleplay && (!conversation || unrecorded) && followUpView}
         {embedded && !resolvedDualModel && !feedback && activeCriterionDetails.length === 0 ? (
           <p className="border-t border-[#9EB7D2] pt-4 text-sm font-medium text-[#526D8F]">
             {processing ? 'AI đang xử lý câu trả lời.' : 'Chưa có nhận xét của AI.'}

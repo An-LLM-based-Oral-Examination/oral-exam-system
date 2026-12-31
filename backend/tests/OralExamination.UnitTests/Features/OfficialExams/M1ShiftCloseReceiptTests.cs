@@ -1,0 +1,109 @@
+using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Features.OfficialExams;
+using OralExamination.Application.Features.OfficialExams.Commands.CloseDueOfficialShifts;
+using OralExamination.Application.Features.OfficialExams.Commands.ResolveTicketReconciliation;
+using OralExamination.Application.Features.OfficialExams.Common;
+using OralExamination.Application.Features.OfficialExams.Queries.GetOfficialExamSubmissionStatus;
+using OralExamination.Domain.Entities;
+using OralExamination.Domain.Enums;
+using OralExamination.Infrastructure.Persistence;
+using Xunit;
+
+namespace OralExamination.UnitTests.Features.OfficialExams;
+
+public sealed class M1ShiftCloseReceiptTests
+{
+    private static readonly DateTime End = new(2026, 12, 30, 10, 0, 0, DateTimeKind.Utc);
+    private sealed class Clock(int seconds) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(End.AddSeconds(seconds));
+    }
+
+    private static OralExamDbContext NewDb() => new(new DbContextOptionsBuilder<OralExamDbContext>()
+        .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+
+    private static (StudentExamTicket Ticket, ExamQuestionSubmission Answer, User Officer) Seed(OralExamDbContext db)
+    {
+        var officer = new User { Id = Guid.NewGuid(), Email = "eo@example.org", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = Guid.NewGuid(), Name = "M1", StructureKind = ExamStructureKind.Official, Version = 1 };
+        var session = new OfficialExamSession { SemesterId = Guid.NewGuid(), Id = Guid.NewGuid(), CourseId = structure.CourseId, Title = "M1", CreatedBy = officer.Id, ExamAttemptType = OfficialExamAttemptType.FinalExam };
+        var shift = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "M1", RoomLab = "Lab", StartTime = End.AddHours(-1), EndTime = End, Status = ExamShiftWindow.InProgress, IsExamPublished = true };
+        var question = new ExamQuestion { Id = Guid.NewGuid(), CourseId = structure.CourseId, Title = "Q1", Content = "Prompt" };
+        var set = new ExamSet { Id = Guid.NewGuid(), CourseId = structure.CourseId, StructureId = structure.Id, SetCode = "SET-M1" };
+        var placement = new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = set.Id, ExamQuestionId = question.Id, OrderIndex = 1 };
+        var sessionSet = new OfficialExamSessionSet { SemesterId = session.SemesterId, HandedOverBy = officer.Id, Id = Guid.NewGuid(), SessionId = session.Id, ExamSetId = set.Id, StructureId = structure.Id, CourseId = structure.CourseId };
+        var ticket = new StudentExamTicket
+        {
+            Id = Guid.NewGuid(), StudentId = Guid.NewGuid(), ShiftId = shift.Id, SessionSetId = sessionSet.Id,
+            Status = ExamTicketStatus.Submitted, ExamStartedAt = shift.StartTime, SubmittedAt = End
+        };
+        var answer = new ExamQuestionSubmission { Id = Guid.NewGuid(), TicketId = ticket.Id, ExamQuestionId = question.Id, SubmittedAt = End.AddMinutes(-1) };
+        db.AddRange(officer, structure, session, shift, question, set, placement, sessionSet, ticket, answer);
+        return (ticket, answer, officer);
+    }
+
+    [Theory]
+    [InlineData(true, "RECEIVED")]
+    [InlineData(false, "MISSING_EVIDENCE")]
+    public async Task GradingFailureDoesNotInvalidateVerifiedAudio(bool verified, string expected)
+    {
+        await using var db = NewDb();
+        var (ticket, answer, _) = Seed(db);
+        answer.GradingStatus = "failed";
+        answer.RoleplayResponseMode = "AUDIO_ONLY";
+        answer.AudioObjectKey = "student.webm";
+        answer.AudioHashSha256 = new string('a', 64);
+        answer.AudioVerifiedAt = verified ? End : null;
+        await db.SaveChangesAsync();
+        Assert.Equal(1, await new CloseDueOfficialShiftsCommandHandler(db, new Clock(121)).Handle(new(), default));
+        var status = await new GetOfficialExamSubmissionStatusQueryHandler(db).Handle(new(ticket.StudentId, ticket.Id), default);
+        Assert.Equal(expected, Assert.Single(status.Value!.RequiredAnswers!).State);
+        Assert.Equal(!verified, await db.AuditLogs.AnyAsync(a => a.Action == "RECONCILIATION_05A_REQUIRED" && a.EntityId == ticket.Id));
+    }
+
+    [Fact]
+    public async Task ShiftCloseDoesNotConsumeUndeliveredEssayOrIssueReceiptForOldText()
+    {
+        await using var db = NewDb();
+        var (ticket, answer, officer) = Seed(db);
+        answer.WrittenAnswerText = "server fallback";
+        answer.RecordingCount = 0;
+        var incident = new ExamRecoveryIncident
+        {
+            Id = Guid.NewGuid(), TicketId = ticket.Id, QuestionId = answer.ExamQuestionId,
+            Kind = "UPLOAD_PENDING", CaptureId = RecoveryGate.WritingHash("new sealed text"),
+            DetectedAt = End.AddMinutes(-1), ReportedAt = End
+        };
+        db.ExamRecoveryIncidents.Add(incident);
+        await db.SaveChangesAsync();
+        Assert.Equal(1, await new CloseDueOfficialShiftsCommandHandler(db, new Clock(121)).Handle(new(), default));
+        Assert.Equal("RESOLVED", incident.Status);
+        Assert.Null(incident.ConsumedAt);
+        var status = await new GetOfficialExamSubmissionStatusQueryHandler(db).Handle(new(ticket.StudentId, ticket.Id), default);
+        Assert.Equal("MISSING_EVIDENCE", Assert.Single(status.Value!.RequiredAnswers!).State);
+        Assert.Equal("server fallback", answer.WrittenAnswerText);
+        var result = await new ResolveTicketReconciliationCommandHandler(db, new Clock(122)).Handle(
+            new(ticket.Id, officer.Id, officer.Role, "GRADE_AS_IS", "Use available server evidence"), default);
+        Assert.True(result.IsSuccess, result.Error);
+        Assert.NotNull(incident.ConsumedAt);
+    }
+
+    [Theory]
+    [InlineData(120, false)]
+    [InlineData(121, true)]
+    public async Task ReconciliationWaitsUntilSealedDeliveryWindowHasElapsed(int seconds, bool allowed)
+    {
+        await using var db = NewDb();
+        var (ticket, answer, officer) = Seed(db);
+        ticket.Status = ExamTicketStatus.InProgress;
+        ticket.SubmittedAt = null;
+        answer.WrittenAnswerText = "essay";
+        answer.RecordingCount = 0;
+        db.AuditLogs.Add(new AuditLog { Id = Guid.NewGuid(), EntityName = "student_exam_tickets", EntityId = ticket.Id, Action = "RECONCILIATION_05A_REQUIRED", CreatedAt = End });
+        await db.SaveChangesAsync();
+        var result = await new ResolveTicketReconciliationCommandHandler(db, new Clock(seconds)).Handle(
+            new(ticket.Id, officer.Id, officer.Role, "GRADE_AS_IS", "Use available server evidence"), default);
+        Assert.Equal(allowed, result.IsSuccess);
+        if (!allowed) Assert.Contains("SHIFT_STILL_ACTIVE_FOR_RECONCILIATION", result.Error);
+    }
+}

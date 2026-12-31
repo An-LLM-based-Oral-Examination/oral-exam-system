@@ -17,6 +17,7 @@ using OralExamination.API.Workers;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 using OralExamination.Infrastructure.Persistence;
@@ -123,12 +124,14 @@ public sealed class OfficialExamGradingWorkerWhisperAndR2Tests
         bool isFollowUp,
         IStorageService? storage,
         ISpeechToTextService? stt,
-        IAiGradingService grading)
+        IAiGradingService grading,
+        IRoleplayGradingService? roleplay = null)
     {
         var dbName = Guid.NewGuid().ToString();
         var services = new ServiceCollection();
         services.AddDbContext<OralExamDbContext>(opt => opt.UseInMemoryDatabase(dbName));
         services.AddSingleton(grading);
+        if (roleplay is not null) services.AddSingleton(roleplay);
         if (storage is not null) services.AddSingleton(storage);
         if (stt is not null) services.AddSingleton(stt);
 
@@ -319,6 +322,137 @@ public sealed class OfficialExamGradingWorkerWhisperAndR2Tests
 
         var task = new OfficialExamGradingTask(job.Id, submission.Id);
         return (provider, seedContext, task, submission);
+    }
+
+    [Theory]
+    [InlineData(3, false)]
+    [InlineData(OfficialExamGradingWorker.MaxAudioNativeBytes - 3, false)]
+    [InlineData(OfficialExamGradingWorker.MaxAudioNativeBytes - 2, true)]
+    [InlineData(OfficialExamGradingWorker.MaxAudioNativeBytes + 1, false)]
+    public async Task Roleplay_GradesOnceAfterClosureAndReceipts_UsesEveryStudentRecordingAndKeepsOutage(
+        int firstLength, bool batched)
+    {
+        byte[] first = new byte[firstLength], last = [4, 5, 6];
+        first[0] = 1;
+        var storage = new Mock<IStorageService>(MockBehavior.Strict);
+        storage.Setup(s => s.OpenReadStreamAsync("first.webm", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new MemoryStream(first));
+        storage.Setup(s => s.OpenReadStreamAsync("last.webm", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new MemoryStream(last));
+        var speech = new Mock<ISpeechToTextService>(MockBehavior.Strict);
+        speech.Setup(s => s.TranscribeDetailedAsync(It.IsAny<Stream>(), "last.webm", SpeechCourseLanguage.EnglishHint, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SpeechTranscriptionResult("Thank you.", "Thank you.", "test", false));
+        var grade = new Mock<IRoleplayGradingService>(MockBehavior.Strict);
+        if (batched)
+        {
+            grade.Setup(g => g.ObserveAudioAsync(It.IsAny<AiGradingRequest>(),
+                It.IsAny<IReadOnlyList<RoleplayGradingTurn>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((AiGradingRequest _, IReadOnlyList<RoleplayGradingTurn> batch, CancellationToken _) =>
+                {
+                    var turn = Assert.Single(batch);
+                    Assert.True(first.AsSpan().SequenceEqual(turn.Audio));
+                    Assert.Equal("How much?", turn.Transcript);
+                    Assert.Equal("Fifty dollars.", turn.AiReply);
+                    return new[] { new RoleplayAudioObservation(turn.Transcript, turn.AiReply, "Clear price question.", false) };
+                });
+        }
+        grade.Setup(g => g.GradeConversationAsync(It.IsAny<AiGradingRequest>(),
+                It.IsAny<IReadOnlyList<RoleplayGradingTurn>>(), It.IsAny<CancellationToken>(),
+                It.IsAny<IReadOnlyList<RoleplayAudioObservation>>()))
+            .ReturnsAsync((AiGradingRequest request, IReadOnlyList<RoleplayGradingTurn> evidence, CancellationToken _,
+                IReadOnlyList<RoleplayAudioObservation>? earlier) =>
+            {
+                Assert.NotNull(earlier);
+                Assert.Equal(2, earlier.Count + evidence.Count);
+                if (batched)
+                {
+                    Assert.Equal("Clear price question.", Assert.Single(earlier).SpeechEvidence);
+                }
+                else
+                {
+                    Assert.Empty(earlier);
+                    Assert.True(first.AsSpan().SequenceEqual(evidence[0].Audio));
+                    Assert.Equal("How much?", evidence[0].Transcript);
+                    Assert.Equal("Fifty dollars.", evidence[0].AiReply);
+                }
+                Assert.Equal(last, evidence[^1].Audio);
+                Assert.Equal("Thank you.", evidence[^1].Transcript);
+                Assert.Null(evidence[^1].AiReply);
+                return new AiGradingResult
+                {
+                    Score = 8, ConfidenceScore = 1,
+                    Details = [new GradingDetailDto { CriterionId = request.Criteria.Single().Id, Score = 8 }]
+                };
+            });
+        var (provider, db, task, root) = CreateWorkerHarness(ExamInputMode.VoiceOnly, "How much?", null,
+            "first.webm", Convert.ToHexString(SHA256.HashData(first)), false, storage.Object, speech.Object,
+            new Mock<IAiGradingService>(MockBehavior.Strict).Object, grade.Object);
+        using var services = provider;
+        var worker = new OfficialExamGradingWorker(Mock.Of<IOfficialExamGradingQueue>(),
+            services.GetRequiredService<IServiceScopeFactory>(), NullLogger<OfficialExamGradingWorker>.Instance);
+        root.RecordingFinalized = true;
+        root.RoleplayResponseMode = "AUDIO_ONLY";
+        root.AudioVerifiedAt = DateTime.UtcNow;
+        root.GeneratedFollowUpPrompt = "Fifty dollars.";
+        var child = new ExamQuestionSubmission
+        {
+            TicketId = root.TicketId, ExamQuestionId = root.ExamQuestionId, ParentSubmissionId = root.Id,
+            IsFollowUp = true, FollowUpIndex = 1, RoleplayResponseMode = root.RoleplayResponseMode,
+            FollowUpPrompt = root.GeneratedFollowUpPrompt, RecordingFinalized = true,
+            AudioObjectKey = "last.webm", AudioHashSha256 = Convert.ToHexString(SHA256.HashData(last)),
+            FollowUpGenerationStatus = OfficialExamRules.FollowUpStatusSkippedSystemError
+        };
+        db.ExamQuestionSubmissions.Add(child);
+        await db.SaveChangesAsync();
+        await worker.ProcessAsync(task, CancellationToken.None);
+        Assert.Empty(storage.Invocations);
+        var early = firstLength == 3;
+        if (early)
+        {
+            root.Ticket.Status = ExamTicketStatus.InProgress;
+            root.Ticket.FinishedRoleplayQuestionIds = [root.ExamQuestionId];
+            root.Ticket.PendingAnswerCount = 1; // Other questions may still be uploading.
+        }
+        else root.Ticket.SubmittedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync();
+        await worker.ProcessAsync(task, CancellationToken.None);
+        Assert.Empty(storage.Invocations);
+        child.AudioVerifiedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync();
+        if (firstLength > OfficialExamGradingWorker.MaxAudioNativeBytes)
+        {
+            var error = await Assert.ThrowsAnyAsync<IOException>(() => worker.ProcessAsync(task, CancellationToken.None));
+            Assert.True(OfficialExamGradingWorker.IsPermanentNonRetryableFailure(error));
+            await worker.MarkFailedAsync(task, error, CancellationToken.None);
+            db.ChangeTracker.Clear();
+            var failed = await db.ExamQuestionSubmissions.SingleAsync(s => s.Id == root.Id);
+            Assert.True(failed.IsSuspicious);
+            Assert.Contains("vượt giới hạn", failed.SuspiciousReason);
+            Assert.Null(failed.AiScore);
+            Assert.Null((await db.GradingJobs.SingleAsync()).NextAttemptAt);
+            Assert.Empty(grade.Invocations);
+            Assert.Empty(await db.AiEvaluations.ToListAsync());
+            return;
+        }
+        await worker.ProcessAsync(task, CancellationToken.None);
+        await worker.ProcessAsync(task, CancellationToken.None);
+        Assert.Equal(batched ? 2 : 1, grade.Invocations.Count);
+        Assert.Single(speech.Invocations);
+        db.ChangeTracker.Clear();
+        Assert.Equal(root.Id, (await db.AiEvaluations.SingleAsync()).ExamSubmissionId);
+        var answers = await db.ExamQuestionSubmissions.OrderBy(s => s.FollowUpIndex).ToListAsync();
+        Assert.Equal(8m, answers[0].AiScore);
+        Assert.True(answers[0].IsSuspicious);
+        if (batched) Assert.Contains("theo lô", answers[0].SuspiciousReason);
+        Assert.Null(answers[1].AiScore);
+        Assert.Equal("Thank you.", answers[1].TranscriptWhisper);
+        Assert.Equal(OfficialExamRules.FollowUpStatusSkippedSystemError, answers[1].FollowUpGenerationStatus);
+        Assert.Equal(early ? ExamTicketStatus.InProgress : ExamTicketStatus.AiGraded, (await db.StudentExamTickets.SingleAsync()).Status);
+        answers[1].AiScore = 1m;
+        answers[1].FinalScore = 9m;
+        answers[0].FinalScore = 7m;
+        Assert.Equal(8m, OfficialExamScoreAggregator.ComputeTicketAiScore(answers));
+        Assert.Equal(7m, OfficialExamScoreAggregator.ComputeQuestionEffectiveScore(answers[0], [answers[1]], true));
     }
 
     [Fact]

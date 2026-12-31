@@ -17,7 +17,7 @@ public sealed class KioskVersionPolicyTests
         options.ValidateEntry("desktop-kiosk-0.3.0").Should().BeNull();
         options.ValidateEntry("desktop-kiosk-0.4.0").Should().StartWith("UPGRADE_REQUIRED");
         options.ValidateEntry(null).Should().StartWith("UPGRADE_REQUIRED");
-        new KioskSecurityOptions { EnforceMinimumVersion = true, RequiredVersion = "" }
+        new KioskSecurityOptions { EnforceMinimumVersion = true, RequiredVersion = "invalid" }
             .ValidateEntry("0.3.0").Should().Contain("UNAVAILABLE");
         var ticket = new OralExamination.Domain.Entities.StudentExamTicket();
         TicketConfiguration.Version(ticket).Should().BeNull();
@@ -28,6 +28,26 @@ public sealed class KioskVersionPolicyTests
         TicketConfiguration.Version(ticket).Should().Be($"{structure.Id:N}.3");
         set.RevokedAt = DateTime.UtcNow;
         TicketConfiguration.Version(ticket).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void MissingRequiredVersionFallsBackToMinimumVersionPolicy(string? required)
+    {
+        var options = new KioskSecurityOptions
+        {
+            EnforceMinimumVersion = true,
+            MinimumSupportedVersion = "0.3.0",
+            RequiredVersion = required
+        };
+
+        options.ValidateEntry("desktop-kiosk-0.3.0").Should().BeNull();
+        options.TicketBuild("desktop-kiosk-0.4.0").Should().Be("0.4.0");
+        options.TicketBuild("desktop-kiosk-0.2.9").Should().BeNull();
+        options.TicketBuild("desktop-kiosk-0.4.0-beta").Should().BeNull();
+        options.ValidateEntry("desktop-kiosk-0.2.9").Should().StartWith("UPGRADE_REQUIRED");
     }
 
     [Theory]
@@ -188,7 +208,7 @@ public sealed class KioskVersionPolicyTests
         suspendedResult.IsSuccess.Should().BeTrue();
         suspendedResult.Value!.RequiredAnswers.Should().BeNull();
 
-        KioskSecurityOptions.DefaultRequiredVersion.Should().Be("0.3.0");
+        new KioskSecurityOptions().RequiredVersion.Should().BeNull();
         var unallocatedTicket = new OralExamination.Domain.Entities.StudentExamTicket { Id = Guid.NewGuid() };
         TicketConfiguration.Version(unallocatedTicket, structure).Should().Be($"{structure.Id:N}.1");
     }

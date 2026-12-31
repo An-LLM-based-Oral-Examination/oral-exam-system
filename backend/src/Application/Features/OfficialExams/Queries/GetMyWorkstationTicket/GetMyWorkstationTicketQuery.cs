@@ -10,4 +10,4 @@ public sealed record GetMyWorkstationTicketQuery(
     DateTime AtUtc,
     string? DeviceId = null,
     string? KioskSessionToken = null,
-    string? KioskVersion = null) : IRequest<Result<StudentWorkstationTicketResponse>>;
+    string? KioskVersion = null, bool SupportsRoleplay = false) : IRequest<Result<StudentWorkstationTicketResponse>>;

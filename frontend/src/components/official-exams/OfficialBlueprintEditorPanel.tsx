@@ -13,6 +13,7 @@ import { rulesError } from '@/lib/paperPresentation'
 import { BlueprintSectionRubricEditor } from './BlueprintSectionRubricEditor'
 import { SlotRulesEditor } from './SlotRulesEditor'
 import type { BlueprintRubricDto, ItemGroupRule, RoleplayRules } from '@/types/mf04V3.types'
+import { roleplayResponseLabels } from '@/lib/roleplayResponse'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { BlueprintSections } from './BlueprintSections'
@@ -289,6 +290,10 @@ function makeId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 }
 
+function newConversationRules(): RoleplayRules {
+  return { minCues: 0, maxCues: 5, responseMode: 'AUDIO_AND_TEXT' }
+}
+
 function createEmptySlot(
   defaultQuestionTypeId = '',
   maxPoints = 2.5,
@@ -339,7 +344,7 @@ function createEmptySlot(
               { code: 'BOTH', label: 'Reading and Listening', count: 2, weight: 2 },
             ]
           : [],
-    roleplayRules: archetype === 'AI_ROLEPLAY' ? { minCues: 2, maxCues: 5 } : null,
+    roleplayRules: archetype === 'AI_ROLEPLAY' ? newConversationRules() : null,
     minSubItems: String(defaultMinSub),
     maxSubItems: String(archetype === 'ORAL_CLOZE_READ_ALOUD' ? defaultMinSub : defaultMaxSub),
     contextSourceLocalId: '',
@@ -545,7 +550,7 @@ function BlueprintQuestionDetail({
   const writing = type === 'TEXT_WRITING'
   const response = writing
     ? 'Bài viết văn bản · Không ghi âm'
-    : [
+    : slot.roleplayRules?.responseMode ? 'Hội thoại tự động bằng giọng nói' : [
         requiresMandatoryVoiceOnly(type, grading)
           ? 'Bắt buộc ghi âm'
           : slot.inputMode === 'VoiceWithTranscriptEdit'
@@ -564,7 +569,8 @@ function BlueprintQuestionDetail({
         : 'Ẩn ngữ liệu khi trả lời'),
     type === 'ORAL_REPRODUCTION' && 'Ẩn bài viết nguồn khi trình bày',
     type === 'AUDIO_PROMPT_ORAL' && 'Chỉ phát âm thanh câu hỏi',
-    !writing &&
+    slot.roleplayRules?.responseMode && 'AI · ' + roleplayResponseLabels[slot.roleplayRules.responseMode],
+    !writing && !slot.roleplayRules?.responseMode &&
       slot.hasFollowUp &&
       (slot.maxFollowUpQuestions
         ? 'Tối đa ' + slot.maxFollowUpQuestions + ' câu hỏi phụ'
@@ -690,7 +696,7 @@ function BlueprintSummary({
                 <span className={ARCHETYPE_BADGE_CLASSES[slotMeta.badgeTone]}>
                   {slotMeta.shortLabel}
                 </span>
-                {slotArch !== 'TEXT_WRITING' && (
+                {slotArch !== 'TEXT_WRITING' && !slot.roleplayRules?.responseMode && (
                   <span className={ds.mutedChip}>
                     Ghi lại {slot.maxReRecordings ?? 1} lần ·{' '}
                     {slot.allowRecordingPlayback === false ? 'Không nghe lại' : 'Được nghe lại'}
@@ -721,7 +727,10 @@ function BlueprintSummary({
                         : `Sửa nhận diện ${slot.transcriptBufferSeconds ?? 60}s`}
                   </span>
                 )}
-                {slotArch !== 'TEXT_WRITING' && slot.hasFollowUp && (
+                {slot.roleplayRules?.responseMode && (
+                  <span className={ds.infoChip}>AI · {roleplayResponseLabels[slot.roleplayRules.responseMode]}</span>
+                )}
+                {slotArch !== 'TEXT_WRITING' && !slot.roleplayRules?.responseMode && slot.hasFollowUp && (
                   <span className={ds.infoChip}>
                     Câu hỏi phụ tối đa {slot.maxFollowUpQuestions}
                   </span>
@@ -1396,7 +1405,7 @@ export function OfficialBlueprintEditorPanel({
             } else if (archetype === 'AI_ROLEPLAY') {
               next.hasFollowUp = true
               next.maxFollowUpQuestions = '2'
-              next.roleplayRules = { minCues: 2, maxCues: 5 }
+              next.roleplayRules = newConversationRules()
             }
 
             if (archetype === 'ORAL_CLOZE_READ_ALOUD') {
@@ -1632,7 +1641,7 @@ export function OfficialBlueprintEditorPanel({
       }
     }
 
-    const fixedRecording = archetype === 'TEXT_WRITING'
+    const fixedRecording = archetype === 'TEXT_WRITING' || (archetype === 'AI_ROLEPLAY' && !!slot.roleplayRules?.responseMode)
     const maxReRecordings = fixedRecording ? 0 : Number(slot.maxReRecordings)
     if (
       !fixedRecording &&
@@ -1707,10 +1716,12 @@ export function OfficialBlueprintEditorPanel({
       bufferSeconds = parsedBuf
     }
 
-    const effectiveHasFollowUp = meta.forbidsFollowUp ? false : slot.hasFollowUp
+    const freeConversation = archetype === 'AI_ROLEPLAY' && !!slot.roleplayRules?.responseMode
+    const effectiveHasFollowUp = freeConversation || (!meta.forbidsFollowUp && slot.hasFollowUp)
     let maxFollowUp = 0
     if (effectiveHasFollowUp) {
-      const parsedFollowUp = Number(slot.maxFollowUpQuestions)
+      // The legacy slot schema retains a bounded value. New conversations use responseMode.
+      const parsedFollowUp = freeConversation ? 2 : Number(slot.maxFollowUpQuestions)
       if (!Number.isInteger(parsedFollowUp) || parsedFollowUp < 1 || parsedFollowUp > 5) {
         return {
           message: `Số câu hỏi phụ tối đa phải từ 1 đến 5.`,
@@ -1744,7 +1755,7 @@ export function OfficialBlueprintEditorPanel({
       contextSourceGlobalOrderIndex,
       gradingMode: effectiveGradingMode,
       maxReRecordings,
-      allowRecordingPlayback: archetype !== 'TEXT_WRITING' && slot.allowRecordingPlayback,
+      allowRecordingPlayback: !fixedRecording && slot.allowRecordingPlayback,
       maxAudioPlays,
       allowNotepad: meta.supportsNotepad ? slot.allowNotepad : false,
       keepStimulusVisible: meta.supportsKeepStimulusVisible
@@ -2375,7 +2386,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
             difficulty: 'hard',
             hasFollowUp: true,
             maxFollowUpQuestions: '2',
-            roleplayRules: { minCues: 2, maxCues: 5 },
+            roleplayRules: newConversationRules(),
             maxReRecordings: '0',
             allowRecordingPlayback: true,
             rubric: buildInteractiveSpeakingBlueprintRubric(),
@@ -3353,7 +3364,9 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                         const isMandatoryVoiceOnly =
                           !isTextWriting &&
                           requiresMandatoryVoiceOnly(archetype, effectiveSlotGradingMode)
+                        const freeConversation = archetype === 'AI_ROLEPLAY' && !!slot.roleplayRules?.responseMode
                         const showFollowUpControl =
+                          !freeConversation &&
                           !archMeta.forbidsFollowUp &&
                           (archMeta.supportsFollowUp || slot.hasFollowUp)
                         const showGradingModeSelect =
@@ -4350,6 +4363,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                                             </div>
                                           </div>
                                         )}
+                                        {!freeConversation && <>
                                         {!isMandatoryVoiceOnly ? (
                                           <div>
                                             <label
@@ -4410,7 +4424,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                                                   'slot-re-recordings-' + slot.localId,
                                               )}
                                             >
-                                              Số lần ghi âm lại mỗi{' '}
+                                              {'Số lần ghi âm lại mỗi '}
                                               {archetype === 'ORAL_CLOZE_READ_ALOUD' ? 'từ' : archetype === 'AI_ROLEPLAY' ? 'lượt hội thoại' : 'câu'}
                                             </label>
                                             <input
@@ -4508,6 +4522,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                                           </div>{' '}
                                           {renderFieldError(`slot-buffer-${slot.localId}`)}
                                         </div>
+                                        </>}
                                       </div>
                                       {showFollowUpControl && (
                                         <div className="grid grid-cols-2 items-start gap-3 border-t border-[#D6E4F0] pt-3">
@@ -4594,7 +4609,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                                         'border-t border-[#D6E4F0] pt-3',
                                     )}
                                   >
-                                    {!isTextWriting && (
+                                    {!isTextWriting && !freeConversation && (
                                       <FilterSwitch
                                         formField
                                         checked={slot.allowRecordingPlayback}

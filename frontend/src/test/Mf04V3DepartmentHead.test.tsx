@@ -643,7 +643,10 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
 
     render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWP391" />)
     expect(await screen.findByText(/21\/20 câu/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Lưu khung đề/i }))
+    // Avoid computing the accessible name of every control in the 21-section fixture.
+    const submit = screen.getByText('Lưu khung đề', { selector: 'button[type="submit"]' })
+    expect(submit).toBeVisible()
+    fireEvent.click(submit)
     expect(
       await screen.findByText(
         'Tổng số câu hỏi toàn Khung đề phải từ 1 đến 20 câu (hiện tại: 21 câu).',

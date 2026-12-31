@@ -453,6 +453,9 @@ export const authService = {
     safeSessionRemove('access_token')
     safeSessionRemove('refresh_token')
     safeSessionRemove('user_profile')
+    // Review preferences belong to the lecturer session. Do not leak a prior
+    // lecturer's audio choice into the next login in the same browser tab.
+    safeSessionRemove('oes:review:roleplay:speakers')
   },
 
   getCurrentUser(): User | null {

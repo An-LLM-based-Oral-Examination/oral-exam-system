@@ -13,6 +13,15 @@ namespace OralExamination.Application.Features.OfficialExams.Common;
 internal static class OfflineDelivery
 {
     internal sealed record Permit(ExamRecoveryIncident? Manual);
+    private const string FinalAction = "KIOSK_FINAL_HANDOFF";
+
+    internal static void RecordFinalHandoff(IApplicationDbContext db, StudentExamTicket ticket, DateTime now)
+    {
+        db.AuditLogs.Add(new AuditLog { Id = Guid.NewGuid(), UserId = ticket.StudentId,
+            EntityName = "StudentExamTicket", EntityId = ticket.Id, Action = FinalAction,
+            CreatedAt = now, NewValues = Binding(ticket, FinalAction) });
+    }
+
     private const string Action = "KIOSK_SEAL_ANCHOR";
     private static string Binding(StudentExamTicket t, string key) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
@@ -30,7 +39,7 @@ internal static class OfflineDelivery
 
     internal static async Task Register(IApplicationDbContext db, StudentExamTicket ticket, string key, DateTime now, CancellationToken ct)
     {
-        if (key.Length != 124 || !ticket.ExamStartedAt.HasValue || ticket.ExamDeadlineUtc <= now) return;
+        if (ticket.ResumeState is "SEALED_SYNC" or "SYNC_ONLY" || key.Length != 124 || !ticket.ExamStartedAt.HasValue || ticket.ExamDeadlineUtc <= now) return;
         var binding = Binding(ticket, key);
         var rows = await Anchors(db, ticket.Id, ticket.ExamStartedAt.Value).Select(x => x.NewValues).Take(32).ToListAsync(ct);
         if (rows.Count >= 32 || rows.Contains(binding)) return;
@@ -40,7 +49,8 @@ internal static class OfflineDelivery
 
     internal static bool Verify(OfflineSeal seal, Guid ticket, Guid question, Guid? item, string hash)
     {
-        if (seal.Key is not { Length: 124 } || seal.Signature is not { Length: 88 } ||
+        if (seal.FollowUpIndex < 0 || (seal.FollowUpIndex > 0) != seal.ParentSubmissionId.HasValue ||
+            seal.ParentSubmissionId == Guid.Empty || seal.Key is not { Length: 124 } || seal.Signature is not { Length: 88 } ||
             seal.ElapsedMs is < 0 or > 86400000) return false;
         try
         {
@@ -48,6 +58,9 @@ internal static class OfflineDelivery
             var bytes = Convert.FromBase64String(seal.Key);
             verifier.ImportSubjectPublicKeyInfo(bytes, out var read);
             var payload = FormattableString.Invariant($"{ticket}|{question}|{item?.ToString() ?? "-"}|{hash.ToLowerInvariant()}|{seal.ElapsedMs}");
+            // Root answers retain the V3 payload. A child seal is specific to its exact predecessor.
+            if (seal.FollowUpIndex > 0)
+                payload += FormattableString.Invariant($"|{seal.FollowUpIndex}|{seal.ParentSubmissionId:D}");
             return read == bytes.Length && verifier.KeySize == 256 &&
                 verifier.VerifyData(Encoding.UTF8.GetBytes(payload), Convert.FromBase64String(seal.Signature),
                     HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
@@ -83,7 +96,7 @@ internal static class OfflineDelivery
 
         var manual = await RecoveryGate.Approval(db, ticket.Id, question, item, hash, ct, turn);
         if (manual != null) return new Permit(manual);
-        if (seal == null || hash is not { Length: 64 } || ticket.ExamStartedAt == null ||
+        if (seal == null || seal.FollowUpIndex != turn || hash is not { Length: 64 } || ticket.ExamStartedAt == null ||
             ticket.ResumeState is not ("ACTIVE" or "SEALED_SYNC" or "SYNC_ONLY") || !Verify(seal, ticket.Id, question, item, hash))
             return null;
         var slot = await db.ExamSetQuestions.Where(q => db.OfficialExamSessionSets.Any(s => s.Id == ticket.SessionSetId && s.ExamSetId == q.ExamSetId) &&
@@ -104,7 +117,18 @@ internal static class OfflineDelivery
         if (deadlineCandidates.Count == 0) return null;
         var deadline = deadlineCandidates.Min();
         var effectiveCutoff = retryCutoffUtc ?? deadline.AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
-        if (nowUtc < deadline || nowUtc > effectiveCutoff) return null;
+        if (nowUtc > effectiveCutoff) return null;
+        // An early final handoff can only shorten the existing capture window.
+        if (ticket.ResumeState == "SEALED_SYNC")
+        {
+            var device = Binding(ticket, FinalAction);
+            var started = TicketSectionClockHelper.AsUtc(ticket.ExamStartedAt.Value);
+            var handoff = await db.AuditLogs.AsNoTracking().Where(x => x.EntityName == "StudentExamTicket"
+                && x.EntityId == ticket.Id && x.Action == FinalAction && x.NewValues == device && x.CreatedAt >= started)
+                .OrderBy(x => x.CreatedAt).Select(x => (DateTime?)x.CreatedAt).FirstOrDefaultAsync(ct);
+            if (handoff.HasValue && handoff.Value < deadline) deadline = TicketSectionClockHelper.AsUtc(handoff.Value);
+        }
+        if (nowUtc < deadline) return null;
         var binding = Binding(ticket, seal.Key);
         var anchors = await Anchors(db, ticket.Id, ticket.ExamStartedAt.Value).Select(x => new { x.CreatedAt, x.NewValues }).Take(32).ToListAsync(ct);
         var anchor = anchors.OrderBy(x => x.CreatedAt).FirstOrDefault(x => x.NewValues == binding);
@@ -114,6 +138,11 @@ internal static class OfflineDelivery
             || (task?.StartedAt != null && captured < TicketSectionClockHelper.AsUtc(task.StartedAt.Value))
             || captured > deadline)
             return null;
+        if (turn > 0 && !await db.ExamQuestionSubmissions.AsNoTracking().AnyAsync(p =>
+            p.Id == seal.ParentSubmissionId && p.TicketId == ticket.Id && p.ExamQuestionId == question &&
+            p.QuestionItemId == item && p.FollowUpIndex == turn - 1 && p.RoleplayResponseMode != null &&
+            p.GeneratedFollowUpPrompt != null && p.GeneratedFollowUpPrompt.Trim() != "" &&
+            p.AudioVerifiedAt != null && p.SubmittedAt <= captured, ct)) return null;
         return new Permit(null);
     }
 }

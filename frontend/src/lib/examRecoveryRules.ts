@@ -6,6 +6,7 @@ export interface RecoveryCloseCheckIncident {
 export interface RecoveryCloseCheckTicket {
   hasUnverifiedIncidents?: boolean
   examDeadlineUtc?: string | null
+  compensatedSeconds?: number
   resumeState?: string | null
   status: string
   pendingCount: number
@@ -75,20 +76,19 @@ export function isRecoveryTicketBlockingClose(
   shiftEndTimeUtc?: string | null,
   nowMs: number = Date.now(),
 ): boolean {
+  // Keep the close gate aligned with RecoveryGate.BlocksClose even for HOLD and open incidents.
+  const shiftEndMs = parseTimestampMs(shiftEndTimeUtc)
+  if (shiftEndMs !== null && nowMs > shiftEndMs + SEALED_UPLOAD_GRACE_MS) return false
   if (hasOutstandingRecoveryIncident(row)) return true
   const hasPendingOrSyncActivity =
     row.status === 'IN_PROGRESS' &&
     (isSyncOnlyResumeState(row.resumeState) ||
-      (row.pendingCount > 0 && row.resumeState !== 'BLOCKED') ||
+      row.pendingCount > 0 ||
+      (row.compensatedSeconds ?? 0) > 0 ||
       row.lastSyncAt !== null)
   if (!hasPendingOrSyncActivity) return false
 
-  const shiftEndMs = parseTimestampMs(shiftEndTimeUtc)
-  const ticketDeadlineMs = parseTimestampMs(row.examDeadlineUtc)
-  const effectiveEndMs =
-    shiftEndMs !== null && ticketDeadlineMs !== null
-      ? Math.max(shiftEndMs, ticketDeadlineMs)
-      : (ticketDeadlineMs ?? shiftEndMs)
+  const effectiveEndMs = shiftEndMs ?? parseTimestampMs(row.examDeadlineUtc)
   if (effectiveEndMs === null) return true
   return nowMs <= effectiveEndMs + SEALED_UPLOAD_GRACE_MS
 }

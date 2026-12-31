@@ -619,6 +619,8 @@ public sealed class RecordingLocksAndShiftCloseTests
             AudioVerifiedAt = now.AddMinutes(-30),
             SubmittedAt = now.AddMinutes(-30)
         };
+        var activeReplyKey = $"official-exams/{seed.Ticket.Id:D}/roleplay/{sub.Id:D}.mp3";
+        sub.GeneratedFollowUpAudioObjectKey = activeReplyKey;
         sub.RecordingTakes.Add(new RecordingTake
         {
             SubmissionId = sub.Id,
@@ -633,6 +635,7 @@ public sealed class RecordingLocksAndShiftCloseTests
         db.PendingRecordingDeletions.AddRange(
             new PendingRecordingDeletion { ObjectKey = activeSubKey, DeleteAfterUtc = now.AddSeconds(-5) },
             new PendingRecordingDeletion { ObjectKey = activeTakeKey, DeleteAfterUtc = now.AddSeconds(-5) },
+            new PendingRecordingDeletion { ObjectKey = activeReplyKey, DeleteAfterUtc = now.AddSeconds(-5) },
             new PendingRecordingDeletion { ObjectKey = orphanKey, DeleteAfterUtc = now.AddSeconds(-5) },
             failingItem);
         await db.SaveChangesAsync();

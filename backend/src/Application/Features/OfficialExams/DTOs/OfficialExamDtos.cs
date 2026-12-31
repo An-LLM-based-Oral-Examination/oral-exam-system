@@ -208,6 +208,9 @@ public sealed class AuditMainSubmissionEvidenceItemDto
     public string? PronunciationAssessmentStatus { get; set; }
     public int? ClozeMissingEndingScorePercent { get; set; }
     public int? ClozeFullCreditAccuracyThreshold { get; set; }
+    public string? RoleplayResponseMode { get; set; }
+    public string? RoleplayReplyText { get; set; }
+    public bool RoleplayHasOriginalAudio { get; set; }
 }
 
 public sealed record OfficialExamAudioPlaybackUrlResponse(
@@ -260,6 +263,9 @@ public sealed class AuditFollowUpEvidenceItemDto
     public PronunciationAssessmentEvidenceDto? PronunciationAssessment { get; set; }
     /// <summary>AVAILABLE | NOT_ENABLED | PENDING | NO_SPEECH | SERVICE_ERROR (xem PronunciationAssessmentStatuses). Additive, tương thích ngược.</summary>
     public string? PronunciationAssessmentStatus { get; set; }
+    public string? RoleplayResponseMode { get; set; }
+    public string? RoleplayReplyText { get; set; }
+    public bool RoleplayHasOriginalAudio { get; set; }
 }
 
 /// <summary>
@@ -852,7 +858,9 @@ public sealed record WorkstationExamQuestionDto(
     string? QuestionTypeCode = null,
     int MaxReRecordings = 0,
     bool AllowRecordingPlayback = true,
-    IReadOnlyList<KioskRecordingStateDto>? RecordingStates = null);
+    IReadOnlyList<KioskRecordingStateDto>? RecordingStates = null,
+    string? RoleplayResponseMode = null,
+    bool RoleplayFinished = false);
 
 public sealed record KioskRecordingTakeDto(int TakeNumber, string? PlaybackUrl);
 
@@ -941,7 +949,13 @@ public sealed record WorkstationFollowUpItemDto(
     string? TranscriptWhisper,
     string? AudioObjectKey,
     string? AudioHashSha256,
-    Guid? QuestionItemId = null);
+    Guid? QuestionItemId = null,
+    string? RoleplayResponseMode = null,
+    string? FollowUpGenerationStatus = null,
+    string RoleplayPlaybackState = "NOT_PLAYED",
+    DateTime? TurnSubmittedAtUtc = null,
+    bool RoleplayFinished = false,
+    int RetryAttempts = 0);
 
 /// <summary>One imported roster row. SourceRow is the human-facing spreadsheet/CSV row number.</summary>
 public sealed record BulkExamTicketImportRow(
@@ -1065,7 +1079,8 @@ public sealed record StudentWorkstationTicketResponse(
     int? FrozenRemainingSeconds = null,
     int? FrozenRemainingSlotSeconds = null,
     DateTime? ShiftEndTimeUtc = null,
-    string? StorageNamespace = null);
+    string? StorageNamespace = null,
+    DateTime? CheckedInAt = null);
 
 public sealed record OfficialExamTicketStateResponse(
     Guid TicketId,
@@ -1107,7 +1122,8 @@ public sealed record OfficialExamTicketStateResponse(
     int? FrozenRemainingSeconds = null,
     int? FrozenRemainingSlotSeconds = null,
     DateTime? ShiftEndTimeUtc = null,
-    string? StorageNamespace = null);
+    string? StorageNamespace = null,
+    DateTime? CheckedInAt = null);
 
 public sealed record RequestDirectCheckInVerificationRequest(string? Reason);
 

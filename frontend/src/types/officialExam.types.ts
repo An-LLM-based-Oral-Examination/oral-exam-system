@@ -4,6 +4,7 @@ import type {
   KioskQuestionItemDto,
   KioskWritingDraftStateDto,
   QuestionArchetype,
+  RoleplayResponseMode,
   RubricBandDescriptor,
   SlotGradingMode,
 } from '@/types/mf04V3.types'
@@ -119,7 +120,14 @@ export interface PronunciationAssessmentEvidence {
   assessedAt: string
 }
 
-export interface AuditMainSubmissionItem {
+interface AuditRoleplayReply {
+  roleplayResponseMode?: RoleplayResponseMode | null
+  roleplayReplyText?: string | null
+  roleplayHasOriginalAudio?: boolean
+  followUpGenerationStatus?: string | null
+}
+
+export interface AuditMainSubmissionItem extends AuditRoleplayReply {
   reviewConfigJson?: string | null
   questionAudioUrl?: string | null
   itemAudioUrl?: string | null
@@ -173,7 +181,7 @@ export interface AuditMainSubmissionItem {
   clozeFullCreditAccuracyThreshold?: number | null
 }
 
-export interface AuditFollowUpEvidenceItem {
+export interface AuditFollowUpEvidenceItem extends AuditRoleplayReply {
   submissionId: string
   parentSubmissionId?: string | null
   examQuestionId?: string | null

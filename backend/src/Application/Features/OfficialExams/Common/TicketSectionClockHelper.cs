@@ -179,18 +179,18 @@ public static class TicketSectionClockHelper
         IEnumerable<TicketSectionState>? states,
         Guid? sectionId,
         DateTime nowUtc,
-        DateTime? effectiveExamDeadlineUtc = null)
+        DateTime? effectiveExamDeadlineUtc = null,
+        bool timeBasedRoleplay = false)
     {
+        // A section may retain a later deadline after a shift is shortened. The upload
+        // grace window never allows generating or replaying a new question.
+        var cutoff = timeBasedRoleplay ? double.Epsilon : OfficialExamRules.FollowUpCutoffSeconds;
+        if (effectiveExamDeadlineUtc.HasValue &&
+            (AsUtc(effectiveExamDeadlineUtc.Value) - AsUtc(nowUtc)).TotalSeconds < cutoff)
+            return false;
         var stateList = states as ICollection<TicketSectionState> ?? states?.ToList();
         if (stateList is null || stateList.Count == 0)
-        {
-            if (effectiveExamDeadlineUtc.HasValue)
-            {
-                return (AsUtc(effectiveExamDeadlineUtc.Value) - AsUtc(nowUtc)).TotalSeconds >= OfficialExamRules.FollowUpCutoffSeconds;
-            }
-
             return true;
-        }
 
         if (!sectionId.HasValue)
         {
@@ -209,7 +209,7 @@ public static class TicketSectionClockHelper
             return false;
         }
 
-        return (AsUtc(state.DeadlineUtc.Value) - AsUtc(nowUtc)).TotalSeconds >= OfficialExamRules.FollowUpCutoffSeconds;
+        return (AsUtc(state.DeadlineUtc.Value) - AsUtc(nowUtc)).TotalSeconds >= cutoff;
     }
 
     internal static void FastForwardFollowingSections(
@@ -628,7 +628,8 @@ public static class TicketSectionClockHelper
                     closedSectionIds,
                     closedSlotIds,
                     utc,
-                    ct);
+                    ct,
+                    deferWriting: ticket.LastSyncAt.HasValue);
             }
         }
 
@@ -713,6 +714,7 @@ public static class TicketSectionClockHelper
                 .Where(s => s.TicketId == ticket.Id)
                 .ToListAsync(ct);
 
+        await RoleplayGrading.OnSubmissionAsync(db, existingSubmissions, nowUtc, ct);
         var existingSubIds = existingSubmissions.Select(s => s.Id).ToList();
         HashSet<Guid> existingJobSubIds;
         if (preload is not null)
@@ -969,7 +971,8 @@ public static class TicketSectionClockHelper
         IReadOnlyCollection<Guid>? closedSectionIds,
         IReadOnlyCollection<Guid>? closedSlotIds,
         DateTime nowUtc,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool deferWriting = false, Guid? explicitSection = null, Guid? explicitSlot = null)
     {
         if (!examSetId.HasValue)
         {
@@ -978,6 +981,10 @@ public static class TicketSectionClockHelper
 
         if (closedSectionIds is { Count: > 0 })
             await RecordingPolicy.SealPendingAsync(db, ticketId, closedSectionIds, nowUtc, ct);
+
+        // V3 may still hold a newer sealed essay. Only explicit submission or final closure
+        // may promote the server draft after an automatic timeout.
+        if (deferWriting) return;
 
         var sectionIdList = closedSectionIds is { Count: > 0 }
             ? closedSectionIds.Distinct().ToList()
@@ -989,6 +996,13 @@ public static class TicketSectionClockHelper
         if (sectionIdList.Count == 0 && slotIdList.Count == 0)
         {
             return;
+        }
+
+        // A later manual advance must not finalize a previous timed-out scope.
+        if (explicitSection.HasValue || explicitSlot.HasValue)
+        {
+            sectionIdList.RemoveAll(id => id != explicitSection);
+            slotIdList.RemoveAll(id => id != explicitSlot);
         }
 
         var affectedQuestionIds = await db.ExamSetQuestions

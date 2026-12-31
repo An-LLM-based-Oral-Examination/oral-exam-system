@@ -182,11 +182,12 @@ function syncOnly(row: RecoveryTicket) {
   return row.resumeState === 'SYNC_ONLY' || row.resumeState === 'SEALED_SYNC'
 }
 const outstanding = hasOutstandingRecoveryIncident
+const receiptStatuses = new Set(['SUBMITTED', 'AI_GRADED', 'AUDITED', 'PUBLISHED'])
 function received(row: RecoveryTicket) {
   return (
     !outstanding(row) &&
     row.pendingCount === 0 &&
-    ['SUBMITTED', 'AI_GRADED', 'AUDITED', 'PUBLISHED'].includes(row.status)
+    receiptStatuses.has(row.status)
   )
 }
 
@@ -582,6 +583,13 @@ export function ExamRecoveryPanel({
   const notified = useRef<Set<string> | null>(null)
   const seenUrgentIncidentIdsRef = useRef<Set<string>>(new Set())
   const onMutatedRef = useRef(onMutated)
+  // Recheck receipts when the attendance poll sees a submission. A new
+  // array with unchanged tickets must not restart the recovery timer.
+  const submittedTickets = seats
+    .filter((seat) => seat.ticketId && receiptStatuses.has(seat.status?.toUpperCase() ?? ''))
+    .map((seat) => seat.ticketId)
+    .sort()
+    .join(',')
   useEffect(() => {
     onMutatedRef.current = onMutated
   }, [onMutated])
@@ -707,7 +715,7 @@ export function ExamRecoveryPanel({
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [shiftId, shiftEndTimeUtc, live, revision, onBlock, officer, snapshotOnly, issueMode, reloadKey])
+  }, [shiftId, shiftEndTimeUtc, live, revision, onBlock, officer, snapshotOnly, issueMode, reloadKey, submittedTickets])
   if (snapshotOnly || (issueMode && !focusTicket)) return null
   const byTicket = new Map(seats.map((s) => [s.ticketId, s]))
   const pending = rows.filter((r) => r.pendingCount > 0).length

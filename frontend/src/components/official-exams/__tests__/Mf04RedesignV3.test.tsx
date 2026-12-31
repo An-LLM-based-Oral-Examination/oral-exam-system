@@ -372,9 +372,15 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
         target: { value: 'Chủ đề ' + index },
       })
     }
-    const addPart = () => fireEvent.click(screen.getByRole('button', { name: /Thêm phần/i }))
+    const addPart = () => fireEvent.click(screen.getByText('Thêm phần', { selector: 'button' }))
+    const openEntry = (text: RegExp, name: RegExp) => {
+      const entry = screen.getByText(text, { selector: 'button span' }).closest('button')
+      if (!entry) throw new Error('Missing blueprint navigation button')
+      expect(entry).toHaveAccessibleName(name)
+      fireEvent.click(entry)
+    }
     const openQuestion = (index: number) => {
-      fireEvent.click(screen.getByRole('button', { name: new RegExp('^Câu ' + index) }))
+      openEntry(new RegExp('^Câu ' + index + '$'), new RegExp('^Câu ' + index))
       return screen.getByRole('spinbutton', { name: 'Điểm *' })
     }
 
@@ -391,7 +397,7 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
     expect(openQuestion(3)).toHaveValue(2.5)
     expect(screen.getByText('Tổng điểm: 13.5 / 10đ')).toBeInTheDocument()
     for (const [index, points] of [[1, 5], [2, 6]]) {
-      fireEvent.click(screen.getByRole('button', { name: new RegExp('Thông tin phần.*Chủ đề ' + index) }))
+      openEntry(new RegExp('Chủ đề ' + index + '$'), new RegExp('Thông tin phần.*Chủ đề ' + index))
       expect(openQuestion(index)).toHaveValue(points)
     }
   })

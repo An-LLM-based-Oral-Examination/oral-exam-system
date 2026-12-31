@@ -605,7 +605,10 @@ public sealed partial class RecoveryHandler
                 ? TicketSectionClockHelper.MaxUtc(detectedAt, ticket.ExamStartedAt.Value)
                 : detectedAt;
             var frozenRemainingExamSeconds = Math.Max(0, (int)Math.Round((oldTicketDeadline - examEffectiveDetected).TotalSeconds));
-            var unclampedTicketDeadline = now.AddSeconds(frozenRemainingExamSeconds);
+            // A late HOLD report can cover a service fault already credited by the AI pipeline.
+            var uncovered = await ExamSystemFault.UncoveredSecondsAsync(db, ticket.Id, examEffectiveDetected, now, ct);
+            var overlap = Math.Max(0, (int)(now - examEffectiveDetected).TotalSeconds - uncovered);
+            var unclampedTicketDeadline = now.AddSeconds(Math.Max(0, frozenRemainingExamSeconds - overlap));
             unclampedTicketDeadlineUtc = unclampedTicketDeadline;
             if (shiftCeilingUtc.HasValue && unclampedTicketDeadline > shiftCeilingUtc.Value)
             {
@@ -632,7 +635,7 @@ public sealed partial class RecoveryHandler
                     : examEffectiveDetected;
                 var rawFrozenSectionSeconds = Math.Max(
                     0,
-                    (int)Math.Round((TicketSectionClockHelper.AsUtc(section.DeadlineUtc!.Value) - sectionEffectiveDetected).TotalSeconds));
+                    (int)Math.Round((TicketSectionClockHelper.AsUtc(section.DeadlineUtc!.Value) - sectionEffectiveDetected).TotalSeconds) - overlap);
                 var frozenRemainingSectionSeconds = section.AllocatedSeconds > 0
                     ? Math.Min(section.AllocatedSeconds + Math.Max(0, section.CarryOverSeconds), rawFrozenSectionSeconds)
                     : rawFrozenSectionSeconds;
@@ -669,7 +672,7 @@ public sealed partial class RecoveryHandler
                     : examEffectiveDetected;
                 var rawFrozenSlotSeconds = Math.Max(
                     0,
-                    (int)Math.Round((TicketSectionClockHelper.AsUtc(slot.DeadlineUtc!.Value) - slotEffectiveDetected).TotalSeconds));
+                    (int)Math.Round((TicketSectionClockHelper.AsUtc(slot.DeadlineUtc!.Value) - slotEffectiveDetected).TotalSeconds) - overlap);
                 var frozenRemainingSlotSeconds = slot.AllocatedSeconds is > 0
                     ? Math.Min(slot.AllocatedSeconds.Value + Math.Max(0, slot.CarryOverSeconds), rawFrozenSlotSeconds)
                     : rawFrozenSlotSeconds;
@@ -742,6 +745,15 @@ public sealed partial class RecoveryHandler
         item.CompensationSeconds = appliedFreezeSeconds;
         item.ConsumedAt = now;
         item.Status = "RESUMED";
+        // Only an approved, consumed recovery permits restart of interrupted playback.
+        if (newTicketDeadline > now)
+        {
+            var interrupted = await db.ExamQuestionSubmissions
+                .Where(row => row.TicketId == ticket.Id && row.RoleplayPlaybackState == "PLAYING")
+                .ToListAsync(ct);
+            foreach (var row in interrupted)
+                row.RoleplayPlaybackState = "NOT_PLAYED";
+        }
         ticket.ResumeState = newTicketDeadline <= now ? "SEALED_SYNC" : "ACTIVE";
         var auditSummary = isFreezeEligible
             ? $"Đóng băng đồng hồ trong ca ({cause}, dịch mốc hạn +{appliedFreezeSeconds} giây, trần ca cố định)"

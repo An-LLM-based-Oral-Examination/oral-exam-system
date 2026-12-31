@@ -1296,6 +1296,8 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
 
         modelBuilder.Entity<StudentExamTicket>(entity =>
         {
+            entity.Property(t => t.FinishedRoleplayQuestionIds).HasColumnName("finished_roleplay_question_ids")
+                .HasColumnType("uuid[]").HasDefaultValueSql("'{}'::uuid[]");
             entity.Property(t => t.ResumeState).HasColumnName("resume_state").HasMaxLength(24);
             entity.Property(t => t.CompensatedSeconds).HasColumnName("compensated_seconds").HasDefaultValue(0);
             entity.Property(t => t.PendingAnswerCount).HasColumnName("pending_answer_count").HasDefaultValue(0);

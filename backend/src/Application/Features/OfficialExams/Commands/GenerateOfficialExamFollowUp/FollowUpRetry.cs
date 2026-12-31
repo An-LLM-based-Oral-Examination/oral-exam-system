@@ -1,22 +1,37 @@
 namespace OralExamination.Application.Features.OfficialExams.Commands.GenerateOfficialExamFollowUp;
 
 // One shared retry allowance per claimed turn, inside the existing STT and AI deadlines.
-internal sealed class FollowUpRetry(int remaining)
+internal sealed class FollowUpRetry(int remaining, TimeProvider? clock = null,
+    Func<DateTime, DateTime, Task>? recordServiceFailure = null)
 {
-    public async Task<T> RunAsync<T>(Func<CancellationToken, Task<T>> operation, CancellationToken token)
+    public async Task<T> RunAsync<T>(Func<CancellationToken, Task<T>> operation, CancellationToken token,
+        bool allowRetry = true)
     {
+        var start = clock?.GetUtcNow().UtcDateTime;
+        var failed = false;
         while (true)
         {
             token.ThrowIfCancellationRequested();
+            T value;
             try
             {
-                return await operation(token);
+                value = await operation(token);
             }
-            catch (Exception error) when (remaining > 0 && !token.IsCancellationRequested && Retryable(error))
+            catch (Exception error) when (Retryable(error) || error is OperationCanceledException or InvalidDataException)
             {
+                if (start.HasValue && recordServiceFailure is not null)
+                    await recordServiceFailure(start.Value, clock!.GetUtcNow().UtcDateTime);
+                if (!allowRetry || remaining == 0 || token.IsCancellationRequested || !Retryable(error))
+                    throw;
+                failed = true;
                 remaining--;
                 await Task.Delay(remaining == 0 ? 500 : 250, token);
+                continue;
             }
+            // Ordinary success costs no credit. End an evidenced outage at successful retry.
+            if (failed && start.HasValue && recordServiceFailure is not null)
+                await recordServiceFailure(start.Value, clock!.GetUtcNow().UtcDateTime);
+            return value;
         }
     }
 
