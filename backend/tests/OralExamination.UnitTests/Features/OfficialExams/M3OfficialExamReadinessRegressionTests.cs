@@ -715,7 +715,7 @@ public sealed class M3OfficialExamReadinessRegressionTests
         var examiner = CreateUser(UserRole.Lecturer, "gv22", fullName: "Giám khảo 22");
         var student1 = CreateUser(UserRole.Student, "sv22a", "SE220001");
         var student2 = CreateUser(UserRole.Student, "sv22b", "SE220002");
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "Cross-Platform .NET", SemesterId = semester.Id, DepartmentHeadUserId = deptHead.Id, IsActive = true };
         var session = new OfficialExamSession
         {
