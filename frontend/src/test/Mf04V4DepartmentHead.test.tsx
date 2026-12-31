@@ -270,8 +270,8 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     expect(await screen.findAllByRole('option')).toHaveLength(7)
     fireEvent.click(screen.getByRole('option', { name: 'Ngữ liệu & Nhiều câu con' }))
     expect(
-      within(createDialog).getByText(/Bài đọc, tình huống hoặc file nghe R2/i),
-    ).toBeInTheDocument()
+      within(createDialog).queryByText(/Bài đọc, tình huống hoặc file nghe R2/i),
+    ).not.toBeInTheDocument()
 
     fireEvent.click(within(createDialog).getByRole('button', { name: 'Tạo loại câu hỏi' }))
     await waitFor(() =>

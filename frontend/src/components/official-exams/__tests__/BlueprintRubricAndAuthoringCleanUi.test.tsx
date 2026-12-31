@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { BlueprintSectionRubricEditor } from '../BlueprintSectionRubricEditor'
 import { ClozePassagesEditor } from '../ClozePassagesEditor'
@@ -39,7 +39,8 @@ describe('Blueprint Rubric & English Authoring Clean UI', () => {
       />,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: /Mẫu Speaking 4 tiêu chí/i }))
+    fireEvent.click(screen.getByLabelText('Chọn mẫu'))
+    fireEvent.click(screen.getByText(/Speaking – Monologue/))
     expect(captured).not.toBeNull()
     expect(captured!.criteria).toHaveLength(4)
     expect(captured!.criteria.reduce((sum, c) => sum + c.maxScore, 0)).toBeCloseTo(10, 2)
@@ -56,7 +57,17 @@ describe('Blueprint Rubric & English Authoring Clean UI', () => {
       />,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: /Mẫu Speaking 5 tiêu chí/i }))
+    expect(screen.getByRole('table')).toBeVisible()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    fireEvent.click(screen.getByText('Xem chi tiết'))
+    expect(screen.getByText('Chi tiết Rubric')).toBeVisible()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    fireEvent.click(screen.getByText('Đóng'))
+    fireEvent.click(screen.getByLabelText('Tùy chọn tiêu chí'))
+    fireEvent.click(screen.getByLabelText('Đổi mẫu'))
+    fireEvent.click(screen.getByText(/Speaking – Interactive/))
+    expect(captured!.criteria).toHaveLength(4)
+    fireEvent.click(screen.getByText('Áp dụng thay đổi'))
     expect(captured!.criteria).toHaveLength(5)
     expect(captured!.criteria.map((c) => c.criterionName)).toContain('Interaction')
     expect(captured!.criteria.reduce((sum, c) => sum + c.maxScore, 0)).toBeCloseTo(10, 2)
@@ -299,10 +310,14 @@ describe('Blueprint Rubric & English Authoring Clean UI', () => {
         onChange={handleChange}
       />,
     )
-    const criteria = screen.getAllByLabelText(/^Tên tiêu chí \d+$/)
-    expect(criteria.map(input => input.closest('details')?.open)).toEqual([true, false, false, false])
-    const first = within(criteria[0].closest('details')!)
-    fireEvent.click(first.getByRole('button', { name: /Xóa các mức điểm/i }))
+    fireEvent.click(screen.getByText('Chỉnh sửa'))
+    fireEvent.change(screen.getByLabelText('Tên tiêu chí'), { target: { value: 'Test' } })
+    fireEvent.click(screen.getByText('Hủy'))
+    expect(handleChange).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('Chỉnh sửa'))
+    expect(screen.getByLabelText('Tên tiêu chí')).toHaveValue('Range')
+    fireEvent.click(screen.getByRole('button', { name: /Xóa các mức điểm/i }))
+    fireEvent.click(screen.getByText('Áp dụng thay đổi'))
     expect(currentRubric!.criteria[0].bandDescriptors).toBeNull()
   })
 
