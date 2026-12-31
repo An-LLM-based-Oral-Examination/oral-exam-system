@@ -271,6 +271,7 @@ internal static class AuditEvidenceItemBuilder
                     AiScore = d.Score,
                     AuditedScore = overrideDetail?.AuditedScore,
                     Comment = overrideDetail?.LecturerComment ?? d.Comment,
+                    AiComment = RoleplayRules.IsConversationMode(sub.RoleplayResponseMode) ? d.Comment : null,
                     BandDescriptors = ResolveBands(resolvedCriterion, idx)
                 });
             }

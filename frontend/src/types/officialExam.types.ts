@@ -71,6 +71,7 @@ export interface DualModelGradingSummary {
 }
 
 export interface AuditCriterionEvidenceItem {
+  aiComment?: string | null
   criterionId: string
   criterionName: string
   maxScore: number

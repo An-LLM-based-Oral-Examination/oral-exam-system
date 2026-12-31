@@ -72,11 +72,19 @@ public sealed class RoleplayDialogueTests
         Assert.True(Assert.Single(earlier).Mismatch);
         Assert.Contains("AQ==", stub.RequestBody);
         Assert.Contains("observations", stub.RequestBody);
-        const string output = """{"Score":7,"ConfidenceScore":1,"IsSuspicious":false,"Feedback":"OK","Details":[{"CriterionId":"range","Score":7}]}""";
+        const string output = """
+            {"Score":7,"ConfidenceScore":1,"IsSuspicious":false,"Feedback":"OK","Details":[
+              {"CriterionId":"range","Score":7,"Comment":"Summary","Evidence":[
+                {"Turn":2,"Observation":"Monday"},{"Turn":1,"Observation":"Earlier"},{"Turn":3,"Observation":"Invalid"}
+              ]}
+            ]}
+            """;
         var final = new GeminiStub(output, consumedAudio: true);
         using var finalClient = new HttpClient(final);
         RoleplayGradingTurn[] last = [new("Monday!", null, [2], "audio/webm")];
-        await Create(finalClient).GradeConversationAsync(new(), last, CancellationToken.None, earlier);
+        var result = await Create(finalClient).GradeConversationAsync(new(), last, CancellationToken.None, earlier);
+        Assert.Equal("Summary", Assert.Single(result.Details).Comment);
+        Assert.Equal(1m, result.ConfidenceScore);
         using var doc = JsonDocument.Parse(final.RequestBody!);
         var parts = doc.RootElement.GetProperty("contents")[0].GetProperty("parts");
         Assert.Contains("Sunday", parts[1].GetProperty("text").GetString());
