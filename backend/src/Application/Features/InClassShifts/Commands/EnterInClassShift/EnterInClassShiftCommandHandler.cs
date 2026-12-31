@@ -253,6 +253,7 @@ public sealed class EnterInClassShiftCommandHandler(
 
         if (existingParticipant is not null)
         {
+            if (existingParticipant.Status == "SUSPENDED") return Failure("CONFLICT: Bạn đã bị đình chỉ trong ca này.");
             if (string.Equals(existingParticipant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase))
             {
                 return Failure("CONFLICT: Sinh viên đang ở trạng thái vắng mặt (ABSENT), không thể tham gia lại ca kiểm tra này.");
@@ -290,6 +291,7 @@ public sealed class EnterInClassShiftCommandHandler(
             }
 
             var existingDtos = await LoadQuestionDtosAsync(existingIds, cancellationToken);
+            InClassBlueprint.Attach(shift.ResultSectionsJson, existingDtos);
             var existingEndsAt = InClassShiftLifecycle.GetPersonalExamEndsAt(existingParticipant, shift);
             return Success(new JoinInClassShiftResponse(
                 shift.Id,
@@ -316,6 +318,7 @@ public sealed class EnterInClassShiftCommandHandler(
         }
 
         var assignedQuestionDtos = await LoadQuestionDtosAsync(assignedQuestionIds, cancellationToken);
+        InClassBlueprint.Attach(shift.ResultSectionsJson, assignedQuestionDtos);
 
         var participant = new InClassShiftParticipant
         {
@@ -531,10 +534,8 @@ public sealed class EnterInClassShiftCommandHandler(
 
         if (mode == InClassShiftPoolConfig.QuestionTypes)
         {
-            return InClassShiftPoolConfig.AllocateQuestionsByType(
-                candidates,
-                orderedTypeAllocations,
-                usageCounts);
+            var selected = InClassShiftPoolConfig.AllocateQuestionsByType(candidates, orderedTypeAllocations, usageCounts);
+            return InClassBlueprint.Order(InClassBlueprint.Read(shift.ResultSectionsJson), selected, candidates);
         }
 
         return InClassShiftPoolConfig.AllocateBalancedQuestions(
@@ -571,7 +572,8 @@ public sealed class EnterInClassShiftCommandHandler(
     public static bool IsCompletedParticipation(string? status)
     {
         if (string.IsNullOrWhiteSpace(status)) return false;
-        return status.Equals("SUBMITTED", StringComparison.OrdinalIgnoreCase)
+        return status.Equals("SUSPENDED", StringComparison.OrdinalIgnoreCase)
+            || status.Equals("SUBMITTED", StringComparison.OrdinalIgnoreCase)
             || status.Equals("GRADED", StringComparison.OrdinalIgnoreCase)
             || status.Equals("FINALIZED", StringComparison.OrdinalIgnoreCase)
             || status.Equals("COMPLETED", StringComparison.OrdinalIgnoreCase)

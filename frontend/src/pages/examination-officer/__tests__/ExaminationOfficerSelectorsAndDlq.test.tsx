@@ -1,3 +1,4 @@
+import { ToastHost } from '@/components/common/toast'
 import { MemoryRouter } from 'react-router-dom'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -218,6 +219,7 @@ describe('EO GradeSelector, MonitorSelector & DLQ UX upgrades', () => {
 
     render(
       <MemoryRouter>
+        <ToastHost />
         <ExaminationOfficerGradeSelectorPage />
       </MemoryRouter>,
     )

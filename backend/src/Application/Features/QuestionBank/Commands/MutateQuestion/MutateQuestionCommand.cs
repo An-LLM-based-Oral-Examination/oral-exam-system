@@ -329,8 +329,8 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
                 break;
 
             case QuestionMutationKind.SoftDelete:
-                if (status != ApprovalStatus.Draft)
-                    return Result<Guid>.Failure("CONFLICT: Chỉ thu hồi câu hỏi nháp chưa sử dụng.");
+                if (status is not (ApprovalStatus.Draft or ApprovalStatus.NeedsRevision or ApprovalStatus.Rejected))
+                    return Result<Guid>.Failure("CONFLICT: Chỉ có thể thu hồi câu hỏi nháp, cần chỉnh sửa hoặc bị từ chối.");
                 var hasUsage = await HasQuestionUsageAsync(request.QuestionId, exam is not null, cancellationToken, forDeletion: true);
                 if (hasUsage)
                     return Result<Guid>.Failure("CONFLICT: Câu hỏi đã được sử dụng nên không thể thu hồi.");
@@ -465,8 +465,8 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
             }
         }
 
-        if (string.IsNullOrWhiteSpace(resolvedSampleAnswer) || resolvedSampleAnswer.Length < 50)
-            return new("Câu trả lời mẫu phải có ít nhất 50 ký tự.", null);
+        if (string.IsNullOrWhiteSpace(resolvedSampleAnswer))
+            return new("Câu trả lời mẫu không được để trống.", null);
 
         var courseInfo = await _context.Courses
             .AsNoTracking()

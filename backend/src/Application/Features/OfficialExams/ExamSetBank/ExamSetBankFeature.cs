@@ -78,7 +78,8 @@ public sealed record CourseAuthoringAssignmentDto(
     int Approved,
     string? CourseCode = null,
     string? CourseName = null,
-    int? ReadyDraftCount = null);
+    int? ReadyDraftCount = null,
+    bool HasReturnedPapers = false);
 
 public sealed record GetCourseAuthoringAssignmentsQuery(
     Guid CourseId,
@@ -220,6 +221,7 @@ public sealed class GetCourseAuthoringAssignmentsQueryHandler(IApplicationDbCont
             .ToListAsync(ct);
 
         var assignmentIds = assignments.Select(a => a.Id).ToList();
+        var returnedAssignments = await ExamPaperRules.ReturnedAssignmentsAsync(db, assignmentIds, ct);
         var setStatsByAssignment = assignmentIds.Count == 0
             ? new Dictionary<Guid, List<string>>()
             : (await db.ExamSets.AsNoTracking()
@@ -252,7 +254,8 @@ public sealed class GetCourseAuthoringAssignmentsQueryHandler(IApplicationDbCont
                 Pending: statuses.Count(s => s == ExamSetStatus.SubmittedForReview),
                 NeedsRevision: statuses.Count(s => s == ExamSetStatus.NeedsRevision),
                 Rejected: statuses.Count(s => s == ExamSetStatus.Rejected),
-                Approved: statuses.Count(s => s == ExamSetStatus.Official),
+                Approved: statuses.Count(s => s is ExamSetStatus.Official or ExamSetStatus.HandedOver),
+                HasReturnedPapers: returnedAssignments.Contains(a.Id),
                 CourseCode: course.Code,
                 CourseName: course.Name,
                 ReadyDraftCount: a.ReadyDraftCount);
@@ -392,6 +395,7 @@ public sealed class GetExamSetBankAssignmentsQueryHandler(IApplicationDbContext 
             .ToListAsync(ct);
 
         var assignmentIds = assignments.Select(a => a.Id).ToList();
+        var returnedAssignments = await ExamPaperRules.ReturnedAssignmentsAsync(db, assignmentIds, ct);
         var setStatsByAssignment = assignmentIds.Count == 0
             ? new Dictionary<Guid, List<string>>()
             : (await db.ExamSets.AsNoTracking()
@@ -424,7 +428,8 @@ public sealed class GetExamSetBankAssignmentsQueryHandler(IApplicationDbContext 
                 Pending: statuses.Count(s => s == ExamSetStatus.SubmittedForReview),
                 NeedsRevision: statuses.Count(s => s == ExamSetStatus.NeedsRevision),
                 Rejected: statuses.Count(s => s == ExamSetStatus.Rejected),
-                Approved: statuses.Count(s => s == ExamSetStatus.Official),
+                Approved: statuses.Count(s => s is ExamSetStatus.Official or ExamSetStatus.HandedOver),
+                HasReturnedPapers: returnedAssignments.Contains(a.Id),
                 CourseCode: a.CourseCode,
                 CourseName: a.CourseName);
         }).ToList();

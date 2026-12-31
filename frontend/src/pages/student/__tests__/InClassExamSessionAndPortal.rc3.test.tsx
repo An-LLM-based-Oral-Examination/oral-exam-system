@@ -130,15 +130,19 @@ describe('Student MF-05 Portal & Session Refresh Resilience (RC-3)', () => {
     expect(screen.getByText('Đã khóa · Chốt điểm')).toBeInTheDocument()
     const first = {
       submissionId: 'main', questionId: 'q1', title: 'Một', content: 'Nội dung một',
-      transcript: 'Bài làm', aiScore: 7, aiFeedback: null, finalScore: 8, lecturerNotes: null, status: 'AUDITED',
+      transcript: 'Bài làm', aiScore: 7, aiFeedback: null, finalScore: 8, lecturerNotes: 'Diễn đạt rõ ràng.', status: 'AUDITED',
     }
     vi.mocked(inClassShiftService.listStudentResults).mockResolvedValue([
       { ...first, criteriaScores: [{ criterionId: 'accuracy', criterionName: 'Độ chính xác', score: 8, comment: null }] },
       { ...first, submissionId: 'follow', isFollowUp: true, parentSubmissionId: 'main' },
-      { ...first, submissionId: 'second', questionId: 'q2', title: 'Hai', content: 'Nội dung hai' },
+      { ...first, submissionId: 'second', questionId: 'q2', title: 'Hai', content: 'Nội dung hai', inputModality: 'TEXT', transcript: 'Writing answer' },
     ])
     fireEvent.click(screen.getByRole('button', { name: /Xem kết quả/i }))
     const second = await screen.findByText(/Câu 2 · Hai/)
+    const overview = screen.getByRole('region', { name: 'Tổng quan kết quả' })
+    expect(overview).toHaveTextContent('Đã khóa · Chốt điểm')
+    expect(overview).toHaveTextContent('Diễn đạt rõ ràng.')
+    expect(screen.getAllByText(/Diễn đạt rõ ràng/)).toHaveLength(1)
     const criteria = screen.getByText('Tiêu chí chấm')
     expect(criteria.closest('details')).not.toHaveAttribute('open')
     fireEvent.click(criteria)
@@ -148,6 +152,8 @@ describe('Student MF-05 Portal & Session Refresh Resilience (RC-3)', () => {
     expect(second.closest('details')).not.toHaveAttribute('open')
     fireEvent.click(second)
     expect(second.closest('details')).toHaveAttribute('open')
+    expect(screen.getByText('Bài viết của bạn')).toBeVisible()
+    expect(screen.getByText('2 từ')).toBeVisible()
     expect(follow).toBeVisible()
     fireEvent.click(screen.getByText(/Câu 1 · Một/))
     expect(follow).not.toBeVisible()
@@ -244,6 +250,15 @@ describe('Student MF-05 Portal & Session Refresh Resilience (RC-3)', () => {
 
     expect(inClassShiftService.enterStudentShift).not.toHaveBeenCalled()
     expect(inClassShiftService.resumeStudentShift).toHaveBeenCalledWith('shift-refresh-1')
+  })
+
+  it('shows a suspended student zero points and blocks joining', async () => {
+    vi.mocked(inClassShiftService.listStudentShifts).mockResolvedValue([
+      buildShift({ id: 'sh-suspended', title: 'Ca đình chỉ', status: 'ACTIVE', myParticipationStatus: 'SUSPENDED' }),
+    ])
+    render(<MemoryRouter initialEntries={['/in-class-exam']}><StudentInClassExamPage /></MemoryRouter>)
+    expect(await screen.findByText('Đình chỉ · 0 điểm')).toBeVisible()
+    expect(screen.queryByRole('button', { name: /Tham gia|Tiếp tục/i })).toBeNull()
   })
 
   it('M5-2: renders Vắng mặt badge and hides join button when student participation status is ABSENT', async () => {

@@ -88,6 +88,7 @@ export interface ExamAuthoringAssignment {
   blueprint: Omit<ExamBlueprint, 'id'>
   draft: number
   pending: number
+  hasReturnedPapers?: boolean
   needsRevision: number
   rejected: number
   approved: number
@@ -333,7 +334,12 @@ export interface PaperDecisionResult {
 }
 export type BankCurationBand = 'RED_80_PLUS' | 'YELLOW_70_79' | 'CLEAR'
 export type BankCurationDecision = 'CURATED_INTO_BANK' | 'EXCLUDED_FROM_BANK'
-export interface BankCurationSimilarityMatch {
+interface BankCurationDetails {
+  hasAudio?: boolean
+  audioObjectKey?: string | null
+  items?: { id: string; orderIndex: number; promptText: string }[]
+}
+export interface BankCurationSimilarityMatch extends BankCurationDetails {
   comparedQuestionId: string
   title: string
   content: string
@@ -346,7 +352,7 @@ export interface BankCurationSimilarityMatch {
   similarityPercent: number
   band: BankCurationBand | string
 }
-export interface BankCurationCandidate {
+export interface BankCurationCandidate extends BankCurationDetails {
   questionId: string
   title: string
   content: string

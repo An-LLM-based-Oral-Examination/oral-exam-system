@@ -738,4 +738,58 @@ public class StartMockExamCommandHandlerTests
             res.Value.Questions[1].Difficulty.Should().Be("hard");
         }
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OralBlueprint_UsesUntypedBankAndSharesPartClockWithFollowUps(bool includeWriting)
+    {
+        using var context = CreateDbContext();
+        var (course, student, structure, bank, _) = await SeedDataAsync(context);
+        var writing = new CourseQuestionType {
+            CourseId = course.Id, Code = "TEXT_WRITING", Name = "Writing", IsActive = true,
+            ArchetypeCode = "TEXT_WRITING", CreatedBy = student.Id
+        };
+        if (includeWriting)
+        {
+            context.CourseQuestionTypes.Add(writing);
+            bank[0].QuestionTypeId = writing.Id;
+        }
+        var type = new CourseQuestionType {
+            CourseId = course.Id, Code = "MOCK_STD", Name = "Vấn đáp", IsActive = true,
+            ArchetypeCode = "ORAL_STANDARD", CreatedBy = student.Id
+        };
+        context.CourseQuestionTypes.Add(type);
+        var index = 0;
+        foreach (var order in new[] { 1, 2 })
+        {
+            var section = new ExamStructureSection {
+                StructureId = structure.Id, OrderIndex = order, Title = $"Phần {order}",
+                DurationMinutes = order == 1 ? 10 : 20
+            };
+            for (var i = 1; i <= order + 1; i++)
+                section.Slots.Add(new ExamStructureSlot {
+                    StructureId = structure.Id, SectionId = section.Id,
+                    QuestionTypeId = includeWriting && order == 2 && i == 3 ? writing.Id : type.Id,
+                    SlotOrderInSection = i, GlobalOrderIndex = ++index, MaxPoints = 2
+                });
+            context.ExamStructureSections.Add(section);
+        }
+        await context.SaveChangesAsync();
+        var result = await new StartMockExamCommandHandler(context).Handle(
+            new StartMockExamCommand(course.Id, student.Id, HasFollowUp: true), CancellationToken.None);
+        result.IsSuccess.Should().BeTrue(result.Error);
+        if (includeWriting)
+        {
+            result.Value!.HasFollowUp.Should().BeFalse();
+            result.Value.Sections!.Select(s => s.Slots.Count).Should().Equal(2, 3);
+            result.Value.Sections!.Last().Slots.Last().InputModality.Should().Be("TEXT");
+            result.Value.DurationMinutes.Should().Be(30);
+            return;
+        }
+        result.Value!.HasFollowUp.Should().BeTrue();
+        result.Value.DurationMinutes.Should().Be(30);
+        result.Value.OralParts!.Select(p => p.QuestionCount).Should().Equal(2, 3);
+        result.Value.Questions.Should().HaveCount(5);
+    }
 }

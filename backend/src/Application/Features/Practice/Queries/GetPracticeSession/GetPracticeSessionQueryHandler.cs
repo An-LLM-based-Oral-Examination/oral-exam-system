@@ -29,6 +29,7 @@ public sealed class GetPracticeSessionQueryHandler(
     {
         var session = await context.PracticeSessions
             .Include(s => s.Course)
+                .ThenInclude(c => c!.AcademicProgram)
             .Include(s => s.Student)
             .Include(s => s.Answers)
                 .ThenInclude(a => a.QuestionItem)
@@ -250,7 +251,8 @@ public sealed class GetPracticeSessionQueryHandler(
                                 null,
                                 a.AnswerText,
                                 mainAnsText,
-                                prevPrompts);
+                                prevPrompts,
+                                academicProgramCode: session.Course?.AcademicProgram?.Code);
 
                             if (!string.IsNullOrWhiteSpace(candidatePrompt))
                             {
@@ -343,6 +345,7 @@ public sealed class GetPracticeSessionQueryHandler(
         {
             SessionId = session.Id,
             CourseId = session.CourseId,
+            AcademicProgramCode = session.Course?.AcademicProgram?.Code,
             CourseCode = session.Course != null ? session.Course.Code : string.Empty,
             CourseName = session.Course != null ? session.Course.Name : string.Empty,
             StudentId = session.StudentId,

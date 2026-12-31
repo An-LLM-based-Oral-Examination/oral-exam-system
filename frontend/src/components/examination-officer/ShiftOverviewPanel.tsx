@@ -1,3 +1,4 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { Fragment, useMemo, useState } from 'react'
 import {
   AlertTriangle,
@@ -6,7 +7,6 @@ import {
   History,
   Laptop,
   LoaderCircle,
-  RefreshCw,
   RotateCcw,
   ShieldAlert,
   UserCog,
@@ -142,21 +142,13 @@ export function ShiftOverviewPanel({
 
   if (!overview) {
     if (!error) return null
+    if (onRetry) return <ErrorState title={error} onRetry={onRetry} />
     return (
       <div
         role="alert"
         className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-[#B8344B]"
       >
         <span>{error}</span>
-        {onRetry ? (
-          <button
-            type="button"
-            onClick={onRetry}
-            className={cn(eoUi.btnOutline, 'h-8 px-3 text-xs')}
-          >
-            <RefreshCw className="size-3.5" /> Thử lại
-          </button>
-        ) : null}
       </div>
     )
   }

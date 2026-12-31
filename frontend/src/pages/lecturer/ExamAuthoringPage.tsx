@@ -49,12 +49,22 @@ import type {
   OfficialBlueprintDto,
 } from '@/types/mf04V3.types'
 
+const assignedPaperTabs = [
+  { value: 'PREPARING', label: 'Đang chuẩn bị', dotClass: 'bg-[#4988C4]' },
+  { value: 'PENDING', label: 'Chờ duyệt', dotClass: 'bg-[#663B8F]' },
+  { value: 'SUPPLEMENT', label: 'Cần bổ sung', dotClass: 'bg-rose-600' },
+  { value: 'CLOSED', label: 'Đã đóng', dotClass: 'bg-slate-500' },
+  { value: 'COMPLETE', label: 'Hoàn thành', dotClass: 'bg-[#16836a]' },
+  { value: 'ALL', label: 'Tất cả', dotClass: 'bg-[#4988C4]' },
+] as const
+
 const independentGroupStatusLabels: Record<string, string> = {
   DRAFT: 'bản nháp',
   SUBMITTED_FOR_REVIEW: 'bộ chờ duyệt',
   NEEDS_REVISION: 'bộ cần chỉnh sửa',
   OFFICIAL: 'bộ đã duyệt',
   REJECTED: 'bộ bị từ chối',
+  ALL: 'bộ đề',
 }
 
 function paginatePaperGroups(groups: ExamSetBankItemDto[][]) {
@@ -144,7 +154,7 @@ export function ExamAuthoringPage() {
   const [now, setNow] = useState(() => Date.now())
   const [resource, setResource] = useState<{
     preparations: ExamPreparation[]
-    courses: { id: string; code: string; name: string }[]
+    courses: { id: string; code: string; name: string; academicProgramCode?: string | null }[]
     bankAssignments: CourseAuthoringAssignmentDto[]
     bankLoadError: string
   }>()
@@ -162,7 +172,7 @@ export function ExamAuthoringPage() {
   const [proactiveQuestionTypes, setProactiveQuestionTypes] = useState<CourseQuestionTypeDto[]>([])
   const [proactiveItems, setProactiveItems] = useState<ExamSetBankItemDto[]>([])
   const [proactivePage, setProactivePage] = useState(1)
-  const [requestStatus, setRequestStatus] = useState('OPEN')
+  const [requestStatus, setRequestStatus] = useState('')
   const [paperStatus, setPaperStatus] = useState('DRAFT')
   const [paperScope, setPaperScope] = useState<'assigned' | 'independent'>('assigned')
   const [paperCourseId, setPaperCourseId] = useState('')
@@ -413,7 +423,7 @@ export function ExamAuthoringPage() {
     setProactiveError('')
     try {
       await service.archiveDraftPaper(item.id)
-      toast.success(`Đã thu hồi bản nháp "${item.setCode}".`)
+      toast.success(`Đã thu hồi bộ đề "${item.setCode}".`)
       setProactiveViewingPaper((paper) => paper?.id === item.id ? null : paper)
       setConfirmDeleteItem(null)
       setRevision((n) => n + 1)
@@ -461,19 +471,56 @@ export function ExamAuthoringPage() {
   const selectedCreateRequest = todo.find((request) => request.id === createRequestId)
   const isDueSoon = (a: CourseAuthoringAssignmentDto) => Date.parse(a.deadline) - now <= 72 * 3600000
   const dueSoonCount = todo.filter(isDueSoon).length
-  const overdueRequests = requests.filter((request) =>
-    remaining(request) > 0 && !isClosedRequest(request) && Date.parse(request.deadline) <= now,
-  )
-  const requestGroups = [
-    { label: 'Sắp đến hạn', tone: 'text-amber-800', Icon: CalendarClock, items: todo.filter(isDueSoon) },
-    { label: 'Còn thiếu', tone: 'text-[#1C4D8D]', Icon: ClipboardList, items: todo.filter((request) => !isDueSoon(request)) },
-    { label: 'Chờ duyệt', tone: 'text-[#663B8F]', Icon: Hourglass, items: requests.filter((request) => remaining(request) === 0 && request.pending > 0) },
-    { label: 'Hoàn thành', tone: 'text-[#17654C]', Icon: CircleCheck, items: requests.filter((request) => remaining(request) === 0 && request.pending === 0) },
-    { label: 'Quá hạn', tone: 'text-rose-800', Icon: TriangleAlert, items: overdueRequests },
-    { label: 'Đã đóng', tone: 'text-[#4C6077]', Icon: LockKeyhole, items: requests.filter((request) => remaining(request) > 0 &&
-      (isClosedRequest(request) || (!acceptsPapers(request) && Date.parse(request.deadline) > now))) },
-  ]
-  const orderedRequests = requestGroups.flatMap(({ label, tone, Icon, items }) => items.map((request) => ({ request, label, tone, Icon })))
+  const overdueRequests = requests.filter((request) => remaining(request) > 0 && !isClosedRequest(request) && Date.parse(request.deadline) <= now)
+  const expectedQuestions = (item: ExamSetBankItemDto) => {
+    if (item.expectedQuestionCount !== undefined) return item.expectedQuestionCount
+    const blueprint = courseBlueprints[item.courseId]?.find(v => v.id === item.structureId)
+    return blueprint?.id === item.structureId ? blueprint?.totalQuestions ?? null : null
+  }
+  const hasCompleteQuestionCount = (item: ExamSetBankItemDto) => {
+    const expected = expectedQuestions(item)
+    return expected !== null && expected > 0 && item.questionCount === expected
+  }
+  const requestsById = new Map(requests.map(request => [request.id, request]))
+  const authoredByRequest = new Map(requests.map(request => [request.id, request.approved + request.pending]))
+  for (const paper of proactiveItems) {
+    const request = paper.assignmentId && requestsById.get(paper.assignmentId)
+    if (!request || paper.status !== 'DRAFT' || !hasCompleteQuestionCount(paper) ||
+      paper.courseId !== request.courseId || paper.structureId !== request.structureId) continue
+    authoredByRequest.set(request.id, (authoredByRequest.get(request.id) ?? 0) + 1)
+  }
+  const requestStates = {
+    SUPPLEMENT: { label: 'Cần bổ sung', tone: 'text-rose-800', Icon: TriangleAlert },
+    OPEN: { label: 'Còn thiếu', tone: 'text-[#1C4D8D]', Icon: ClipboardList },
+    READY: { label: 'Chờ gửi duyệt', tone: 'text-amber-800', Icon: Send },
+    PENDING: { label: 'Chờ duyệt', tone: 'text-[#663B8F]', Icon: Hourglass },
+    COMPLETE: { label: 'Hoàn thành', tone: 'text-[#17654C]', Icon: CircleCheck },
+    OVERDUE: { label: 'Quá hạn', tone: 'text-rose-800', Icon: TriangleAlert },
+    CLOSED: { label: 'Đã đóng', tone: 'text-[#4C6077]', Icon: LockKeyhole },
+  }
+  function statusOfRequest(request: CourseAuthoringAssignmentDto): keyof typeof requestStates {
+    if (request.approved >= request.setCount) return 'COMPLETE'
+    if (remaining(request) === 0) return 'PENDING'
+    if (isClosedRequest(request)) return 'CLOSED'
+    if (Date.parse(request.deadline) <= now) return 'OVERDUE'
+    if (!acceptsPapers(request)) return 'CLOSED'
+    if ((authoredByRequest.get(request.id) ?? 0) >= request.setCount) return 'READY'
+    return request.hasReturnedPapers || request.needsRevision > 0 || request.rejected > 0 ? 'SUPPLEMENT' : 'OPEN'
+  }
+  const orderedRequests = requests.map(request => {
+    const status = statusOfRequest(request)
+    const group = status === 'OPEN' || status === 'READY' ? 'PREPARING'
+      : status === 'OVERDUE' ? 'CLOSED' : status
+    const active = group === 'PREPARING' || group === 'SUPPLEMENT'
+    const urgent = active && isDueSoon(request)
+    const timeToDeadline = Date.parse(request.deadline) - now
+    const deadlineStatus = status === 'OVERDUE' ? `Quá hạn ${requestDeadlineDistance(timeToDeadline)}`
+      : active ? `Còn ${requestDeadlineDistance(timeToDeadline)}` : null
+    const priority = urgent ? -1 : assignedPaperTabs.findIndex((tab) => tab.value === group)
+    return { request, status, group, ...requestStates[status], deadlineStatus, priority,
+      heading: urgent ? 'Sắp đến hạn' : assignedPaperTabs[priority].label,
+      deadlineOrder: active ? timeToDeadline : 0 }
+  }).sort((a, b) => a.priority - b.priority || a.deadlineOrder - b.deadlineOrder)
   useEffect(() => {
     setAuthoring?.(todo.length + overdueRequests.length)
   }, [setAuthoring, todo.length, overdueRequests.length])
@@ -526,14 +573,6 @@ export function ExamAuthoringPage() {
   const effectiveEditingBlueprint = proactiveEditingBlueprint
   const displayPaperStatus = (item: ExamSetBankItemDto) =>
     item.status === 'OFFICIAL' && item.handedOverToCurrentSession ? 'HANDED_OVER' : item.status
-  const requestsById = new Map(requests.map((request) => [request.id, request]))
-  const paperRequestStatus = (item: ExamSetBankItemDto) => {
-    const request = item.assignmentId ? requestsById.get(item.assignmentId) : undefined
-    if (!request) return 'CLOSED'
-    if (request.approved >= request.setCount) return 'COMPLETE'
-    if (remaining(request) === 0) return 'PENDING'
-    return acceptsPapers(request) ? 'OPEN' : 'CLOSED'
-  }
   const requestRank = new Map(orderedRequests.map(({ request }, index) => [request.id, index]))
   const paperRank = (item: ExamSetBankItemDto) =>
     requestRank.get(item.assignmentId ?? '') ?? orderedRequests.length
@@ -549,10 +588,16 @@ export function ExamAuthoringPage() {
   const activePaperCourseId = showPaperCourseFilter && scopeCourseIds.has(paperCourseId) ? paperCourseId : ''
   const courseScopedPapers = activePaperCourseId
     ? scopePapers.filter((paper) => paper.courseId === activePaperCourseId) : scopePapers
-  const scopeStatus = isAssignedScope ? requestStatus : paperStatus
-  const matchesScopeStatus = (item: ExamSetBankItemDto, status: string) => isAssignedScope
-    ? paperRequestStatus(item) === status
-    : displayPaperStatus(item) === status || (status === 'OFFICIAL' && displayPaperStatus(item) === 'HANDED_OVER')
+  const assignedGroup = (item: ExamSetBankItemDto) => orderedRequests[paperRank(item)]?.group ?? 'CLOSED'
+  const scopeStatus = isAssignedScope
+    ? requestStatus || (courseScopedPapers.length ? assignedGroup(courseScopedPapers[0]) : 'PREPARING')
+    : paperStatus
+  const matchesScopeStatus = (item: ExamSetBankItemDto, status: string) => {
+    if (status === 'ALL') return true
+    if (isAssignedScope) return assignedGroup(item) === status
+    const displayed = displayPaperStatus(item)
+    return displayed === status || (status === 'OFFICIAL' && displayed === 'HANDED_OVER')
+  }
   const filteredPapers = courseScopedPapers.filter((item) => matchesScopeStatus(item, scopeStatus))
   function changePaperScope(scope: typeof paperScope) {
     setPaperScope(scope)
@@ -562,20 +607,6 @@ export function ExamAuthoringPage() {
   }
   const isDraft = (item: ExamSetBankItemDto) =>
     item.createdBy === user?.id && item.status === 'DRAFT'
-  const expectedQuestions = (item: ExamSetBankItemDto) => {
-    if (item.expectedQuestionCount !== undefined) return item.expectedQuestionCount
-    const blueprint = courseBlueprints[item.courseId]?.find(v => v.id === item.structureId)
-    return blueprint?.id === item.structureId ? blueprint?.totalQuestions ?? null : null
-  }
-  const hasCompleteQuestionCount = (item: ExamSetBankItemDto) => {
-    const expected = expectedQuestions(item)
-    return expected !== null && expected > 0 && item.questionCount === expected
-  }
-  const authoredByRequest = new Map<string, number>()
-  for (const paper of assignedPapers) {
-    if (!paper.assignmentId || paper.status === 'REJECTED' || !hasCompleteQuestionCount(paper)) continue
-    authoredByRequest.set(paper.assignmentId, (authoredByRequest.get(paper.assignmentId) ?? 0) + 1)
-  }
   const authoringProgressLabel = (request: CourseAuthoringAssignmentDto) => {
     const missing = request.setCount - (authoredByRequest.get(request.id) ?? 0)
     return missing > 0 ? `Cần soạn thêm ${missing} bộ` : 'Đã soạn đủ'
@@ -586,8 +617,10 @@ export function ExamAuthoringPage() {
     return isDraft(item) && (!request || acceptsPapers(request)) &&
       (expected === null ? !request && item.questionCount > 0 : hasCompleteQuestionCount(item))
   }
-  const canEditPaper = (item: ExamSetBankItemDto) =>
+  const canWithdrawPaper = (item: ExamSetBankItemDto) =>
     item.createdBy === user?.id && ['DRAFT', 'NEEDS_REVISION', 'REJECTED'].includes(item.status)
+  const canEditPaper = (item: ExamSetBankItemDto) =>
+    canWithdrawPaper(item) && item.status !== 'REJECTED'
   const viewedItem = proactiveItems.find((item) => item.id === proactiveViewingPaper?.id)
   const groupKey = (item: ExamSetBankItemDto) => item.assignmentId
     ? `request:${item.assignmentId}`
@@ -706,22 +739,19 @@ export function ExamAuthoringPage() {
           <div id="authoring-request-list">
             <div className={cn(visibleRequests.length > 0 && 'space-y-2 border-t border-[#AFC4DC] px-4 pt-2 sm:px-5',
               visibleRequests.length > 0 && !showRequestPagination && 'pb-3')}>
-            {visibleRequests.map(({ request: a, label, tone, Icon }, index) => {
+            {visibleRequests.map(({ request: a, label, tone, Icon, deadlineStatus, heading }, index) => {
               const showAuthored = acceptsPapers(a)
-              const timeToDeadline = Date.parse(a.deadline) - now
-              const deadlineStatus = label === 'Quá hạn' ? `Quá hạn ${requestDeadlineDistance(timeToDeadline)}`
-                : showAuthored ? `Còn ${requestDeadlineDistance(timeToDeadline)}` : null
               const approved = Math.min(a.approved, a.setCount)
               const submitted = Math.min(a.approved + a.pending, a.setCount)
               const authored = authoredByRequest.get(a.id) ?? 0
-              const progressCount = showAuthored ? authored : submitted
+              const progressCount = showAuthored ? Math.min(authored, a.setCount) : submitted
               const approvedPercent = (approved / a.setCount) * 100
               const pendingPercent = ((submitted - approved) / a.setCount) * 100
               const courseCode = resource?.courses.find((c) => c.id === a.courseId)?.code
               return (
                 <div key={a.id}>
-                  {label !== visibleRequests[index - 1]?.label && (
-                    <h3 className="px-1 pt-1 pb-1.5 text-xs font-bold text-[#1E3A5F]">{label}</h3>
+                  {heading !== visibleRequests[index - 1]?.heading && (
+                    <h3 className="px-1 pt-1 pb-1.5 text-xs font-bold text-[#1E3A5F]">{heading}</h3>
                   )}
                   <div className="grid gap-2 rounded-xl border border-[#AEC4DB] bg-[#F8FBFD] px-3 py-2.5 shadow-[0_2px_7px_rgba(15,40,84,0.08)] transition-colors hover:bg-[#F0F6FC] lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:gap-x-4">
                   <div className="min-w-0 space-y-1">
@@ -743,6 +773,7 @@ export function ExamAuthoringPage() {
                   <div className="w-36 max-w-full space-y-1">
                     <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-xs text-[#1E3A5F]">
                       <span className="font-semibold">{showAuthored ? 'Đã soạn' : 'Đã nộp'} {progressCount}/{a.setCount} bộ</span>
+                      {authored > a.setCount && <span className={ds.infoChip}>+{authored - a.setCount} dự phòng</span>}
                     </div>
                     <div role="progressbar" aria-label={showAuthored ? 'Tiến độ soạn bộ đề' : 'Tiến độ nộp bộ đề'} aria-valuemin={0}
                       aria-valuemax={a.setCount} aria-valuenow={Math.min(progressCount, a.setCount)}
@@ -799,6 +830,7 @@ export function ExamAuthoringPage() {
                     ]}
                     onChange={(id) => {
                       setPaperCourseId(id)
+                      if (isAssignedScope) setRequestStatus('')
                       setSelectedPaperIds([])
                       setProactivePage(1)
                     }} />
@@ -846,17 +878,13 @@ export function ExamAuthoringPage() {
                 setSelectedPaperIds([])
                 setProactivePage(1)
               }}
-              options={(isAssignedScope ? [
-                { value: 'OPEN', label: 'Còn thiếu', dotClass: 'bg-[#4988C4]' },
-                { value: 'PENDING', label: 'Đã nộp đủ · Chờ duyệt', dotClass: 'bg-[#d99a10]' },
-                { value: 'COMPLETE', label: 'Hoàn thành', dotClass: 'bg-[#16836a]' },
-                { value: 'CLOSED', label: 'Đã đóng', dotClass: 'bg-[#c2415b]' },
-              ] : [
+              options={(isAssignedScope ? assignedPaperTabs : [
                 { value: 'DRAFT', label: PAPER_LABELS.DRAFT, dotClass: 'bg-[#7a8aa0]' },
                 { value: 'SUBMITTED_FOR_REVIEW', label: PAPER_LABELS.SUBMITTED_FOR_REVIEW, dotClass: 'bg-[#d99a10]' },
                 { value: 'NEEDS_REVISION', label: PAPER_LABELS.NEEDS_REVISION, dotClass: 'bg-[#c2415b]' },
-                { value: 'OFFICIAL', label: PAPER_LABELS.OFFICIAL, dotClass: 'bg-[#16836a]' },
                 { value: 'REJECTED', label: PAPER_LABELS.REJECTED, dotClass: 'bg-[#a84070]' },
+                { value: 'OFFICIAL', label: PAPER_LABELS.OFFICIAL, dotClass: 'bg-[#16836a]' },
+                { value: 'ALL', label: 'Tất cả', dotClass: 'bg-[#4988C4]' },
               ]).map(({ value, label, dotClass }) => ({
                 value,
                 label,
@@ -901,13 +929,14 @@ export function ExamAuthoringPage() {
                   const groupPapers = groupItems.filter(canSelectPaper)
                   const groupSelection = selectedPapers.filter((paper) => groupKey(paper) === key)
                   const requestOpen = Boolean(request && acceptsPapers(request))
+                  const timing = request ? orderedRequests[paperRank(item)] : undefined
                   const missingEligiblePapers = request && requestOpen
                     ? Math.max(0, remaining(request) - submissionCandidates(request).length) : 0
                   const showGroupSelection = !groupLocked && groupPapers.length > 0 && missingEligiblePapers === 0
                   const authoredCount = item.assignmentId ? authoredByRequest.get(item.assignmentId) ?? 0
                     : groupItems.filter(hasCompleteQuestionCount).length
                   const showAuthored = !request || acceptsPapers(request)
-                  const progressCount = showAuthored ? authoredCount
+                  const progressCount = showAuthored ? Math.min(authoredCount, request?.setCount ?? authoredCount)
                     : Math.min(request.approved + request.pending, request.setCount)
                   const statusLabel = independent ? independentGroupStatusLabels[paperStatus] : undefined
                   const groupBadge = statusLabel ? `${groupItems.length} ${statusLabel}`
@@ -929,9 +958,23 @@ export function ExamAuthoringPage() {
                               <ChevronDown className={cn('size-4 shrink-0 text-[#1C4D8D] transition-transform motion-reduce:transition-none', !groupExpanded && '-rotate-90')} aria-hidden="true" />
                               <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                                 <span className="min-w-0 wrap-anywhere text-[15px]">{groupTitle}</span>
+                                {timing && (
+                                  <span className={cn('shrink-0 rounded-full border border-current bg-white px-2 py-0.5 text-xs font-semibold', timing.tone)}>
+                                    {timing.label}
+                                  </span>
+                                )}
+                                {timing?.deadlineStatus && (
+                                  <span className={cn('inline-flex items-center gap-1 whitespace-nowrap text-sm font-semibold', timing.tone)}>
+                                    <CalendarClock className="size-4" aria-hidden="true" />
+                                    {timing.deadlineStatus}
+                                  </span>
+                                )}
                                 <span className={cn(ds.infoChip, 'shrink-0 whitespace-nowrap bg-white')}>
                                   {groupBadge}
                                 </span>
+                                {request && authoredCount > request.setCount && (
+                                  <span className={ds.infoChip}>+{authoredCount - request.setCount} dự phòng</span>
+                                )}
                               </span>
                           </button>
                           {missingEligiblePapers > 0 && (
@@ -1029,7 +1072,7 @@ export function ExamAuthoringPage() {
                             Chỉnh sửa
                           </button>
                         )}
-                        {canEdit && (
+                        {canWithdrawPaper(item) && (
                           <button
                             type="button"
                             disabled={isBusy}
@@ -1086,6 +1129,7 @@ export function ExamAuthoringPage() {
               preparation={{
                 courseId: effectiveEditingCourse.id,
                 courseCode: effectiveEditingCourse.code,
+                academicProgramCode: courses?.find((course) => course.id === effectiveEditingCourse.id)?.academicProgramCode,
                 title: proactiveEditingAssignment
                   ? requestTitle(proactiveEditingAssignment)
                   : `Kho đề ${effectiveEditingCourse.code} (Chủ động)`,
@@ -1105,7 +1149,7 @@ export function ExamAuthoringPage() {
               }}
               onSaved={() => {
                 changePaperScope(resolvedAssignment || proactiveEditingPaper?.assignmentId ? 'assigned' : 'independent')
-                setRequestStatus('OPEN')
+                setRequestStatus('')
                 setPaperStatus('DRAFT')
                 setProactiveEditingPaper(undefined)
                 setProactiveEditingBlueprint(null)
@@ -1187,7 +1231,7 @@ export function ExamAuthoringPage() {
                   setProactiveCourseId('')
                   setCreateBlueprintId('')
                   setAssignmentActionError('')
-                }} wrapOptions className="w-full" disabled={Boolean(bankAssignBusyId)} />
+                }} expandBeyondDialogBody wrapOptions className="w-full" buttonClassName="min-h-11" disabled={Boolean(bankAssignBusyId)} />
               {selectedCreateRequest && (
                 <p className={cn(ds.infoChip, 'mt-1')}>
                   {authoringProgressLabel(selectedCreateRequest)}
@@ -1201,13 +1245,13 @@ export function ExamAuthoringPage() {
                   <FilterDropMenu label="Chọn môn học" value={proactiveCourseId}
                     options={(courses ?? []).map((course) => ({ value: course.id, label: `${course.code} · ${course.name}` }))}
                     onChange={(value) => { setProactiveCourseId(value); setCreateBlueprintId(''); setAssignmentActionError('') }}
-                    wrapOptions className="w-full" disabled={Boolean(bankAssignBusyId)} />
+                    expandBeyondDialogBody wrapOptions className="w-full" buttonClassName="min-h-11" disabled={Boolean(bankAssignBusyId)} />
                 </div>
                 <div className="min-w-0 space-y-1.5">
                   <span className={fieldLabelClass(false)}>Khung đề</span>
                   <FilterDropMenu label="Chọn khung đề" value={createBlueprintId}
                       options={availableBlueprints.map(v => ({ value: v.id, label: v.name + ' · v' + v.version }))}
-                    onChange={setCreateBlueprintId} wrapOptions className="w-full" disabled={Boolean(bankAssignBusyId)}
+                    onChange={setCreateBlueprintId} expandBeyondDialogBody wrapOptions className="w-full" buttonClassName="min-h-11" disabled={Boolean(bankAssignBusyId)}
                     emptyText={proactiveCourseId ? 'Không có khung đề đang hoạt động' : 'Chọn môn học trước'} />
                 </div>
               </div>
@@ -1288,7 +1332,7 @@ export function ExamAuthoringPage() {
         <ConfirmDialog
           tone="danger"
           eyebrow="Bộ đề của tôi"
-          title="Thu hồi bản nháp?"
+          title="Thu hồi bộ đề?"
           confirmLabel="Thu hồi"
           confirmIcon={Trash2}
           cancelLabel="Hủy"
@@ -1298,13 +1342,14 @@ export function ExamAuthoringPage() {
         >
           <div className="space-y-2.5">
             <p className="wrap-anywhere rounded-xl border border-[#C5D9EB] bg-[#EAF4FC] px-3 py-2 text-sm font-semibold text-[#0F2854]">{confirmDeleteItem.setCode}</p>
-            <p className="text-sm leading-relaxed text-[#1E3A5F]">Thu hồi bản nháp sẽ giải phóng lượt sử dụng các câu hỏi đã chọn. Lịch sử đối soát vẫn được lưu giữ.</p>
+            <p className="text-sm leading-relaxed text-[#1E3A5F]">Thu hồi bộ đề sẽ giải phóng lượt sử dụng các câu hỏi đã chọn. Lịch sử đối soát vẫn được lưu giữ.</p>
           </div>
         </ConfirmDialog>
       )}
 
       {proactiveViewingPaper && (
         <ExamPaperReviewDrawer
+          academicProgramCode={courses?.find((course) => course.id === proactiveViewingPaper.courseId)?.academicProgramCode}
           key={proactiveViewingPaper.id}
           paper={proactiveViewingPaper}
           position={viewingIndex >= 0 ? (viewingIndex + 1) + '/' + visibleProactiveItems.length : undefined}
@@ -1320,13 +1365,15 @@ export function ExamAuthoringPage() {
             undefined
           }
           sidePanel
-          sidePanelActions={viewedItem && canEditPaper(viewedItem) ? (
+          sidePanelActions={viewedItem && canWithdrawPaper(viewedItem) ? (
             <>
-              <button type="button" className={drawerButtons.secondary}
-                disabled={Boolean(proactiveActionBusyId)} onClick={() => void openProactivePaper(viewedItem, 'edit')}>
-                <PencilLine className="size-4" aria-hidden="true" />
-                Chỉnh sửa
-              </button>
+              {canEditPaper(viewedItem) && (
+                <button type="button" className={drawerButtons.secondary}
+                  disabled={Boolean(proactiveActionBusyId)} onClick={() => void openProactivePaper(viewedItem, 'edit')}>
+                  <PencilLine className="size-4" aria-hidden="true" />
+                  Chỉnh sửa
+                </button>
+              )}
               <button type="button" className={drawerButtons.danger}
                 disabled={Boolean(proactiveActionBusyId)} onClick={() => {
                   setProactiveViewingPaper(null)

@@ -454,7 +454,7 @@ function EditQuestionDraftForm({
     [criteria],
   )
   const rubricIsValid = Math.abs(totalRubricScore - 10) < 0.001
-  const sampleAnswerIsValid = sampleAnswer.trim().length >= 50
+  const sampleAnswerIsValid = sampleAnswer.trim().length > 0
 
   const clearFieldError = (...keys: Array<keyof FormFieldErrors>) => {
     setErrors((current) => {
@@ -721,7 +721,7 @@ function EditQuestionDraftForm({
     }
 
     if (!isReadingWordsArchetype && !sampleAnswerIsValid) {
-      nextErrors.sampleAnswer = 'Câu trả lời mẫu bắt buộc có ít nhất 50 ký tự.'
+      nextErrors.sampleAnswer = 'Câu trả lời mẫu không được để trống.'
     }
 
     if (!isReadingWordsArchetype) {
@@ -1426,14 +1426,6 @@ function EditQuestionDraftForm({
                 )}
               >
                 <span>Câu trả lời mẫu</span>
-                <span
-                  className={cn(
-                    'text-[11px] font-semibold normal-case',
-                    sampleAnswerIsValid ? 'text-[#14765e]' : 'text-[#b03a46]',
-                  )}
-                >
-                  {sampleAnswer.trim().length}/50 ký tự tối thiểu
-                </span>
               </span>
               <textarea
                 rows={3}
@@ -1444,7 +1436,7 @@ function EditQuestionDraftForm({
                 }}
                 disabled={isSaving}
                 aria-invalid={Boolean(errors.sampleAnswer)}
-                placeholder="Đáp án mẫu chuẩn mực dùng làm cơ sở chấm điểm (tối thiểu 50 ký tự)..."
+                placeholder="Đáp án mẫu chuẩn mực dùng làm cơ sở chấm điểm..."
                 className={cn(
                   'mt-1.5 w-full resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30',
                   errors.sampleAnswer && fieldInvalidClass,

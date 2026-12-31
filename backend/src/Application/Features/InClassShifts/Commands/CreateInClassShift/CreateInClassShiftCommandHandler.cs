@@ -42,7 +42,7 @@ public sealed class CreateInClassShiftCommandHandler(
         }
 
         var classEntity = await context.Classes
-            .Include(c => c.Course)
+            .Include(c => c.Course).ThenInclude(x => x.AcademicProgram)
             .Include(c => c.CourseOffering)
             .FirstOrDefaultAsync(c => c.Id == request.ClassId, cancellationToken);
 
@@ -281,6 +281,16 @@ public sealed class CreateInClassShiftCommandHandler(
             }
         }
 
+        var english = request.Blueprint != null && SpeechCourseLanguage.IsEnglishAcademicCourse(classEntity.Course.AcademicProgram?.Code, classEntity.Course.Code);
+        var oral = !english && questionTypesPlan == null && request.Blueprint is { Count: > 0 };
+        var blueprint = oral
+            ? InClassBlueprint.BuildOral(request.Blueprint!, request.TotalQuestionsPerStudent, request.ExamDurationMinutes)
+            : english ? InClassBlueprint.Build(request.Blueprint) : [];
+        if (oral && blueprint.Length == 0)
+            return Result<InClassExamShiftResponse>.Failure(InClassBlueprint.Invalid);
+        if (english && !InClassBlueprint.Matches(blueprint, questionTypesPlan, request.ExamDurationMinutes))
+            return Result<InClassExamShiftResponse>.Failure(InClassBlueprint.Invalid);
+
         var effectiveSections = request.Sections is { Count: > 0 }
             ? request.Sections
             : questionTypesPlan?.ToResultSectionInputs();
@@ -288,13 +298,13 @@ public sealed class CreateInClassShiftCommandHandler(
         if (!ResultSection.TryCreate(effectiveSections, request.TotalQuestionsPerStudent, out var layout))
             return Result<InClassExamShiftResponse>.Failure("UNPROCESSABLE: " + ResultSection.Invalid);
 
-        var effectiveHasFollowUp = questionTypesPlan is { ForbidsFollowUp: true } ? false : request.HasFollowUp;
+        var effectiveHasFollowUp = english || questionTypesPlan is { ForbidsFollowUp: true } ? false : request.HasFollowUp;
         var effectiveMaxFollowUp = effectiveHasFollowUp ? maxFollowUp : 0;
         var storedSelectedQuestionIds = questionTypesPlan?.DistinctSelectedQuestionIds ?? Array.Empty<Guid>();
 
         var shift = new InClassExamShift
         {
-            ResultSectionsJson = layout,
+            ResultSectionsJson = english || oral ? System.Text.Json.JsonSerializer.Serialize(blueprint) : layout,
             Id = Guid.NewGuid(),
             ClassId = classEntity.Id,
             LecturerId = actor.Id,
@@ -375,7 +385,7 @@ public sealed class CreateInClassShiftCommandHandler(
             SelectedCloCodes: orderedCloCodes,
             CourseCode: classEntity.Course.Code,
             CourseName: classEntity.Course.Name,
-            TypeAllocations: typeAllocationDtos
+            TypeAllocations: typeAllocationDtos, Blueprint: InClassBlueprint.Parts(shift.ResultSectionsJson)
         );
 
         return Result<InClassExamShiftResponse>.Success(response);

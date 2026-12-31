@@ -10,6 +10,7 @@ public sealed class PracticeSessionDetailDto
 {
     public Guid SessionId { get; set; }
     public Guid CourseId { get; set; }
+    public string? AcademicProgramCode { get; set; }
     public string CourseCode { get; set; } = null!;
     public string CourseName { get; set; } = null!;
     public Guid StudentId { get; set; }

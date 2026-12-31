@@ -1,3 +1,4 @@
+import { usePageLoadFailure } from '@/components/common/usePageRefresh'
 import { formatViDateTime } from '@/lib/formatViDateTime'
 import { ErrorState } from '@/components/common/ErrorState'
 import { coloredCardTones, selectedCardBackgrounds } from '@/design/coloredCardTones'
@@ -196,6 +197,11 @@ function getPracticeModeLabel(mode: PracticeHistoryItem['practiceMode']) {
   return mode === 'per_question' ? 'Luyện từng câu' : 'Luyện trọn gói'
 }
 
+const practiceSettingsClass = cn(
+  'flex flex-col justify-center gap-3 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-3 py-2.5 sm:min-h-[120px]',
+  ds.panelShadow,
+)
+
 export function PracticePage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -273,7 +279,7 @@ export function PracticePage() {
     () => courses.find((course) => course.id === selectedCourseId) ?? null,
     [courses, selectedCourseId],
   )
-  const englishCourseId = selectedCourse && isEnglishCourse(selectedCourse.code, selectedCourse.name)
+  const englishCourseId = selectedCourse && isEnglishCourse(selectedCourse.code, selectedCourse.name, selectedCourse.academicProgramCode)
     ? selectedCourse.id : null
   const [types, setTypes] = useState<CourseQuestionTypeDto[]>([])
   const [typeIds, setTypeIds] = useState<string[]>([])
@@ -349,7 +355,6 @@ export function PracticePage() {
       if (coursesResult.status === 'fulfilled' && !coursesResult.value) return
 
       if (coursesResult.status === 'rejected') {
-        setCourses([])
         setCoursesLoadFailed(true)
         return
       }
@@ -373,6 +378,12 @@ export function PracticePage() {
       if (loadEpochRef.current === epoch) setIsLoadingData(false)
     }
   }, [searchParams, userId])
+
+  usePageLoadFailure(!isLoadingData && (coursesLoadFailed || historyLoadFailed), () => {
+    const only = coursesLoadFailed && historyLoadFailed ? undefined : coursesLoadFailed ? 'courses' : 'history'
+    void loadPracticeData(only)
+  })
+  const historyUnavailable = historyLoadFailed && practiceHistory.length === 0
 
   useEffect(() => {
     const loadTimer = window.setTimeout(() => void loadPracticeData(), 0)
@@ -398,7 +409,7 @@ export function PracticePage() {
     }
 
     const requestId = ++speechRequestRef.current
-    const isEnglish = isEnglishCourse(selectedCourse.code, selectedCourse.name)
+    const isEnglish = isEnglishCourse(selectedCourse.code, selectedCourse.name, selectedCourse.academicProgramCode)
     const previewText = `Xin chào. Phiên luyện tập ${selectedCourse.name} đã sẵn sàng. Hãy trả lời rõ ràng và tự tin.`
     setIsVoicePreviewPlaying(true)
     setVoicePreviewMessage('Đang phát thử giọng đọc đề...')
@@ -407,7 +418,7 @@ export function PracticePage() {
       isEnglish
         ? `Hello. The ${selectedCourse.name} practice session is ready. Please answer clearly and confidently.`
         : previewText,
-      getTtsVoiceForCourse(selectedCourse.code, selectedCourse.name),
+      getTtsVoiceForCourse(selectedCourse.code, selectedCourse.name, undefined, selectedCourse.academicProgramCode),
       0.94,
     )
       .then(() => {
@@ -506,6 +517,7 @@ export function PracticePage() {
       courseId: selectedCourse.id,
       courseName: selectedCourse.name,
       courseCode: selectedCourse.code,
+      academicProgramCode: selectedCourse.academicProgramCode,
       mode: feedbackMode,
       selectedDifficulties: feedbackMode === 'PER_QUESTION' ? selectedDifficulties : [],
       questionCount: feedbackMode === 'FULL_SESSION' ? questionCount : null,
@@ -635,12 +647,10 @@ export function PracticePage() {
             </button>
           </div>
 
-          <div className={cn(ds.sectionBody, 'space-y-4', (isLoadingData || courses.length > 0) && 'pt-2')}>
+          <div className={cn(ds.sectionBody, 'space-y-4', (isLoadingData || coursesLoadFailed || courses.length > 0) && 'pt-2')}>
             {isLoadingData ? (
               <LoadingState label="Đang tải môn học…" className="min-h-10" />
-            ) : coursesLoadFailed ? (
-              <ErrorState compact title="Không tải được danh sách môn học" onRetry={() => void loadPracticeData('courses')} />
-            ) : courses.length === 0 ? (
+            ) : !coursesLoadFailed && courses.length === 0 ? (
               <div role="status" className="flex items-start gap-2.5 rounded-xl border border-[#f3ddb0] bg-[#fff8eb] px-3.5 py-3 text-sm leading-relaxed text-[#8a641e]">
                 <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
                 <p>
@@ -653,21 +663,29 @@ export function PracticePage() {
               <div>
                 <span className={fieldLabelClass()}>Môn học</span>
                 <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-3">
-                  <FilterDropMenu
-                    label="Chọn môn học"
-                    value={selectedCourseId}
-                    onChange={courseId => {
-                      setSelectedCourseId(courseId)
-                      setTypes([])
-                      setTypeIds([])
-                      setCatalogStatus('loading')
-                    }}
-                    disabled={isLoadingData || courses.length === 0}
-                    options={courses.map((course) => ({ value: course.id, label: `${course.code} · ${course.name}` }))}
-                    emptyText={isLoadingData ? 'Đang tải môn học…' : 'Chưa có môn từ lớp đã tham gia'}
-                    className="min-w-48 flex-1"
-                    wrapOptions
-                  />
+                  {coursesLoadFailed && !courses.length ? (
+                    <EmptyState
+                      title="Chưa thể hiển thị môn học"
+                      className="h-10 min-w-48 flex-1 justify-center rounded-xl px-3 py-0 [&>h3]:text-sm [&>h3]:font-medium [&>h3]:text-[#49698C]"
+                    />
+                  ) : (
+                    <FilterDropMenu
+                      label="Chọn môn học"
+                      value={selectedCourseId}
+                      onChange={courseId => {
+                        if (courseId === selectedCourseId) return
+                        setSelectedCourseId(courseId)
+                        setTypes([])
+                        setTypeIds([])
+                        setCatalogStatus('loading')
+                      }}
+                      disabled={isLoadingData || courses.length === 0}
+                      options={courses.map((course) => ({ value: course.id, label: `${course.code} · ${course.name}` }))}
+                      emptyText={isLoadingData ? 'Đang tải môn học…' : 'Chưa có môn từ lớp đã tham gia'}
+                      className="min-w-48 flex-1"
+                      wrapOptions
+                    />
+                  )}
                   <div className="flex min-w-0 max-w-full items-center gap-2 rounded-xl bg-[#E7F3FB] px-3 py-2.5 text-sm shadow-sm shadow-[#0F2854]/10 leading-relaxed text-[#1E3A5F]">
                     <Info className="mt-0.5 size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
                     <p className="truncate" title="Tham gia thêm lớp để luyện tập các môn khác.">
@@ -734,10 +752,11 @@ export function PracticePage() {
                     onChange={() => selectFeedbackMode('PER_QUESTION')}
                     className="sr-only"
                   />
-                  <div className="flex items-start justify-between gap-3">
+                  <div className="grid grid-cols-[auto_1fr_auto] items-center gap-2.5">
                     <div className="flex size-9 items-center justify-center rounded-xl bg-[#1C4D8D] text-white">
                       <Radio className="size-4" />
                     </div>
+                    <h3 className="text-base font-bold leading-snug text-[#0F2854]">Luyện từng câu</h3>
                     <span
                       className={cn(
                         'flex size-5 items-center justify-center rounded-full border transition',
@@ -749,8 +768,7 @@ export function PracticePage() {
                       <Check className="size-3" />
                     </span>
                   </div>
-                  <h3 className="mt-2 text-sm font-bold text-[#0F2854]">Luyện từng câu</h3>
-                  <p className="mt-1 text-xs leading-relaxed text-[#1E3A5F]">
+                  <p className="mt-2 text-xs leading-relaxed text-[#1E3A5F]">
                     Nhận điểm và nhận xét sau mỗi câu trả lời.
                   </p>
                   <span className={cn(ds.infoChip, 'mt-2')}>
@@ -775,10 +793,11 @@ export function PracticePage() {
                     onChange={() => selectFeedbackMode('FULL_SESSION')}
                     className="sr-only"
                   />
-                  <div className="flex items-start justify-between gap-3">
+                  <div className="grid grid-cols-[auto_1fr_auto] items-center gap-2.5">
                     <div className="flex size-9 items-center justify-center rounded-xl bg-[#6d4cc4] text-white">
                       <ShieldCheck className="size-4" />
                     </div>
+                    <h3 className="text-base font-bold leading-snug text-[#0F2854]">Luyện trọn gói</h3>
                     <span
                       className={cn(
                         'flex size-5 items-center justify-center rounded-full border transition',
@@ -790,8 +809,7 @@ export function PracticePage() {
                       <Check className="size-3" />
                     </span>
                   </div>
-                  <h3 className="mt-2 text-sm font-bold text-[#0F2854]">Luyện trọn gói</h3>
-                  <p className="mt-1 text-xs leading-relaxed text-[#1E3A5F]">
+                  <p className="mt-2 text-xs leading-relaxed text-[#1E3A5F]">
                     Nhận điểm và nhận xét khi hoàn thành cả phiên.
                   </p>
                   <span className={cn(ds.infoChip, 'mt-2 border-[#d4c4f5] bg-[#F7F3FD] text-[#6d4cc4]')}>
@@ -802,22 +820,15 @@ export function PracticePage() {
             </fieldset>
 
             {feedbackMode === 'PER_QUESTION' ? (
-              <section className={cn('flex flex-col justify-between gap-2.5 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] p-3 sm:min-h-[132px]', ds.panelShadow)}>
-                <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-                  <div>
-                    <h3 className={fieldLabelClass()}>
-                      Chọn mức độ câu hỏi
-                    </h3>
-                    <p className="mt-0.5 text-xs text-[#1E3A5F]">
-                      Chọn ít nhất một mức; có thể kết hợp nhiều mức trong cùng phiên luyện tập.
-                    </p>
-                  </div>
+              <section className={practiceSettingsClass}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className={fieldLabelClass()}>Chọn mức độ câu hỏi</h3>
                   <span className={cn(ds.sectionBadge, 'shrink-0 whitespace-nowrap')}>
                     Đã chọn {selectedDifficulties.length}/3 mức
                   </span>
                 </div>
 
-                <div className="grid gap-2.5 sm:grid-cols-3" aria-label="Các mức độ luyện tập">
+                <div className="grid gap-2 sm:grid-cols-3 sm:gap-3" aria-label="Các mức độ luyện tập">
                   {DIFFICULTY_OPTIONS.map((option) => {
                     const selected = selectedDifficulties.includes(option.value)
                     const isOnlySelection = selected && selectedDifficulties.length === 1
@@ -871,14 +882,14 @@ export function PracticePage() {
                 </div>
               </section>
             ) : (
-              <section className={cn('flex flex-col justify-between gap-5 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-3 py-5 sm:min-h-[132px]', ds.panelShadow)}>
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="flex items-center gap-3">
+              <section className={practiceSettingsClass}>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-center gap-2.5">
                     <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#1C4D8D] text-white shadow-xs">
                       <Clock3 className="size-4" />
                     </div>
                     <div>
-                      <p className="text-xs font-bold tracking-[0.06em] text-[#1C4D8D] uppercase">
+                      <p className={fieldLabelClass()}>
                         Lộ trình tăng dần · Dễ → Trung bình → Khó
                       </p>
                       <p className="mt-0.5 text-sm font-bold text-[#0F2854]">
@@ -946,7 +957,7 @@ export function PracticePage() {
                   </div>
                 </div>
 
-                <div className="space-y-2">
+                <div className="space-y-1.5 px-0.5 pt-1.5">
                   <input
                     type="range"
                     min={minMixedQuestions}
@@ -998,11 +1009,11 @@ export function PracticePage() {
             </div>
             <dl className="grid grid-cols-3 gap-3 p-4 sm:p-5">
               <div className={cn('rounded-xl border px-2 py-3 text-center', coloredCardTones.blue)}>
-                <dd className="text-2xl font-bold text-[#1C4D8D] tabular-nums">{isLoadingData ? '—' : completedRecentSessions.length}</dd>
+                <dd className="text-2xl font-bold text-[#1C4D8D] tabular-nums">{isLoadingData || historyUnavailable ? '—' : completedRecentSessions.length}</dd>
                 <dt className="mt-1 text-xs font-semibold text-[#1E3A5F]">Phiên hoàn thành</dt>
               </div>
               <div className={cn('rounded-xl border px-2 py-3 text-center', coloredCardTones.green)}>
-                <dd className="text-2xl font-bold text-[#0d684f] tabular-nums">{isLoadingData ? '—' : recentAnsweredQuestions}</dd>
+                <dd className="text-2xl font-bold text-[#0d684f] tabular-nums">{isLoadingData || historyUnavailable ? '—' : recentAnsweredQuestions}</dd>
                 <dt className="mt-1 text-xs font-semibold text-[#1E3A5F]">Câu đã trả lời</dt>
               </div>
               <div className={cn('rounded-xl border px-2 py-3 text-center', coloredCardTones.violet)}>
@@ -1010,7 +1021,6 @@ export function PracticePage() {
                 <dt className="mt-1 text-xs font-semibold text-[#1E3A5F]">Điểm TB / 10</dt>
               </div>
             </dl>
-            <p className="px-4 pb-4 text-xs text-[#1E3A5F] sm:px-5">{recentPracticeHistory.length === 0 ? 'Hoàn thành phiên đầu tiên để xem thống kê tại đây.' : 'Điểm trung bình chỉ tính các phiên đã hoàn thành và có điểm.'}</p>
           </section>
 
           <section className={cn(ds.section, 'flex min-h-0 min-w-0 flex-1 flex-col')}>
@@ -1019,7 +1029,7 @@ export function PracticePage() {
                 <div className={ds.sectionTitleRow}>
                   <span className={ds.sectionIconWrap}><History className={ds.sectionIcon} aria-hidden="true" /></span>
                   <h2 className={ds.sectionTitle}>Lịch sử</h2>
-                  {!historyLoadFailed && <span className={ds.sectionBadge}>{practiceHistory.length > 4 ? `4/${practiceHistory.length}` : `${practiceHistory.length} phiên`}</span>}
+                  {!historyUnavailable && <span className={ds.sectionBadge}>{practiceHistory.length > 4 ? `4/${practiceHistory.length}` : `${practiceHistory.length} phiên`}</span>}
                 </div>
                 <p className={ds.sectionHint}>{practiceHistory.length > 4 ? `4 phiên gần nhất trong ${practiceHistory.length} lượt` : 'Các phiên luyện tập gần nhất'}</p>
               </div>
@@ -1032,8 +1042,12 @@ export function PracticePage() {
             )}>
               {isLoadingData ? (
                 <LoadingState label="Đang tải lịch sử…" className="flex-1" />
-              ) : historyLoadFailed ? (
-                <ErrorState className="flex-1 justify-center" title="Không tải được lịch sử luyện tập" onRetry={() => void loadPracticeData('history')} />
+              ) : historyUnavailable ? (
+                <EmptyState
+                  icon={History}
+                  title="Chưa thể hiển thị lịch sử"
+                  className="min-h-48 flex-1 justify-center lg:min-h-0"
+                />
               ) : practiceHistory.length === 0 ? (
                 <EmptyState className="flex-1 justify-center" icon={History} title="Chưa có phiên luyện tập nào" description="Lịch sử và điểm sẽ hiện sau khi luyện tập." />
               ) : (
@@ -1130,7 +1144,7 @@ export function PracticePage() {
           size="2xl"
           align="center"
           maxHeight="max-h-[min(94dvh,720px)]"
-          footer={practiceHistory.length > 0 ? (
+          footer={historyPageCount > 1 ? (
             <DialogFooter className="justify-center bg-white py-2 sm:justify-center">
               <CompactPagination
                 label="Phân trang lịch sử luyện tập"
@@ -1247,16 +1261,7 @@ export function PracticePage() {
           {isLoadingScorecard ? (
             <LoadingState label="Đang tải chi tiết phiên luyện tập…" />
           ) : scorecardError ? (
-            <div className="flex flex-col items-center gap-3 rounded-2xl border border-[#f0c5c9] bg-[#fff5f6] px-5 py-6 text-center">
-              <p className="text-sm font-semibold text-[#a43c47]">{scorecardError}</p>
-              <button
-                type="button"
-                onClick={() => void openPracticeScorecard(selectedScorecardId)}
-                className={ds.outlineButton}
-              >
-                Thử lại
-              </button>
-            </div>
+            <ErrorState title={scorecardError} onRetry={() => void openPracticeScorecard(selectedScorecardId)} />
           ) : scorecardMap[selectedScorecardId] ? (
             <PracticeSessionScorecard session={scorecardMap[selectedScorecardId]} />
           ) : null}

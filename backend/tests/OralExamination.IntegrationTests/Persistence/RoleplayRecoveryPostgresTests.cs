@@ -38,7 +38,7 @@ public sealed class RoleplayRecoveryPostgresTests(PostgresFixture fixture)
         await migrator.MigrateAsync(develop);
         (await db.Database.GetAppliedMigrationsAsync()).Last().Should().Be(develop);
         await migrator.MigrateAsync();
-        (await db.Database.GetAppliedMigrationsAsync()).Last().Should().Be("20261230153000_RoleplayRetry");
+        (await db.Database.GetAppliedMigrationsAsync()).Should().Contain("20261230153000_RoleplayRetry");
 
         var restored = await db.ExamQuestionSubmissions.OrderBy(x => x.FollowUpIndex).ToListAsync();
         restored.Select(x => x.Id).Should().Equal(turns.Select(x => x.Id));

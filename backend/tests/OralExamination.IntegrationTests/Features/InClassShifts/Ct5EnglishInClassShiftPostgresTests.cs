@@ -62,6 +62,13 @@ public sealed class Ct5EnglishInClassShiftPostgresTests(PostgresFixture fixture)
             Task.FromResult(false);
     }
 
+    private sealed class WordSpeech : ISpeechToTextService
+    {
+        private readonly Queue<string> words = new(["routine", "focus"]);
+        public Task<string> TranscribeAudioAsync(Stream audioStream, string fileName, CancellationToken cancellationToken = default)
+            => Task.FromResult(words.Dequeue());
+    }
+
     private sealed class StubQueueChannel : IGradingQueueChannel
     {
         public List<GradingTask> Enqueued { get; } = [];
@@ -277,6 +284,8 @@ public sealed class Ct5EnglishInClassShiftPostgresTests(PostgresFixture fixture)
                 QuestionPoolMode: "QUESTION_TYPES",
                 SelectedQuestionIds: [clozeQId, listeningQId, writingQId],
                 TotalQuestionsPerStudent: 3,
+                ExamDurationMinutes: 20,
+                Blueprint: [new("Read", 6, [clozeTypeId]), new("Listen", 7, [listeningTypeId]), new("Write", 7, [writingTypeId])],
                 HasFollowUp: true,
                 MaxFollowUpQuestions: 2,
                 TypeAllocations:
@@ -306,10 +315,35 @@ public sealed class Ct5EnglishInClassShiftPostgresTests(PostgresFixture fixture)
 
         // 4. Submit answers using NpgsqlBatch LoadInClassSubmissionSnapshotAsync & PersistInClassSubmissionAtomicAsync
         var submitHandler = new SubmitInClassShiftAnswerCommandHandler(
-            db, queue, new SubmitInClassShiftAnswerCommandValidator());
+            db, queue, new SubmitInClassShiftAnswerCommandValidator(), speech: new WordSpeech());
 
-        (await submitHandler.Handle(new SubmitInClassShiftAnswerCommand(
-            studentId, shiftId, clozeQId, "routine, focus", InputModality: "TEXT"), CancellationToken.None)).IsSuccess.Should().BeTrue();
+        var blanks = await db.PracticeQuestions.Where(q => q.Id == clozeQId)
+            .SelectMany(q => q.Items).OrderBy(i => i.OrderIndex).Select(i => i.Id).ToListAsync();
+        blanks.Should().HaveCount(2);
+        var clip = new byte[512];
+        "OggS"u8.CopyTo(clip);
+        foreach (var blank in blanks)
+        {
+            var saved = await submitHandler.Handle(new SubmitInClassShiftAnswerCommand(
+                studentId, shiftId, clozeQId, "clip", QuestionItemId: blank, InputModality: "VOICE",
+                ClozeAudio: clip), CancellationToken.None);
+            saved.IsSuccess.Should().BeTrue(saved.Error);
+        }
+        var replay = await submitHandler.Handle(new SubmitInClassShiftAnswerCommand(
+            studentId, shiftId, clozeQId, "clip", QuestionItemId: blanks[0], InputModality: "VOICE",
+            ClozeAudio: clip), CancellationToken.None);
+        replay.IsSuccess.Should().BeTrue(replay.Error);
+        clip = clip.ToArray();
+        clip[^1] ^= 1;
+        var dupCloze = await submitHandler.Handle(new SubmitInClassShiftAnswerCommand(
+            studentId, shiftId, clozeQId, "other", QuestionItemId: blanks[0], InputModality: "VOICE",
+            ClozeAudio: clip), CancellationToken.None);
+        dupCloze.IsSuccess.Should().BeFalse();
+        dupCloze.Error.Should().Be(InClassShiftErrors.DuplicateSubmission);
+        var advance = new OralExamination.Application.Features.AdvanceExamPartHandler(
+            db, new OralExamination.Infrastructure.Services.InClassShiftSecurityMonitor());
+        var first = await advance.Handle(new(shiftId, studentId, 1, true), CancellationToken.None);
+        first.IsSuccess.Should().BeTrue(first.Error);
 
         TranscriptHelper.RegisterVerifiedTranscript("It opens at 8 AM.", studentId);
         (await submitHandler.Handle(new SubmitInClassShiftAnswerCommand(
@@ -326,16 +360,20 @@ public sealed class Ct5EnglishInClassShiftPostgresTests(PostgresFixture fixture)
         dupItem2.IsSuccess.Should().BeFalse();
         dupItem2.Error.Should().Be(InClassShiftErrors.DuplicateSubmission);
 
-        // Duplicate Cloze with null QuestionItemId -> PG16 NULLS NOT DISTINCT catches it via LoadInClassSubmissionSnapshotAsync
-        var dupCloze = await submitHandler.Handle(new SubmitInClassShiftAnswerCommand(
-            studentId, shiftId, clozeQId, "other, words", InputModality: "TEXT"), CancellationToken.None);
-        dupCloze.IsSuccess.Should().BeFalse();
-        dupCloze.Error.Should().Be(InClassShiftErrors.DuplicateSubmission);
+        var second = await advance.Handle(new(shiftId, studentId, 2, true), CancellationToken.None);
+        second.IsSuccess.Should().BeTrue(second.Error);
+
+        var draft = await submitHandler.Handle(new SubmitInClassShiftAnswerCommand(
+            studentId, shiftId, writingQId, "Earlier draft", InputModality: "TEXT", SaveWritingDraft: true), CancellationToken.None);
+        draft.IsSuccess.Should().BeTrue(draft.Error);
+        (await db.InClassShiftParticipants.AsNoTracking().SingleAsync(x => x.ShiftId == shiftId && x.StudentId == studentId))
+            .ReadWritingDrafts()[writingQId].Should().Be("Earlier draft");
+        (await db.InClassExamSubmissions.AnyAsync(x => x.ShiftId == shiftId && x.QuestionId == writingQId)).Should().BeFalse();
 
         (await submitHandler.Handle(new SubmitInClassShiftAnswerCommand(
             studentId, shiftId, writingQId, "Remote learning offers flexibility and requires discipline.", InputModality: "TEXT"), CancellationToken.None)).IsSuccess.Should().BeTrue();
 
-        queue.Enqueued.Should().HaveCount(4);
+        queue.Enqueued.Should().HaveCount(5);
 
         // 5. Grade all 4 submissions via GradingQueueWorker against real PG16
         var sc = new ServiceCollection();
@@ -379,7 +417,7 @@ public sealed class Ct5EnglishInClassShiftPostgresTests(PostgresFixture fixture)
             .Handle(new GetInClassShiftByIdQuery(studentId, shiftId), CancellationToken.None);
         detailRes.IsSuccess.Should().BeTrue(detailRes.Error);
         detailRes.Value!.TypeAllocations.Should().HaveCount(3);
-        detailRes.Value.Submissions.Should().HaveCount(4);
+        detailRes.Value.Submissions.Should().HaveCount(5);
         detailRes.Value.Participants.Single().TotalFinalScore.Should().Be(8.67m);
     }
 }

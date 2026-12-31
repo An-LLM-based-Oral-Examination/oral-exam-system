@@ -1,3 +1,5 @@
+import { toast } from '@/components/common/toastStore'
+import { ErrorState } from '@/components/common/ErrorState'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, CalendarDays, FileBarChart2, RefreshCw, Users } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
@@ -118,7 +120,6 @@ export function ExaminationOfficerGradeSelectorPage() {
   const [semesters, setSemesters] = useState<SemesterOption[]>([])
   const [semesterFilter, setSemesterFilter] = useState<string>('ALL')
   const [academicProgramFilter, setAcademicProgramFilter] = useState('ALL')
-  const [semesterFallbackNotice, setSemesterFallbackNotice] = useState('')
   const [shifts, setShifts] = useState<ExamShift[]>([])
   const [sessions, setSessions] = useState<OfficialExamSession[]>([])
   const [search, setSearch] = useState('')
@@ -131,6 +132,7 @@ export function ExaminationOfficerGradeSelectorPage() {
   const loadEpochRef = useRef(0)
   const initialSemesterParamRef = useRef(searchParams.get('semester')?.trim() ?? '')
   const semesterFilterRef = useRef<string>('ALL')
+  const fallbackSemesterRef = useRef('')
   const userPickedSemesterRef = useRef(false)
   const userPickedTabRef = useRef(false)
 
@@ -185,11 +187,11 @@ export function ExaminationOfficerGradeSelectorPage() {
     let resolvedSemesterFilter = semesterFilterRef.current
 
     if (!userPickedSemesterRef.current) {
+      let fallbackCode = ''
       const requested = initialSemesterParamRef.current
       const currentSemester = pickCurrentSemester(sortedSemesters)
       if (requested.toUpperCase() === 'ALL') {
         resolvedSemesterFilter = 'ALL'
-        setSemesterFallbackNotice('')
       } else if (requested) {
         const matched = sortedSemesters.find(
           (item) =>
@@ -197,19 +199,15 @@ export function ExaminationOfficerGradeSelectorPage() {
         )
         if (matched) {
           resolvedSemesterFilter = matched.id
-          setSemesterFallbackNotice('')
         } else if (currentSemester) {
           const hasInCurrent = loadedShifts.some((shift) =>
             shiftMatchesSemester(shift, currentSemester, sessionMap),
           )
           if (hasInCurrent || loadedShifts.length === 0) {
             resolvedSemesterFilter = currentSemester.id
-            setSemesterFallbackNotice('')
           } else {
             resolvedSemesterFilter = 'ALL'
-            setSemesterFallbackNotice(
-              `Kỳ ${currentSemester.code} chưa có ca thi — đang hiển thị tất cả học kỳ.`,
-            )
+            fallbackCode = currentSemester.code
           }
         }
       } else if (currentSemester) {
@@ -218,14 +216,15 @@ export function ExaminationOfficerGradeSelectorPage() {
         )
         if (hasInCurrent || loadedShifts.length === 0) {
           resolvedSemesterFilter = currentSemester.id
-          setSemesterFallbackNotice('')
         } else {
           resolvedSemesterFilter = 'ALL'
-          setSemesterFallbackNotice(
-            `Kỳ ${currentSemester.code} chưa có ca thi — đang hiển thị tất cả học kỳ.`,
-          )
+          fallbackCode = currentSemester.code
         }
       }
+      if (fallbackCode && fallbackCode !== fallbackSemesterRef.current) {
+        toast.info(`Kỳ ${fallbackCode} chưa có ca thi — đang hiển thị tất cả học kỳ.`)
+      }
+      fallbackSemesterRef.current = fallbackCode
       setSemesterFilter(resolvedSemesterFilter)
     }
 
@@ -389,7 +388,6 @@ export function ExaminationOfficerGradeSelectorPage() {
   const handleSemesterChange = (nextSemesterId: string) => {
     userPickedSemesterRef.current = true
     setSemesterFilter(nextSemesterId)
-    setSemesterFallbackNotice('')
     setPageNumber(1)
     setSearchParams(
       (previous) => {
@@ -526,14 +524,6 @@ export function ExaminationOfficerGradeSelectorPage() {
           ) : null}
         </div>
 
-        {semesterFallbackNotice ? (
-          <div
-            role="status"
-            className="mx-5 mt-4 rounded-xl border border-[#4988C4]/32 bg-[#F1F8FE] px-4 py-2.5 text-xs font-medium text-[#1C4D8D]"
-          >
-            {semesterFallbackNotice}
-          </div>
-        ) : null}
 
         {sessionsWarning ? (
           <div
@@ -545,15 +535,7 @@ export function ExaminationOfficerGradeSelectorPage() {
         ) : null}
 
         {error ? (
-          <div
-            role="alert"
-            className="mx-5 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-500/30 bg-[#FDF0F2] p-4 text-sm font-medium text-[#B8344B]"
-          >
-            <span>{error}</span>
-            <button type="button" onClick={() => void load()} className={eoUi.btnOutline}>
-              <RefreshCw className="size-4" /> Thử lại
-            </button>
-          </div>
+          <ErrorState hasRefresh title={error} onRetry={() => void load()} />
         ) : null}
 
         <div

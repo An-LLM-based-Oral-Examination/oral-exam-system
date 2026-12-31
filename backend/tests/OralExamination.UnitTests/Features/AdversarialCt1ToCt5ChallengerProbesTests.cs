@@ -983,6 +983,11 @@ public sealed class AdversarialCt1ToCt5ChallengerProbesTests
         db.AcademicPrograms.Add(program);
         db.Courses.Add(course);
         db.CourseQuestionTypes.Add(writingType);
+        db.PracticeQuestions.Add(new PracticeQuestion
+        {
+            CourseId = course.Id, QuestionTypeId = writingType.Id, Title = "Essay", Content = "Write a letter.",
+            Difficulty = QuestionDifficulty.Hard, ApprovalStatus = ApprovalStatus.Approved, IsActive = true
+        });
         db.ExamStructures.AddRange(unrelatedLegacy, targetLegacy);
         db.ExamStructureSections.Add(oldSection);
         db.MockExamSessions.Add(refSession);

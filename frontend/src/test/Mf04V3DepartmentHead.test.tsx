@@ -1,3 +1,5 @@
+import { savedQuestion } from '@/lib/examPaperAuthoring'
+import { preparationError } from '@/lib/examPreparation'
 import { StrictMode } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -874,6 +876,22 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     )
   })
 
+  it('uses the private source for edits but keeps a bank copy read-only', () => {
+    const q = makePaper('copy').questions[0]
+    expect(savedQuestion(q).id).toBe(q.questionId)
+    const linked = { ...q, sourceQuestionId: 'source' }
+    expect(savedQuestion(linked).id).toBe('source')
+    expect(savedQuestion({ ...linked, isBankQuestion: true })).toMatchObject({
+      id: q.questionId,
+      origin: 'bank',
+    })
+  })
+
+  it('explains the FE and RE source conflict', () => {
+    expect(preparationError({ response: { data: { errorCode: 'FE_RE_QUESTION_CONFLICT' } } }))
+      .toContain('FE và RE')
+  })
+
   it('ExamPreparationDetailPage counts v3 OFFICIAL sets in handedOverSets under "Đã bàn giao" and skips /similarity when viewing a Sample Set', async () => {
     const bankHandedOverPaper = makePaper('bank-01', {
       setCode: 'SWP391-BANK-01',
@@ -909,9 +927,9 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
           id: 'assign-1',
           lecturerId: 'lec-2',
           lecturerName: 'Trần Giảng Viên',
-          structureId: 'bp-v1',
-          setCount: 1,
-          deadline: '2099-12-30T10:00:00Z',
+          structureId: 'bp-old',
+          setCount: 4,
+          deadline: '2025-12-30T10:00:00Z',
           notes: null,
           assignedAt: '2026-12-01T00:00:00Z',
           blueprint: {
@@ -923,8 +941,8 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
             hardCount: 0,
             cloIds: [],
           },
-          draft: 0,
-          pending: 0,
+          draft: 1,
+          pending: 1,
           needsRevision: 0,
           rejected: 0,
           approved: 1,
@@ -991,14 +1009,51 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     expect(within(approvedTab).getByText('1')).toBeInTheDocument()
 
     // Delivery CTA accounts for 1 already handed over -> needs 1 more (1/1)
+    expect(screen.queryByRole('button', { name: 'Thu hồi đề' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Bàn giao (1/1)' })).not.toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Xem khung đề' }))
+    const preview = within(await screen.findByRole('dialog', { name: 'Xem khung đề' }))
+    expect(preview.queryByRole('button', { name: 'Chọn khung đề' })).toBeNull()
+    expect(preview.queryByRole('link', { name: /Chỉnh sửa tại/ })).toBeNull()
+    expect(preview.queryByText(/thu hồi/i)).toBeNull()
+    fireEvent.click(preview.getByRole('button', { name: 'Đóng' }))
 
     // Switching to "Đã bàn giao" tab shows SWP391-BANK-01 and hides SWP391-NEW-02
     fireEvent.click(handedOverTab)
+    const checkbox = within(bankRow).getByRole('checkbox')
+    expect(screen.getByRole('button', { name: 'Thu hồi' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Chọn tất cả' }))
+    expect(checkbox).toBeChecked()
+    fireEvent.click(screen.getByRole('button', { name: 'Bỏ chọn' }))
+    expect(checkbox).not.toBeChecked()
+    fireEvent.click(checkbox)
+    const revoke = screen.getByRole('button', { name: 'Thu hồi 1 bộ đề' })
+    expect(revoke).toBeEnabled()
+    fireEvent.click(revoke)
+    const dialog = await screen.findByRole('dialog', { name: /Thu hồi đề/ })
+    expect(dialog).toHaveTextContent('SWP391-BANK-01')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Đóng' }))
     expect(screen.getByRole('button', { name: 'Xem bộ đề SWP391-BANK-01' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Xem bộ đề SWP391-NEW-02' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Bàn giao bổ sung từ kho' })).toBeNull()
+    expect(screen.getByRole('progressbar', { name: 'Tiến độ chuẩn bị đề' })).toHaveAttribute('value', '1')
+    fireEvent.click(screen.getByRole('tab', { name: /^Phân công/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Chốt 2 đề đã nộp' }))
+    expect(examPreparationService.updateAssignment).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Chốt phân công' }))
+    await waitFor(() => expect(examPreparationService.updateAssignment).toHaveBeenCalledWith(
+      'assign-1', { setCount: 2, deadline: '2025-12-30T10:00:00Z', notes: null },
+    ))
+    fireEvent.click(await screen.findByRole('tab', { name: /^Bộ đề/ }))
+    fireEvent.click(await screen.findByRole('tab', { name: /^Đã bàn giao/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem bộ đề SWP391-BANK-01' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Thu hồi đề' }))
+    expect(await screen.findByRole('dialog', { name: /Thu hồi đề/ })).toHaveTextContent('SWP391-BANK-01')
     unmount()
 
+    // Isolate the sample from the official paper opened above.
+    vi.mocked(examPreparationService.similarity).mockClear()
     // Opening a Sample Set from CourseExamSetBankPanel MUST NOT call /similarity
     const samplePaper = makePaper('sample-99', {
       setCode: 'MAU-SWP391-99',
@@ -1255,10 +1310,11 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
 
     // Primary "Bàn giao" button is NOT disabled when status is READY_FOR_HANDOVER via bank sets
     const deliverBtn = await screen.findByRole('button', { name: 'Bàn giao (2/2)' })
+    expect(screen.queryByRole('button', { name: 'Thu hồi đề' })).toBeNull()
     expect(deliverBtn).not.toBeDisabled()
     fireEvent.click(deliverBtn)
     const bankDialog = await screen.findByRole('dialog', {
-      name: 'Chọn bàn giao từ Ngân hàng Bộ Đề',
+      name: 'Chọn bộ đề bàn giao',
     })
     fireEvent.click(within(bankDialog).getAllByRole('button', { name: 'Đóng' })[0])
 
@@ -1365,6 +1421,21 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     ).toBeEnabled()
     expect(screen.getByRole('checkbox', { name: /Chọn bàn giao bộ đề SWP391-V2/ })).toBeDisabled()
     expect(screen.getByText('Lệch khung đề')).toBeInTheDocument()
+  })
+
+  it('selects just one more set when the quota increases from two to three', async () => {
+    vi.mocked(examSetBankService.list).mockResolvedValue({
+      items: [makeBankItem('first'), makeBankItem('second')],
+      totalCount: 2, pageNumber: 1, pageSize: 12, totalPages: 1,
+    })
+    render(
+      <ExamBankDeliverySelector
+        preparation={makePreparation({ requiredSetCount: 3, handedOverSetCount: 2 })}
+        onClose={vi.fn()}
+        onDelivered={vi.fn()}
+      />,
+    )
+    expect(await screen.findByRole('button', { name: 'Bàn giao bổ sung (1 bộ đề)' })).toBeEnabled()
   })
 
   it('ExamBankDeliverySelector defaults onlyMatchingStructure=true, auto-selects up to remainingNeeded preferring fresh sets, and supports quick buttons + filter reset', async () => {

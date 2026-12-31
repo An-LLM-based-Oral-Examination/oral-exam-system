@@ -80,6 +80,7 @@ public sealed class ExamPreparationWorkflowPostgresTests(PostgresFixture fixture
             new("Preview", 1, 30, 0, 1, 0, [clo.Id], 30)), default);
         capacity.IsSuccess.Should().BeTrue(capacity.Error);
         var paperIds = new List<Guid>();
+        var sourceIds = new List<Guid>();
         for (var i = 0; i < 2; i++)
         {
             var questionId = s.QuestionId;
@@ -95,7 +96,14 @@ public sealed class ExamPreparationWorkflowPostgresTests(PostgresFixture fixture
                 "SET" + i, [questionId], s.AuthorId, UserRole.Lecturer, s.AssignmentId), default);
             created.IsSuccess.Should().BeTrue(created.Error);
             var id = created.Value.Id; paperIds.Add(id);
-            (await new SubmitExamSetForReviewCommandHandler(db).Handle(new(id, s.AuthorId, UserRole.Lecturer), default)).IsSuccess.Should().BeTrue();
+            sourceIds.Add(questionId);
+        }
+        var batchSubmit = await new SubmitExamAssignmentCommandHandler(db).Handle(new(s.AssignmentId, [.. paperIds], s.AuthorId, UserRole.Lecturer), default);
+        batchSubmit.IsSuccess.Should().BeTrue(batchSubmit.Error);
+        for (var i = 0; i < paperIds.Count; i++)
+        {
+            var id = paperIds[i];
+            var questionId = sourceIds[i];
             if (i == 0)
             {
                 var flow = new ExamPreparationCommandHandler(db);
@@ -147,7 +155,7 @@ public sealed class ExamPreparationWorkflowPostgresTests(PostgresFixture fixture
         (await verify.ExamSets.CountAsync(x => x.AssignmentId == s.AssignmentId)).Should().Be(2);
         var ids = await verify.ExamSets.Where(x=>x.AssignmentId==s.AssignmentId).Select(x=>x.Id).ToListAsync();
         var submitted = await new SubmitExamAssignmentCommandHandler(verify).Handle(new(s.AssignmentId,ids,s.AuthorId,UserRole.Lecturer),default);
-        submitted.IsSuccess.Should().BeFalse(); submitted.Error.Should().Contain("vượt giới hạn");
+        submitted.IsSuccess.Should().BeFalse(); submitted.Error.Should().Contain("vượt giới hạn").And.Contain("bỏ bớt 1 bộ đề");
         (await verify.ExamSets.CountAsync(x=>x.AssignmentId==s.AssignmentId&&x.Status==ExamSetStatus.SubmittedForReview)).Should().Be(0);
         async Task<bool> Submit(Guid id)
         {

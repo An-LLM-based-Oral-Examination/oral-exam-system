@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { onTestFinished, describe, expect, it, vi } from 'vitest'
 import { ShiftTimeRangePicker } from '../ShiftTimeRangePicker'
 import { CreateSingleShiftDialog } from '../SingleShiftDialog'
 import { RequestExamPreparationDialog } from '../RequestExamPreparationDialog'
@@ -1497,6 +1497,9 @@ describe('EO Shift Staff & Time UX Helpers', () => {
   })
 
   it('Package D + E1 + E5: SingleShiftDialog sorts semesters newest-first, auto-selects first offering, uses ExamRoomSelect, and auto-fills non-busy staff', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    vi.setSystemTime(new Date('2026-10-15T03:00:00Z'))
     const onCourseChange = vi.fn()
     const baseForm = createInitialShiftForm({ startDate: '2026-09-01', endDate: '2026-12-31' })
     baseForm.semesterId = 'sem-new'

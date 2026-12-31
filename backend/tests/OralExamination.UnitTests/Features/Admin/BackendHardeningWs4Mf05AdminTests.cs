@@ -521,7 +521,7 @@ public sealed class BackendHardeningWs4Mf05AdminTests
         autoClientMock.Verify(c => c.InClassShiftClosed(It.IsAny<object>()), Times.AtLeastOnce);
     }
 
-    [Fact(DisplayName = "WS4-06: Phiên thi thử MF-02 bị bỏ rơi khi PAUSED vượt quá trần cộng bù tự chốt ở History, Detail và DLQ Worker")]
+    [Fact(DisplayName = "WS4-06: Phiên thi thử cũ tự chốt theo hạn nộp ở History, Detail và DLQ Worker")]
     public async Task MockExam_AbandonedPausedSession_AutoFinalizesInHistoryDetailAndReplayWorker()
     {
         var dbName = $"Ws4PausedMock_{Guid.NewGuid():N}";
@@ -536,6 +536,7 @@ public sealed class BackendHardeningWs4Mf05AdminTests
 
         var studentId = Guid.NewGuid();
         var courseId = Guid.NewGuid();
+        var now = DateTime.UtcNow;
         var historyAbandonedId = Guid.NewGuid();
         var historyActivePausedId = Guid.NewGuid();
         var detailAbandonedId = Guid.NewGuid();
@@ -569,20 +570,19 @@ public sealed class BackendHardeningWs4Mf05AdminTests
             db.Rubrics.Add(rubric);
             db.PracticeQuestions.Add(question);
 
-            var now = DateTime.UtcNow;
-            // Đã quá trần 30m + 15m = 45m -> phải tự chốt graded 0.0đ
+
+            // Recently expired, even with a legacy pause marker.
             db.MockExamSessions.Add(new MockExamSession
             {
                 Id = historyAbandonedId,
                 StudentId = studentId,
                 CourseId = courseId,
-                StartedAt = now.AddMinutes(-60),
-                ExpiresAt = now.AddMinutes(-30),
-                PausedAt = now.AddMinutes(-55),
+                StartedAt = now.AddMinutes(-31),
+                ExpiresAt = now.AddMinutes(-1),
+                PausedAt = now.AddMinutes(-5),
                 Status = "in_progress"
             });
 
-            // Đang tạm dừng hợp lệ trong trần 45m -> PHẢI giữ nguyên in_progress
             db.MockExamSessions.Add(new MockExamSession
             {
                 Id = historyActivePausedId,
@@ -642,11 +642,11 @@ public sealed class BackendHardeningWs4Mf05AdminTests
             var closedSession = await db.MockExamSessions.AsNoTracking().SingleAsync(s => s.Id == historyAbandonedId);
             closedSession.Status.Should().Be("graded");
             closedSession.TotalScore.Should().Be(0.0m);
-            closedSession.PausedAt.Should().BeNull();
+            closedSession.ExpiresAt.Should().Be(now.AddMinutes(-1));
 
             var stillPaused = await db.MockExamSessions.AsNoTracking().SingleAsync(s => s.Id == historyActivePausedId);
             stillPaused.Status.Should().Be("in_progress");
-            stillPaused.PausedAt.Should().NotBeNull();
+            stillPaused.ExpiresAt.Should().Be(now.AddMinutes(20));
             MockExamClockHelper.IsSessionExpired(stillPaused, DateTime.UtcNow, baseDurationMinutes: 30, graceSeconds: 10)
                 .Should().BeFalse();
         }
@@ -662,7 +662,7 @@ public sealed class BackendHardeningWs4Mf05AdminTests
 
             var updatedDetail = await db.MockExamSessions.AsNoTracking().SingleAsync(s => s.Id == detailAbandonedId);
             updatedDetail.Status.Should().Be("graded");
-            updatedDetail.PausedAt.Should().BeNull();
+            updatedDetail.ExpiresAt.Should().Be(now.AddMinutes(-30));
         }
 
         // 3. OfficialExamDlqReplayWorker finalizes abandoned paused session
@@ -676,7 +676,7 @@ public sealed class BackendHardeningWs4Mf05AdminTests
             var db = scope.ServiceProvider.GetRequiredService<OralExamDbContext>();
             var finalizedByWorker = await db.MockExamSessions.AsNoTracking().SingleAsync(s => s.Id == workerAbandonedId);
             finalizedByWorker.Status.Should().Be("graded");
-            finalizedByWorker.PausedAt.Should().BeNull();
+            finalizedByWorker.ExpiresAt.Should().Be(now.AddMinutes(-40));
         }
     }
 

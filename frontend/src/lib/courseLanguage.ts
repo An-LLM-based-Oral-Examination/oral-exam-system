@@ -1,12 +1,14 @@
+const PROGRAM_CODE_REGEX = /^(?:ENT|PEN|ENG)\d*$/i
 const LANGUAGE_CODE_REGEX = /^(?:ENT|PEN|ENG)(?:$|[_-]|\d{3}(?!\d))/i
 
 export function isLanguageCourse(
   courseCode?: string | null,
   academicProgramCode?: string | null,
 ): boolean {
-  if (academicProgramCode && LANGUAGE_CODE_REGEX.test(academicProgramCode.trim())) {
-    return true
-  }
-  if (!courseCode) return false
-  return LANGUAGE_CODE_REGEX.test(courseCode.trim())
+  const program = academicProgramCode?.trim() ?? ''
+  const course = courseCode?.trim() ?? ''
+  return (
+    (program.length <= 64 && PROGRAM_CODE_REGEX.test(program)) ||
+    (course.length <= 64 && LANGUAGE_CODE_REGEX.test(course))
+  )
 }

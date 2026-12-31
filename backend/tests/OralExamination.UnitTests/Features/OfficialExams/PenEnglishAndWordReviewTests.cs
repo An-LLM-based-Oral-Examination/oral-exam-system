@@ -40,6 +40,23 @@ public sealed class PenEnglishAndWordReviewTests
     // =========================================================================
 
     [Theory]
+    [InlineData("SE", "ENTERPRISE101", false)]
+    [InlineData("SE", "ENT12", false)]
+    [InlineData("SE", "SWD392", false)]
+    [InlineData("SE", "ENG101", true)]
+    [InlineData("ENT27", "COM101", true)]
+    [InlineData("PEN27", "COM101", true)]
+    [InlineData("ENG", "COM101", true)]
+    public void CourseLanguageMatchesDistributionAndSpeech(string program, string course, bool english)
+    {
+        ExamDistributionModes.Resolve(program, course).Should().Be(
+            english ? ExamDistributionModes.SharedPerShift : ExamDistributionModes.UniquePerStudent);
+        SpeechCourseLanguage.UsesEnglishStt(program, course).Should().Be(english);
+        SpeechCourseLanguage.IsEnglishAcademicCourse(program, course).Should().Be(english);
+        FollowUpPromptBuilder.IsEnglishCourse(course, academicProgramCode: program).Should().Be(english);
+    }
+
+    [Theory]
     [InlineData("ENT", true)]
     [InlineData("ent", true)]
     [InlineData("ENT27", true)]

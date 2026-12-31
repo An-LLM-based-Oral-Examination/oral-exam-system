@@ -167,6 +167,65 @@ public class SubmitMockExamAnswerCommandHandlerTests
         updatedAnswer.TimeTakenSeconds.Should().Be(50);
     }
 
+    [Fact]
+    public async Task Handle_Should_Reject_Main_Revision_After_FollowUp_Answered()
+    {
+        using var context = CreateDbContext();
+        var studentId = Guid.NewGuid();
+        var courseId = Guid.NewGuid();
+        var questionId = Guid.NewGuid();
+
+        var session = new MockExamSession
+        {
+            Id = Guid.NewGuid(),
+            StudentId = studentId,
+            CourseId = courseId,
+            StartedAt = DateTime.UtcNow.AddMinutes(-10),
+            ExpiresAt = DateTime.UtcNow.AddMinutes(20),
+            Status = "in_progress"
+        };
+
+        var answer = new MockExamAnswer
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            QuestionId = questionId,
+            Status = "answered",
+            TimeTakenSeconds = 30,
+            AnswerText = "Bản nói ban đầu chưa đầy đủ."
+        };
+
+        session.Answers.Add(answer);
+        session.Answers.Add(new MockExamAnswer
+        {
+            Id = Guid.NewGuid(), SessionId = session.Id, IsFollowUp = true, ParentAnswerId = answer.Id,
+            QuestionId = questionId, Status = "answered", AnswerText = "Follow-up answer"
+        });
+        SeedCourse(context, session.CourseId);
+        context.MockExamSessions.Add(session);
+        await context.SaveChangesAsync();
+
+        var sttMock = new Mock<ISpeechToTextService>();
+        var handler = new SubmitMockExamAnswerCommandHandler(context, sttMock.Object);
+
+        var command = new SubmitMockExamAnswerCommand(
+            SessionId: session.Id,
+            StudentId: studentId,
+            QuestionId: questionId,
+            AudioStream: null,
+            FileName: null,
+            ContentType: null,
+            TimeTakenSeconds: 50,
+            DirectTranscript: "Bản nói hiệu đính lần 2 đầy đủ và chính xác hơn."
+        );
+
+        var result = await handler.Handle(command, CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().Contain("CONFLICT");
+        answer.TimeTakenSeconds.Should().Be(30);
+    }
+
     [Fact(DisplayName = "3. Chặn nộp bài khi ca thi đã hết thời gian làm bài (quá Master Timer + 10s grace period)")]
     public async Task Handle_Should_Fail_When_Session_Is_Overdue()
     {

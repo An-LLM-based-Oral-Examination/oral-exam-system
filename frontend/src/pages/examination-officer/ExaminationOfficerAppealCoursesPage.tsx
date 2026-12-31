@@ -1,3 +1,4 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, BookOpenCheck, ChevronDown, ChevronUp, RefreshCw, Search, TriangleAlert } from 'lucide-react'
 import { Link } from 'react-router-dom'
@@ -332,12 +333,7 @@ export function ExaminationOfficerAppealCoursesPage() {
   return (
     <div className={eoUi.page}>
       {error ? (
-        <div role="alert" className="flex flex-col gap-3 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-900 sm:flex-row sm:items-center sm:justify-between">
-          <span>{error}</span>
-          <button type="button" className={eoUi.btnOutline} onClick={() => void load()}>
-            Thử lại
-          </button>
-        </div>
+        <ErrorState hasRefresh title={error} onRetry={() => void load()} />
       ) : null}
 
       {grouped.unmatchedAppeals.length > 0 ? (

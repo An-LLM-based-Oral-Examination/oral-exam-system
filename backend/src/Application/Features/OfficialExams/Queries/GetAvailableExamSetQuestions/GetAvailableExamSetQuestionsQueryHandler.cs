@@ -172,35 +172,26 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
             isLecturer ? actor.Id : null,
             request.ExcludeExamSetId);
 
-        // 4. Nếu gắn SessionId cụ thể -> tính đồng thời định mức ReusePercent riêng đợt thi AND xuyên suốt học kỳ (FE + RE)
+        // Hạn mức tính riêng theo đợt, khóa FE/RE áp dụng độc lập với hạn mức.
+        HashSet<Guid> blockedSources = [];
+        string? blockedReason = null;
         int requiredSetCount = structure.RequiredSetCount;
         int? sessionOnlyLimit = null;
-        int? semesterLimit = null;
         Dictionary<Guid, int> sessionOnlyUsageCounts = [];
-        Dictionary<Guid, int> semesterUsageCounts = [];
         if (request.SessionId.HasValue && request.SessionId.Value != Guid.Empty)
         {
             var session = await context.OfficialExamSessions.AsNoTracking()
                 .FirstOrDefaultAsync(s => s.Id == request.SessionId.Value && s.CourseId == structure.CourseId, cancellationToken);
+            if (session is not null)
+            {
+                blockedSources = await ExamReuseRules.OppositeAttemptSourcesAsync(context, session, cancellationToken);
+                blockedReason = ExamReuseRules.AttemptConflict(session);
+            }
             if (session is not null && session.RequiredSetCount.HasValue)
             {
                 requiredSetCount = session.RequiredSetCount.Value;
                 sessionOnlyLimit = ExamReuseRules.Limit(session.RequiredSetCount.Value, session.ReusePercent);
-                var semesterDenominator = await ExamReuseRules.GetEffectiveSemesterSetDenominatorAsync(
-                    context,
-                    session,
-                    [],
-                    cancellationToken);
-                semesterLimit = ExamReuseRules.Limit(
-                    Math.Max(session.RequiredSetCount.Value, semesterDenominator),
-                    session.ReusePercent);
                 sessionOnlyUsageCounts = await ExamReuseRules.SessionOnlyCountsAsync(
-                    context,
-                    session.Id,
-                    cancellationToken,
-                    isLecturer ? actor.Id : null,
-                    request.ExcludeExamSetId);
-                semesterUsageCounts = await ExamReuseRules.Counts(
                     context,
                     session.Id,
                     cancellationToken,
@@ -345,23 +336,20 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
             bool canSelect = true;
             string? disabledReason = null;
 
-            if (sessionOnlyLimit.HasValue && semesterLimit.HasValue)
+            if (sessionOnlyLimit.HasValue)
             {
-                var sessionUsed = sessionOnlyUsageCounts.GetValueOrDefault(sourceId);
-                var semesterUsed = semesterUsageCounts.GetValueOrDefault(sourceId);
-                var sessionRemaining = Math.Max(0, sessionOnlyLimit.Value - sessionUsed);
-                var semesterRemaining = Math.Max(0, semesterLimit.Value - semesterUsed);
-                var semesterIsTighter = semesterRemaining < sessionRemaining;
-
-                usedCount = semesterIsTighter ? semesterUsed : sessionUsed;
-                maxUses = semesterIsTighter ? semesterLimit.Value : sessionOnlyLimit.Value;
-                remainingUses = Math.Min(sessionRemaining, semesterRemaining);
+                usedCount = sessionOnlyUsageCounts.GetValueOrDefault(sourceId);
+                maxUses = sessionOnlyLimit.Value;
+                remainingUses = Math.Max(0, maxUses - usedCount);
                 canSelect = remainingUses > 0;
-                disabledReason = canSelect
-                    ? null
-                    : semesterIsTighter
-                        ? $"Đã dùng {semesterUsed}/{semesterLimit.Value} đề trong học kỳ (FE + RE){(isLecturer ? " (gồm bản nháp của bạn)" : "")}."
-                        : $"Đã dùng {sessionUsed}/{sessionOnlyLimit.Value} đề trong kỳ thi{(isLecturer ? " (gồm bản nháp của bạn)" : "")}.";
+                if (!canSelect)
+                    disabledReason = $"Đã dùng {usedCount}/{maxUses} đề trong kỳ thi{(isLecturer ? " (gồm bản nháp của bạn)" : "")}.";
+            }
+            if (blockedSources.Contains(sourceId))
+            {
+                canSelect = false;
+                remainingUses = 0;
+                disabledReason = blockedReason;
             }
 
             var hasTypeMeta = questionTypeMeta.TryGetValue(q.QuestionTypeId, out var typeInfo);

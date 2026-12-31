@@ -157,7 +157,6 @@ export function AdminNotificationsPage() {
   const [totalPages, setTotalPages] = useState(1)
   const [loading, setLoading] = useState(true)
   const [listProblem, setListProblem] = useState<NormalizedProblem | null>(null)
-  const [statusMessage, setStatusMessage] = useState('')
   const requestIdRef = useRef(0)
 
   // Dispatch FormDialog state
@@ -331,7 +330,7 @@ export function AdminNotificationsPage() {
         message: dispatchForm.message.trim(),
       })
       const msg = `Đã phát thông báo tới ${result.createdCount.toLocaleString('vi-VN')} tài khoản.`
-      setStatusMessage(msg)
+      toast.success(msg)
       setShowDispatchDialog(false)
       if (page !== 1) {
         setParams({ page: 1 })
@@ -357,7 +356,7 @@ export function AdminNotificationsPage() {
     try {
       await adminService.deleteNotification(deletingNotif.id)
       const msg = 'Đã thu hồi thông báo.'
-      setStatusMessage(msg)
+      toast.success(msg)
       setDeletingNotif(null)
       if (notifications.length === 1 && page > 1) {
         setParams({ page: page - 1 })
@@ -405,11 +404,9 @@ export function AdminNotificationsPage() {
 
       <AdminStateBanner
         problem={listProblem}
-        statusMessage={statusMessage}
         onRetry={listProblem ? () => void loadNotifications() : undefined}
         onDismiss={() => {
           setListProblem(null)
-          setStatusMessage('')
         }}
       />
 

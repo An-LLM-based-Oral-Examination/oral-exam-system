@@ -31,7 +31,13 @@ public partial class OralExamDbContext
                   AND q.approval_status = 'APPROVED'
                   AND q.is_active
                   AND NOT q.is_deleted
-            ), FALSE)
+            ), FALSE),
+            s.result_sections::text,
+            CASE WHEN EXISTS (
+                SELECT 1 FROM practice_questions q
+                WHERE q.id = @question_id AND q.question_type_id IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM practice_question_items i WHERE i.practice_question_id = q.id)
+            ) THEN co.exam_input_mode END
         FROM in_class_exam_shifts s
         LEFT JOIN classes c ON c.id = s.class_id
         LEFT JOIN courses co ON co.id = c.course_id
@@ -42,7 +48,8 @@ public partial class OralExamDbContext
         """;
 
     private const string LoadParticipantSql = """
-        SELECT id, status, joined_at, finished_at, assigned_question_id, assigned_question_ids::text
+        SELECT id, status, joined_at, finished_at, assigned_question_id, assigned_question_ids::text,
+               part_clock_start, closed_part_count
         FROM in_class_shift_participants
         WHERE shift_id = @shift_id AND student_id = @student_id
         LIMIT 1;
@@ -62,10 +69,10 @@ public partial class OralExamDbContext
     private const string InsertSubmissionGuardedSql = """
         INSERT INTO in_class_exam_submissions (
             id, shift_id, student_id, question_id, question_item_id, input_modality, is_follow_up,
-            parent_submission_id, follow_up_index, transcript, status, submitted_at
+            parent_submission_id, follow_up_index, transcript, status, submitted_at, cloze_audio
         )
         SELECT @id, @shift_id, @student_id, @question_id, @question_item_id, @input_modality, @is_follow_up,
-               @parent_submission_id, @follow_up_index, @transcript, @status, @submitted_at
+               @parent_submission_id, @follow_up_index, @transcript, @status, @submitted_at, @cloze_audio
         FROM in_class_exam_shifts s
         INNER JOIN in_class_shift_participants p ON p.shift_id = s.id
         WHERE s.id = @shift_id
@@ -74,7 +81,7 @@ public partial class OralExamDbContext
           AND NOT s.is_locked
           AND s.status <> 'FINALIZED'
           AND p.finished_at IS NULL
-          AND p.status NOT IN ('GRADED', 'FINALIZED', 'COMPLETED', 'ABSENT')
+          AND p.status NOT IN ('GRADED', 'FINALIZED', 'COMPLETED', 'ABSENT', 'SUSPENDED')
         FOR SHARE OF s;
         """;
 
@@ -90,21 +97,44 @@ public partial class OralExamDbContext
           AND s.status <> 'FINALIZED';
         """;
 
+    private static string SubmissionKey(Guid shiftId, Guid studentId) =>
+        $"oes:in-class:submit:{shiftId:N}:{studentId:N}";
+
+    public Task<T> ExecuteInClassSubmissionWithSnapshotAsync<T>(
+        Guid shiftId, Guid studentId, Guid questionId, int followUpIndex, Guid? questionItemId,
+        Func<InClassSubmissionSnapshot?, CancellationToken, Task<T>> submit,
+        CancellationToken cancellationToken)
+    {
+        if (!Database.IsNpgsql())
+            return ExecuteInClassSubmissionAsync(shiftId, studentId, async ct =>
+                await submit(await LoadInClassSubmissionSnapshotAsync(shiftId, studentId, questionId, followUpIndex, questionItemId, ct), ct),
+                cancellationToken);
+
+        return ExecuteMutationTransactionAsync(async ct =>
+        {
+            var snapshot = await ReadSubmissionAsync(shiftId, studentId, questionId, followUpIndex, questionItemId,
+                SubmissionKey(shiftId, studentId), ct);
+            return await submit(snapshot, ct);
+        }, cancellationToken);
+    }
+
     public Task<InClassSubmissionSnapshot?> LoadInClassSubmissionSnapshotAsync(
-        Guid shiftId,
-        Guid studentId,
-        Guid questionId,
-        int followUpIndex,
-        CancellationToken cancellationToken = default) =>
+        Guid shiftId, Guid studentId, Guid questionId, int followUpIndex, CancellationToken cancellationToken = default) =>
         LoadInClassSubmissionSnapshotAsync(shiftId, studentId, questionId, followUpIndex, null, cancellationToken);
 
-    public async Task<InClassSubmissionSnapshot?> LoadInClassSubmissionSnapshotAsync(
+    public Task<InClassSubmissionSnapshot?> LoadInClassSubmissionSnapshotAsync(
+        Guid shiftId, Guid studentId, Guid questionId, int followUpIndex, Guid? questionItemId,
+        CancellationToken cancellationToken = default) =>
+        ReadSubmissionAsync(shiftId, studentId, questionId, followUpIndex, questionItemId, null, cancellationToken);
+
+    private async Task<InClassSubmissionSnapshot?> ReadSubmissionAsync(
         Guid shiftId,
         Guid studentId,
         Guid questionId,
         int followUpIndex,
         Guid? questionItemId,
-        CancellationToken cancellationToken = default)
+        string? lockKey,
+        CancellationToken cancellationToken)
     {
         if (Database.IsRelational() && Database.GetDbConnection() is NpgsqlConnection npgsqlConnection)
         {
@@ -118,6 +148,14 @@ public partial class OralExamDbContext
             {
                 var currentTx = Database.CurrentTransaction?.GetDbTransaction() as NpgsqlTransaction;
                 await using var batch = new NpgsqlBatch(npgsqlConnection, currentTx);
+
+                // Separate commands keep READ COMMITTED snapshots fresh after a lock wait.
+                if (lockKey is not null)
+                {
+                    var acquire = new NpgsqlBatchCommand("SELECT pg_advisory_xact_lock(hashtextextended(@key, 0))");
+                    acquire.Parameters.AddWithValue("key", lockKey);
+                    batch.BatchCommands.Add(acquire);
+                }
 
                 var shiftCmd = new NpgsqlBatchCommand(LoadShiftAndQuestionValidSql);
                 shiftCmd.Parameters.Add(new NpgsqlParameter<Guid>("shift_id", NpgsqlDbType.Uuid) { TypedValue = shiftId });
@@ -141,6 +179,8 @@ public partial class OralExamDbContext
                 batch.BatchCommands.Add(subCmd);
 
                 await using var reader = await batch.ExecuteReaderAsync(cancellationToken);
+                if (lockKey is not null && !await reader.NextResultAsync(cancellationToken))
+                    throw new InvalidOperationException("Missing submission snapshot after advisory lock.");
                 if (!await reader.ReadAsync(cancellationToken))
                 {
                     return null;
@@ -156,6 +196,8 @@ public partial class OralExamDbContext
                 var updatedAt = reader.IsDBNull(7) ? (DateTime?)null : reader.GetDateTime(7);
                 var classIsOperational = reader.GetBoolean(8);
                 var isValidQuestion = reader.GetBoolean(9);
+                var layout = reader.IsDBNull(10) ? null : reader.GetString(10);
+                var standardOralMode = reader.IsDBNull(11) ? null : reader.GetString(11);
 
                 InClassShiftParticipant? participant = null;
                 if (await reader.NextResultAsync(cancellationToken) && await reader.ReadAsync(cancellationToken))
@@ -169,7 +211,9 @@ public partial class OralExamDbContext
                         JoinedAt = reader.GetDateTime(2),
                         FinishedAt = reader.IsDBNull(3) ? null : reader.GetDateTime(3),
                         AssignedQuestionId = reader.IsDBNull(4) ? null : reader.GetGuid(4),
-                        AssignedQuestionIdsJson = reader.IsDBNull(5) ? "[]" : reader.GetString(5)
+                        AssignedQuestionIdsJson = reader.IsDBNull(5) ? "[]" : reader.GetString(5),
+                        PartClockStart = reader.IsDBNull(6) ? null : reader.GetDateTime(6),
+                        ClosedPartCount = reader.IsDBNull(7) ? null : reader.GetInt32(7)
                     };
                 }
 
@@ -196,6 +240,8 @@ public partial class OralExamDbContext
                 return new InClassSubmissionSnapshot
                 {
                     ShiftId = loadedShiftId,
+                    ResultSectionsJson = layout,
+                    StandardOralInputMode = standardOralMode,
                     Status = status,
                     IsLocked = isLocked,
                     EndTime = endTime,
@@ -223,6 +269,7 @@ public partial class OralExamDbContext
             .Select(s => new InClassSubmissionSnapshot
             {
                 ShiftId = s.Id,
+                ResultSectionsJson = s.ResultSectionsJson,
                 Status = s.Status,
                 IsLocked = s.IsLocked,
                 EndTime = s.EndTime,
@@ -302,6 +349,10 @@ public partial class OralExamDbContext
             });
             insertCmd.Parameters.Add(new NpgsqlParameter<int>("follow_up_index", NpgsqlDbType.Integer) { TypedValue = submission.FollowUpIndex });
             insertCmd.Parameters.Add(new NpgsqlParameter<string>("transcript", NpgsqlDbType.Text) { TypedValue = submission.Transcript });
+            insertCmd.Parameters.Add(new NpgsqlParameter("cloze_audio", NpgsqlDbType.Bytea)
+            {
+                Value = (object?)submission.ClozeAudio ?? DBNull.Value
+            });
             insertCmd.Parameters.Add(new NpgsqlParameter<string>("status", NpgsqlDbType.Varchar) { TypedValue = submission.Status });
             var submittedAtUtc = submission.SubmittedAt.Kind switch
             {
@@ -371,7 +422,7 @@ public partial class OralExamDbContext
 
     public Task<T> ExecuteInClassSubmissionAsync<T>(Guid shiftId, Guid studentId,
         Func<CancellationToken, Task<T>> submit, CancellationToken cancellationToken = default) =>
-        ExecuteTransactionLockAsync($"oes:in-class:submit:{shiftId:N}:{studentId:N}", submit, cancellationToken);
+        ExecuteTransactionLockAsync(SubmissionKey(shiftId, studentId), submit, cancellationToken);
 
     public Task<T> ExecuteMockExamGradingAsync<T>(Guid sessionId,
         Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default) =>
@@ -608,6 +659,25 @@ public partial class OralExamDbContext
             return await mutation(cancellationToken);
         }
 
+        return await ExecuteMutationTransactionAsync(async ct =>
+        {
+            // Transaction-scoped locks cannot survive a lost connection. The execution strategy retries the
+            // complete transaction and reacquires the lock before rerunning any database mutation.
+            await Database.ExecuteSqlRawAsync(
+                "SELECT pg_advisory_xact_lock(hashtextextended({0}, 0))",
+                [key],
+                ct);
+
+            if (joiningShiftId.HasValue)
+                await LockShiftRowAsync(joiningShiftId.Value, false, ct);
+
+            return await mutation(ct);
+        }, cancellationToken);
+    }
+
+    private async Task<T> ExecuteMutationTransactionAsync<T>(
+        Func<CancellationToken, Task<T>> mutation, CancellationToken cancellationToken)
+    {
         var attempt = 0;
         return await Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
@@ -620,16 +690,6 @@ public partial class OralExamDbContext
             await using var transaction = await Database.BeginTransactionAsync(
                 IsolationLevel.ReadCommitted,
                 cancellationToken);
-
-            // Transaction-scoped locks cannot survive a lost connection. The execution strategy retries the
-            // complete transaction and reacquires the lock before rerunning any database mutation.
-            await Database.ExecuteSqlRawAsync(
-                "SELECT pg_advisory_xact_lock(hashtextextended({0}, 0))",
-                [key],
-                cancellationToken);
-
-            if (joiningShiftId.HasValue)
-                await LockShiftRowAsync(joiningShiftId.Value, false, cancellationToken);
 
             var result = await mutation(cancellationToken);
             await transaction.CommitAsync(cancellationToken);

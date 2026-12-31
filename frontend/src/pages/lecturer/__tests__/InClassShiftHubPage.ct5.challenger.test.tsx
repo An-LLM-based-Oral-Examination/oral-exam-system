@@ -117,9 +117,9 @@ describe('InClassShiftHubPage CT-5 Gate 2 Challenger probes', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: /Tiếp tục/i }))
 
-    expect(await screen.findByText('Part 1: Reading & Cloze')).toBeInTheDocument()
-    expect(screen.getByText('Part 3: Writing')).toBeInTheDocument()
-    expect(screen.queryByText('Part 4: Leaked Roleplay')).toBeNull()
+    expect(await screen.findByRole('option', { name: /Part 1: Reading & Cloze/ })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /Part 3: Writing/ })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /Part 4: Leaked Roleplay/ })).toBeNull()
   })
 
   it('preserves ALL_COURSE_BANK mode when editing an existing English shift instead of forcing QUESTION_TYPES', async () => {

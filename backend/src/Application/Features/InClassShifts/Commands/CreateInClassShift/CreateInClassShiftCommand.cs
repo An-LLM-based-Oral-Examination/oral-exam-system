@@ -23,5 +23,5 @@ public sealed record CreateInClassShiftCommand(
     IReadOnlyList<string>? SelectedDifficulties = null,
     IReadOnlyList<Guid>? SelectedCloIds = null,
     IReadOnlyList<ResultSectionInput>? Sections = null,
-    IReadOnlyList<InClassShiftTypeAllocationInput>? TypeAllocations = null
+    IReadOnlyList<InClassShiftTypeAllocationInput>? TypeAllocations = null, IReadOnlyList<ClassPart>? Blueprint = null
 ) : IRequest<Result<InClassExamShiftResponse>>;

@@ -1,4 +1,3 @@
-using OralExamination.Application.Features.MockExams.Commands;
 using System;
 using System.IO;
 using System.Security.Claims;
@@ -281,7 +280,8 @@ public class MockExamsController : ControllerBase
                 DirectTranscript: request.Transcript,
                 AnswerId: request.AnswerId,
                 QuestionItemId: request.QuestionItemId,
-                InputModality: request.InputModality
+                InputModality: request.InputModality,
+                SectionAutoSave: request.SectionAutoSave
             );
 
             var result = await _sender.Send(command, cancellationToken);
@@ -355,34 +355,6 @@ public class MockExamsController : ControllerBase
         }
 
         return Ok(result.Value);
-    }
-
-    /// <summary>
-    /// Tạm dừng đồng hồ ca thi thử đang in_progress của sinh viên.
-    /// </summary>
-    [HttpPost("sessions/{id:guid}/pause")]
-    [Authorize(Roles = "student")]
-    public async Task<IActionResult> PauseSession([FromRoute] Guid id, CancellationToken cancellationToken = default)
-    {
-        var studentId = GetCurrentUserId();
-        if (studentId == Guid.Empty)
-        {
-            return Unauthorized(new ProblemDetails
-            {
-                Type = "https://oralexam.fpt.edu.vn/errors/unauthorized",
-                Title = "Unauthorized",
-                Status = StatusCodes.Status401Unauthorized,
-                Detail = "Không tìm thấy thông tin định danh sinh viên."
-            });
-        }
-
-        var result = await _sender.Send(new PauseMockExamSessionCommand(id, studentId), cancellationToken);
-        if (!result.IsSuccess)
-        {
-            return MapMockExamFailure(result.Error, "https://oralexam.fpt.edu.vn/errors/command-failed");
-        }
-
-        return Ok(new { remainingSeconds = result.Value });
     }
 
     /// <summary>
@@ -667,6 +639,15 @@ public class MockExamsController : ControllerBase
         [JsonIgnore]
         public string? detail => Detail;
     }
+    [Authorize(Roles = "student")]
+    [HttpPost("sessions/{id:guid}/parts/{number:int}/advance")]
+    public async Task<IActionResult> AdvancePart(Guid id, int number, CancellationToken cancellationToken)
+    {
+        var result = await _sender.Send(new OralExamination.Application.Features.AdvanceExamPart(
+            id, GetCurrentUserId(), number, false), cancellationToken);
+        return result.IsSuccess ? Ok(new { remainingSeconds = result.Value })
+            : Problem(statusCode: 409, detail: result.Error);
+    }
 }
 
 /// <summary>
@@ -678,7 +659,9 @@ public class SubmitMockExamAnswerFormRequest
     public Guid? AnswerId { get; set; }
     public Guid? QuestionItemId { get; set; }
     public string? InputModality { get; set; }
+    public bool SectionAutoSave { get; set; }
     public IFormFile? File { get; set; }
     public int TimeTakenSeconds { get; set; }
     public string? Transcript { get; set; }
+
 }

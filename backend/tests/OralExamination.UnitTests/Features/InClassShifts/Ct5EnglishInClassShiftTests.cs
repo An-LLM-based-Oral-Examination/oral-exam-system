@@ -57,6 +57,25 @@ namespace OralExamination.UnitTests.Features.InClassShifts;
 
 public sealed class Ct5EnglishInClassShiftTests
 {
+    private static byte[] WordClip()
+    {
+        var bytes = new byte[512];
+        "OggS"u8.CopyTo(bytes);
+        return bytes;
+    }
+
+    private static ISpeechToTextService WordSpeech()
+    {
+        var mock = new Mock<ISpeechToTextService>();
+        var words = new Queue<string>(["routine", "focus"]);
+        mock.Setup(x => x.TranscribeDetailedAsync(It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => {
+                var word = words.Dequeue();
+                return new OralExamination.Application.Common.Models.SpeechTranscriptionResult(word, word, "test", false, null, 0.98);
+            });
+        return mock.Object;
+    }
+
     private const string JwtSigningKey = "SuperSecretKeyForCt5EnglishInClassShiftMustBeAtLeast32Bytes!";
     private const string JwtIssuer = "Ct5InClassIssuer";
     private const string JwtAudience = "Ct5InClassAudience";
@@ -458,7 +477,8 @@ public sealed class Ct5EnglishInClassShiftTests
             [
                 new InClassShiftTypeAllocationInput(clozeType.Id, 1),
                 new InClassShiftTypeAllocationInput(writingType.Id, 1)
-            ]), CancellationToken.None);
+            ],
+            Blueprint: [new ClassPart("Viết", 12, [writingType.Id]), new ClassPart("Đọc", 8, [clozeType.Id])]), CancellationToken.None);
         updateRes.IsSuccess.Should().BeTrue(updateRes.Error);
 
         // 5. Read queries hydrate updated TypeAllocations & SelectedQuestionIds
@@ -467,6 +487,8 @@ public sealed class Ct5EnglishInClassShiftTests
         byClass.IsSuccess.Should().BeTrue();
         byClass.Value![0].TypeAllocations!.Select(a => a.QuestionTypeId).Should().Equal(clozeType.Id, writingType.Id);
         byClass.Value[0].SelectedQuestionIds.Should().BeEquivalentTo([clozeQ.Id, writingQ.Id]);
+        byClass.Value[0].Blueprint!.Select(part => part.Minutes).Should().Equal(12, 8);
+        byClass.Value[0].Blueprint!.SelectMany(part => part.QuestionTypeIds).Should().Equal(writingType.Id, clozeType.Id);
 
         var detail = await new GetInClassShiftByIdQueryHandler(db)
             .Handle(new GetInClassShiftByIdQuery(lecturer.Id, shiftId), CancellationToken.None);
@@ -581,6 +603,71 @@ public sealed class Ct5EnglishInClassShiftTests
         updateBadSumRes.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task IndependentClassBlueprint_SetsOrderAndRejectsClosedOrFutureParts(bool advanceEarly)
+    {
+        using var db = CreateDbContext();
+        var (lecturer, student, _, _, cls, clozeType, _, writingType, _, cloze, _, writing, _, _, _) =
+            await SeedEnglishCourseAsync(db, ExamInputMode.VoiceOnly);
+        var start = DateTime.UtcNow.AddMinutes(5);
+        var command = new CreateInClassShiftCommand(lecturer.Id, cls.Id, "Timed", start, start.AddMinutes(50),
+            QuestionPoolMode: "QUESTION_TYPES", SelectedQuestionIds: [cloze.Id, writing.Id],
+            TotalQuestionsPerStudent: 2, ExamDurationMinutes: 20,
+            TypeAllocations: [new(clozeType.Id, 1), new(writingType.Id, 1)],
+            Blueprint: [new("Viết", 8, [writingType.Id]), new("Đọc", 12, [clozeType.Id])]);
+        var create = new CreateInClassShiftCommandHandler(db, new CreateInClassShiftCommandValidator());
+        var invalid = await create.Handle(command with { ExamDurationMinutes = 19 }, CancellationToken.None);
+        invalid.IsSuccess.Should().BeFalse();
+        var result = await create.Handle(command, CancellationToken.None);
+        result.IsSuccess.Should().BeTrue(result.Error);
+        var shift = await db.InClassExamShifts.SingleAsync(s => s.Id == result.Value!.Id);
+        shift.Status = "IN_PROGRESS";
+        shift.StartTime = DateTime.UtcNow.AddMinutes(-10);
+        await db.SaveChangesAsync();
+        var queue = new RecordingQueueChannel();
+        var monitor = new InClassShiftSecurityMonitor();
+        var enter = await new EnterInClassShiftCommandHandler(db, new EnterInClassShiftCommandValidator(),
+            queue, securityMonitor: monitor).Handle(new EnterInClassShiftCommand(student.Id, shift.Id,
+                TotpPasswordHelper.GenerateCode(shift.TotpSecretKey), DeviceId: "device-test"), CancellationToken.None);
+        enter.IsSuccess.Should().BeTrue(enter.Error);
+        enter.Value!.AssignedQuestions!.Select(q => q.QuestionId).Should().Equal(writing.Id, cloze.Id);
+        enter.Value!.AssignedQuestions!.Select(q => q.EndSeconds).Should().Equal(480, 1200);
+        var submit = new SubmitInClassShiftAnswerCommandHandler(db, queue, new SubmitInClassShiftAnswerCommandValidator(), monitor, WordSpeech());
+        var answer = new SubmitInClassShiftAnswerCommand(student.Id, shift.Id, cloze.Id, "clip", QuestionItemId: cloze.Items.First().Id, InputModality: "VOICE", ClozeAudio: WordClip());
+        var early = await submit.Handle(answer, CancellationToken.None);
+        early.Error.Should().Contain("ngoài thời gian");
+        var participant = await db.InClassShiftParticipants.SingleAsync(p => p.ShiftId == shift.Id);
+        if (advanceEarly)
+        {
+            var finish = new OralExamination.Application.Features.InClassShifts.Commands.FinishStudentInClassExam
+                .FinishStudentInClassExamCommandHandler(db, queue, monitor);
+            var blocked = await finish.Handle(new(student.Id, shift.Id), CancellationToken.None);
+            blocked.Error.Should().Contain("phần cuối");
+            var handler = new OralExamination.Application.Features.AdvanceExamPartHandler(db, monitor);
+            var joined = participant.JoinedAt;
+            var advance = await handler.Handle(new(shift.Id, student.Id, 1, true), CancellationToken.None);
+            advance.IsSuccess.Should().BeTrue(advance.Error);
+            advance.Value.Should().BeInRange(719, 720);
+            var retry = await handler.Handle(new(shift.Id, student.Id, 1, true), CancellationToken.None);
+            retry.IsSuccess.Should().BeTrue(retry.Error);
+            retry.Value.Should().BeLessThanOrEqualTo(advance.Value);
+            await db.Entry(participant).ReloadAsync();
+            participant.JoinedAt.Should().Be(joined);
+            participant.ClosedPartCount.Should().Be(1);
+        }
+        else
+        {
+            participant.JoinedAt = DateTime.UtcNow.AddMinutes(-9);
+            await db.SaveChangesAsync();
+        }
+        var late = await submit.Handle(answer with { QuestionId = writing.Id }, CancellationToken.None);
+        late.Error.Should().Contain("ngoài thời gian");
+        var valid = await submit.Handle(answer, CancellationToken.None);
+        valid.IsSuccess.Should().BeTrue(valid.Error);
+    }
+
     [Fact(DisplayName = "MF-05 CT-5: Enter/Resume hydrate Items (ẩn ExpectedAnswer), 5m Presigned GET AudioPreviewUrl, Submit kiểm soát Modality/QuestionItemId & AutoSubmit multi-item")]
     public async Task EnterResumeSubmitAndAutoSubmit_EnforcesEnglishModalities_ZeroR2_AndPresignedAudio()
     {
@@ -643,13 +730,12 @@ public sealed class Ct5EnglishInClassShiftTests
 
         // 3. Submit tests
         var submitHandler = new SubmitInClassShiftAnswerCommandHandler(
-            db, queue, new SubmitInClassShiftAnswerCommandValidator(), monitor);
+            db, queue, new SubmitInClassShiftAnswerCommandValidator(), monitor, WordSpeech());
 
-        // Cloze TEXT bypasses VoiceOnly
+        // Cloze requires individual recordings
         var clozeTextRes = await submitHandler.Handle(new SubmitInClassShiftAnswerCommand(
             student1.Id, shift.Id, clozeQ.Id, "routine, focus", InputModality: "TEXT"), CancellationToken.None);
-        clozeTextRes.IsSuccess.Should().BeTrue(clozeTextRes.Error);
-        clozeTextRes.Value!.InputModality.Should().Be("TEXT");
+        clozeTextRes.IsSuccess.Should().BeFalse();
 
         // StimulusMultiOral TEXT rejected (422 VOICE_ONLY_MODE)
         var multiTextDenied = await submitHandler.Handle(new SubmitInClassShiftAnswerCommand(
@@ -689,22 +775,31 @@ public sealed class Ct5EnglishInClassShiftTests
             student1.Id, shift.Id, writingQ.Id, "Essay voice", InputModality: "VOICE"), CancellationToken.None);
         writingVoiceDenied.IsSuccess.Should().BeFalse();
 
+        foreach (var value in new[] { "First version", "Latest essay" })
+        {
+            var draft = await submitHandler.Handle(new SubmitInClassShiftAnswerCommand(
+                student1.Id, shift.Id, writingQ.Id, value, InputModality: "TEXT", SaveWritingDraft: true), CancellationToken.None);
+            draft.IsSuccess.Should().BeTrue(draft.Error);
+        }
+        (await db.InClassExamSubmissions.AnyAsync(s => s.ShiftId == shift.Id && s.QuestionId == writingQ.Id)).Should().BeFalse();
+
         // Student2 enters so we test AutoSubmit for missing multi-item + writing + cloze
         var enter2Res = await new EnterInClassShiftCommandHandler(
                 db, new EnterInClassShiftCommandValidator(), queue, securityMonitor: monitor, storageService: storage)
             .Handle(new EnterInClassShiftCommand(student2.Id, shift.Id, otp, DeviceId: "device-ent-2"), CancellationToken.None);
         enter2Res.IsSuccess.Should().BeTrue();
 
-        // Close shift -> AutoSubmit inserts missing (listeningQ, item2), (writingQ, null) for student1 and all 4 slots for student2
+        // Close shift -> AutoSubmit inserts missing (listeningQ, item2), (writingQ, null) for student1 and all 5 slots for student2
         shift.Status = "CLOSED";
         shift.UpdatedAt = DateTime.UtcNow.AddMinutes(-5);
         await db.SaveChangesAsync();
 
         var autoCount = await InClassShiftAutoSubmit.SubmitMissingAsync(db, queue, CancellationToken.None, shift.Id, respectClosedGrace: false);
-        autoCount.Should().Be(6);
+        autoCount.Should().Be(9);
 
         var s1Subs = await db.InClassExamSubmissions.Where(s => s.ShiftId == shift.Id && s.StudentId == student1.Id).ToListAsync();
-        s1Subs.Should().HaveCount(4);
+        s1Subs.Should().HaveCount(5);
+        s1Subs.Single(s => s.QuestionId == writingQ.Id).Transcript.Should().Be("Latest essay");
         s1Subs.Should().Contain(s => s.QuestionId == listeningQ.Id && s.QuestionItemId == item2.Id && s.Transcript == "");
         s1Subs.Should().Contain(s => s.QuestionId == writingQ.Id && s.QuestionItemId == null && s.InputModality == "TEXT");
         storage.UploadCalls.Should().Be(0, "Zero-R2 invariant for MF-05 student submissions");
@@ -747,13 +842,18 @@ public sealed class Ct5EnglishInClassShiftTests
             .Handle(new EnterInClassShiftCommand(student1.Id, shift.Id, TotpPasswordHelper.GenerateCode(shift.TotpSecretKey)), CancellationToken.None);
         enterRes.IsSuccess.Should().BeTrue();
 
-        var submitHandler = new SubmitInClassShiftAnswerCommandHandler(db, queue, new SubmitInClassShiftAnswerCommandValidator());
-        var subCloze = await submitHandler.Handle(new SubmitInClassShiftAnswerCommand(student1.Id, shift.Id, clozeQ.Id, "routine, focus", InputModality: "TEXT"), CancellationToken.None);
+        var submitHandler = new SubmitInClassShiftAnswerCommandHandler(db, queue, new SubmitInClassShiftAnswerCommandValidator(), speech: WordSpeech());
+        foreach (var blank in clozeQ.Items.OrderBy(item => item.OrderIndex))
+        {
+            var submitted = await submitHandler.Handle(new SubmitInClassShiftAnswerCommand(student1.Id, shift.Id,
+                clozeQ.Id, "ignored", QuestionItemId: blank.Id, InputModality: "VOICE", ClozeAudio: WordClip()), CancellationToken.None);
+            submitted.IsSuccess.Should().BeTrue(submitted.Error);
+        }
         var subItem1 = await submitHandler.Handle(new SubmitInClassShiftAnswerCommand(student1.Id, shift.Id, listeningQ.Id, "Opens at 8 AM", QuestionItemId: item1.Id, InputModality: "VOICE"), CancellationToken.None);
         var subItem2 = await submitHandler.Handle(new SubmitInClassShiftAnswerCommand(student1.Id, shift.Id, listeningQ.Id, "On the third floor", QuestionItemId: item2.Id, InputModality: "VOICE"), CancellationToken.None);
         var subWriting = await submitHandler.Handle(new SubmitInClassShiftAnswerCommand(student1.Id, shift.Id, writingQ.Id, "Remote learning offers flexibility and requires self-discipline.", InputModality: "TEXT"), CancellationToken.None);
 
-        subCloze.IsSuccess.Should().BeTrue();
+
         subItem1.IsSuccess.Should().BeTrue();
         subItem2.IsSuccess.Should().BeTrue();
         subWriting.IsSuccess.Should().BeTrue();
@@ -822,13 +922,14 @@ public sealed class Ct5EnglishInClassShiftTests
         pGraded.TotalAiScore.Should().Be(8.67m);
         pGraded.TotalFinalScore.Should().Be(8.67m);
 
-        inClassClientMock.Verify(c => c.InClassSubmissionGraded(It.IsAny<object>()), Times.Exactly(8));
+        inClassClientMock.Verify(c => c.InClassSubmissionGraded(It.IsAny<object>()), Times.Exactly(10));
 
         // Lecturer GetInClassShiftSubmissions includes Item metadata & QuestionType metadata
         var lecturerSubs = await new GetInClassShiftSubmissionsQueryHandler(verifyDb)
             .Handle(new GetInClassShiftSubmissionsQuery(lecturer.Id, shift.Id), CancellationToken.None);
         lecturerSubs.IsSuccess.Should().BeTrue();
-        lecturerSubs.Value.Should().HaveCount(4);
+        lecturerSubs.Value.Should().HaveCount(5);
+        lecturerSubs.Value!.Count(row => row.HasClozeAudio).Should().Be(2);
         var item2SubDto = lecturerSubs.Value!.Single(s => s.QuestionItemId == item2.Id);
         item2SubDto.QuestionItemOrderIndex.Should().Be(2);
         item2SubDto.QuestionItemPromptText.Should().Be("Which floor is the quiet study zone on?");

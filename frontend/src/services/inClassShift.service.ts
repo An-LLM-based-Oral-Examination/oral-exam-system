@@ -327,7 +327,7 @@ function normalizeShift(raw: unknown, fallbackClass?: LecturerClassOption): InCl
     className:
       readString(raw, 'className', 'classCode') || fallbackClass?.name || 'Lớp học phần',
     courseCode: readString(raw, 'courseCode', 'classCode') || fallbackClass?.courseCode || '',
-    englishStt: raw.englishStt === true,
+    englishStt: (raw.englishStt ?? raw.EnglishStt) === true,
     courseName: readString(raw, 'courseName', 'CourseName') || fallbackClass?.courseName || '',
     title: readString(raw, 'shiftName', 'title') || 'Ca thi trên lớp',
     description: readString(raw, 'description'),
@@ -347,6 +347,7 @@ function normalizeShift(raw: unknown, fallbackClass?: LecturerClassOption): InCl
     selectedDifficulties: readDifficulties(raw),
     selectedCloIds: readStringArray(raw, 'selectedCloIds', 'SelectedCloIds', 'cloIds'),
     ...(selectedCloCodes.length > 0 ? { selectedCloCodes } : {}),
+    ...(Array.isArray(raw.blueprint) ? { blueprint: raw.blueprint } : {}),
     ...(typeAllocations.length > 0 ? { typeAllocations } : {}),
     ...(selectedQuestionIds.length > 0 ? { selectedQuestionIds } : {}),
     passwordRotationSeconds: readNumber(raw, 'passwordRotationSeconds') || 300,
@@ -406,6 +407,10 @@ function parseAssignedQuestionItem(item: Record<string, unknown>): StudentExamQu
   const items = normalizeAssignedQuestionItems(item.items ?? item.Items)
   return {
     questionId,
+    ...(typeof item.partOrder === 'number' ? {
+      partTitle: String(item.partTitle), partOrder: item.partOrder,
+      startSeconds: Number(item.startSeconds), endSeconds: Number(item.endSeconds),
+    } : {}),
     title: readString(item, 'title', 'Title') || 'Câu hỏi',
     content: readString(item, 'content', 'Content'),
     imageUrl: readString(item, 'imageUrl', 'ImageUrl') || null,
@@ -433,6 +438,11 @@ function parseAssignedQuestions(data: Record<string, unknown>): StudentExamQuest
   return parsed ? [parsed] : []
 }
 
+function parseWritingDrafts(value: unknown): Record<string, string> {
+  if (!isRecord(value)) return {}
+  return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
+}
+
 function parseEnterResult(data: unknown, fallbackDurationMinutes: number): EnterInClassExamResult {
   const record = isRecord(data) ? data : {}
   const joinedAt = readString(record, 'joinedAt', 'JoinedAt') || new Date().toISOString()
@@ -447,6 +457,8 @@ function parseEnterResult(data: unknown, fallbackDurationMinutes: number): Enter
   const holdReason = readString(record, 'holdReason', 'HoldReason') || null
   return {
     questions: parseAssignedQuestions(record),
+    writingDrafts: parseWritingDrafts(record.writingDrafts ?? record.WritingDrafts),
+    partClockStart: readString(record, 'partClockStart', 'PartClockStart') || undefined,
     joinedAt,
     examEndsAt,
     remainingSeconds,
@@ -648,8 +660,12 @@ function answerFromBeRow(raw: Record<string, unknown>, index: number): ParsedSub
     parentSubmissionId,
     followUpPrompt: null,
     rawGeneratedFollowUpPrompt,
+    aiConfidenceScore: readNullableNumber(raw, 'aiConfidenceScore', 'AiConfidenceScore'),
+    partOrder: readNullableNumber(raw, 'sectionOrderIndex', 'SectionOrderIndex') ?? undefined,
+    partTitle: readString(raw, 'sectionTitle', 'SectionTitle') || undefined,
     status,
     transcript,
+    hasClozeAudio: raw.hasClozeAudio === true,
     aiFeedback: readString(raw, 'aiFeedback', 'AiFeedback') || null,
     aiScore,
     lecturerScore,
@@ -717,7 +733,11 @@ function groupStudents(
   participantRows: unknown[],
   shiftId: string,
   shiftLocked = false,
+  blueprint: InClassShift['blueprint'] = [],
 ): InClassSubmission[] {
+  const slots = blueprint.flatMap((part, index) =>
+    Array.from({ length: part.questionCount ?? part.questionTypeIds.length }, () => ({ partTitle: part.title, partOrder: index + 1 })),
+  )
   const byStudent = new Map<
     string,
     {
@@ -726,6 +746,7 @@ function groupStudents(
       email: string
       joinedAt: string
       submittedAt: string | null
+      suspensionReason?: string
       participantStatus: string
       isOnHold: boolean
       holdReason: string | null
@@ -770,6 +791,7 @@ function groupStudents(
     row.email = readString(raw, 'studentEmail', 'StudentEmail', 'email', 'Email') || row.email
     row.joinedAt = readString(raw, 'joinedAt', 'JoinedAt') || row.joinedAt
     row.participantStatus = readString(raw, 'status', 'Status').toUpperCase()
+    row.suspensionReason = readString(raw, 'suspensionReason', 'SuspensionReason')
     row.isOnHold = readBool(raw, 'isOnHold', 'IsOnHold')
     row.holdReason = readString(raw, 'holdReason', 'HoldReason') || null
     const participantAi = readNullableNumber(raw, 'totalAiScore', 'TotalAiScore')
@@ -786,13 +808,20 @@ function groupStudents(
       const questionTypeCode = readString(item, 'questionTypeCode', 'QuestionTypeCode') || null
       const questionTypeName = readString(item, 'questionTypeName', 'QuestionTypeName') || null
       const archetypeCode = readString(item, 'archetypeCode', 'ArchetypeCode') || null
+      const context = {
+        ...slots[index],
+        authoringConfigJson: readString(item, 'authoringConfigJson', 'AuthoringConfigJson'),
+        audioPreviewUrl: sanitizePrivateAudioUrl(readString(item, 'audioPreviewUrl', 'AudioPreviewUrl')),
+      }
       const subItems = normalizeAssignedQuestionItems(item.items ?? item.Items)
       const isMultiItemSubmission = archetypeCode?.toUpperCase() === 'STIMULUS_MULTI_ORAL'
+        || archetypeCode?.toUpperCase() === 'ORAL_CLOZE_READ_ALOUD'
       if (isMultiItemSubmission && subItems.length > 0) {
         subItems.forEach((sub) => {
           row.itemWeights.set(`${questionId}:${sub.id}`, sub.internalWeight)
           row.itemWeights.set(sub.id, sub.internalWeight)
           row.assigned.push({
+            ...context,
             answerId: `pending-${studentId}-${questionId}-${sub.id}`,
             questionId,
             questionItemId: sub.id,
@@ -813,6 +842,7 @@ function groupStudents(
         })
       } else {
         row.assigned.push({
+          ...context,
           answerId: `pending-${studentId}-${questionId}`,
           questionId,
           ...(questionTypeId ? { questionTypeId } : {}),
@@ -864,9 +894,9 @@ function groupStudents(
 
   return [...byStudent.entries()].map(([studentId, row]) => {
     const questionOrderById = new Map<string, number>()
-    row.assigned.forEach((item, idx) => {
+    row.assigned.forEach((item) => {
       if (!questionOrderById.has(item.questionId)) {
-        questionOrderById.set(item.questionId, idx + 1)
+        questionOrderById.set(item.questionId, item.mainOrderIndex ?? questionOrderById.size + 1)
       }
     })
     row.answers.forEach((item) => {
@@ -878,11 +908,15 @@ function groupStudents(
     const submissionById = new Map(row.answers.map((item) => [item.answerId, item]))
     const normalizedSubmitted: InClassQuestionAnswer[] = row.answers.map((item) => {
       const resolvedPrompt = resolveAskedFollowUpPrompt(item, submissionById, row.answers)
+      const assigned = row.assigned.find(q => q.questionId === item.questionId)
       const mainOrderIndex = questionOrderById.get(item.questionId) ?? 1
       const { rawGeneratedFollowUpPrompt: _unusedRawPrompt, ...rest } = item
       void _unusedRawPrompt
       return {
         ...rest,
+        ...slots[mainOrderIndex - 1],
+        authoringConfigJson: assigned?.authoringConfigJson,
+        audioPreviewUrl: assigned?.audioPreviewUrl,
         mainOrderIndex,
         followUpPrompt: resolvedPrompt,
       }
@@ -895,7 +929,7 @@ function groupStudents(
     const pending = row.assigned
       .filter((item) => {
         if (item.questionItemId) {
-          return !answeredKeySet.has(`${item.questionId}:${item.questionItemId}`)
+          return !answeredKeySet.has(item.questionId + ":") && !answeredKeySet.has(`${item.questionId}:${item.questionItemId}`)
         }
         return !answeredQuestionSet.has(item.questionId)
       })
@@ -1014,7 +1048,9 @@ function groupStudents(
       row.participantStatus === 'FINALIZED' ||
       row.participantStatus === 'COMPLETED'
     let status: InClassSubmission['status'] = 'JOINED'
-    if (isAbsent) {
+    if (row.participantStatus === 'SUSPENDED') {
+      status = 'SUSPENDED'
+    } else if (isAbsent) {
       status = 'ABSENT'
     } else if (overridden && allGraded && (allDone || participationDone)) {
       status = 'AUDITED'
@@ -1033,7 +1069,7 @@ function groupStudents(
     } else if (answers.some((item) => item.status !== 'PENDING') || row.participantStatus === 'IN_PROGRESS') {
       status = 'IN_PROGRESS'
     }
-    if (shiftLocked && status !== 'JOINED' && status !== 'IN_PROGRESS' && status !== 'ABSENT') {
+    if (shiftLocked && status !== 'SUSPENDED' && status !== 'JOINED' && status !== 'IN_PROGRESS' && status !== 'ABSENT') {
       status = 'FINALIZED'
     }
     return {
@@ -1047,7 +1083,8 @@ function groupStudents(
       isOnHold: row.isOnHold,
       holdReason: row.holdReason,
       aiScore,
-      finalScore,
+      finalScore: status === 'SUSPENDED' ? 0 : finalScore,
+      suspensionReason: row.suspensionReason,
       overridden,
       overrideReason: answers.find((item) => item.lecturerComment)?.lecturerComment ?? null,
       transcript: answers.find((item) => item.transcript)?.transcript ?? null,
@@ -1384,6 +1421,7 @@ export const inClassShiftService = {
       startTime: new Date(payload.startTime).toISOString(),
       endTime: new Date(payload.endTime).toISOString(),
       description: payload.description?.trim() || null,
+      ...(payload.blueprint ? { blueprint: payload.blueprint } : {}),
       questionPoolMode: payload.questionPoolMode,
       totalQuestionsPerStudent: payload.totalQuestionsPerStudent,
       selectedDifficulties: payload.selectedDifficulties,
@@ -1460,7 +1498,9 @@ export const inClassShiftService = {
       detailRecord &&
         (readBool(detailRecord, 'isLocked') || readString(detailRecord, 'status').toUpperCase() === 'FINALIZED'),
     )
-    return groupStudents(unwrapList(submissions.data), participants, shiftId, shiftLocked)
+    return groupStudents(unwrapList(submissions.data), participants, shiftId, shiftLocked,
+      Array.isArray(detailRecord?.blueprint) ? detailRecord.blueprint : [],
+    )
   },
 
   async gradeSubmission(
@@ -1546,6 +1586,7 @@ export const inClassShiftService = {
       startTime: new Date(payload.startTime).toISOString(),
       endTime: new Date(payload.endTime).toISOString(),
       description: payload.description?.trim() || null,
+      ...(payload.blueprint ? { blueprint: payload.blueprint } : {}),
       questionPoolMode: payload.questionPoolMode,
       totalQuestionsPerStudent: payload.totalQuestionsPerStudent,
       selectedDifficulties: payload.selectedDifficulties,
@@ -1570,6 +1611,13 @@ export const inClassShiftService = {
 
   async deleteShift(shiftId: string): Promise<void> {
     await apiClient.delete(`/lecturer/in-class-shifts/${encodeURIComponent(shiftId)}`)
+  },
+
+  async suspendParticipant(shiftId: string, studentId: string, reason: string): Promise<void> {
+    await apiClient.post(
+      `/lecturer/in-class-shifts/${encodeURIComponent(shiftId)}/participants/${encodeURIComponent(studentId)}/suspend`,
+      { reason },
+    )
   },
 
   async markParticipantAbsent(shiftId: string, studentId: string): Promise<void> {
@@ -1643,6 +1691,10 @@ export const inClassShiftService = {
     const shift = normalizeShift(response.data)
     if (!shift) {
       throw Object.assign(new Error('Không tìm thấy ca thi.'), { detail: 'Không tìm thấy ca thi.' })
+    }
+    const participants = isRecord(response.data) ? unwrapList(response.data.participants) : []
+    if (participants.some((p) => isRecord(p) && readString(p, 'status') === 'SUSPENDED')) {
+      shift.myParticipationStatus = 'SUSPENDED'
     }
     return shift
   },
@@ -1745,6 +1797,13 @@ export const inClassShiftService = {
     )
   },
 
+  async saveWritingDraft(shiftId: string, questionId: string, text: string): Promise<void> {
+    await apiClient.put(
+      '/student/in-class-shifts/' + encodeURIComponent(shiftId) + '/writing-drafts/' + encodeURIComponent(questionId),
+      { text }, { suppressNetworkToast: true, timeout: 8000 },
+    )
+  },
+
   async submitStudentAnswer(
     shiftId: string,
     questionId: string,
@@ -1755,6 +1814,7 @@ export const inClassShiftService = {
       followUpIndex?: number
       questionItemId?: string | null
       inputModality?: InputModality | null
+      clozeAudio?: Blob
     },
   ): Promise<SubmitStudentInClassAnswerResponse> {
     const body: Record<string, unknown> = {
@@ -1763,6 +1823,15 @@ export const inClassShiftService = {
       isFollowUp: options?.isFollowUp ?? false,
       parentSubmissionId: options?.parentSubmissionId ?? null,
       followUpIndex: options?.followUpIndex ?? 0,
+    }
+    if (options?.clozeAudio) {
+      const clip = options.clozeAudio
+      body.clozeAudio = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result).split(',')[1])
+        reader.onerror = () => reject(reader.error)
+        reader.readAsDataURL(clip)
+      })
     }
     if (options?.questionItemId) {
       body.questionItemId = options.questionItemId
@@ -1866,7 +1935,8 @@ export const inClassShiftService = {
           content: readString(item, 'questionContent', 'QuestionContent', 'content', 'Content'),
           transcript: readString(item, 'transcript', 'Transcript', 'transcriptText', 'TranscriptText'),
           aiScore: readNullableNumber(item, 'aiScore', 'AiScore'),
-          aiFeedback: readString(item, 'aiFeedback', 'AiFeedback') || null,
+          hasClozeAudio: item.hasClozeAudio === true,
+    aiFeedback: readString(item, 'aiFeedback', 'AiFeedback') || null,
           finalScore: readNullableNumber(item, 'finalScore', 'FinalScore'),
           lecturerNotes: readString(item, 'lecturerNotes', 'LecturerNotes') || null,
           status: readString(item, 'status', 'Status'),

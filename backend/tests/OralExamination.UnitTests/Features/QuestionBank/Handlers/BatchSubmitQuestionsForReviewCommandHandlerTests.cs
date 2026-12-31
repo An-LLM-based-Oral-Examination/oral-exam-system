@@ -271,7 +271,7 @@ public class BatchSubmitQuestionsForReviewCommandHandlerTests
         result.Error.Should().Contain("Một số câu hỏi không tồn tại hoặc không thuộc môn học đã chọn.");
     }
 
-    [Fact(DisplayName = "5. HARD VERIFICATION GATE: Chặn khi có bất kỳ câu hỏi nào có Model Answer < 50 ký tự")]
+    [Fact(DisplayName = "5. HARD VERIFICATION GATE: Chặn khi có bất kỳ câu hỏi nào có Model Answer trống")]
     public async Task Handle_Should_Return_Failure_When_Any_Question_Has_Short_Model_Answer()
     {
         using var context = CreateDbContext();
@@ -279,7 +279,7 @@ public class BatchSubmitQuestionsForReviewCommandHandlerTests
         var handler = new BatchSubmitQuestionsForReviewCommandHandler(context);
 
         var qValid = CreateExamQuestion(course.Id, lecturer.Id);
-        var qShortAnswer = CreateExamQuestion(course.Id, lecturer.Id, sampleAnswer: "Câu trả lời quá ngắn dưới 50 ký tự.");
+        var qShortAnswer = CreateExamQuestion(course.Id, lecturer.Id, sampleAnswer: "   ");
         context.ExamQuestions.AddRange(qValid, qShortAnswer);
         await context.SaveChangesAsync();
 
@@ -293,7 +293,7 @@ public class BatchSubmitQuestionsForReviewCommandHandlerTests
         var result = await handler.Handle(command, CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Contain("Model Answer ngắn hơn 50 ký tự");
+        result.Error.Should().Contain("thiếu câu trả lời mẫu");
     }
 
     [Fact(DisplayName = "6. HARD VERIFICATION GATE: Chặn khi có bất kỳ câu hỏi nào có Barem Rubric lệch 10.00 điểm")]

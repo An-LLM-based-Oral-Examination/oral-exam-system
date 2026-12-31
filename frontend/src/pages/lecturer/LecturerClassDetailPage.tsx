@@ -1,3 +1,4 @@
+import { SectionLoadError } from '@/components/common/ErrorState'
 import { DialogScope } from '@/design/DialogContext'
 import { SectionHeader } from '@/design/ui'
 import { RowListPagination } from '@/components/common/ListPagination'
@@ -196,20 +197,7 @@ export function LecturerClassDetailPage() {
       ) : null}
 
       {loadError ? (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-500 bg-[#fdecec] px-4 py-3 text-sm font-semibold text-[#b8344b]"
-        >
-          <span>{loadError}</span>
-          <button
-            type="button"
-            onClick={() => void load(classId)}
-            disabled={loading}
-            className="inline-flex min-h-8 items-center rounded-lg border border-rose-500 bg-white px-3 text-xs font-bold text-[#b8344b] transition enabled:hover:bg-[#fff7f8] disabled:opacity-60"
-          >
-            Thử lại
-          </button>
-        </div>
+        <SectionLoadError heading="Thông tin lớp học" title={loadError} onRetry={() => void load(classId)} disabled={loading} />
       ) : null}
 
       {detail ? (

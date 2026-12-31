@@ -1,3 +1,4 @@
+import { PageRefreshAction, PageRefreshProvider } from '@/components/common/PageRefresh'
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
@@ -145,17 +146,20 @@ describe('LecturerDashboardPage (Shared Portal UI)', () => {
     expect(screen.getByRole('link', { name: /Quản lý lớp/ })).toHaveAttribute('href', '/lecturer/classes')
   })
 
-  it('Wave 1B: displays alert error banner with retry instead of false empty state when listMyOfferings fails', async () => {
+  it('Wave 1B: displays a neutral placeholder with retry instead of false empty state when listMyOfferings fails', async () => {
     vi.mocked(classService.listMyOfferings).mockRejectedValueOnce(new Error('Lỗi tải môn học'))
 
     render(
       <MemoryRouter>
-        <LecturerDashboardPage />
+        <PageRefreshProvider>
+          <header><PageRefreshAction /></header>
+          <LecturerDashboardPage />
+        </PageRefreshProvider>
       </MemoryRouter>,
     )
 
-    expect(await screen.findByRole('alert')).toBeInTheDocument()
-    expect(screen.getAllByRole('button', { name: /Thử lại/i }).length).toBeGreaterThanOrEqual(1)
+    expect(await screen.findByText('Chưa thể hiển thị dữ liệu')).toBeInTheDocument()
+    expect(await screen.findAllByRole('button', { name: /Làm mới/i })).toHaveLength(1)
     expect(screen.queryByText('Chưa có môn được phân công')).toBeNull()
   })
 })

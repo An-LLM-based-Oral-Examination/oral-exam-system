@@ -1,10 +1,12 @@
+import { toast } from '@/components/common/toastStore'
+import { ErrorState } from '@/components/common/ErrorState'
 import { FilterSwitch } from '@/components/common/FilterSwitch'
 import { useCourseList } from '@/components/official-exams/useCourseList'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { SubmitDialogFooter } from '@/components/common/SubmitDialogFooter'
 import { TextareaField } from '@/components/common/TextareaField'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { BookOpenCheck, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { BookOpenCheck, Pencil, Plus, Trash2 } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
@@ -38,7 +40,6 @@ export default function DepartmentCourseClosPage({
   const [busy, setBusy] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
   const [revision, setRevision] = useState(0)
   const [editing, setEditing] = useState<CourseClo | 'new' | null>(null)
   const [deleting, setDeleting] = useState<CourseClo | null>(null)
@@ -101,7 +102,6 @@ export default function DepartmentCourseClosPage({
     setDeleting(null)
     setLoadError('')
     setError('')
-    setNotice('')
   }
 
   function startEdit(clo?: CourseClo) {
@@ -112,7 +112,6 @@ export default function DepartmentCourseClosPage({
       orderIndex: clo.orderIndex, isActive: clo.isActive,
     } : freshForm(Math.max(0, ...clos.map(item => item.orderIndex)) + 1))
     setError('')
-    setNotice('')
   }
 
   async function save(event: FormEvent) {
@@ -142,7 +141,7 @@ export default function DepartmentCourseClosPage({
       setClos(current => [...current.filter(item => item.id !== saved.id), saved].sort((a, b) => a.orderIndex - b.orderIndex || a.cloCode.localeCompare(b.cloCode)))
       onClosChanged?.()
       setEditing(null)
-      setNotice('Đã lưu chuẩn đầu ra.')
+      toast.success('Đã lưu chuẩn đầu ra.')
     } catch (failure) { setError(userMessage(failure, 'Không lưu được CLO. Vui lòng thử lại.')) }
     finally {
       savePendingRef.current = false
@@ -160,7 +159,7 @@ export default function DepartmentCourseClosPage({
       setClos(current => current.filter(item => item.id !== deleting.id))
       onClosChanged?.()
       setDeleting(null)
-      setNotice('Đã xóa chuẩn đầu ra.')
+      toast.success('Đã xóa chuẩn đầu ra.')
     } catch (failure) {
       setDeleting(null)
       const baseMessage = userMessage(failure, 'Không xóa được CLO. Vui lòng kiểm tra các tham chiếu.')
@@ -188,7 +187,6 @@ export default function DepartmentCourseClosPage({
       <p className={ds.sectionHint}>Quản lý các chuẩn đầu ra được câu hỏi và cấu trúc đề tham chiếu.</p>
     </header>}
     {error && !editing && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
-    {notice && <p role="status" className="rounded-lg bg-green-50 p-3 text-sm text-green-800">{notice}</p>}
     <section className={ds.section}>
       <div className={cn(ds.sectionHeader, 'flex flex-wrap items-center justify-between gap-3')}>
         <div className={ds.sectionHeading}>
@@ -230,20 +228,10 @@ export default function DepartmentCourseClosPage({
       </div>
         <div className={loading || loadError || !catalog.rows.length ? ds.sectionBody : undefined}>
     {loading ? <p role="status">Đang tải CLO...</p> : loadError
-      ? <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f5c2c7] bg-[#fff0f1] p-3.5 text-sm text-[#9f1239]">
-          <span>{loadError}</span>
-          <button
-            type="button"
-            className={button}
-            onClick={() => {
+      ? <ErrorState hasRefresh title={loadError} onRetry={() => {
               prepareLoad()
               setRevision(value => value + 1)
-            }}
-          >
-            <RefreshCw className="size-3.5" aria-hidden="true" />
-            Thử lại
-          </button>
-        </div>
+            }} />
       : coursesLoaded && !courses.length
       ? <EmptyState icon={BookOpenCheck} title="Bạn chưa được phân công phụ trách môn học nào." />
       : courseId && (clos.length === 0
@@ -298,7 +286,7 @@ export default function DepartmentCourseClosPage({
                     className={cn(ds.dangerOutlineButton, 'h-9 px-3 text-xs')}
                     aria-label={`Xóa ${clo.cloCode}`}
                     disabled={busy}
-                    onClick={() => { setDeleting(clo); setError(''); setNotice('') }}
+                    onClick={() => { setDeleting(clo); setError('') }}
                   >
                     <Trash2 className="size-3.5" aria-hidden="true" /> Xóa
                   </button>

@@ -50,6 +50,7 @@ public sealed class GetCoursesQueryHandler : IRequestHandler<GetCoursesQuery, Re
                 Name = c.Name,
                 Description = c.Description,
                 Credits = c.Credits,
+                AcademicProgramCode = c.AcademicProgram != null ? c.AcademicProgram.Code : null,
                 AcademicProgramId = c.AcademicProgramId,
                 SemesterId = c.SemesterId,
                 SemesterCode = c.Semester != null ? c.Semester.Code : null,

@@ -292,9 +292,7 @@ describe('ExaminationOfficerDashboardPage', () => {
     await waitFor(() => expect(dlqMetric).toHaveTextContent('Chưa tải được'))
     const dlqCard = screen.getByRole('heading', { name: 'Bài chấm cần xử lý' }).closest('section')
     expect(dlqCard).not.toBeNull()
-    expect(within(dlqCard as HTMLElement).getByRole('alert')).toHaveTextContent(
-      'Không tải được danh sách bài chấm.',
-    )
+    expect(within(dlqCard as HTMLElement).getByText('Chưa thể hiển thị dữ liệu')).toBeVisible()
     expect(within(dlqCard as HTMLElement).getByRole('link', { name: 'Xem tất cả' })).toHaveAttribute(
       'href',
       '/examination-officer/dlq',

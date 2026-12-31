@@ -13,6 +13,7 @@ export type InClassSubmissionStatus =
   | 'AUDITED'
   | 'FINALIZED'
   | 'ABSENT'
+  | 'SUSPENDED'
 
 export type InClassDifficulty = 'easy' | 'medium' | 'hard'
 
@@ -48,6 +49,13 @@ export interface InClassPoolQuestionTypeStats {
   name: string
   archetypeCode: QuestionArchetype | string
   counts: InClassDifficultyCounts
+}
+
+export interface ClassPart {
+  questionCount?: number | null
+  title: string
+  minutes: number
+  questionTypeIds: string[]
 }
 
 export interface InClassShiftPoolStats {
@@ -122,6 +130,7 @@ export interface InClassShift {
   selectedDifficulties: InClassDifficulty[]
   selectedCloIds: string[]
   selectedCloCodes?: string[]
+  blueprint?: ClassPart[]
   typeAllocations?: InClassShiftTypeAllocationDto[]
   selectedQuestionIds?: string[]
   passwordRotationSeconds: number
@@ -131,7 +140,7 @@ export interface InClassShift {
   createdAt: string
   finalizedAt?: string | null
   endTime?: string | null
-  /** Trạng thái tham gia của SV hiện tại: JOINED | IN_PROGRESS | SUBMITTED | GRADED | AUDITED | FINALIZED | ABSENT */
+  /** Trạng thái tham gia của SV hiện tại: JOINED | IN_PROGRESS | SUBMITTED | GRADED | AUDITED | FINALIZED | ABSENT | SUSPENDED */
   myParticipationStatus?: string | null
   /** Thời điểm SV vào phòng (ISO UTC). */
   myJoinedAt?: string | null
@@ -153,6 +162,7 @@ export interface CreateInClassShiftRequest {
   totalQuestionsPerStudent: number
   selectedDifficulties: InClassDifficulty[]
   selectedCloIds?: string[]
+  blueprint?: ClassPart[]
   typeAllocations?: InClassShiftTypeAllocationInput[]
   selectedQuestionIds?: string[]
   hasFollowUp: boolean
@@ -175,6 +185,11 @@ export type InClassAnswerStatus = 'PENDING' | 'ANSWERED' | 'GRADING' | 'GRADED' 
 
 /** Một câu trong bài ca trên lớp — mỗi câu có transcript riêng. */
 export interface InClassQuestionAnswer {
+  partOrder?: number
+  partTitle?: string
+  authoringConfigJson?: string | null
+  audioPreviewUrl?: string | null
+  aiConfidenceScore?: number | null
   answerId: string
   questionId: string
   questionItemId?: string | null
@@ -199,6 +214,7 @@ export interface InClassQuestionAnswer {
   status: InClassAnswerStatus
   transcript?: string | null
   /** Nhận xét / rationale của AI khi chấm câu này */
+  hasClozeAudio?: boolean
   aiFeedback?: string | null
   aiScore?: number | null
   /** Điểm GV chỉnh cho câu (null = chưa chỉnh, dùng aiScore) */
@@ -218,6 +234,7 @@ export interface InClassSubmission {
   holdReason?: string | null
   aiScore: number | null
   finalScore: number | null
+  suspensionReason?: string
   overridden: boolean
   overrideReason?: string | null
   /** @deprecated Dùng answers[].transcript — giữ để tương thích mock cũ */
@@ -238,6 +255,12 @@ export interface GradeInClassAnswerRequest {
 }
 
 export interface StudentExamQuestion {
+  examInputMode?: string | null
+  transcriptBufferSeconds?: number | null
+  partTitle?: string
+  partOrder?: number
+  startSeconds?: number
+  endSeconds?: number
   questionId: string
   title: string
   content: string
@@ -254,6 +277,8 @@ export interface StudentExamQuestion {
 
 /** Kết quả enter / resume phòng làm bài. */
 export interface EnterInClassExamResult {
+  writingDrafts?: Record<string, string>
+  partClockStart?: string
   questions: StudentExamQuestion[]
   joinedAt: string
   examEndsAt: string
@@ -322,6 +347,7 @@ export interface StudentExamResult extends ResultSection {
   content: string
   transcript: string
   aiScore: number | null
+  hasClozeAudio?: boolean
   aiFeedback: string | null
   finalScore: number | null
   lecturerNotes: string | null

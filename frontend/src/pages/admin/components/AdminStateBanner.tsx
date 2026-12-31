@@ -1,3 +1,4 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { useContext } from 'react'
 import { AlertTriangle, CheckCircle2, LockKeyhole, RefreshCw, Timer } from 'lucide-react'
 import { Link } from 'react-router-dom'
@@ -38,10 +39,14 @@ export function AdminStateBanner({
 
   if (!effectiveError && !statusMessage?.trim()) return null
 
+  const isServerError = typeof problem?.status === 'number' && problem.status >= 500
+  const showSupportCode = isServerError && Boolean(problem?.traceId)
+  if (effectiveError && onRetry && !problem?.isAuthError && !problem?.isRateLimited && !onDismiss && !showSupportCode) {
+    return <ErrorState title={effectiveError} onRetry={onRetry} className={className} />
+  }
   if (effectiveError) {
     const isAuth = problem?.isAuthError
     const isRateLimited = problem?.isRateLimited
-    const isServerError = typeof problem?.status === 'number' && problem.status >= 500
     const Icon = isAuth ? LockKeyhole : isRateLimited ? Timer : AlertTriangle
 
     return (
@@ -59,7 +64,7 @@ export function AdminStateBanner({
           <Icon className="mt-0.5 size-5 shrink-0" strokeWidth={2} aria-hidden="true" />
           <div className="min-w-0 text-sm">
             <p className="font-semibold">{effectiveError}</p>
-            {isServerError && problem?.traceId ? (
+            {showSupportCode && problem?.traceId ? (
               <p className="mt-1 text-xs opacity-80">
                 Mã hỗ trợ: <span className="font-mono">{problem.traceId}</span>
               </p>

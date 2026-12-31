@@ -189,7 +189,7 @@ public sealed class M3OfficialExamReadinessRegressionTests
         var officer = CreateUser(UserRole.ExaminationOfficer, "eo19");
         var student1 = CreateUser(UserRole.Student, "sv19a", "SE190001");
         var student2 = CreateUser(UserRole.Student, "sv19b", "SE190002");
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN231", SemesterId = semester.Id, IsActive = true };
         var targetStructureId = Guid.NewGuid();
         var otherStructureId = Guid.NewGuid();
@@ -386,7 +386,7 @@ public sealed class M3OfficialExamReadinessRegressionTests
         await using var db = CreateDbContext();
         var officer = CreateUser(UserRole.ExaminationOfficer, "eo19s");
         var student = CreateUser(UserRole.Student, "sv19s", "SE190099");
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "SWD392", SemesterId = semester.Id, IsActive = true };
         var targetStructureId = Guid.NewGuid();
         var otherStructureId = Guid.NewGuid();
@@ -812,7 +812,7 @@ public sealed class M3OfficialExamReadinessRegressionTests
         var officer = CreateUser(UserRole.ExaminationOfficer, "eo22c");
         var lecturer = CreateUser(UserRole.Lecturer, "gv22c");
         var student = CreateUser(UserRole.Student, "sv22c", "SE220003");
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course
         {
             Id = Guid.NewGuid(),

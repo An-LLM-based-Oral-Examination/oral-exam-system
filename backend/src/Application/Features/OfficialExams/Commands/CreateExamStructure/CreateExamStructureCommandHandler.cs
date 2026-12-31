@@ -221,6 +221,8 @@ public sealed class CreateExamStructureCommandHandler(IApplicationDbContext cont
             var (builtSections, builtSlots) = MockStructureBlueprintHelper.BuildEntities(structure.Id, preparedPlan);
             _context.ExamStructureSections.AddRange(builtSections);
             _context.ExamStructureSlots.AddRange(builtSlots);
+            if (structure.IsActive)
+                MockStructureBlueprintHelper.SyncCourse(course, preparedPlan);
         }
 
         _context.AuditLogs.Add(new AuditLog

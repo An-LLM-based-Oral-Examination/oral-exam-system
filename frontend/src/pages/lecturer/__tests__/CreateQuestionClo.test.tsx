@@ -1,3 +1,4 @@
+import { ToastHost } from '@/components/common/toast'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
@@ -770,7 +771,7 @@ describe('CreatePracticeQuestionForm CLO binding', () => {
   it('publishes manual practice questions directly via batchApprove for DepartmentHead without self-approval deadlock', async () => {
     authRole = 'DepartmentHead'
     const onCreated = vi.fn()
-    render(<MemoryRouter><CreatePracticeQuestionForm onCreated={onCreated} /></MemoryRouter>)
+    render(<><ToastHost /><MemoryRouter><CreatePracticeQuestionForm onCreated={onCreated} /></MemoryRouter></>)
 
     fireEvent.click(screen.getByRole('button', { name: /Soạn câu hỏi thủ công/i }))
     await waitFor(() => expect(courseCloService.getManagedCourses).toHaveBeenCalled())

@@ -825,7 +825,7 @@ public sealed class Wave1ThanhMf04FixesTests
         var head = new User { Id = Guid.NewGuid(), Email = "dh.p11@fpt.edu.vn", FullName = "DH", Role = UserRole.DepartmentHead, IsActive = true };
         var lec = new User { Id = Guid.NewGuid(), Email = "lec.p11@fpt.edu.vn", FullName = "Lec", Role = UserRole.Lecturer, IsActive = true };
         var officer = new User { Id = Guid.NewGuid(), Email = "eo.p11@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
-        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "FA26", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "FA26", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN", SemesterId = sem.Id, DepartmentHeadUserId = head.Id, IsActive = true };
         var clo = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "Desc", BloomLevel = BloomLevel.Apply, IsActive = true };
         var qt = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "ORAL", Name = "Oral", ArchetypeCode = QuestionArchetype.OralStandard, IsActive = true, CreatedBy = head.Id };
@@ -895,7 +895,7 @@ public sealed class Wave1ThanhMf04FixesTests
         session.ExamStructureId = v1Id;
         await db.SaveChangesAsync();
         (await flow.Handle(new(session.Id, head.Id, UserRole.DepartmentHead, PreparationAction.Assign,
-            Assignment: new(v1Id, lec.Id, 2, DateTime.UtcNow.AddDays(3))), default)).IsSuccess.Should().BeTrue();
+            Assignment: new(v1Id, lec.Id, 1, DateTime.UtcNow.AddDays(3))), default)).IsSuccess.Should().BeTrue();
         var assignment = await db.ExamAuthoringAssignments.SingleAsync(a => a.SessionId == session.Id);
 
         // Lecturer creates 2 sets under v1 BEFORE SwitchBlueprint (submits 1, keeps 2nd as Draft)
@@ -904,6 +904,9 @@ public sealed class Wave1ThanhMf04FixesTests
             default);
         v1Set.IsSuccess.Should().BeTrue(v1Set.Error);
         (await new SubmitExamSetForReviewCommandHandler(db).Handle(new(v1Set.Value!.Id, lec.Id, UserRole.Lecturer), default)).IsSuccess.Should().BeTrue();
+        var increaseBeforeVersionChange = await flow.Handle(new(assignment.Id, head.Id, UserRole.DepartmentHead, PreparationAction.UpdateAssignment,
+            AssignmentUpdate: new(2, DateTime.UtcNow.AddDays(3))), default);
+        increaseBeforeVersionChange.IsSuccess.Should().BeTrue(increaseBeforeVersionChange.Error);
 
         var v1Draft2 = await new CreateExamSetCommandHandler(db).Handle(
             new CreateExamSetCommand(v1Id, course.Id, session.Id, "V1-S2", [q2.Id], lec.Id, UserRole.Lecturer, assignment.Id),
@@ -1337,15 +1340,14 @@ public sealed class Wave1ThanhMf04FixesTests
     }
 
     // =========================================================================
-    // P1-7: Cross-session FE + RE reuse & RE_NOT_FINISHED curation/promote lock
-    // =========================================================================
-
-    [Theory(DisplayName = "P1-7: Chặn nạp kho/promote câu FE khi có RE đang mở (RE_NOT_FINISHED), cho phép khi không có RE hoặc RE đã concluded/cancelled")]
-    [InlineData(null, true)]
-    [InlineData("in_progress", false)]
-    [InlineData("concluded", true)]
-    [InlineData("cancelled", true)]
-    public async Task P1_7_CurateAndPromoteFeQuestions_RespectRetakeLifecycleOption2(string? retakeStatus, bool expectAllowed)
+    // P1-7: Nạp kho ngay sau khi duyệt đề, không phụ thuộc trạng thái RE.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("scheduled")]
+    [InlineData("in_progress")]
+    [InlineData("concluded")]
+    [InlineData("cancelled")]
+    public async Task P1_7_CurateAndPromoteFeQuestions_RegardlessOfRetakeStatus(string? retakeStatus)
     {
         await using var db = CreateDb();
         var head = new User { Id = Guid.NewGuid(), Email = "dh.p17@fpt.edu.vn", FullName = "DH", Role = UserRole.DepartmentHead, IsActive = true };
@@ -1398,21 +1400,13 @@ public sealed class Wave1ThanhMf04FixesTests
             new CurateExamQuestionBankCommand(course.Id, [qFe.Id], BankCurationStatus.CuratedIntoBank, "Curate", head.Id, UserRole.DepartmentHead),
             default);
 
-        curateRes.IsSuccess.Should().Be(expectAllowed);
-        if (!expectAllowed)
-        {
-            curateRes.Error.Should().Contain("RE_NOT_FINISHED");
-        }
+        curateRes.IsSuccess.Should().BeTrue(curateRes.Error);
 
         var promoteRes = await new PromotePaperQuestionsCommandHandler(db).Handle(
             new PromotePaperQuestionsCommand(feSet.Id, [qFePromoteCopy.Id], head.Id, UserRole.DepartmentHead),
             default);
 
-        promoteRes.IsSuccess.Should().Be(expectAllowed);
-        if (!expectAllowed)
-        {
-            promoteRes.Error.Should().Contain("RE_NOT_FINISHED");
-        }
+        promoteRes.IsSuccess.Should().BeTrue(promoteRes.Error);
     }
 
     // =========================================================================
@@ -1664,7 +1658,7 @@ public sealed class Wave1ThanhMf04FixesTests
         var officer = new User { Id = Guid.NewGuid(), Email = "eo.rt2@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
         var head = new User { Id = Guid.NewGuid(), Email = "dh.rt2@fpt.edu.vn", FullName = "DH", Role = UserRole.DepartmentHead, IsActive = true };
         var lec = new User { Id = Guid.NewGuid(), Email = "lec.rt2@fpt.edu.vn", FullName = "Lec", Role = UserRole.Lecturer, IsActive = true };
-        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "FA26", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "FA26", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "SWD", SemesterId = sem.Id, DepartmentHeadUserId = head.Id, IsActive = true };
         var clo = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "Desc", BloomLevel = BloomLevel.Apply, IsActive = true };
         var qt = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "ORAL", Name = "Oral", IsActive = true, CreatedBy = head.Id };
@@ -1750,6 +1744,24 @@ public sealed class Wave1ThanhMf04FixesTests
         q1Item.CanSelect.Should().BeFalse();
         var q2Item = availRes.Value.Items.Single(i => i.QuestionId == q2.Id);
         q2Item.CanSelect.Should().BeTrue();
+
+        var reResult = await new GetAvailableExamSetQuestionsQueryHandler(db).Handle(
+            new GetAvailableExamSetQuestionsQuery(structure.Id, lec.Id, UserRole.Lecturer, SessionId: reSession.Id),
+            default);
+        var blocked = reResult.Value!.Items.Single(i => i.QuestionId == q1.Id);
+        blocked.UsedCount.Should().Be(0);
+        blocked.MaxUses.Should().Be(2);
+        blocked.CanSelect.Should().BeFalse();
+        blocked.DisabledReason.Should().Contain("FE");
+        reResult.Value.Items.Single(i => i.QuestionId == q2.Id).CanSelect.Should().BeTrue();
+        var conflict = await ExamReuseRules.ValidateHandOverReuseAsync(db, reSession, [feSet3Draft.Id], default);
+        conflict.Should().Contain("FE_RE_QUESTION_CONFLICT");
+
+        // Hai đợt FE cùng học kỳ không chia sẻ hạn mức.
+        reSession.ExamAttemptType = OfficialExamAttemptType.FinalExam;
+        await db.SaveChangesAsync();
+        (await ExamReuseRules.ValidateHandOverReuseAsync(db, reSession, [feSet3Draft.Id], default))
+            .Should().BeNull();
     }
 
     [Fact(DisplayName = "RT-3 (P1-8): Giới hạn chờ 120s cho Cross-Block STT tính từ thời điểm kết thúc Section (WaitForSectionStateId), không từ job.CreatedAt cũ")]
@@ -1840,11 +1852,11 @@ public sealed class Wave1ThanhMf04FixesTests
         shiftProblem.Detail.Should().NotContain("SHIFT_DURATION_SHORTER_THAN_BLUEPRINT");
         shiftProblem.Detail.Should().Contain("50 phút");
 
-        var reErr = "CONFLICT: RE_NOT_FINISHED: Không thể đưa câu hỏi kỳ FE vào ngân hàng chung khi kỳ thi lại (RE) cùng môn trong học kỳ chưa kết thúc.";
+        var reErr = "CONFLICT: FE_RE_QUESTION_CONFLICT: Câu hỏi đã được bàn giao cho FE.";
         var (reDetail, reCode) = Mf03ProblemHelper.ParseError(reErr);
-        reCode.Should().Be("RE_NOT_FINISHED");
-        reDetail.Should().NotContain("RE_NOT_FINISHED");
-        reDetail.Should().StartWith("Không thể đưa câu hỏi");
+        reCode.Should().Be("FE_RE_QUESTION_CONFLICT");
+        reDetail.Should().NotContain("FE_RE_QUESTION_CONFLICT");
+        reDetail.Should().StartWith("Câu hỏi đã được bàn giao");
 
         var outdatedErr = "CONFLICT: ASSIGNMENT_BLUEPRINT_OUTDATED: Phân công này thuộc phiên bản khung đề cũ (v1).";
         var (outdatedDetail, outdatedCode) = Mf03ProblemHelper.ParseError(outdatedErr);
@@ -1961,7 +1973,7 @@ public sealed class Wave1ThanhMf04FixesTests
         var officer = new User { Id = Guid.NewGuid(), Email = "eo.da1@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
         var head = new User { Id = Guid.NewGuid(), Email = "dh.da1@fpt.edu.vn", FullName = "DH", Role = UserRole.DepartmentHead, IsActive = true };
         var lec = new User { Id = Guid.NewGuid(), Email = "lec.da1@fpt.edu.vn", FullName = "Lec", Role = UserRole.Lecturer, IsActive = true };
-        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "FA26", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "FA26", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "SWD", SemesterId = sem.Id, DepartmentHeadUserId = head.Id, IsActive = true };
         var clo = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "Desc", BloomLevel = BloomLevel.Apply, IsActive = true };
         var qt = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "ORAL", Name = "Oral", IsActive = true, CreatedBy = head.Id };
@@ -2052,10 +2064,10 @@ public sealed class Wave1ThanhMf04FixesTests
         var freshHandOverErr = await ExamReuseRules.ValidateHandOverReuseAsync(db, reSession, [reFreshSet1.Id, reFreshSet2.Id], default);
         freshHandOverErr.Should().BeNull();
 
-        // 3) HandOver RE attempting to reuse already-saturated FE Q1 (4 + 1 = 5 > 3) MUST FAIL with REUSE_PERCENT_EXCEEDED
+        // Khóa câu FE kể cả khi đợt RE chưa dùng lượt nào.
         var saturatedHandOverErr = await ExamReuseRules.ValidateHandOverReuseAsync(db, reSession, [reSaturatedSet.Id], default);
         saturatedHandOverErr.Should().NotBeNull();
-        saturatedHandOverErr.Should().Contain("REUSE_PERCENT_EXCEEDED:");
+        saturatedHandOverErr.Should().Contain("FE_RE_QUESTION_CONFLICT:");
     }
 
     [Fact(DisplayName = "DA-2 (P1-3 / P1-1): Chặn SaveDraft trên phân công v1 cũ (ASSIGNMENT_BLUEPRINT_OUTDATED); cho phép TBM xóa phân công v1 cũ chỉ có Draft (0 bộ đã nộp) và tự dọn câu nháp riêng mồ côi")]
@@ -2065,7 +2077,7 @@ public sealed class Wave1ThanhMf04FixesTests
         var officer = new User { Id = Guid.NewGuid(), Email = "eo.da2@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
         var head = new User { Id = Guid.NewGuid(), Email = "dh.da2@fpt.edu.vn", FullName = "DH", Role = UserRole.DepartmentHead, IsActive = true };
         var lec = new User { Id = Guid.NewGuid(), Email = "lec.da2@fpt.edu.vn", FullName = "Lec", Role = UserRole.Lecturer, IsActive = true };
-        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "FA26", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "FA26", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN", SemesterId = sem.Id, DepartmentHeadUserId = head.Id, IsActive = true };
         var clo = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "Desc", BloomLevel = BloomLevel.Apply, IsActive = true };
         var qt = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "ORAL", Name = "Oral", ArchetypeCode = QuestionArchetype.OralStandard, IsActive = true, CreatedBy = head.Id };

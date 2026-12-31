@@ -131,12 +131,13 @@ public sealed class GetStudentInClassSubmissionQueryHandler(
             submission.Student?.StudentCode,
             submission.QuestionItemId,
             submission.QuestionItem?.OrderIndex,
-            submission.QuestionItem?.PromptText,
+            submission.ClozeAudio != null ? null : submission.QuestionItem?.PromptText,
             submission.InputModality,
             qInfo?.QuestionTypeId,
             qInfo?.QuestionTypeCode,
             qInfo?.QuestionTypeName,
-            qInfo?.ArchetypeCode
+            qInfo?.ArchetypeCode,
+            submission.ClozeAudio != null
         )
         {
             Section = section,

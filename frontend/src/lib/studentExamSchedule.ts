@@ -134,5 +134,5 @@ export function participationDone(status?: string | null) {
 
 export function canJoinStudentShift(shift: InClassShift) {
   return shift.status === 'ACTIVE' && !participationDone(shift.myParticipationStatus)
-    && shift.myParticipationStatus?.toUpperCase() !== 'ABSENT'
+    && !['ABSENT', 'SUSPENDED'].includes(shift.myParticipationStatus?.toUpperCase() ?? '')
 }

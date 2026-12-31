@@ -114,20 +114,6 @@ public sealed class CurateExamQuestionBankCommandHandler(IApplicationDbContext c
                 "CONFLICT: Chỉ có thể nạp vào ngân hàng đề chung các câu hỏi đã được phê duyệt (APPROVED).");
         }
 
-        if (normalizedDecision == BankCurationStatus.CuratedIntoBank)
-        {
-            var retakeLockError = await ExamReuseRules.CheckRetakeExamLockForFeQuestionsAsync(
-                context,
-                request.CourseId,
-                distinctIds,
-                examSetId: null,
-                cancellationToken);
-            if (retakeLockError is not null)
-            {
-                return Result<CurateExamQuestionBankResultDto>.Failure(retakeLockError);
-            }
-        }
-
         var now = DateTime.UtcNow;
         var trimmedNotes = string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes.Trim();
 

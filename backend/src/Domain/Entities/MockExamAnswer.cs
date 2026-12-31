@@ -5,6 +5,10 @@ namespace OralExamination.Domain.Entities;
 
 public partial class MockExamAnswer
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    [System.ComponentModel.DataAnnotations.Schema.Column("cloze_audio")]
+    public byte[]? ClozeAudio { get; set; }
+
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid SessionId { get; set; }
     public Guid QuestionId { get; set; }

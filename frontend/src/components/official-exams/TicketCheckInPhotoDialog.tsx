@@ -1,6 +1,7 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useEffect, useState } from 'react'
-import { AlertTriangle, Camera, Clock3, LoaderCircle, RefreshCw, ShieldCheck } from 'lucide-react'
+import { Camera, Clock3, LoaderCircle, ShieldCheck } from 'lucide-react'
 import { DialogFooter, FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { officialExamService } from '@/services/officialExam.service'
@@ -166,40 +167,11 @@ export function TicketCheckInPhotoDialog({
             </p>
           </div>
         ) : error ? (
-          <div
-            role="alert"
-            className="flex flex-col items-center justify-center gap-3 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] p-6 text-center"
-          >
-            <AlertTriangle className="size-7 text-[#a43c47]" aria-hidden="true" />
-            <p className="max-w-sm text-sm font-semibold text-[#a43c47]">{error}</p>
-            <button
-              type="button"
-              onClick={() => setReloadNonce((n) => n + 1)}
-              className={ds.outlineButton}
-            >
-              <RefreshCw className="size-4" /> Thử lại
-            </button>
-          </div>
+          <ErrorState title={error} onRetry={() => setReloadNonce((n) => n + 1)} />
         ) : activePhoto?.previewUrl ? (
           <div className="space-y-2.5">
             {imageLoadFailed ? (
-              <div
-                role="alert"
-                className="flex flex-col items-center justify-center gap-3 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] p-6 text-center"
-              >
-                <AlertTriangle className="size-7 text-[#a43c47]" aria-hidden="true" />
-                <p className="max-w-sm text-sm font-semibold text-[#a43c47]">
-                  Không hiển thị được tệp ảnh. Liên kết tạm có thể đã hết hạn — vui lòng bấm Thử
-                  lại.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setReloadNonce((n) => n + 1)}
-                  className={ds.outlineButton}
-                >
-                  <RefreshCw className="size-4" /> Thử lại
-                </button>
-              </div>
+              <ErrorState title="Không tải được ảnh điểm danh" onRetry={() => setReloadNonce((n) => n + 1)} />
             ) : (
               <div className="overflow-hidden rounded-xl border border-[#9EB7D2] bg-[#0F2854]/5">
                 <img

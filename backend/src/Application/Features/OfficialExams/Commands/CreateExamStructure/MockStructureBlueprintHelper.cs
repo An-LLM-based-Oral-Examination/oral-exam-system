@@ -1,3 +1,4 @@
+using OralExamination.Application.Features.MockExams.Common;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -38,6 +39,16 @@ internal static class MockStructureBlueprintHelper
         int MediumCount,
         int HardCount,
         List<Guid> DistinctCloIds);
+
+    public static void SyncCourse(Course course, PreparedBlueprint plan)
+    {
+        course.MockExamTotalQuestions = plan.TotalSlots;
+        course.MockExamDurationMinutes = plan.TotalDurationMinutes;
+        course.MockExamDifficultyDistribution = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            easy = plan.EasyCount, medium = plan.MediumCount, hard = plan.HardCount
+        });
+    }
 
     public static async Task<(PreparedBlueprint? Plan, string? Error)> ValidateAndPrepareAsync(
         IApplicationDbContext context,
@@ -325,6 +336,12 @@ internal static class MockStructureBlueprintHelper
         {
             return (null, $"UNPROCESSABLE: BLUEPRINT_POINTS_SUM_INVALID: Tổng trọng số điểm toàn đề MOCK hiện tại là {roundedSum:0.00}, bắt buộc phải bằng chính xác 10.00 điểm.");
         }
+
+        var requirements = preparedSections.SelectMany(section => section.Slots)
+            .Select(s => new MockQuestionBank.Requirement(activeTypesById[s.Input.QuestionTypeId],
+                s.CanonicalDifficulty, s.Input.MinSubItems, s.Input.MaxSubItems)).ToList();
+        var shortage = await MockQuestionBank.ValidateAsync(context, course, requirements, cancellationToken);
+        if (shortage != null) return (null, shortage);
 
         return (new PreparedBlueprint(
             preparedSections,

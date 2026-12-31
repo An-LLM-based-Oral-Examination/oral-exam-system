@@ -129,7 +129,7 @@ public sealed class Wave1ThanhMf04PostgresTests(PostgresFixture fixture)
         await db.SaveChangesAsync();
 
         var assignRes = await flow.Handle(new(session.Id, head.Id, UserRole.DepartmentHead, PreparationAction.Assign,
-            Assignment: new(v1Id, academic.Lecturer.Id, 2, DateTime.UtcNow.AddDays(3))), default);
+            Assignment: new(v1Id, academic.Lecturer.Id, 1, DateTime.UtcNow.AddDays(3))), default);
         assignRes.IsSuccess.Should().BeTrue(assignRes.Error);
         var assignment = await db.ExamAuthoringAssignments.SingleAsync(a => a.SessionId == session.Id);
 
@@ -138,6 +138,9 @@ public sealed class Wave1ThanhMf04PostgresTests(PostgresFixture fixture)
             default);
         setV1.IsSuccess.Should().BeTrue(setV1.Error);
         (await new SubmitExamSetForReviewCommandHandler(db).Handle(new(setV1.Value!.Id, academic.Lecturer.Id, UserRole.Lecturer), default)).IsSuccess.Should().BeTrue();
+        var increaseBeforeVersionChange = await flow.Handle(new(assignment.Id, head.Id, UserRole.DepartmentHead, PreparationAction.UpdateAssignment,
+            AssignmentUpdate: new(2, DateTime.UtcNow.AddDays(3))), default);
+        increaseBeforeVersionChange.IsSuccess.Should().BeTrue(increaseBeforeVersionChange.Error);
 
         // Editing v1 must NOT fail with PG 23503 FK error; it auto-versions to v2
         var v2Save = await bpHandler.Handle(
@@ -284,7 +287,7 @@ public sealed class Wave1ThanhMf04PostgresTests(PostgresFixture fixture)
     }
 
     [Fact]
-    public async Task P1_7_SemesterReuseAcrossFeAndRe_AndRetakeCurationLock_WorkOnPostgres()
+    public async Task P1_7_IndependentQuotasAndImmediateCuration_WorkOnPostgres()
     {
         await using var database = await fixture.CreateDatabaseAsync();
         await using var db = database.CreateContext();
@@ -310,22 +313,8 @@ public sealed class Wave1ThanhMf04PostgresTests(PostgresFixture fixture)
         db.AddRange(qFe, structure, feSet, reSet, feSession, reSession, feSessionSet);
         await db.SaveChangesAsync();
 
-        // Reuse across FE + RE in same semester exceeds Limit(2, 10) = 1
         var reuseErr = await ExamReuseRules.ValidateHandOverReuseAsync(db, reSession, [reSet.Id], default);
-        reuseErr.Should().NotBeNull();
-        reuseErr.Should().Contain("REUSE_PERCENT_EXCEEDED");
-
-        // Curate FE question blocked while active RE exists
-        var curateBlocked = await new CurateExamQuestionBankCommandHandler(db).Handle(
-            new CurateExamQuestionBankCommand(academic.Course.Id, [qFe.Id], BankCurationStatus.CuratedIntoBank, "Curate", head.Id, UserRole.DepartmentHead),
-            default);
-        curateBlocked.IsSuccess.Should().BeFalse();
-        curateBlocked.Error.Should().Contain("RE_NOT_FINISHED");
-
-        // Once RE concludes, curating succeeds (reload after ExecuteCourseBlueprintLockAsync rollback cleared ChangeTracker)
-        var trackedRe = await db.OfficialExamSessions.SingleAsync(s => s.Id == reSession.Id);
-        trackedRe.Status = "concluded";
-        await db.SaveChangesAsync();
+        reuseErr.Should().Contain("FE_RE_QUESTION_CONFLICT");
 
         var curateOk = await new CurateExamQuestionBankCommandHandler(db).Handle(
             new CurateExamQuestionBankCommand(academic.Course.Id, [qFe.Id], BankCurationStatus.CuratedIntoBank, "Curate", head.Id, UserRole.DepartmentHead),

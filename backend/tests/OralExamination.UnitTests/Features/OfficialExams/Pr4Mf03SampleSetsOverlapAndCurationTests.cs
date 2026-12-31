@@ -252,9 +252,9 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
             [
                 new CreateInlineExamQuestionDto
                 {
-                    Title = "Inline Short Answer",
+                    Title = "Inline Blank Answer",
                     Content = "Mô tả bài toán phân rã yêu cầu phi chức năng?",
-                    SampleAnswer = "Quá ngắn dưới 50 ký tự",
+                    SampleAnswer = "   ",
                     CloId = clo.Id,
                     QuestionTypeId = qType.Id,
                     Rubric = new RubricDraftDto("Good", null, 10m, ValidCriteria())

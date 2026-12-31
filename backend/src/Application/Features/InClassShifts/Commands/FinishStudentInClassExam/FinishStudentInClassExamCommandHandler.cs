@@ -65,16 +65,23 @@ public sealed class FinishStudentInClassExamCommandHandler(
                     return new FinishOutcome(Result<FinishStudentInClassExamResponse>.Failure(InClassShiftErrors.ParticipantNotFound), []);
                 }
 
-                if (string.Equals(participant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase))
+                if ((participant.Status == "SUSPENDED" || string.Equals(participant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase)))
                 {
                     return new FinishOutcome(
-                        Result<FinishStudentInClassExamResponse>.Failure("CONFLICT: Sinh viên đang ở trạng thái vắng mặt (ABSENT), không thể chốt bài thi."),
+                        Result<FinishStudentInClassExamResponse>.Failure("CONFLICT: Sinh viên đang ở trạng thái vắng mặt hoặc bị đình chỉ, không thể chốt bài thi."),
                         []);
                 }
 
                 var utcNow = DateTime.UtcNow;
                 var shiftClosed = shift.Status is "CLOSED" or "ENDED" ||
                     (InClassShiftLifecycle.IsClosable(shift.Status) && shift.EndTime <= utcNow);
+                if (!shiftClosed && !participant.FinishedAt.HasValue &&
+                    utcNow < InClassShiftLifecycle.GetPersonalExamEndsAt(participant, shift) &&
+                    !ExamPartClock.CanFinish(InClassBlueprint.Minutes(shift.ResultSectionsJson),
+                        (utcNow - (participant.PartClockStart ?? participant.JoinedAt)).TotalSeconds))
+                    return new FinishOutcome(Result<FinishStudentInClassExamResponse>.Failure(
+                        "CONFLICT: Chỉ được nộp bài ở phần cuối."), []);
+
                 if (shiftClosed)
                 {
                     securityMonitor?.ClearShiftHolds(shift.Id);

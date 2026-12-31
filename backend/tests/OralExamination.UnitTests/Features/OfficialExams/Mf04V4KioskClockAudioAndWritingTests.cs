@@ -909,7 +909,7 @@ public sealed partial class Mf04V4KioskClockAudioAndWritingTests
         var lecturer = new User { Id = Guid.NewGuid(), Email = "lec@v4k.test", FullName = "Giảng viên", Role = UserRole.Lecturer, IsActive = true };
         var student = new User { Id = Guid.NewGuid(), Email = "sv@v4k.test", FullName = "Sinh viên V4", StudentCode = "SE181001", Role = UserRole.Student, IsActive = true };
 
-        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var program = new AcademicProgram { Id = Guid.NewGuid(), Code = "SE", Name = "Software Engineering", DepartmentHeadUserId = head.Id };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "Cross-Platform", SemesterId = sem.Id, AcademicProgram = program, DepartmentHeadUserId = head.Id, IsActive = true };
         var clo1 = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "Design", BloomLevel = BloomLevel.Apply, OrderIndex = 1, IsActive = true };
@@ -3410,7 +3410,7 @@ public sealed partial class Mf04V4KioskClockAudioAndWritingTests
         var sv1 = new User { Id = Guid.NewGuid(), Email = "sv1.rep@fpt.edu.vn", FullName = "SV 1", StudentCode = "SE187001", Role = UserRole.Student, IsActive = true };
         var sv2 = new User { Id = Guid.NewGuid(), Email = "sv2.rep@fpt.edu.vn", FullName = "SV 2", StudentCode = "SE187002", Role = UserRole.Student, IsActive = true };
         var sv3 = new User { Id = Guid.NewGuid(), Email = "sv3.rep@fpt.edu.vn", FullName = "SV 3", StudentCode = "SE187003", Role = UserRole.Student, IsActive = true };
-        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN231", SemesterId = sem.Id, IsActive = true };
         var reSession = new OfficialExamSession
         {
@@ -3419,7 +3419,7 @@ public sealed partial class Mf04V4KioskClockAudioAndWritingTests
             SemesterId = sem.Id,
             ExamAttemptType = OfficialExamAttemptType.RetakeExam,
             Title = "RE Replace Diff",
-            ExamDate = new DateOnly(2026, 12, 20),
+            ExamDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(10)),
             Status = "scheduled",
             CreatedBy = officer.Id
         };
@@ -3841,7 +3841,7 @@ public sealed partial class Mf04V4KioskClockAudioAndWritingTests
         // 3. CreateOfficialExamSession & BatchCreateOfficialExamSessions trả ExamInputMode & TranscriptBufferSeconds từ Course
         await using var db = CreateDb();
         var officer = new User { Id = Guid.NewGuid(), Email = "eo.coursecfg@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
-        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course1 = new Course
         {
             Id = Guid.NewGuid(),

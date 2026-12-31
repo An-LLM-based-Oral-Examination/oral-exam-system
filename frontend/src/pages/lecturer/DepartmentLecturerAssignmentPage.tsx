@@ -1,3 +1,5 @@
+import { toast } from '@/components/common/toastStore'
+import { ErrorState, SectionLoadError } from '@/components/common/ErrorState'
 import { useCourseList } from '@/components/official-exams/useCourseList'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -5,7 +7,6 @@ import { CalendarDays, Check, LoaderCircle, Search, UserRoundMinus, UserRoundPlu
 import { EmptyState } from '@/components/common/EmptyState'
 import { RosterDate } from '@/components/common/RosterDate'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
-import { FieldError } from '@/components/common/formField'
 import { fieldLabelClass } from '@/components/common/formFieldClasses'
 import { useAuth } from '@/hooks/useAuth'
 import { SEARCH_DELAY_MS } from '@/hooks/useSearchInput'
@@ -90,7 +91,6 @@ export function DepartmentLecturerAssignmentPage({
   const savingRef = useRef(false)
   const [error, setError] = useState('')
   const [addError, setAddError] = useState('')
-  const [notice, setNotice] = useState('')
   const [reload, setReload] = useState(0)
 
   useEffect(() => {
@@ -281,7 +281,6 @@ export function DepartmentLecturerAssignmentPage({
     setLookup({ search: '', delay: SEARCH_DELAY_MS })
     setSelectedLecturers({})
     setPending(null)
-    setNotice('')
     setError('')
     setAddError('')
   }
@@ -308,13 +307,13 @@ export function DepartmentLecturerAssignmentPage({
       setAssigned(result.lecturers.filter((row) => row.isActive))
       onAssignmentsChanged?.()
       if (pending.kind === 'add') {
-        setNotice(
+        toast.success(
           pending.lecturers.length === 1
             ? `Đã phân công ${pending.lecturers[0].fullName}.`
             : `Đã phân công ${pending.lecturers.length} giảng viên.`,
         )
       } else {
-        setNotice(`Đã gỡ phân công ${pending.lecturer.fullName}.`)
+        toast.success(`Đã gỡ phân công ${pending.lecturer.fullName}.`)
       }
       setPending(null)
       setSelectedLecturers({})
@@ -356,20 +355,7 @@ export function DepartmentLecturerAssignmentPage({
         </header>
       )}
       {error && !addOpen && (
-        <div
-          role="alert"
-          className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"
-        >
-          {error}{' '}
-          <button type="button" className={ds.outlineButton} disabled={saving} onClick={refresh}>
-            Tải lại phân công
-          </button>
-        </div>
-      )}
-      {notice && (
-        <p role="status" className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">
-          {notice}
-        </p>
+        <SectionLoadError heading="Phân công giảng viên" title={error} disabled={saving} onRetry={refresh} />
       )}
       {loading ? (
         <p
@@ -490,29 +476,18 @@ export function DepartmentLecturerAssignmentPage({
                   </div>
                 </div>
                 {searchError && (
-                  <div role="alert" className="space-y-2">
-                    <FieldError message={searchError} />
-                    {matchedRemote?.error ? (
-                      <button
-                        type="button"
-                        className={ds.outlineButton}
-                        onClick={() => {
-                          setRemoteSearchState(null)
-                          setRemoteRetry((n) => n + 1)
-                        }}
-                      >
-                        Thử lại
-                      </button>
-                    ) : !matchedRemote && directoryError ? (
-                      <button
-                        type="button"
-                        className={ds.outlineButton}
-                        onClick={() => setDirectoryRetry((n) => n + 1)}
-                      >
-                        Thử lại
-                      </button>
-                    ) : null}
-                  </div>
+                  <ErrorState
+                    compact
+                    title={searchError}
+                    onRetry={() => {
+                      if (matchedRemote) {
+                        setRemoteSearchState(null)
+                        setRemoteRetry((n) => n + 1)
+                      } else {
+                        setDirectoryRetry((n) => n + 1)
+                      }
+                    }}
+                  />
                 )}
                 {loadingDirectory ? (
                   <p

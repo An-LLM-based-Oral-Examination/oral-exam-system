@@ -1,7 +1,7 @@
 import { ChevronDown } from 'lucide-react'
 
 interface Criterion {
-  criterionId: string
+  criterionId?: string
   criterionName: string
   score: number
   maxScore?: number
@@ -19,7 +19,7 @@ export function StudentCriteriaTable({ rows }: { rows: Criterion[] }) {
         <span className="ml-auto hidden group-open/criteria:inline">Điểm</span>
       </summary>
       {rows.map((row, index) => (
-        <div key={row.criterionId + index} className="border-t border-[#C0D5EA] px-3 py-2 text-[15px]">
+        <div key={(row.criterionId ?? row.criterionName) + index} className="border-t border-[#C0D5EA] px-3 py-2 text-[15px]">
           <div className="flex items-start justify-between gap-2 font-bold text-[#102D51]">
             <p className="min-w-0 wrap-anywhere">
               {row.criterionName}

@@ -241,7 +241,7 @@ describe('InClassExamSessionPage CT-5 Gate 2 Challenger probes', () => {
     fireEvent.change(essayBox, {
       target: { value: '  Artificial   intelligence supports personalized feedback. ' },
     })
-    expect(screen.getByTestId('writing-word-counter')).toHaveTextContent('5 từ')
+    expect(screen.getByTestId('writing-word-counter')).toHaveTextContent('5/10 từ')
   })
 
   it('auto-submits all unsubmitted multi-item VOICE answers and TEXT_WRITING essay at 00:00', async () => {

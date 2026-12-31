@@ -1,10 +1,19 @@
+import { mockRoomStyles } from '@/components/mock-exam/mockRoomStyles'
+import { ExamAccess } from '@/components/student/ExamAccess'
+import { ExamActionDialog } from '@/components/student/ExamActionDialog'
+import { readProgress, saveProgress } from '@/utils/examProgress'
+import { questionButtonClass } from '@/components/student/questionButtonClass'
+import { ExamTitle, ExamQuestionNav, ExamReaderControls } from '@/components/student/ExamNavigation'
+import { advancePart, retryUpload } from '@/services/examParts'
+import { ExamWorkspace } from '@/components/student/ExamWorkspace'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   AlertTriangle,
   ArrowLeft,
-  ArrowRight,
-  Award,
+  ChevronRight,
+  ChevronLeft,
+  Send,
   Clock3,
   LoaderCircle,
   LockKeyhole,
@@ -12,8 +21,9 @@ import {
   Settings,
   Volume2,
   VolumeX,
-  X,
+  LogOut,
 } from 'lucide-react'
+import { isLanguageCourse } from '@/lib/courseLanguage'
 import { ENGLISH_STT_HINT } from '@/lib/speechCourseLanguage'
 import { shouldIgnoreSpaceShortcut } from '@/lib/keyboardShortcuts'
 import {
@@ -34,15 +44,15 @@ import {
   looksLikeQuestionEcho,
 } from '@/lib/transcriptGuards'
 import { lockBodyScroll } from '@/design/bodyScrollLock'
-import { DialogFooter, FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { toast } from '@/components/common/toastStore'
-import { MockExamScorecard } from '@/components/mock-exam/MockExamScorecard'
-import { AutoFitQuestionText } from '@/components/question/AutoFitQuestionText'
+import { ExamSubmissionProgress } from '@/components/student/ExamSubmissionProgress'
 import { QuestionImage } from '@/components/question/QuestionImage'
 import { useAudioRecorder } from '@/hooks/useAudioRecorder'
+import { oralWindow } from '@/components/mock-exam/oralClock'
+import { EnglishMockRoom } from '@/components/mock-exam/EnglishMockRoom'
 import { MicrophoneRecoveryBanner } from '@/components/audio/MicrophoneRecoveryBanner'
 import { RecordingMicButton } from '@/components/audio/RecordingMicButton'
 import {
@@ -60,7 +70,6 @@ import {
 } from '@/services/speech.service'
 import type {
   MockExamActiveFollowUp,
-  MockExamScorecard as MockExamScorecardData,
   StoredMockExamAnswer,
   StoredMockExamSession,
 } from '@/types/mockExam.types'
@@ -76,13 +85,14 @@ import {
 } from '@/utils/mockExamSessionStorage'
 import { readDevicePreferences, updateDevicePreferences } from '@/utils/devicePreferences'
 
-type RoomPhase = 'exam' | 'submitting-exam' | 'scorecard'
+type RoomPhase = 'exam' | 'submitting-exam'
 
 /** Đang ghi âm lại đáp án nào khi xem lại (null = lần ghi đầu / chưa mở mic). */
 type ReRecordTarget =
   { kind: 'main'; questionId: string } | { kind: 'followUp'; answerId: string; questionId: string }
 
 interface ExamWarning {
+  mode?: 'advance' | 'submit' | 'leave'
   title: string
   message: string
   confirmLabel: string
@@ -104,6 +114,52 @@ function formatClock(totalSeconds: number) {
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
 }
 
+const answerCard = 'flex flex-col overflow-hidden rounded-2xl border border-[#C4DAF0] bg-white shadow-[0_4px_14px_rgba(27,74,126,0.05)]'
+const answerHeading = 'flex min-h-12 flex-wrap items-center justify-between gap-2 border-b border-[#DCEAF7] bg-linear-to-r from-[#E7F4FF] to-[#F7FBFF] px-4 py-2'
+const answerLabel = 'flex items-center gap-2 text-sm font-bold text-[#153E71] before:h-4 before:w-1 before:rounded-full before:bg-[#347AC0]'
+const recordAgainButton = 'inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[#B3D1EF] bg-white px-3 text-sm font-semibold text-[#164981] transition hover:border-[#659BD0] hover:bg-[#EBF5FF]'
+const transcriptField = 'min-h-[112px] w-full resize-y read-only:resize-none border-0 bg-white px-4 py-3 text-base leading-7 text-[#0F2854] outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-[#73A9DC] read-only:cursor-default disabled:opacity-60'
+const transcriptFooter = 'border-t border-[#E0ECF7] bg-[#F8FBFF] px-4 py-2.5'
+
+function TranscriptHint({ locked, voiceOnly, expired, remaining, limit }: {
+  locked?: boolean
+  voiceOnly: boolean
+  expired: boolean
+  remaining: number | null
+  limit: number
+}) {
+  const notice = locked ? 'Đã khóa câu trả lời chính sau khi trả lời câu phụ.'
+    : voiceOnly ? 'Chỉ xem nội dung nhận diện. Bạn có thể ghi âm lại.'
+    : expired ? 'Đã hết thời gian chỉnh sửa.' : null
+  if (notice) return (
+    <p className={cn(transcriptFooter, 'flex items-center gap-2 text-sm font-medium text-[#476583]')}>
+      <LockKeyhole className="size-4 shrink-0" aria-hidden />{notice}
+    </p>
+  )
+  return (
+    <div className={cn(transcriptFooter, 'space-y-2')}>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+        <span className="text-[#476583]">Nội dung chỉnh sửa được tự động lưu.</span>
+        {remaining != null && remaining > 0 && (
+          <span className={cn('inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-bold tabular-nums',
+            remaining <= 10 ? 'bg-amber-50 text-amber-800' : 'bg-[#EAF4FC] text-[#164981]')}>
+            <Clock3 className="size-4" aria-hidden />
+            Còn {remaining}s chỉnh sửa
+          </span>
+        )}
+      </div>
+      {remaining != null && remaining > 0 && (
+        <div role="progressbar" aria-label="Thời gian chỉnh sửa" aria-valuenow={Math.min(remaining,limit)} aria-valuemax={limit}
+          className="h-1 overflow-hidden rounded-full bg-[#E3EEF9]">
+          <div className={cn('h-full rounded-full transition-[width] duration-500 motion-reduce:transition-none',
+            remaining <= 10 ? 'bg-amber-500' : 'bg-[#3981BD]')}
+            style={{width: Math.min(100, remaining / limit * 100) + '%'}} />
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** Cao theo nội dung: tối thiểu 4 dòng (~112px), tự giãn tối đa 9 dòng; vượt thì scroll. */
 function fitTranscriptTextarea(el: HTMLTextAreaElement | null) {
   if (!el) return
@@ -116,7 +172,7 @@ function fitTranscriptTextarea(el: HTMLTextAreaElement | null) {
   const maxHeight = lineHeight * 9 + paddingY
   const contentHeight = el.scrollHeight
   el.style.height = `${Math.min(Math.max(contentHeight, minHeight), maxHeight)}px`
-  el.style.overflowY = contentHeight > maxHeight + 1 ? 'auto' : 'hidden'
+  el.style.overflowY = 'auto'
 }
 
 function difficultyLabel(difficulty: string) {
@@ -164,33 +220,22 @@ function initialQuestionIndex(session: StoredMockExamSession) {
     const queuedIdx = session.questions.findIndex((q) => q.id === queuedQuestionId)
     if (queuedIdx >= 0) return queuedIdx
   }
+  const last = readProgress('mock:' + session.sessionId, '')
+  const previous = session.questions.findIndex(q => q.id === last)
+  if (previous >= 0) return previous
   const answeredIds = new Set(session.answers.map((answer) => answer.questionId))
   const firstUnanswered = session.questions.findIndex((question) => !answeredIds.has(question.id))
   if (firstUnanswered >= 0) return firstUnanswered
   return Math.max(0, session.questions.length - 1)
 }
 
-function initialFurthestIndex(session: StoredMockExamSession) {
-  const start = initialQuestionIndex(session)
-  let maxAnswered = -1
-  for (let index = 0; index < session.questions.length; index += 1) {
-    const question = session.questions[index]
-    if (session.answers.some((answer) => answer.questionId === question.id)) {
-      maxAnswered = index
-    }
-  }
-  const stored =
-    typeof session.furthestQuestionIndex === 'number' &&
-    Number.isFinite(session.furthestQuestionIndex)
-      ? Math.max(
-          0,
-          Math.min(session.questions.length - 1, Math.floor(session.furthestQuestionIndex)),
-        )
-      : -1
-  return Math.max(0, start, maxAnswered, stored)
+export function MockExamSessionPage() {
+  const [params] = useSearchParams()
+  const id = params.get('session') ?? ''
+  return <ExamAccess key={id} name={'mock:' + id}><SessionContent /></ExamAccess>
 }
 
-export function MockExamSessionPage() {
+function SessionContent() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const sessionId = searchParams.get('session')
@@ -292,7 +337,9 @@ export function MockExamSessionPage() {
       />
     )
   }
-  return <MockExamRoom session={session} />
+  return session.sections?.length
+    ? <EnglishMockRoom key={session.sessionId} session={session} sections={session.sections} />
+    : <MockExamRoom session={session} />
 }
 
 function MissingSession({ message }: { message?: string }) {
@@ -361,7 +408,9 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
     isVoiceOnlyRef.current = isVoiceOnly
   }, [isVoiceOnly])
   const [questionIndex, setQuestionIndex] = useState(() => initialQuestionIndex(session))
-  const [furthestIndex, setFurthestIndex] = useState(() => initialFurthestIndex(session))
+  useEffect(() => {
+    saveProgress('mock:' + session.sessionId, session.questions[questionIndex]?.id)
+  }, [questionIndex, session])
   const clockAnchorRef = useRef<{
     sessionKey: string
     remainingSeconds: number
@@ -469,9 +518,11 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
   const [answerError, setAnswerError] = useState('')
   const [segmentWarning, setSegmentWarning] = useState('')
   const [submitError, setSubmitError] = useState('')
-  const [scorecard, setScorecard] = useState<MockExamScorecardData | null>(null)
+  const [preparingExam, setPreparingExam] = useState(false)
+  const [sendingExam, setSendingExam] = useState(false)
   const [autoRead, setAutoRead] = useState(() => readDevicePreferences().autoReadQuestions)
   const [isReadingQuestion, setIsReadingQuestion] = useState(false)
+  const [readerScale, setReaderScale] = useState(100)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [warning, setWarning] = useState<ExamWarning | null>(null)
   const warningResolveRef = useRef<((confirmed: boolean) => void) | null>(null)
@@ -580,6 +631,10 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
         }))
         .sort((left, right) => left.answeredAt.localeCompare(right.answeredAt))
     : []
+  const [clockMs, setClockMs] = useState(Date.now)
+  const editExpired = (id: string, at = clockMs) =>
+    at >= readProgress<number>('mock-edit:' + session.sessionId + ':' + id, Infinity)
+  const mainLocked = reviewedFollowUps.some(answer => Boolean(answer.transcript.trim()))
   const isReviewingAnsweredMain =
     !activeFollowUp &&
     (Boolean(savedAnswer) ||
@@ -590,6 +645,9 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
     : question
       ? (drafts[question.id] ?? '')
       : ''
+  const windowPart = oralWindow(session.oralParts, Math.max(1, secondsLeft))
+  const firstIndex = windowPart?.first ?? 0
+  const endIndex = windowPart?.end ?? session.questions.length
   const isUrgent = secondsLeft <= 60
   /** Lần ghi đầu (chưa có đáp án) — mic dùng chung phía dưới câu hỏi. */
   const isFirstRecordingPass = activeFollowUp
@@ -740,6 +798,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
       transcript?: string,
       answerId?: string | null,
       isDraftOnly = false,
+      sectionAutoSave = false,
     ) => {
       // Luôn gắn AnswerId khi đang trả lời câu phụ — thiếu thì BE ghi đè transcript câu chính.
       // Khi chỉ lưu nháp (isDraftOnly = true), tuyệt đối không fallback sang reRecord hay activeFu.
@@ -758,6 +817,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
       const response = await mockExamService.submitAnswer(session.sessionId, {
         questionId,
         answerId: resolvedAnswerId,
+        ...(sectionAutoSave ? { sectionAutoSave } : {}),
         file,
         timeTakenSeconds,
         transcript,
@@ -1016,14 +1076,16 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
   )
 
   const flushDirtyTranscripts = useCallback(
-    () =>
+    (autoSave = false, from = firstIndex, to = endIndex) =>
       enqueueDraftPersist(async () => {
         if (draftSaveTimerRef.current !== null) {
           window.clearTimeout(draftSaveTimerRef.current)
           draftSaveTimerRef.current = null
         }
         if (isVoiceOnlyRef.current) return
-        for (const item of session.questions) {
+        const visible = session.questions.slice(from, to)
+        const ids = new Set(visible.map(q => q.id))
+        for (const item of visible) {
           const answer = answersRef.current[item.id]
           const nextTranscript = (draftsRef.current[item.id] ?? '').trim()
           if (!answer || !nextTranscript || nextTranscript === answer.transcript.trim()) continue
@@ -1036,7 +1098,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
             )
           }
           try {
-            await uploadAnswer(item.id, null, answer.timeTakenSeconds, nextTranscript, null, true)
+            await uploadAnswer(item.id, null, answer.timeTakenSeconds, nextTranscript, null, true, autoSave)
           } catch (error) {
             if (isVoiceOnlyModeError(error)) {
               handleVoiceOnlyRejection(error)
@@ -1045,6 +1107,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
           }
         }
         for (const [answerId, answer] of Object.entries(followUpAnswersRef.current)) {
+          if (!ids.has(answer.questionId)) continue
           const nextTranscript = (followUpDraftsRef.current[answerId] ?? '').trim()
           if (!answer || !nextTranscript || nextTranscript === answer.transcript.trim()) continue
           const baseline = answer.initialTranscript ?? answer.transcript
@@ -1063,6 +1126,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
               nextTranscript,
               answerId,
               true,
+              autoSave,
             )
           } catch (error) {
             if (isVoiceOnlyModeError(error)) {
@@ -1072,7 +1136,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
           }
         }
       }),
-    [enqueueDraftPersist, handleVoiceOnlyRejection, session.questions, uploadAnswer],
+    [enqueueDraftPersist, handleVoiceOnlyRejection, session.questions, firstIndex, endIndex, uploadAnswer],
   )
 
   const scheduleDraftPersist = useCallback(
@@ -1228,7 +1292,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
   )
 
   const transcribeReleased = useCallback(
-    async (blob: Blob) => {
+    async (blob: Blob, autoSave = false) => {
       const questionId = runtimeRef.current.questionId
       if (!questionId) return
       const currentQuestion = session.questions.find((item) => item.id === questionId) ?? null
@@ -1287,12 +1351,13 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
             : followUp && followUp.questionId === questionId
               ? followUp.answerId
               : null
-        await uploadAnswer(questionId, uploadBlob, recordedSeconds, transcript, answerIdForUpload)
+        const send = () => uploadAnswer(questionId, uploadBlob, recordedSeconds, transcript, answerIdForUpload, false, autoSave)
+        if (autoSave) await retryUpload(send)
+        else await send()
         if (!isVoiceOnlyRef.current) {
-          setTranscriptBuffer({
-            questionId,
-            deadlineMs: Date.now() + configuredBufferSeconds * 1000,
-          })
+          const deadlineMs = Date.now() + configuredBufferSeconds * 1000
+          saveProgress('mock-edit:' + session.sessionId + ':' + (answerIdForUpload || questionId), deadlineMs)
+          setTranscriptBuffer({ questionId, deadlineMs })
           setBufferRemainingSeconds(configuredBufferSeconds)
         }
         if (failedChunkCount > 0) {
@@ -1321,6 +1386,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
     },
     [
       configuredBufferSeconds,
+      session.sessionId,
       replacePlayback,
       session.courseCode,
       session.courseName,
@@ -1398,6 +1464,15 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
     holdChainRef.current = run.catch(() => undefined)
     return run
   }, [])
+
+  const returnAfterSubmit = useCallback(() => {
+    pendingFinalizeReasonRef.current = null
+    clearMockExamSession(session.sessionId)
+    saveProgress('mock:' + session.sessionId, null)
+    stopSpeechPlayback()
+    toast.success('Đã nộp bài thi thử. Bạn có thể xem kết quả trong lịch sử.')
+    navigate('/mock-exam', { replace: true })
+  }, [navigate, session.sessionId])
 
   const finalizeExam = useCallback(
     async (reason: 'manual' | 'timeout') => {
@@ -1495,30 +1570,21 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
 
         // Luôn đẩy transcript đã chỉnh sửa lên server trước khi nộp bài.
         try {
-          await flushDirtyTranscripts()
+          await flushDirtyTranscripts(reason === 'timeout')
         } catch (error) {
           if (reason === 'manual' && getMockExamErrorStatus(error) !== 410) throw error
         }
 
-        const result = await mockExamService.submitSession(session.sessionId)
-        pendingFinalizeReasonRef.current = null
-        clearMockExamSession(session.sessionId)
-        stopSpeechPlayback()
-        setScorecard(result)
-        setPhase('scorecard')
-        runtimeRef.current.phase = 'scorecard'
+        setSendingExam(true)
+        await mockExamService.submitSession(session.sessionId)
+        returnAfterSubmit()
       } catch (error) {
         const status = getMockExamErrorStatus(error)
         if (status === 409 && typeof mockExamService.getHistoryDetail === 'function') {
           try {
             const existingScorecard = await mockExamService.getHistoryDetail(session.sessionId)
             if (existingScorecard) {
-              pendingFinalizeReasonRef.current = null
-              clearMockExamSession(session.sessionId)
-              stopSpeechPlayback()
-              setScorecard(existingScorecard)
-              setPhase('scorecard')
-              runtimeRef.current.phase = 'scorecard'
+              returnAfterSubmit()
               return
             }
           } catch {
@@ -1531,6 +1597,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
         } else {
           pendingFinalizeReasonRef.current = reason
         }
+        setSendingExam(false)
         finalizeLock.current = false
         closingRef.current = false
         didAutoSubmit.current = false
@@ -1551,7 +1618,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
           }
         }
         setWarning({
-          title: 'Chưa thể hoàn tất chấm điểm ngay lúc này',
+          title: 'Chưa thể xác nhận nộp bài',
           message,
           confirmLabel: 'Thoát về phòng chờ',
           cancelLabel: 'Ở lại thử lại',
@@ -1560,6 +1627,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
       }
     },
     [
+      returnAfterSubmit,
       finishRecording,
       flushDirtyTranscripts,
       navigate,
@@ -1656,6 +1724,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
       const anchor = clockAnchorRef.current
       const perfElapsed = Math.max(0, Math.floor((getMockExamMonotonicNowMs() - anchor.perfMs) / 1000))
       const next = Math.max(0, anchor.remainingSeconds - perfElapsed)
+      setClockMs(Date.now())
       setSecondsLeft(next)
       if (next > 0 && next <= 60 && !urgentWarnedRef.current && !warningOpenRef.current) {
         urgentWarnedRef.current = true
@@ -1670,7 +1739,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
       }
       if (next === 0 && !didAutoSubmit.current) {
         didAutoSubmit.current = true
-        void finalizeExam('timeout')
+        void finalizeExamRef.current('timeout')
       }
     }
     const handleWakeResync = () => {
@@ -1702,7 +1771,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
       document.removeEventListener('visibilitychange', handleWakeResync)
       window.removeEventListener('focus', handleWakeResync)
     }
-  }, [finalizeExam, phase, session.expiresAt])
+  }, [phase, session.expiresAt])
 
   useEffect(() => {
     if (!isRecording) return
@@ -1791,17 +1860,63 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [closeWarning, warning])
 
+  const transitioning = useRef(false)
+  useEffect(() => {
+    if (!session.oralParts?.length || secondsLeft <= 0 || isSendingAnswer || transitioning.current ||
+        (questionIndex >= firstIndex && questionIndex < endIndex) || !session.questions[firstIndex]) return
+    transitioning.current = true
+    const advance = async () => {
+      holdWantedRef.current = false
+      closeWarning(false)
+      try {
+        if (recorderLiveRef.current) {
+          const blob = await finishRecording()
+          recorderLiveRef.current = false
+          if (blob) await transcribeReleased(blob, true)
+        }
+        if (questionIndex < firstIndex) {
+          const previousCount = session.oralParts?.[(session.oralParts.indexOf(windowPart!.part) - 1)]?.questionCount ?? 0
+          if (previousCount) await retryUpload(() => flushDirtyTranscripts(true, firstIndex - previousCount, firstIndex))
+        }
+      } catch {
+        setAnswerError('Không thể lưu bản ghi khi chuyển phần.')
+      } finally {
+        transitioning.current = false
+      }
+      if (closingRef.current) return
+      persistActiveFollowUp(null)
+      updateQueuedFollowUp(null)
+      replacePlayback(null)
+      setRecordedSeconds(0)
+      runtimeRef.current.questionId = session.questions[firstIndex].id
+      setQuestionIndex(firstIndex)
+      toast.info('Đã chuyển sang phần tiếp theo.')
+
+    }
+    void advance()
+  }, [session, secondsLeft, firstIndex, endIndex, questionIndex, isSendingAnswer, closeWarning,
+    finishRecording, transcribeReleased, persistActiveFollowUp, updateQueuedFollowUp, replacePlayback, flushDirtyTranscripts, windowPart])
+
   const canNavigateTo = (targetIndex: number) => {
+    if (targetIndex < firstIndex || targetIndex >= endIndex) return false
     if (targetIndex < 0 || targetIndex >= session.questions.length) return false
-    // Đã xem (làm / bỏ qua) → được quay lại
-    if (targetIndex <= furthestIndex) return true
-    // Chỉ được tiến đúng 1 câu kế tiếp từ câu đang mở xa nhất
-    return targetIndex === questionIndex + 1 && questionIndex === furthestIndex
+    return true
   }
 
+  const confirmSkipFollowUp = () => askWarning({
+    title: 'Bỏ qua câu hỏi phụ?',
+    message: 'Câu phụ này sẽ được tính là chưa trả lời.',
+    confirmLabel: 'Bỏ qua câu phụ',
+    cancelLabel: 'Ở lại',
+    tone: 'warning',
+  })
+
   const moveToQuestion = async (nextIndex: number, options?: { skipFollowUpWarning?: boolean }) => {
-    if (isRecording || isSendingAnswer || nextIndex === questionIndex) return
+    if (secondsLeft <= 0 || isRecording || isSendingAnswer || nextIndex === questionIndex) return
     if (!canNavigateTo(nextIndex)) return
+    if (queuedFollowUp && !activeFollowUp && !options?.skipFollowUpWarning) {
+      if (!(await confirmSkipFollowUp())) return
+    }
     if (activeFollowUp) {
       if (savedFollowUpAnswer) {
         const nextTranscript = draft.trim()
@@ -1831,7 +1946,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
         const confirmed = await askWarning({
           title: 'Bỏ qua câu hỏi phụ?',
           message:
-            'Bạn đang có câu hỏi phụ chưa trả lời. Chuyển câu sẽ bỏ qua câu phụ này (tính chưa trả lời).',
+            'Chuyển câu sẽ bỏ qua câu phụ này và tính là chưa trả lời.',
           confirmLabel: 'Bỏ qua câu phụ',
           cancelLabel: 'Ở lại',
           tone: 'warning',
@@ -1889,16 +2004,6 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
     setSegmentWarning('')
     setRecordedSeconds(0)
     setQuestionIndex(nextIndex)
-    setFurthestIndex((current) => {
-      const nextFurthest = Math.max(current, nextIndex)
-      if (nextFurthest !== current) {
-        const stored = readMockExamSessionById(session.sessionId)
-        if (stored) {
-          saveMockExamSession({ ...stored, furthestQuestionIndex: nextFurthest })
-        }
-      }
-      return nextFurthest
-    })
   }
 
   const advanceToNextMainQuestion = async () => {
@@ -1927,6 +2032,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
         }
       }
     }
+    if ((queuedFollowUp || (activeFollowUp && !savedFollowUpAnswer)) && !(await confirmSkipFollowUp())) return
     if (!isLastQuestion) {
       await moveToQuestion(questionIndex + 1, { skipFollowUpWarning: true })
       return
@@ -2044,26 +2150,57 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
     await advanceToNextMainQuestion()
   }
 
+  const beforeLastPart = endIndex < session.questions.length
+  const advancePartNow = async () => {
+    if (!windowPart || !session.oralParts || isRecording || isSendingAnswer || transitioning.current) return
+    const confirmed = await askWarning({
+      mode: 'advance',
+      title: 'Chuyển sang phần tiếp theo?',
+      message: ((activeFollowUp && !savedFollowUpAnswer) || queuedFollowUp ? ' Câu phụ chưa trả lời sẽ bị bỏ qua.' : ''),
+      confirmLabel: 'Chuyển phần',
+      cancelLabel: 'Ở lại',
+      tone: 'warning',
+    })
+    if (!confirmed || closingRef.current) return
+    setIsSendingAnswer(true)
+    try {
+      await flushDirtyTranscripts()
+      const number = session.oralParts.indexOf(windowPart.part) + 1
+      const remaining = await advancePart('mock', session.sessionId, number)
+      clockAnchorRef.current = {
+        ...clockAnchorRef.current, remainingSeconds: remaining, perfMs: getMockExamMonotonicNowMs(), wallMs: Date.now(),
+      }
+      setSecondsLeft(remaining)
+    } catch (error) {
+      setAnswerError(getMockExamErrorDetail(error, 'Chưa chuyển được phần. Hãy thử lại.'))
+    } finally {
+      setIsSendingAnswer(false)
+    }
+  }
+
   const handleSubmit = async () => {
+    if (beforeLastPart) return advancePartNow()
     if (isRecording || isSendingAnswer) return
     const savedCount = session.questions.filter((item) => answers[item.id]).length
     const unanswered = session.questions.length - savedCount
     const hasPendingFollowUp =
       Boolean(activeFollowUp && !savedFollowUpAnswer) || Boolean(queuedFollowUp)
     if (unanswered > 0 || hasPendingFollowUp) {
-      const warningMessage =
-        unanswered > 0
-          ? `Còn ${unanswered} câu chưa trả lời${hasPendingFollowUp ? ' (kèm câu hỏi phụ hiện tại chưa hoàn thành)' : ''}. Những câu chính chưa trả lời sẽ được tính 0 điểm.`
-          : 'Câu hỏi phụ hiện tại chưa trả lời và sẽ bị bỏ qua khi nộp bài.'
       const confirmed = await askWarning({
+        mode: 'submit',
         title: unanswered > 0 ? 'Nộp khi còn câu chưa làm?' : 'Bỏ qua câu phụ và nộp bài?',
-        message: warningMessage,
+        message: [unanswered ? 'Câu chưa trả lời sẽ được tính 0 điểm.' : '',
+          hasPendingFollowUp ? 'Câu phụ chưa hoàn thành sẽ bị bỏ qua.' : ''].filter(Boolean).join(' '),
         confirmLabel: 'Vẫn nộp bài',
         cancelLabel: 'Quay lại',
         tone: 'danger',
       })
       if (!confirmed) return
     }
+    if (!unanswered && !hasPendingFollowUp && !(await askWarning({
+      mode: 'submit', title: 'Xác nhận nộp bài', message: '', confirmLabel: 'Nộp bài', cancelLabel: 'Làm tiếp', tone: 'warning',
+    }))) return
+    setPreparingExam(true)
     setIsSendingAnswer(true)
     try {
       await flushDirtyTranscripts()
@@ -2077,6 +2214,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
       )
       return
     } finally {
+      setPreparingExam(false)
       setIsSendingAnswer(false)
     }
     persistActiveFollowUp(null)
@@ -2089,11 +2227,11 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
     const isExpiredOrFatal = secondsLeft <= 0 || Boolean(submitError)
     const confirmed = readDevicePreferences().confirmBeforeLeavingMockExam
       ? await askWarning({
-          title: 'Rời phòng thi?',
+          mode: 'leave', title: 'Rời phòng thi?',
           message: isExpiredOrFatal
-            ? 'Các câu trả lời đã thu âm trên máy chủ đã được lưu an toàn để chấm bù. Bạn có muốn đóng phiên này trên trình duyệt và quay về phòng chờ không?'
-            : 'Thời gian làm bài sẽ được tạm dừng và bảo lưu. Bạn có thể tiếp tục từ thời gian còn lại khi quay lại phòng thi.',
-          confirmLabel: isExpiredOrFatal ? 'Đóng & Về phòng chờ' : 'Tạm dừng & Rời phòng',
+            ? 'Các bản ghi đã gửi lên máy chủ sẽ được giữ để chấm bù. Đóng phiên này và về phòng chờ?'
+            : 'Thời gian làm bài vẫn tiếp tục chạy khi bạn rời phòng. Bạn có thể quay lại trước khi hết giờ.',
+          confirmLabel: isExpiredOrFatal ? 'Đóng & Về phòng chờ' : 'Rời phòng',
           cancelLabel: 'Tiếp tục thi',
           tone: 'warning',
         })
@@ -2111,55 +2249,12 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
         } else {
           const detail = getMockExamErrorDetail(
             flushError,
-            'Không thể lưu nội dung trả lời trước khi tạm dừng phiên thi thử.',
+            'Không thể lưu nội dung trả lời trước khi rời phòng.',
           )
           setAnswerError(detail)
           toast.error(detail)
           setIsLeaving(false)
           return
-        }
-      }
-      if (!shouldClearLocalSession) {
-        try {
-          const pausedRemainingSeconds = await mockExamService.pauseSession(session.sessionId)
-          const latestStoredSession = readMockExamSessionById(session.sessionId) ?? session
-          saveMockExamSession({ ...latestStoredSession, pausedRemainingSeconds })
-        } catch (error) {
-          const pauseStatus = getMockExamErrorStatus(error)
-          const pauseDetail = getMockExamErrorDetail(
-            error,
-            'Bạn đã dùng hết giới hạn tạm dừng 15 phút cho phiên thi thử này. Vui lòng tiếp tục làm bài.',
-          )
-          const isSessionEnded =
-            pauseStatus === 404 ||
-            pauseStatus === 410 ||
-            (pauseStatus === 409 &&
-              /(đã kết thúc|đã nộp|đã hoàn thành|hết giờ|already submitted|expired)/i.test(
-                pauseDetail,
-              ))
-          if (pauseStatus === 409 && !isSessionEnded) {
-            toast.warning(pauseDetail)
-            setIsLeaving(false)
-            return
-          }
-          if (isSessionEnded) {
-            shouldClearLocalSession = true
-            toast.warning(
-              getMockExamErrorDetail(
-                error,
-                'Phiên thi thử đã kết thúc — đang quay về phòng chờ.',
-              ),
-            )
-          } else {
-            toast.error(
-              getMockExamErrorDetail(
-                error,
-                'Không thể tạm dừng thời gian làm bài. Vui lòng thử lại trước khi rời phòng.',
-              ),
-            )
-            setIsLeaving(false)
-            return
-          }
         }
       }
     }
@@ -2171,8 +2266,27 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
     navigate('/mock-exam', { replace: true })
   }
 
-  const warningDialog = warning ? (
-    <ConfirmDialog
+  const isDirty = (id: string) => drafts[id] !== undefined &&
+    drafts[id].trim() !== (answers[id]?.transcript ?? '').trim()
+  const reviewSections = session.oralParts?.flatMap(part => Array<string>(part.questionCount).fill(part.title))
+  const warningDialog = warning?.mode ? (
+    <ExamActionDialog mode={warning.mode} title={warning.title} busy={isLeaving || isSendingAnswer}
+      confirmLabel={warning.confirmLabel} cancelLabel={warning.cancelLabel}
+      scope={warning.mode === 'advance' ? windowPart?.part.title : undefined}
+      message={warning.mode === 'leave' ? warning.message : undefined}
+      warnings={warning.mode !== 'leave' && warning.message ? [warning.message] : []}
+      items={session.questions.flatMap((q, i) => {
+        const available = i >= firstIndex && i < endIndex
+        if (warning.mode === 'advance' && !available) return []
+        return [{
+          number: i + 1, section: reviewSections?.[i] || 'Câu chưa lưu',
+          state: isDirty(q.id) ? 'draft' as const : answers[q.id] ? 'saved' as const : 'missing' as const,
+          jump: available && !isRecording && secondsLeft > 0 ? () => void moveToQuestion(i) : undefined,
+        }]
+      })}
+      onConfirm={() => closeWarning(true)} onCancel={() => closeWarning(false)} />
+  ) : warning ? (
+    <ConfirmDialog compact
       title={warning.title}
       message={warning.message}
       tone={warning.tone}
@@ -2183,95 +2297,60 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
     />
   ) : null
 
-  if (phase === 'submitting-exam') {
+  if (preparingExam || phase === 'submitting-exam') return <ExamSubmissionProgress sending={sendingExam} />
+
+  const isLastQuestion = questionIndex >= endIndex - 1
+  function renderRecordingControls(retry: boolean) {
     return (
-      <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#0F2854]/45 px-4">
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="mock-grading-title"
-          className="w-full max-w-md rounded-2xl border border-[#9EB7D2] bg-white px-6 py-8 text-center text-[#0F2854] shadow-[0_24px_60px_rgba(16,32,61,0.22)]"
-        >
-          <LoaderCircle className="mx-auto size-8 animate-spin text-[#1C4D8D]" />
-          <h1 id="mock-grading-title" className="mt-4 text-xl font-bold">
-            AI đang chấm bài thi thử
-          </h1>
-          <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-[#1E3A5F]">
-            Bảng điểm theo tiêu chí thường trả về trong vài giây. Vui lòng giữ trang này mở.
-          </p>
-        </div>
+      <div className={cn('flex flex-col items-center justify-center gap-1 px-3 py-3 text-center', retry && transcriptFooter)}>
+        <RecordingMicButton
+          recording={isRecording}
+          processing={isSendingAnswer}
+          elapsedLabel={formatClock(recordingSeconds)}
+          level={inputLevel}
+          spectrum={inputSpectrum}
+          onClick={toggleRecording}
+        />
+        {isSendingAnswer ? (
+          <p role="status" className="text-sm font-medium text-[#476583]">Đang nhận diện câu trả lời…</p>
+        ) : (
+          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-sm text-[#476583]">
+            <span>
+              Nhấn micro hoặc <kbd className="rounded-md border border-[#C6D9EB] bg-white px-1.5 py-0.5 text-xs font-semibold text-[#164981] shadow-sm">Space</kbd>
+              {isRecording ? ' để dừng ghi âm.' : ' để bắt đầu ghi âm.'}
+            </span>
+            {retry && !isRecording && (
+              <button type="button" data-space-ignore="true" onClick={() => setReRecordTarget(null)}
+                className="font-semibold text-[#1C4D8D] hover:underline">
+                Hủy ghi âm lại
+              </button>
+            )}
+          </div>
+        )}
       </div>
     )
   }
 
-  if (phase === 'scorecard' && scorecard) {
-    const returnToLobby = () => navigate('/mock-exam', { replace: true })
-    return (
-      <FormDialog
-        titleId="mock-scorecard-title"
-        eyebrow="Thi thử"
-        title={scorecard.isGradingPending ? 'Bài nộp chờ chấm điểm' : 'Bảng điểm'}
-        icon={Award}
-        onClose={returnToLobby}
-        size="xl-wide"
-        maxHeight="max-h-[min(90dvh,820px)]"
-        footer={
-          <DialogFooter>
-            <button type="button" onClick={returnToLobby} className={ds.primaryButton}>
-              Về phòng chờ <ArrowRight className="size-4" aria-hidden="true" />
-            </button>
-          </DialogFooter>
-        }
-      >
-        <MockExamScorecard scorecard={scorecard} />
-      </FormDialog>
-    )
-  }
-
-  const isLastQuestion = questionIndex >= session.questions.length - 1
-  const answeredMainCount = session.questions.filter((item) => Boolean(answers[item.id])).length
-  const allMainQuestionsAnswered =
-    session.questions.length > 0 && answeredMainCount >= session.questions.length
-  const isSubmitPrimary =
-    (isLastQuestion || allMainQuestionsAnswered) && !activeFollowUp && !queuedFollowUp
-  const primaryFooterActionClass =
-    'inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-[#1C4D8D] px-5 text-sm font-bold text-white shadow-[0_8px_16px_rgba(28,77,141,0.22)] transition duration-200 hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] disabled:opacity-40 motion-reduce:transform-none'
-  const secondaryFooterActionClass =
-    'inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-[#9EB7D2] bg-white px-4 text-sm font-bold text-[#1E3A5F] shadow-[0_3px_8px_rgba(23,48,96,0.05)] transition hover:-translate-y-0.5 hover:border-[#1C4D8D] hover:bg-[#F4FBFD] hover:text-[#0F2854] disabled:opacity-40 motion-reduce:transform-none'
+  const answeredMainCount = session.questions.filter((item) => Boolean(answers[item.id]) && !isDirty(item.id)).length
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#0F2854]/45 p-3 text-[#0F2854] sm:p-4">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="mock-session-title"
-        className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-5xl flex-col overflow-y-auto rounded-[22px] border border-[#9EB7D2] bg-white shadow-[0_24px_60px_rgba(16,32,61,0.22)] sm:max-h-[calc(100dvh-2rem)]"
-      >
-        <header className="relative z-20 shrink-0 bg-[linear-gradient(118deg,#0F2854_0%,#163E74_58%,#1C4D8D_100%)] text-white">
-          <div className="flex items-center justify-between gap-2.5 px-4 py-3.5 sm:px-5">
-            <div className="min-w-0">
-              <p className="text-xs font-bold tracking-[0.08em] text-[#E2F1FA] uppercase">
-                {session.courseCode}
-              </p>
-              <h1 id="mock-session-title" className="truncate text-base font-bold sm:text-lg">
-                {session.courseName}
-              </h1>
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
-              <div
+    <>
+      <main data-reader-scale={readerScale} aria-labelledby="mock-session-title" className="exam-session bg-white text-[#0f2854]">
+        <header className={cn(mockRoomStyles.header, "relative z-20")}>
+            <ExamTitle id="mock-session-title" title={[session.courseCode, session.courseName].filter(Boolean).join(' · ')}>
+              Thi thử / Câu {session.questions.length ? questionIndex + 1 : 0} trên {session.questions.length}
+            </ExamTitle>
+            <div
                 role="timer"
                 aria-live="off"
                 aria-label={`Thời gian còn lại ${formatClock(secondsLeft)}`}
-                className={cn(
-                  'inline-flex min-h-10 items-center gap-2 rounded-full px-3.5 text-sm font-bold',
-                  isUrgent
-                    ? 'animate-pulse bg-[#c2415b] text-white motion-reduce:animate-none'
-                    : 'bg-white text-[#0F2854]',
-                )}
+                className="flex items-center gap-2 rounded-xl bg-[#102f62]/45 px-3 py-1.5"
               >
-                <Clock3 className="size-4" />
-                {formatClock(secondsLeft)}
+                <Clock3 size={20} />
+                <span className="hidden text-xs lg:inline">Còn lại</span>
+                <strong className={cn('text-2xl font-bold tabular-nums', isUrgent && 'text-amber-200')}>{formatClock(secondsLeft)}</strong>
               </div>
+              <ExamReaderControls scale={readerScale} onChange={setReaderScale} />
               <div className="relative" ref={settingsRef}>
                 <button
                   type="button"
@@ -2279,14 +2358,14 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                   aria-label="Cài đặt phòng thi"
                   aria-expanded={settingsOpen}
                   onClick={() => setSettingsOpen((current) => !current)}
-                  className="flex size-10 items-center justify-center rounded-full border border-white/60 bg-white/10 text-white transition hover:bg-white/20"
+                  className="flex size-10 items-center justify-center rounded-xl border border-white/30 bg-white/10 text-white transition hover:bg-white/20"
                 >
                   <Settings className="size-5" />
                 </button>
               {settingsOpen && (
                 <div
                   data-space-ignore="true"
-                  className="absolute top-12 right-0 z-30 w-72 rounded-2xl border border-[#9EB7D2] bg-white p-3 text-left text-[#0F2854] shadow-[0_18px_50px_rgba(15,40,84,0.18)]"
+                  className="absolute top-12 right-0 z-30 w-72 max-w-[calc(100vw-6rem)] rounded-2xl border border-[#9EB7D2] bg-white p-3 text-left text-[#0F2854] shadow-[0_18px_50px_rgba(15,40,84,0.18)]"
                 >
                   <button
                     type="button"
@@ -2327,21 +2406,21 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
               data-space-ignore="true"
               aria-label="Rời phòng thi"
               onClick={leaveRoom}
-              disabled={isLeaving}
-              className="flex size-10 items-center justify-center rounded-full border border-white/60 bg-white/10 text-white transition enabled:hover:bg-white/20 disabled:cursor-wait disabled:opacity-60"
+              disabled={isLeaving || isRecording || isSendingAnswer}
+              className={mockRoomStyles.leave}
             >
-              {isLeaving ? <LoaderCircle className="size-5 animate-spin" /> : <X className="size-5" />}
+              {isLeaving ? <LoaderCircle className="size-5 animate-spin" /> : <LogOut size={16} />}
+              Rời phòng
             </button>
-          </div>
-          </div>
-          <div className="flex items-center gap-2.5 border-t border-white/15 px-4 py-2.5 sm:px-5">
-            <span className="text-xs font-bold text-white">
-              Câu {session.questions.length === 0 ? 0 : questionIndex + 1}/
-              {session.questions.length}
-            </span>
-            <div className="flex h-2.5 min-w-0 flex-1 gap-1.5">
+          {windowPart && <div className="flex w-full flex-wrap items-center gap-2 border-t border-white/15 pt-2 text-sm text-white">
+            {session.oralParts?.map((part, i) => <span key={i} aria-current={part === windowPart.part ? 'step' : undefined}
+              className={part === windowPart.part ? 'rounded-lg bg-white px-3 py-1.5 font-bold text-[#143866]' : 'rounded-lg bg-white/10 px-3 py-1.5'}>{part.title}</span>)}
+            <strong className="ml-auto tabular-nums">Còn lại trong phần · {formatClock(windowPart.left)}</strong>
+          </div>}
+        </header>
+        <ExamQuestionNav count={answeredMainCount} total={session.questions.length} current={questionIndex}>
               {session.questions.map((item, index) => {
-                const unlocked = index <= furthestIndex
+                const unlocked = index >= firstIndex && index < endIndex
                 return (
                   <button
                     key={item.id}
@@ -2353,186 +2432,344 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                     aria-current={index === questionIndex ? 'step' : undefined}
                     disabled={!unlocked || isRecording || isSendingAnswer || secondsLeft <= 0}
                     onClick={() => void moveToQuestion(index)}
-                    className={cn(
-                      'h-full min-w-0 flex-1 rounded-full transition enabled:hover:opacity-90 disabled:cursor-not-allowed',
-                      !unlocked
-                        ? 'bg-white/10'
-                        : answers[item.id]
-                          ? 'bg-white'
-                          : index === questionIndex
-                            ? 'bg-[#BDE8F5]'
-                            : 'bg-white/25',
-                    )}
-                  />
+                    className={questionButtonClass(index === questionIndex, Boolean(answers[item.id]) && !isDirty(item.id), isDirty(item.id))}
+                    title={isDirty(item.id) ? 'Bản nháp' : answers[item.id] ? 'Đã lưu' : 'Chưa lưu'}
+                  >
+                    {index + 1}
+                  </button>
                 )
               })}
-            </div>
-          </div>
-        </header>
+        </ExamQuestionNav>
 
         {question ? (
-          <section ref={transcriptFitRootRef} className="flex flex-col gap-3 px-4 py-4 sm:px-5">
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <p className="text-sm font-semibold text-[#1E3A5F]">
-                {activeFollowUp
-                  ? `Câu hỏi phụ ${activeFollowUp.followUpIndex}/${activeFollowUp.maxFollowUps}`
-                  : [
-                      question.cloCode?.trim(),
-                      bloomLevelLabel(question.bloomLevel),
-                      difficultyLabel(question.difficulty),
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-              </p>
-              <button
-                type="button"
-                data-space-ignore="true"
-                aria-pressed={isReadingQuestion}
-                onClick={toggleReadQuestion}
-                className={cn(
-                  'inline-flex min-h-10 items-center gap-2 rounded-xl border px-3 text-sm font-bold transition',
-                  isReadingQuestion
-                    ? 'border-rose-600 bg-[#fff1f3] text-[#9f1239] hover:border-rose-700 hover:bg-[#ffe4e9]'
-                    : 'border-[#4988C4] bg-white text-[#1C4D8D] hover:border-[#1C4D8D] hover:bg-[#F4FBFD]',
-                )}
-              >
-                {isReadingQuestion ? (
-                  <VolumeX className="size-4" />
-                ) : (
-                  <Volume2 className="size-4" />
-                )}
-                {isReadingQuestion ? 'Tắt đọc' : 'Đọc câu hỏi'}
-              </button>
-            </div>
-            {isVoiceOnly && (
-              <div
-                role="status"
-                aria-live="polite"
-                className="flex items-start gap-2.5 rounded-xl border border-[#9EB7D2] bg-[#E7F3FB] px-3.5 py-2.5 text-xs font-semibold leading-relaxed text-[#0F2854]"
-              >
-                <LockKeyhole className="mt-0.5 size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
-                <span>
-                  Môn học áp dụng chế độ chỉ thu giọng nói — không cho phép chỉnh sửa văn bản bóc
-                  băng, vui lòng ghi âm lại nếu cần.
-                </span>
-              </div>
-            )}
-            {activeFollowUp && (
-              <p className="rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-3.5 py-2.5 text-sm leading-relaxed text-[#1C4D8D]">
-                AI yêu cầu làm rõ thêm trước khi sang câu chính tiếp theo.
-              </p>
-            )}
-            {!activeFollowUp && savedAnswer && queuedFollowUp && (
-              <p className="rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-3.5 py-2.5 text-sm leading-relaxed text-[#1C4D8D]">
-                {isVoiceOnly ? (
-                  <>
-                    Hãy kiểm tra câu trả lời chính (hoặc ghi âm lại nếu cần), rồi chọn{' '}
-                    <span className="font-bold">Câu hỏi phụ</span> hoặc bỏ qua để sang câu kế.
-                  </>
-                ) : (
-                  <>
-                    Hãy kiểm tra và chỉnh sửa câu trả lời chính, rồi chọn{' '}
-                    <span className="font-bold">Câu hỏi phụ</span> hoặc bỏ qua để sang câu kế.
-                  </>
-                )}
-              </p>
-            )}
-            <div className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white">
-              {!activeFollowUp && question.imageUrl?.trim() ? (
-                <div data-question-panel className="grid grid-cols-1 md:grid-cols-2">
-                  {/* Text absolute on md: row height = image; font auto-fits that height */}
-                  <div className="relative p-3.5 md:p-0">
-                    <h2 className="text-[18px] leading-snug font-semibold whitespace-pre-line text-[#0F2854] md:hidden">
-                      <span className="font-semibold">Câu {question.orderIndex}. </span>
-                      {renderTtsFormattedPrompt(question.content)}
-                    </h2>
-                    <div className="hidden md:absolute md:inset-0 md:block md:p-3.5">
-                      <AutoFitQuestionText
-                        orderIndex={question.orderIndex}
-                        content={question.content}
-                        minPx={12}
-                        maxPx={24}
-                      />
-                    </div>
-                  </div>
-                  <div className="p-3.5">
-                    <QuestionImage
-                      imageUrl={question.imageUrl}
-                      framed={false}
-                      showCaption={false}
-                      className="w-full overflow-hidden rounded-xl"
-                    />
-                  </div>
-                </div>
-              ) : (
-                <div className="p-3.5">
-                  <h2 className="text-[18px] leading-snug font-semibold whitespace-pre-line text-[#0F2854]">
-                    <span className="font-semibold">
-                      {activeFollowUp
-                        ? `Câu hỏi phụ ${activeFollowUp.followUpIndex}. `
-                        : `Câu ${question.orderIndex}. `}
-                    </span>
-                    {renderTtsFormattedPrompt(activeFollowUp ? activeFollowUp.prompt : question.content)}
-                  </h2>
-                </div>
-              )}
-            </div>
-
-            {/* Xem lại: mỗi câu (chính/phụ) = input + nút ghi lại gọn trên hàng tiêu đề; mic chỉ dưới đúng câu đó */}
-            {isReviewingAnsweredMain && (
-              <div className="flex flex-col gap-4">
-                <div className="flex flex-col gap-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label
-                      htmlFor="mock-transcript-main"
-                      className="text-sm font-semibold text-[#0F2854]"
-                    >
-                      Câu trả lời chính
-                    </label>
-                    {savedAnswer && !isMicOpenForMain && !isRecording && !isSendingAnswer && (
-                      <button
-                        type="button"
-                        data-space-ignore="true"
-                        onClick={() => setReRecordTarget({ kind: 'main', questionId: question.id })}
-                        className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition hover:border-[#1C4D8D] hover:bg-[#E7F3FB]"
-                      >
-                        <Mic className="size-3.5" aria-hidden="true" />
-                        Ghi âm lại
-                      </button>
+          <section ref={transcriptFitRootRef} className="exam-session-body">
+            <ExamWorkspace turn={[question.id, activeFollowUp?.answerId].join(":")}>
+              <div aria-label="Đề bài" role="group" className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <p className="rounded-full bg-[#EAF4FC] px-3 py-1 text-sm font-semibold text-[#184682]">
+                    {activeFollowUp
+                      ? `Câu hỏi phụ ${activeFollowUp.followUpIndex}/${activeFollowUp.maxFollowUps}`
+                      : session.englishStt || isLanguageCourse(session.courseCode)
+                        ? 'Thi thử tiếng Anh'
+                        : [
+                          question.cloCode?.trim(),
+                          bloomLevelLabel(question.bloomLevel),
+                          difficultyLabel(question.difficulty),
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                  </p>
+                  <button
+                    type="button"
+                    data-space-ignore="true"
+                    aria-pressed={isReadingQuestion}
+                    onClick={toggleReadQuestion}
+                    className={cn(
+                      'inline-flex min-h-9 items-center gap-2 rounded-xl border px-3 text-sm font-bold transition',
+                      isReadingQuestion
+                        ? 'border-rose-600 bg-[#fff1f3] text-[#9f1239] hover:border-rose-700 hover:bg-[#ffe4e9]'
+                        : 'border-[#4988C4] bg-white text-[#1C4D8D] hover:border-[#1C4D8D] hover:bg-[#F4FBFD]',
                     )}
+                  >
+                    {isReadingQuestion ? (
+                      <VolumeX className="size-4" />
+                    ) : (
+                      <Volume2 className="size-4" />
+                    )}
+                    {isReadingQuestion ? 'Tắt đọc' : 'Đọc câu hỏi'}
+                  </button>
+                </div>
+                {isVoiceOnly && showFirstPassMic && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="flex items-start gap-2.5 rounded-xl border border-[#9EB7D2] bg-[#E7F3FB] px-3.5 py-2.5 text-xs font-semibold leading-relaxed text-[#0F2854]"
+                  >
+                    <LockKeyhole className="mt-0.5 size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                    <span>
+                      Chỉ trả lời bằng giọng nói. Bạn có thể ghi âm lại nếu cần.
+                    </span>
                   </div>
-                  <p className="text-xs leading-relaxed text-[#1E3A5F]">
+                )}
+                {activeFollowUp && (
+                  <p className="rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-3.5 py-2.5 text-sm leading-relaxed text-[#1C4D8D]">
+                    AI yêu cầu làm rõ thêm trước khi sang câu chính tiếp theo.
+                  </p>
+                )}
+                {!activeFollowUp && savedAnswer && queuedFollowUp && (
+                  <p className="rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-3.5 py-2.5 text-sm leading-relaxed text-[#1C4D8D]">
                     {isVoiceOnly ? (
-                      'Văn bản bóc băng chỉ để xem — không thể chỉnh sửa thủ công. Hãy bấm Ghi âm lại nếu cần điều chỉnh.'
+                      <>
+                        Hãy kiểm tra câu trả lời chính (hoặc ghi âm lại nếu cần), rồi chọn{' '}
+                        <span className="font-bold">Câu hỏi phụ</span> hoặc bỏ qua để sang câu kế.
+                      </>
                     ) : (
                       <>
-                        Nội dung chỉnh sửa được lưu tự động và dùng khi nộp bài.{' '}
-                        {activeBufferDeadlineMs !== null && bufferRemainingSeconds > 0
-                          ? `· Thời gian hiệu đính: còn ${bufferRemainingSeconds}s (tối đa ${configuredBufferSeconds}s).`
-                          : `· Thời gian hiệu đính: ${configuredBufferSeconds}s.`}
+                        Hãy kiểm tra và chỉnh sửa câu trả lời chính, rồi chọn{' '}
+                        <span className="font-bold">Câu hỏi phụ</span> hoặc bỏ qua để sang câu kế.
                       </>
                     )}
                   </p>
-                  {savedAnswer || isMicOpenForMain ? (
+                )}
+                <div className="min-w-0 break-words">
+                  {!activeFollowUp && question.imageUrl?.trim() ? (
+                    <div data-question-panel>
+                      <div className="pt-1">
+                        <h2 className="whitespace-pre-line text-lg font-semibold leading-relaxed text-[#0F2854] lg:text-xl">
+                          <span>Câu {question.orderIndex}. </span>
+                          {renderTtsFormattedPrompt(question.content)}
+                        </h2>
+                      </div>
+                      <div className="pt-4">
+                        <QuestionImage
+                          imageUrl={question.imageUrl}
+                          framed={false}
+                          showCaption={false}
+                          className="w-full overflow-hidden rounded-xl"
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="pt-1">
+                      <h2 className="whitespace-pre-line text-lg font-semibold leading-relaxed text-[#0F2854] lg:text-xl">
+                        <span className="font-semibold">
+                          {activeFollowUp
+                            ? `Câu hỏi phụ ${activeFollowUp.followUpIndex}. `
+                            : `Câu ${question.orderIndex}. `}
+                        </span>
+                        {renderTtsFormattedPrompt(activeFollowUp ? activeFollowUp.prompt : question.content)}
+                      </h2>
+                    </div>
+                  )}
+                </div>
+
+              </div>
+              <div aria-label="Trả lời" role="group" className="space-y-3">
+                {/* Xem lại: mỗi câu (chính/phụ) = input + nút ghi lại gọn trên hàng tiêu đề; mic chỉ dưới đúng câu đó */}
+                {isReviewingAnsweredMain && (
+                  <div className="flex flex-col gap-4">
+                    <div className={answerCard}>
+                      <div className={answerHeading}>
+                        <label
+                          htmlFor="mock-transcript-main"
+                          className={answerLabel}
+                        >
+                          Câu trả lời chính
+                        </label>
+                        {!mainLocked && savedAnswer && !isMicOpenForMain && !isRecording && !isSendingAnswer && (
+                          <button
+                            type="button"
+                            data-space-ignore="true"
+                            onClick={() => setReRecordTarget({ kind: 'main', questionId: question.id })}
+                            className={recordAgainButton}
+                          >
+                            <Mic className="size-3.5" aria-hidden="true" />
+                            Ghi âm lại
+                          </button>
+                        )}
+                      </div>
+                      {savedAnswer || isMicOpenForMain ? (
+                        <textarea
+                          id="mock-transcript-main"
+                          data-transcript-fit
+                          rows={4}
+                          value={drafts[question.id] ?? ''}
+                          data-space-ignore="true"
+                          readOnly={isVoiceOnly || mainLocked || editExpired(question.id)}
+                          aria-readonly={isVoiceOnly || mainLocked || editExpired(question.id)}
+                          disabled={isRecording && isMicOpenForMain}
+                          onChange={(event) => {
+                            if (isVoiceOnly || mainLocked || editExpired(question.id, Date.now())) return
+                            fitTranscriptTextarea(event.currentTarget)
+                            const value = event.target.value
+                            setDrafts((current) => {
+                              const next = { ...current, [question.id]: value }
+                              draftsRef.current = next
+                              return next
+                            })
+                            scheduleDraftPersist(question.id)
+                          }}
+                          onBlur={() => {
+                            if ((isVoiceOnly || mainLocked)) return
+                            if (draftSaveTimerRef.current !== null) {
+                              window.clearTimeout(draftSaveTimerRef.current)
+                              draftSaveTimerRef.current = null
+                            }
+                            void persistQuestionTranscript(question.id).catch((error: unknown) => {
+                              if (getMockExamErrorStatus(error) === 410) {
+                                void finalizeExam('timeout')
+                                return
+                              }
+                              setAnswerError(
+                                getMockExamErrorDetail(error, 'Không thể lưu nội dung trả lời đã chỉnh sửa.'),
+                              )
+                            })
+                          }}
+                          className={transcriptField}
+                        />
+                      ) : (
+                        <p className="rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD] px-3.5 py-3 text-sm text-[#1E3A5F]">
+                          Chưa có nội dung trả lời câu chính trên máy này. Hãy ghi âm lại hoặc tiếp tục câu
+                          khác.
+                        </p>
+                      )}
+                      {savedAnswer && !isMicOpenForMain && (
+                        <TranscriptHint
+                          locked={mainLocked}
+                          voiceOnly={isVoiceOnly}
+                          expired={editExpired(question.id)}
+                          remaining={activeBufferDeadlineMs === null ? null : bufferRemainingSeconds}
+                          limit={configuredBufferSeconds}
+                        />
+                      )}
+                      {isMicOpenForMain && renderRecordingControls(true)}
+                    </div>
+
+                    {reviewedFollowUps.length > 0 && (
+                      <div className="space-y-3">
+                        <p className="text-sm font-semibold text-[#0F2854]">Câu hỏi phụ đã trả lời</p>
+                        {reviewedFollowUps.map((item, index) => {
+                          const micOpen = isMicOpenForFollowUp(item.answerId)
+                          const fuDraft = followUpDrafts[item.answerId] ?? item.transcript
+                          return (
+                            <div
+                              key={item.answerId}
+                              className={answerCard}
+                            >
+                              <p className="px-4 pt-3 text-xs font-bold text-[#1C4D8D]">
+                                Câu hỏi phụ {index + 1}
+                              </p>
+                              <p className="px-4 pt-1 pb-3 text-sm leading-relaxed font-semibold whitespace-pre-line text-[#0F2854]">
+                                {item.promptText?.trim() || 'Không có nội dung câu hỏi phụ.'}
+                              </p>
+                              <div className={answerHeading}>
+                                <label
+                                  htmlFor={`mock-transcript-fu-${item.answerId}`}
+                                  className={answerLabel}
+                                >
+                                  Câu trả lời phụ
+                                </label>
+                                {!micOpen && !isRecording && !isSendingAnswer && (
+                                  <button
+                                    type="button"
+                                    data-space-ignore="true"
+                                    onClick={() =>
+                                      setReRecordTarget({
+                                        kind: 'followUp',
+                                        answerId: item.answerId,
+                                        questionId: question.id,
+                                      })
+                                    }
+                                    className={recordAgainButton}
+                                  >
+                                    <Mic className="size-3.5" aria-hidden="true" />
+                                    Ghi âm lại
+                                  </button>
+                                )}
+                              </div>
+                              <textarea
+                                id={`mock-transcript-fu-${item.answerId}`}
+                                data-transcript-fit
+                                rows={4}
+                                value={fuDraft}
+                                data-space-ignore="true"
+                                readOnly={isVoiceOnly || editExpired(item.answerId)}
+                                aria-readonly={isVoiceOnly || editExpired(item.answerId)}
+                                disabled={isRecording && micOpen}
+                                onChange={(event) => {
+                                  if (isVoiceOnly || editExpired(item.answerId, Date.now())) return
+                                  fitTranscriptTextarea(event.currentTarget)
+                                  const value = event.target.value
+                                  setFollowUpDrafts((current) => {
+                                    const next = { ...current, [item.answerId]: value }
+                                    followUpDraftsRef.current = next
+                                    return next
+                                  })
+                                  scheduleFollowUpDraftPersist(item.answerId)
+                                }}
+                                onBlur={() => {
+                                  if (isVoiceOnly) return
+                                  if (draftSaveTimerRef.current !== null) {
+                                    window.clearTimeout(draftSaveTimerRef.current)
+                                    draftSaveTimerRef.current = null
+                                  }
+                                  void persistFollowUpTranscript(item.answerId).catch(
+                                    (error: unknown) => {
+                                      if (getMockExamErrorStatus(error) === 410) {
+                                        void finalizeExam('timeout')
+                                        return
+                                      }
+                                      setAnswerError(
+                                        getMockExamErrorDetail(
+                                          error,
+                                          'Không thể lưu nội dung trả lời đã chỉnh sửa.',
+                                        ),
+                                      )
+                                    },
+                                  )
+                                }}
+                                className={transcriptField}
+                              />
+                              {micOpen && renderRecordingControls(true)}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Đang làm câu phụ: sau khi có đáp án — input + nút ghi lại gọn trên hàng tiêu đề + mic dưới câu đó */}
+                {activeFollowUp && Boolean(savedFollowUpAnswer) && (
+                  <div className={answerCard}>
+                    <div className={answerHeading}>
+                      <label
+                        htmlFor="mock-transcript-active-fu"
+                        className={answerLabel}
+                      >
+                        Câu trả lời phụ
+                      </label>
+                      {!isMicOpenForFollowUp(activeFollowUp.answerId) &&
+                        !isRecording &&
+                        !isSendingAnswer && (
+                          <button
+                            type="button"
+                            data-space-ignore="true"
+                            onClick={() =>
+                              setReRecordTarget({
+                                kind: 'followUp',
+                                answerId: activeFollowUp.answerId,
+                                questionId: question.id,
+                              })
+                            }
+                            className={recordAgainButton}
+                          >
+                            <Mic className="size-3.5" aria-hidden="true" />
+                            Ghi âm lại
+                          </button>
+                        )}
+                    </div>
                     <textarea
-                      id="mock-transcript-main"
+                      id="mock-transcript-active-fu"
                       data-transcript-fit
+                      ref={transcriptAreaRef}
                       rows={4}
-                      value={drafts[question.id] ?? ''}
+                      value={draft}
                       data-space-ignore="true"
-                      readOnly={isVoiceOnly}
-                      aria-readonly={isVoiceOnly ? 'true' : undefined}
-                      disabled={isRecording && isMicOpenForMain}
+                      readOnly={isVoiceOnly || editExpired(activeFollowUp.answerId)}
+                      aria-readonly={isVoiceOnly || editExpired(activeFollowUp.answerId)}
+                      disabled={isRecording && isMicOpenForFollowUp(activeFollowUp.answerId)}
                       onChange={(event) => {
-                        if (isVoiceOnly) return
+                        if (isVoiceOnly || editExpired(activeFollowUp.answerId, Date.now())) return
                         fitTranscriptTextarea(event.currentTarget)
                         const value = event.target.value
-                        setDrafts((current) => {
-                          const next = { ...current, [question.id]: value }
-                          draftsRef.current = next
+                        const answerId = activeFollowUp.answerId
+                        setFollowUpDrafts((current) => {
+                          const next = { ...current, [answerId]: value }
+                          followUpDraftsRef.current = next
                           return next
                         })
-                        scheduleDraftPersist(question.id)
+                        scheduleFollowUpDraftPersist(answerId)
                       }}
                       onBlur={() => {
                         if (isVoiceOnly) return
@@ -2540,382 +2777,87 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                           window.clearTimeout(draftSaveTimerRef.current)
                           draftSaveTimerRef.current = null
                         }
-                        void persistQuestionTranscript(question.id).catch((error: unknown) => {
-                          if (getMockExamErrorStatus(error) === 410) {
-                            void finalizeExam('timeout')
-                            return
-                          }
-                          setAnswerError(
-                            getMockExamErrorDetail(error, 'Không thể lưu nội dung trả lời đã chỉnh sửa.'),
-                          )
-                        })
-                      }}
-                      className={cn(
-                        'min-h-[112px] w-full resize-y rounded-2xl border px-4 py-3 text-[15px] leading-7 font-medium outline-none disabled:opacity-60',
-                        isVoiceOnly
-                          ? 'cursor-default border-[#9EB7D2] bg-[#f4f7fb] text-[#1E3A5F]'
-                          : 'border-[#4988C4] bg-white text-[#0F2854] focus:ring-2 focus:ring-[#4988C4]/30',
-                      )}
-                    />
-                  ) : (
-                    <p className="rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD] px-3.5 py-3 text-sm text-[#1E3A5F]">
-                      Chưa có nội dung trả lời câu chính trên máy này. Hãy ghi âm lại hoặc tiếp tục câu
-                      khác.
-                    </p>
-                  )}
-                  {isMicOpenForMain && (
-                    <div className="flex flex-col items-center gap-2 pt-1">
-                      <RecordingMicButton
-                        recording={isRecording}
-                        processing={isSendingAnswer}
-                        elapsedLabel={formatClock(recordingSeconds)}
-                        level={inputLevel}
-                        spectrum={inputSpectrum}
-                        onClick={toggleRecording}
-                      />
-                      {!isSendingAnswer && (
-                        <p className="text-center text-sm font-bold text-[#0F2854]">
-                          {isRecording ? 'Nhấn để dừng ghi âm' : 'Ghi âm lại câu trả lời chính'}
-                        </p>
-                      )}
-                      {!isRecording && !isSendingAnswer && (
-                        <button
-                          type="button"
-                          data-space-ignore="true"
-                          onClick={() => setReRecordTarget(null)}
-                          className="text-sm font-bold text-[#1C4D8D] hover:underline"
-                        >
-                          Hủy ghi âm lại
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {reviewedFollowUps.length > 0 && (
-                  <div className="space-y-3">
-                    <p className="text-sm font-semibold text-[#0F2854]">Câu hỏi phụ đã trả lời</p>
-                    {reviewedFollowUps.map((item, index) => {
-                      const micOpen = isMicOpenForFollowUp(item.answerId)
-                      const fuDraft = followUpDrafts[item.answerId] ?? item.transcript
-                      return (
-                        <div
-                          key={item.answerId}
-                          className="space-y-2 rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD] px-3.5 py-3"
-                        >
-                          <p className="text-xs font-bold text-[#1C4D8D]">
-                            Câu hỏi phụ {index + 1}
-                          </p>
-                          <p className="text-sm leading-relaxed font-semibold whitespace-pre-line text-[#0F2854]">
-                            {item.promptText?.trim() || 'Không có nội dung câu hỏi phụ.'}
-                          </p>
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <label
-                              htmlFor={`mock-transcript-fu-${item.answerId}`}
-                              className="text-xs font-bold text-[#1E3A5F]"
-                            >
-                              Câu trả lời phụ
-                            </label>
-                            {!micOpen && !isRecording && !isSendingAnswer && (
-                              <button
-                                type="button"
-                                data-space-ignore="true"
-                                onClick={() =>
-                                  setReRecordTarget({
-                                    kind: 'followUp',
-                                    answerId: item.answerId,
-                                    questionId: question.id,
-                                  })
-                                }
-                                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition hover:border-[#1C4D8D] hover:bg-[#E7F3FB]"
-                              >
-                                <Mic className="size-3.5" aria-hidden="true" />
-                                Ghi âm lại
-                              </button>
-                            )}
-                          </div>
-                          <textarea
-                            id={`mock-transcript-fu-${item.answerId}`}
-                            data-transcript-fit
-                            rows={4}
-                            value={fuDraft}
-                            data-space-ignore="true"
-                            readOnly={isVoiceOnly}
-                            aria-readonly={isVoiceOnly ? 'true' : undefined}
-                            disabled={isRecording && micOpen}
-                            onChange={(event) => {
-                              if (isVoiceOnly) return
-                              fitTranscriptTextarea(event.currentTarget)
-                              const value = event.target.value
-                              setFollowUpDrafts((current) => {
-                                const next = { ...current, [item.answerId]: value }
-                                followUpDraftsRef.current = next
-                                return next
-                              })
-                              scheduleFollowUpDraftPersist(item.answerId)
-                            }}
-                            onBlur={() => {
-                              if (isVoiceOnly) return
-                              if (draftSaveTimerRef.current !== null) {
-                                window.clearTimeout(draftSaveTimerRef.current)
-                                draftSaveTimerRef.current = null
-                              }
-                              void persistFollowUpTranscript(item.answerId).catch(
-                                (error: unknown) => {
-                                  if (getMockExamErrorStatus(error) === 410) {
-                                    void finalizeExam('timeout')
-                                    return
-                                  }
-                                  setAnswerError(
-                                    getMockExamErrorDetail(
-                                      error,
-                                      'Không thể lưu nội dung trả lời đã chỉnh sửa.',
-                                    ),
-                                  )
-                                },
-                              )
-                            }}
-                            className={cn(
-                              'min-h-[112px] w-full resize-y rounded-xl border px-4 py-3 text-[15px] leading-7 font-medium outline-none disabled:opacity-60',
-                              isVoiceOnly
-                                ? 'cursor-default border-[#9EB7D2] bg-[#f4f7fb] text-[#1E3A5F]'
-                                : 'border-[#4988C4] bg-white text-[#0F2854] focus:ring-2 focus:ring-[#4988C4]/30',
-                            )}
-                          />
-                          {micOpen && (
-                            <div className="flex flex-col items-center gap-2 pt-1">
-                              <RecordingMicButton
-                                recording={isRecording}
-                                processing={isSendingAnswer}
-                                elapsedLabel={formatClock(recordingSeconds)}
-                                level={inputLevel}
-                                spectrum={inputSpectrum}
-                                onClick={toggleRecording}
-                              />
-                              {!isSendingAnswer && (
-                                <p className="text-center text-sm font-bold text-[#0F2854]">
-                                  {isRecording ? 'Nhấn để dừng ghi âm' : 'Ghi âm lại câu trả lời phụ'}
-                                </p>
-                              )}
-                              {!isRecording && !isSendingAnswer && (
-                                <button
-                                  type="button"
-                                  data-space-ignore="true"
-                                  onClick={() => setReRecordTarget(null)}
-                                  className="text-sm font-bold text-[#1C4D8D] hover:underline"
-                                >
-                                  Hủy ghi âm lại
-                                </button>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      )
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Đang làm câu phụ: sau khi có đáp án — input + nút ghi lại gọn trên hàng tiêu đề + mic dưới câu đó */}
-            {activeFollowUp && Boolean(savedFollowUpAnswer) && (
-              <div className="flex flex-col gap-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label
-                    htmlFor="mock-transcript-active-fu"
-                    className="text-sm font-semibold text-[#0F2854]"
-                  >
-                    Câu trả lời phụ
-                  </label>
-                  {!isMicOpenForFollowUp(activeFollowUp.answerId) &&
-                    !isRecording &&
-                    !isSendingAnswer && (
-                      <button
-                        type="button"
-                        data-space-ignore="true"
-                        onClick={() =>
-                          setReRecordTarget({
-                            kind: 'followUp',
-                            answerId: activeFollowUp.answerId,
-                            questionId: question.id,
-                          })
-                        }
-                        className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition hover:border-[#1C4D8D] hover:bg-[#E7F3FB]"
-                      >
-                        <Mic className="size-3.5" aria-hidden="true" />
-                        Ghi âm lại
-                      </button>
-                    )}
-                </div>
-                <p className="text-xs leading-relaxed text-[#1E3A5F]">
-                  {isVoiceOnly ? (
-                    'Văn bản bóc băng chỉ để xem — không thể chỉnh sửa thủ công. Hãy bấm Ghi âm lại nếu cần điều chỉnh.'
-                  ) : (
-                    <>
-                      Nội dung chỉnh sửa được lưu tự động và dùng khi nộp bài.{' '}
-                      {activeBufferDeadlineMs !== null && bufferRemainingSeconds > 0
-                        ? `· Thời gian hiệu đính: còn ${bufferRemainingSeconds}s (tối đa ${configuredBufferSeconds}s).`
-                        : `· Thời gian hiệu đính: ${configuredBufferSeconds}s.`}
-                    </>
-                  )}
-                </p>
-                <textarea
-                  id="mock-transcript-active-fu"
-                  data-transcript-fit
-                  ref={transcriptAreaRef}
-                  rows={4}
-                  value={draft}
-                  data-space-ignore="true"
-                  readOnly={isVoiceOnly}
-                  aria-readonly={isVoiceOnly ? 'true' : undefined}
-                  disabled={isRecording && isMicOpenForFollowUp(activeFollowUp.answerId)}
-                  onChange={(event) => {
-                    if (isVoiceOnly) return
-                    fitTranscriptTextarea(event.currentTarget)
-                    const value = event.target.value
-                    const answerId = activeFollowUp.answerId
-                    setFollowUpDrafts((current) => {
-                      const next = { ...current, [answerId]: value }
-                      followUpDraftsRef.current = next
-                      return next
-                    })
-                    scheduleFollowUpDraftPersist(answerId)
-                  }}
-                  onBlur={() => {
-                    if (isVoiceOnly) return
-                    if (draftSaveTimerRef.current !== null) {
-                      window.clearTimeout(draftSaveTimerRef.current)
-                      draftSaveTimerRef.current = null
-                    }
-                    void persistFollowUpTranscript(activeFollowUp.answerId).catch(
-                      (error: unknown) => {
-                        if (getMockExamErrorStatus(error) === 410) {
-                          void finalizeExam('timeout')
-                          return
-                        }
-                        setAnswerError(
-                          getMockExamErrorDetail(
-                            error,
-                            'Không thể lưu nội dung trả lời đã chỉnh sửa.',
-                          ),
+                        void persistFollowUpTranscript(activeFollowUp.answerId).catch(
+                          (error: unknown) => {
+                            if (getMockExamErrorStatus(error) === 410) {
+                              void finalizeExam('timeout')
+                              return
+                            }
+                            setAnswerError(
+                              getMockExamErrorDetail(
+                                error,
+                                'Không thể lưu nội dung trả lời đã chỉnh sửa.',
+                              ),
+                            )
+                          },
                         )
-                      },
-                    )
-                  }}
-                  className={cn(
-                    'min-h-[112px] w-full resize-y rounded-2xl border px-4 py-3 text-[15px] leading-7 font-medium outline-none disabled:opacity-60',
-                    isVoiceOnly
-                      ? 'cursor-default border-[#9EB7D2] bg-[#f4f7fb] text-[#1E3A5F]'
-                      : 'border-[#4988C4] bg-white text-[#0F2854] focus:ring-2 focus:ring-[#4988C4]/30',
-                  )}
-                />
-                {isMicOpenForFollowUp(activeFollowUp.answerId) && (
-                  <div className="flex flex-col items-center gap-2 pt-1">
-                    <RecordingMicButton
-                      recording={isRecording}
-                      processing={isSendingAnswer}
-                      elapsedLabel={formatClock(recordingSeconds)}
-                      level={inputLevel}
-                      spectrum={inputSpectrum}
-                      onClick={toggleRecording}
+                      }}
+                      className={transcriptField}
                     />
-                    <p className="flex items-center justify-center gap-2 text-center text-sm font-bold text-[#0F2854]">
-                      {isSendingAnswer && !isRecording && (
-                        <LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" aria-hidden="true" />
-                      )}
-                      {isRecording
-                        ? 'Nhấn để dừng ghi âm'
-                        : isSendingAnswer
-                          ? 'Đang nhận diện câu trả lời phụ…'
-                          : 'Ghi âm lại câu trả lời phụ'}
-                    </p>
-                    {!isRecording && !isSendingAnswer && (
-                      <button
-                        type="button"
-                        data-space-ignore="true"
-                        onClick={() => setReRecordTarget(null)}
-                        className="text-sm font-bold text-[#1C4D8D] hover:underline"
-                      >
-                        Hủy ghi âm lại
-                      </button>
+                    {!isMicOpenForFollowUp(activeFollowUp.answerId) && (
+                      <TranscriptHint
+                        voiceOnly={isVoiceOnly}
+                        expired={editExpired(activeFollowUp.answerId)}
+                        remaining={activeBufferDeadlineMs === null ? null : bufferRemainingSeconds}
+                        limit={configuredBufferSeconds}
+                      />
                     )}
+                    {isMicOpenForFollowUp(activeFollowUp.answerId) && renderRecordingControls(true)}
                   </div>
                 )}
-              </div>
-            )}
 
-            {/* Lần ghi đầu (chưa có đáp án): mic dưới câu hỏi */}
-            {showFirstPassMic && (
-              <div className="flex flex-col items-center gap-2">
-                <RecordingMicButton
-                  recording={isRecording}
-                  processing={isSendingAnswer}
-                  elapsedLabel={formatClock(recordingSeconds)}
-                  level={inputLevel}
-                  spectrum={inputSpectrum}
-                  onClick={toggleRecording}
+                {/* Lần ghi đầu (chưa có đáp án): mic dưới câu hỏi */}
+                {showFirstPassMic && (
+                  <div className="flex grow flex-col justify-center">{renderRecordingControls(false)}</div>
+                )}
+
+                {segmentWarning && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold leading-relaxed text-amber-900"
+                  >
+                    <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-700" aria-hidden="true" />
+                    <span>{segmentWarning}</span>
+                  </div>
+                )}
+                <MicrophoneRecoveryBanner
+                  issue={recorderMicIssue}
+                  connectionState={recorderConnectionState}
+                  deviceLabel={recorderDeviceLabel}
+                  preserveWorkNotice
+                  onRetry={reconnectMicrophone}
                 />
-                {!isSendingAnswer && (
-                  <p className="text-center text-sm font-bold text-[#0F2854]">
-                    {isRecording ? 'Nhấn để dừng ghi âm' : 'Nhấn để bắt đầu ghi âm'}
+                {(answerError || recorderError) && (
+                  <p className="text-sm leading-relaxed text-[#b8344b]">
+                    {answerError || recorderError}
                   </p>
                 )}
-                <p className="text-center text-xs leading-relaxed text-[#1E3A5F]">
-                  Nhấn nút hoặc phím{' '}
-                  <kbd className="rounded bg-[#F4FBFD] px-1.5 py-0.5 font-bold text-[#0F2854]">
-                    Space
-                  </kbd>{' '}
-                  để bật/tắt. Dừng để xem nội dung đã ghi.
-                </p>
-              </div>
-            )}
+                {submitError && <p className="text-sm leading-relaxed text-[#9f1239]">{submitError}</p>}
 
-            {segmentWarning && (
-              <div
-                role="status"
-                aria-live="polite"
-                className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold leading-relaxed text-amber-900"
-              >
-                <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-700" aria-hidden="true" />
-                <span>{segmentWarning}</span>
               </div>
-            )}
-            <MicrophoneRecoveryBanner
-              issue={recorderMicIssue}
-              connectionState={recorderConnectionState}
-              deviceLabel={recorderDeviceLabel}
-              preserveWorkNotice
-              onRetry={reconnectMicrophone}
-            />
-            {(answerError || recorderError) && (
-              <p className="text-sm leading-relaxed text-[#b8344b]">
-                {answerError || recorderError}
-              </p>
-            )}
-            {submitError && <p className="text-sm leading-relaxed text-[#9f1239]">{submitError}</p>}
-
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            </ExamWorkspace>
+            <footer className={mockRoomStyles.footer}>
               <button
                 type="button"
                 data-space-ignore="true"
                 onClick={() => void moveToQuestion(questionIndex - 1)}
-                disabled={questionIndex <= 0 || isRecording || isSendingAnswer || secondsLeft <= 0}
-                className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-4 text-sm font-bold text-[#0F2854] shadow-[0_3px_8px_rgba(23,48,96,0.05)] enabled:hover:-translate-y-0.5 enabled:hover:border-[#4988C4] disabled:opacity-40 motion-reduce:transform-none"
+                disabled={questionIndex <= firstIndex || isRecording || isSendingAnswer || secondsLeft <= 0}
+                className={ds.outlineButton}
               >
-                <ArrowLeft className="size-4" />
+                <ChevronLeft size={16} />
                 Câu trước
               </button>
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                {activeFollowUp && !savedFollowUpAnswer && (
+              {activeFollowUp && !savedFollowUpAnswer && (
                   <button
                     type="button"
                     data-space-ignore="true"
                     onClick={() => void advanceToNextMainQuestion()}
                     disabled={isRecording || isSendingAnswer || secondsLeft <= 0}
-                    className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-4 text-sm font-bold text-[#0F2854] shadow-[0_3px_8px_rgba(23,48,96,0.05)] enabled:hover:-translate-y-0.5 enabled:hover:border-[#4988C4] disabled:opacity-40 motion-reduce:transform-none"
+                    className={ds.outlineButton}
                   >
                     Bỏ qua câu phụ
-                    <ArrowRight className="size-4" />
+                    <ChevronRight size={16} />
                   </button>
                 )}
                 {activeFollowUp && savedFollowUpAnswer && (
@@ -2924,22 +2866,22 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                     data-space-ignore="true"
                     onClick={() => void continueAfterFollowUp()}
                     disabled={isRecording || isSendingAnswer || secondsLeft <= 0}
-                    className={primaryFooterActionClass}
+                    className={ds.outlineButton}
                   >
                     {queuedFollowUp ? 'Câu phụ tiếp' : isLastQuestion ? 'Xong câu phụ' : 'Câu tiếp'}
-                    <ArrowRight className="size-4" />
+                    <ChevronRight size={16} />
                   </button>
                 )}
-                {!activeFollowUp && !isLastQuestion && !savedAnswer && (
+                {!activeFollowUp && questionIndex + 1 < endIndex && !savedAnswer && (
                   <button
                     type="button"
                     data-space-ignore="true"
                     onClick={() => void moveToQuestion(questionIndex + 1)}
                     disabled={isRecording || isSendingAnswer || secondsLeft <= 0}
-                    className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-4 text-sm font-bold text-[#0F2854] shadow-[0_3px_8px_rgba(23,48,96,0.05)] enabled:hover:-translate-y-0.5 enabled:hover:border-[#4988C4] disabled:opacity-40 motion-reduce:transform-none"
+                    className={ds.outlineButton}
                   >
                     Bỏ qua
-                    <ArrowRight className="size-4" />
+                    <ChevronRight size={16} />
                   </button>
                 )}
                 {!activeFollowUp && savedAnswer && queuedFollowUp && (
@@ -2949,48 +2891,46 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                       data-space-ignore="true"
                       onClick={() => void advanceToNextMainQuestion()}
                       disabled={isRecording || isSendingAnswer || secondsLeft <= 0}
-                      className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-4 text-sm font-bold text-[#0F2854] shadow-[0_3px_8px_rgba(23,48,96,0.05)] enabled:hover:-translate-y-0.5 enabled:hover:border-[#4988C4] disabled:opacity-40 motion-reduce:transform-none"
+                      className={ds.outlineButton}
                     >
                       Bỏ qua câu phụ
-                      <ArrowRight className="size-4" />
+                      <ChevronRight size={16} />
                     </button>
                     <button
                       type="button"
                       data-space-ignore="true"
                       onClick={() => void openQueuedFollowUp()}
                       disabled={isRecording || isSendingAnswer || secondsLeft <= 0}
-                      className={primaryFooterActionClass}
+                      className={ds.outlineButton}
                     >
                       Câu hỏi phụ
-                      <ArrowRight className="size-4" />
+                      <ChevronRight size={16} />
                     </button>
                   </>
                 )}
-                {!activeFollowUp && savedAnswer && !queuedFollowUp && !isLastQuestion && (
+                {!activeFollowUp && savedAnswer && !queuedFollowUp && questionIndex + 1 < endIndex && (
                   <button
                     type="button"
                     data-space-ignore="true"
                     onClick={() => void moveToQuestion(questionIndex + 1)}
                     disabled={isRecording || isSendingAnswer || secondsLeft <= 0}
-                    className={
-                      isSubmitPrimary ? secondaryFooterActionClass : primaryFooterActionClass
-                    }
+                    className={ds.outlineButton}
                   >
                     Câu tiếp
-                    <ArrowRight className="size-4" />
+                    <ChevronRight size={16} />
                   </button>
                 )}
                 <button
                   type="button"
                   data-space-ignore="true"
                   onClick={() => void handleSubmit()}
-                  disabled={isRecording || isSendingAnswer}
-                  className={isSubmitPrimary ? primaryFooterActionClass : secondaryFooterActionClass}
+                  disabled={isRecording || isSendingAnswer || secondsLeft <= 0}
+                  className={ds.primaryButton + ' ml-auto'}
                 >
-                  Nộp bài
+                  <Send size={16} />
+                  {beforeLastPart ? 'Chuyển phần' : 'Nộp bài'}
                 </button>
-              </div>
-            </div>
+            </footer>
           </section>
         ) : (
           <section className="flex w-full flex-1 flex-col items-center justify-center rounded-2xl border border-[#9EB7D2] bg-white px-6 py-8 text-center shadow-[0_16px_40px_rgba(31,61,105,0.06)]">
@@ -3007,8 +2947,8 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
             </button>
           </section>
         )}
-      </div>
+      </main>
       {warningDialog}
-    </div>
+    </>
   )
 }

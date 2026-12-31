@@ -66,20 +66,8 @@ public sealed class ResumeMockExamSessionQueryHandler(
 
             var nowUtc = DateTime.UtcNow;
             var baseDurationMinutes = await MockExamClockHelper.ResolveBaseDurationMinutesAsync(context, session, lockCt);
-            var mutated = false;
-
-            if (session.PausedAt is DateTime pausedAt)
-            {
-                session.ExpiresAt = MockExamClockHelper.ComputeClampedResumeExpiresAt(session, pausedAt, nowUtc, baseDurationMinutes);
-                session.PausedAt = null;
-                mutated = true;
-            }
-
             if (session.ExpiresAt <= nowUtc)
             {
-                // Hết giờ sạch sau khi kẹp trần tối đa MaxPauseExtensionMinutes (15 phút):
-                // đóng ca thi an toàn thay vì mở lại vô hạn.
-                session.PausedAt = null;
                 session.SubmittedAt ??= session.ExpiresAt;
                 var hasAnyAnswer = session.Answers.Any(a => !string.IsNullOrWhiteSpace(a.AnswerText));
                 if (hasAnyAnswer)
@@ -104,23 +92,7 @@ public sealed class ResumeMockExamSessionQueryHandler(
                 return (
                     Session: (MockExamSession?)null,
                     BaseDurationMinutes: baseDurationMinutes,
-                    Error: $"SESSION_EXPIRED: Ca thi đã hết thời gian làm bài (vượt quá giới hạn cộng bù tạm dừng tối đa {MockExamClockHelper.MaxPauseExtensionMinutes} phút).");
-            }
-
-            if (mutated)
-            {
-                try
-                {
-                    await context.SaveChangesAsync(lockCt);
-                }
-                catch (DbUpdateConcurrencyException)
-                {
-                    await context.MockExamSessions.Entry(session).ReloadAsync(lockCt);
-                    if (session.PausedAt != null || !string.Equals(session.Status, "in_progress", StringComparison.OrdinalIgnoreCase))
-                    {
-                        return (Session: (MockExamSession?)null, BaseDurationMinutes: baseDurationMinutes, Error: "CONFLICT: Trạng thái ca thi đã thay đổi. Vui lòng thử lại.");
-                    }
-                }
+                Error: "SESSION_EXPIRED: Ca thi đã hết thời gian làm bài.");
             }
 
             return (Session: (MockExamSession?)session, BaseDurationMinutes: baseDurationMinutes, Error: (string?)null);
@@ -159,6 +131,7 @@ public sealed class ResumeMockExamSessionQueryHandler(
                 cancellationToken)
             : null;
 
+        MockSectionClock.Attach(session, sectionDtos);
         var answeredDtos = orderedAnswers
             .Where(a =>
                 !string.IsNullOrWhiteSpace(a.AnswerText)
@@ -230,11 +203,13 @@ public sealed class ResumeMockExamSessionQueryHandler(
                         sampleAnswer: parentMain?.Question?.SampleAnswer,
                         studentTranscript: latestAnsweredInThread,
                         originalAnswerTranscript: parentMain?.AnswerText,
-                        previousFollowUpPrompts: previousPrompts);
+                        previousFollowUpPrompts: previousPrompts,
+                        academicProgramCode: course?.AcademicProgram?.Code);
 
                 if (string.IsNullOrWhiteSpace(resolvedPrompt))
                 {
-                    var isEnglishCourse = FollowUpPromptBuilder.IsEnglishCourse(course?.Code, criteriaNames);
+                    var isEnglishCourse = SpeechCourseLanguage.UsesEnglishStt(course?.AcademicProgram?.Code)
+                        || FollowUpPromptBuilder.IsEnglishCourse(course?.Code, criteriaNames);
                     resolvedPrompt = isEnglishCourse
                         ? "Could you elaborate further and provide a concrete real-life example to support your answer?"
                         : "Hãy làm rõ hơn luận điểm kỹ thuật và ví dụ thực tế liên quan đến câu trả lời của bạn.";
@@ -289,7 +264,6 @@ public sealed class ResumeMockExamSessionQueryHandler(
 
         var usedQuota = quota?.UsedCount ?? 0;
         var remainingQuota = Math.Max(0, maxDailyQuota - usedQuota);
-        // Bảo toàn thời lượng gốc của đề thi, không phình sai do cộng dồn nhiều lần tạm dừng (pause/resume).
         var durationMinutes = lockedOutcome.BaseDurationMinutes;
         var serverNowUtc = DateTime.UtcNow;
         var remainingSeconds = Math.Max(0, (int)Math.Ceiling((session.ExpiresAt - serverNowUtc).TotalSeconds));
@@ -315,7 +289,8 @@ public sealed class ResumeMockExamSessionQueryHandler(
             RemainingSeconds: remainingSeconds,
             EnglishStt: SpeechCourseLanguage.UsesEnglishStt(course?.AcademicProgram?.Code, course?.Code),
             ExamInputMode: CourseLearningPolicyHelper.NormalizeExamInputMode(course?.ExamInputMode),
-            Sections: sectionDtos
+            Sections: sectionDtos,
+            OralParts: isTwoTier ? null : MockSectionClock.OralParts(session)
         );
 
         return Result<ResumeMockExamResponse>.Success(response);

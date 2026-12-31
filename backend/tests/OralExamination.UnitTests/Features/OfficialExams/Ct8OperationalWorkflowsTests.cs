@@ -62,7 +62,7 @@ public sealed class Ct8OperationalWorkflowsTests
         var lecturer = new User { Id = Guid.NewGuid(), Email = $"gv-{Guid.NewGuid():N}@fpt.edu.vn", FullName = "Giám khảo", Role = UserRole.Lecturer, IsActive = true };
         var proctor = new User { Id = Guid.NewGuid(), Email = $"gt-{Guid.NewGuid():N}@fpt.edu.vn", FullName = "Giám thị", Role = UserRole.Proctor, IsActive = true };
         var program = new AcademicProgram { Id = Guid.NewGuid(), Code = programCode, Name = $"Ngành {programCode}", DepartmentHeadUserId = deptHead.Id, IsActive = true };
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = courseCode, Name = $"Môn {courseCode}", SemesterId = semester.Id, AcademicProgramId = program.Id, DepartmentHeadUserId = deptHead.Id, IsActive = true };
         var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = deptHead.Id, Name = "BP", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 30, IsActive = true };
         var session = new OfficialExamSession

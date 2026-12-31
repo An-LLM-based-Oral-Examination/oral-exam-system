@@ -287,90 +287,30 @@ public class AdversarialMF03EdgeCaseTests
 
     #region 2. MODEL ANSWER BOUNDARY TESTS (49, 50 CHARS, UNICODE WHITESPACE)
 
-    [Fact(DisplayName = "ADV-06: Model Answer đúng 49 ký tự PHẢI bị Validator từ chối")]
-    public void Validator_Should_Reject_Model_Answer_With_Exactly_49_Chars()
+    [Theory]
+    [InlineData("A", true)]
+    [InlineData(" A ", true)]
+    [InlineData("\u3000A\u3000", true)]
+    [InlineData("\u3000", false)]
+    public void Validator_Checks_Trimmed_Model_Answer(string answer, bool valid)
     {
-        string ans49 = new string('M', 49);
         var criteria = new List<RubricCriterionDraftDto>
         {
             new("Tiêu chí 1", 5.00m, 50m, "understand", "Mô tả 1", 1),
             new("Tiêu chí 2", 5.00m, 50m, "apply", "Mô tả 2", 2)
         };
 
-        var command = BuildCreateCommand(Guid.NewGuid(), Guid.NewGuid(), ans49, criteria);
-
+        var command = BuildCreateCommand(Guid.NewGuid(), Guid.NewGuid(), answer, criteria);
         var result = _createValidator.Validate(command);
-
-        result.IsValid.Should().BeFalse();
-        result.Errors.Should().Contain(e => e.PropertyName == nameof(CreateDraftQuestionCommand.SampleAnswer) &&
-                                            e.ErrorMessage.Contains("50 ký tự trở lên"));
-    }
-
-    [Fact(DisplayName = "ADV-07: Model Answer đúng 50 ký tự PHẢI được Validator chấp thuận")]
-    public void Validator_Should_Accept_Model_Answer_With_Exactly_50_Chars()
-    {
-        string ans50 = new string('M', 50);
-        var criteria = new List<RubricCriterionDraftDto>
-        {
-            new("Tiêu chí 1", 5.00m, 50m, "understand", "Mô tả 1", 1),
-            new("Tiêu chí 2", 5.00m, 50m, "apply", "Mô tả 2", 2)
-        };
-
-        var command = BuildCreateCommand(Guid.NewGuid(), Guid.NewGuid(), ans50, criteria);
-
-        var result = _createValidator.Validate(command);
-
-        result.IsValid.Should().BeTrue();
-    }
-
-    [Fact(DisplayName = "ADV-08: Model Answer dài 50 ký tự nhưng có 2 khoảng trắng đầu/cuối (48 ký tự thực) PHẢI bị từ chối")]
-    public void Validator_Should_Reject_Model_Answer_When_Length_Is_50_But_Trimmed_Length_Is_48()
-    {
-        // 1 khoảng trắng đầu + 48 ký tự + 1 khoảng trắng cuối = tổng độ dài chuỗi 50, nhưng Trim() ra 48
-        string paddedAnswer = " " + new string('M', 48) + " ";
-        paddedAnswer.Length.Should().Be(50);
-
-        var criteria = new List<RubricCriterionDraftDto>
-        {
-            new("Tiêu chí 1", 5.00m, 50m, "understand", "Mô tả 1", 1),
-            new("Tiêu chí 2", 5.00m, 50m, "apply", "Mô tả 2", 2)
-        };
-
-        var command = BuildCreateCommand(Guid.NewGuid(), Guid.NewGuid(), paddedAnswer, criteria);
-
-        var result = _createValidator.Validate(command);
-
-        result.IsValid.Should().BeFalse();
-        result.Errors.Should().Contain(e => e.PropertyName == nameof(CreateDraftQuestionCommand.SampleAnswer) &&
-                                            e.ErrorMessage.Contains("50 ký tự trở lên"));
-    }
-
-    [Fact(DisplayName = "ADV-09: Model Answer chứa khoảng trắng Unicode (Fullwidth/Ideographic Space) Trim ra < 50 ký tự PHẢI bị từ chối")]
-    public void Validator_Should_Reject_Model_Answer_With_Unicode_Ideographic_Whitespace_Padded()
-    {
-        // \u3000 là Ideographic Space (khoảng trắng toàn phần kiểu Á Đông)
-        string unicodePadded = "\u3000" + new string('U', 48) + "\u3000";
-
-        var criteria = new List<RubricCriterionDraftDto>
-        {
-            new("Tiêu chí 1", 5.00m, 50m, "understand", "Mô tả 1", 1),
-            new("Tiêu chí 2", 5.00m, 50m, "apply", "Mô tả 2", 2)
-        };
-
-        var command = BuildCreateCommand(Guid.NewGuid(), Guid.NewGuid(), unicodePadded, criteria);
-
-        var result = _createValidator.Validate(command);
-
-        result.IsValid.Should().BeFalse();
-        result.Errors.Should().Contain(e => e.PropertyName == nameof(CreateDraftQuestionCommand.SampleAnswer));
+        result.IsValid.Should().Be(valid);
     }
 
     #endregion
 
     #region 3. BATCH SUBMIT ATOMIC INTEGRITY (TOÀN BỘ MẺ PHẢI BỊ TỪ CHỐI NẾU CÓ 1 CÂU LỖI)
 
-    [Fact(DisplayName = "ADV-10: Batch Submit chứa 3 câu hỏi (2 câu hợp lệ, 1 câu lỗi Model Answer 40 ký tự) PHẢI bị từ chối toàn bộ mẻ và KHÔNG câu nào được đổi trạng thái")]
-    public async Task BatchSubmit_Should_Reject_Entire_Batch_Atomically_When_One_Question_Has_Short_Answer()
+    [Fact(DisplayName = "ADV-10: Batch Submit chứa 3 câu hỏi (2 câu hợp lệ, 1 câu lỗi Model Answer trống) PHẢI bị từ chối toàn bộ mẻ và KHÔNG câu nào được đổi trạng thái")]
+    public async Task BatchSubmit_Should_Reject_Entire_Batch_Atomically_When_One_Question_Has_Blank_Answer()
     {
         using var context = CreateDbContext();
         var (lecturer, _, course) = await SeedEntitiesAsync(context);
@@ -378,7 +318,7 @@ public class AdversarialMF03EdgeCaseTests
 
         // Tạo 3 câu hỏi: Q1 hợp lệ, Q2 câu trả lời 40 ký tự, Q3 hợp lệ
         var q1 = CreateExamQuestionInDb(course.Id, lecturer.Id, "Câu 1", new string('A', 60), 10.00m);
-        var q2 = CreateExamQuestionInDb(course.Id, lecturer.Id, "Câu 2 (Lỗi)", new string('B', 40), 10.00m);
+        var q2 = CreateExamQuestionInDb(course.Id, lecturer.Id, "Câu 2 (Lỗi)", "   ", 10.00m);
         var q3 = CreateExamQuestionInDb(course.Id, lecturer.Id, "Câu 3", new string('C', 70), 10.00m);
 
         context.ExamQuestions.AddRange(q1, q2, q3);
@@ -396,7 +336,7 @@ public class AdversarialMF03EdgeCaseTests
         // Bắt buộc thất bại
         result.IsSuccess.Should().BeFalse();
         result.Error.Should().Contain("Câu 2 (Lỗi)");
-        result.Error.Should().Contain("ngắn hơn 50 ký tự");
+        result.Error.Should().Contain("thiếu câu trả lời mẫu");
 
         // KIỂM CHỨNG TÍNH NGUYÊN TỬ (ATOMICITY): Cả Q1, Q2, Q3 PHẢI VẪN LÀ DRAFT
         var reloadedQuestions = await context.ExamQuestions

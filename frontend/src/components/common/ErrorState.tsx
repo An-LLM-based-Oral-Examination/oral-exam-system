@@ -1,41 +1,50 @@
-import { AlertCircle, RefreshCw } from 'lucide-react'
+import { EmptyState } from './EmptyState'
+import { useSectionRetry } from './usePageRefresh'
+import { CircleAlert, RefreshCw } from 'lucide-react'
 import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
 
 interface ErrorStateProps {
   title?: string
-  description?: string
+  disabled?: boolean
   onRetry: () => void
+  hasRefresh?: boolean
   compact?: boolean
   className?: string
 }
 
 export function ErrorState({
   title = 'Không tải được dữ liệu',
-  description,
+  disabled,
   onRetry,
+  hasRefresh,
   compact,
   className,
 }: ErrorStateProps) {
+  const { element, local } = useSectionRetry(onRetry, disabled, hasRefresh)
   return (
-    <div
-      className={cn(
-        'flex flex-col items-center rounded-2xl border border-[#F3C2C8] bg-[#FFF7F8] px-5 text-center',
-        compact ? 'py-4' : 'py-6',
-        className,
-      )}
-    >
-      <AlertCircle className="size-7 text-[#C2415B]" aria-hidden="true" />
-      <div role="alert" className="mt-2 max-w-md wrap-anywhere">
-        <h3 className="text-base font-bold text-[#0F2854]">{title}</h3>
-        {description && description !== title && (
-          <p className="mt-1 text-sm text-[#49698C]">{description}</p>
+    <div ref={element} className={className} role={local ? 'alert' : undefined}>
+      <EmptyState
+        compact={compact}
+        icon={CircleAlert}
+        className="border-solid border-[#FFB8C1] bg-[#FFF7F8] [&>svg]:size-8 [&>svg]:text-[#D43855]"
+        title={local ? title : 'Chưa thể hiển thị dữ liệu'}
+        action={local && (
+          <button type="button" className={cn(ds.outlineButton, ds.listRowAction)} disabled={disabled} onClick={onRetry}>
+            <RefreshCw className="size-3.5" aria-hidden="true" />
+            Thử lại
+          </button>
         )}
-      </div>
-      <button type="button" className={cn(ds.outlineButton, ds.listRowAction, 'mt-3')} onClick={onRetry}>
-        <RefreshCw className="size-3.5" aria-hidden="true" />
-        Thử lại
-      </button>
+      />
     </div>
+  )
+}
+
+export function SectionLoadError({ heading, ...props }: ErrorStateProps & { heading: string }) {
+  return (
+    <section aria-label={heading} className={ds.section}>
+      <h2 className={cn(ds.sectionTitle, 'px-5 pt-4')}>{heading}</h2>
+      <ErrorState {...props} compact className="m-4" />
+    </section>
   )
 }

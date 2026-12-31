@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Models;
 using System;
 using System.Collections.Generic;
@@ -74,7 +75,7 @@ public class InClassShiftsController(
             request.SelectedQuestionIds, request.TotalQuestionsPerStudent, request.HasFollowUp,
             request.MaxFollowUpQuestions, request.IsAutoPublishGrades, request.ExamDurationMinutes,
             request.SelectedDifficulties, request.SelectedCloIds, request.Sections,
-            request.TypeAllocations), cancellationToken);
+            request.TypeAllocations, request.Blueprint), cancellationToken);
         return result.IsSuccess ? NoContent() : ShiftMutationProblem.Create(result.Error);
     }
 
@@ -91,6 +92,27 @@ public class InClassShiftsController(
         if (actorId == Guid.Empty) return Unauthorized();
         var result = await sender.Send(new DeleteInClassShiftCommand(actorId, id), cancellationToken);
         return result.IsSuccess ? NoContent() : ShiftMutationProblem.Create(result.Error);
+    }
+
+    [HttpGet("/api/v1/cloze-audio/{kind}/{answerId:guid}")]
+    [Authorize(Roles = "student,lecturer")]
+    public async Task<IActionResult> GetClozeAudio(string kind, Guid answerId,
+        [FromServices] OralExamination.Application.Common.Interfaces.IApplicationDbContext db, CancellationToken ct)
+    {
+        var user = GetAuthenticatedUserId();
+        if (user == Guid.Empty) return Unauthorized();
+        var bytes = kind switch
+        {
+            "mock" => await db.MockExamAnswers.Where(a => a.Id == answerId && a.Session.StudentId == user)
+                .Select(a => a.ClozeAudio).FirstOrDefaultAsync(ct),
+            "class" => await db.InClassExamSubmissions.Where(a => a.Id == answerId &&
+                (a.StudentId == user || a.Shift.LecturerId == user)).Select(a => a.ClozeAudio).FirstOrDefaultAsync(ct),
+            _ => null
+        };
+        if (bytes is null) return NotFound();
+        Response.Headers.CacheControl = "private, no-store";
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        return File(bytes, "audio/" + OralExamination.Application.Common.WebCloze.FileName(bytes).Split('.')[1]);
     }
 
     private Guid GetAuthenticatedUserId()
@@ -354,7 +376,7 @@ public class InClassShiftsController(
             request.SelectedDifficulties,
             request.SelectedCloIds,
             request.Sections,
-            request.TypeAllocations
+            request.TypeAllocations, request.Blueprint ?? []
         );
 
         var result = await sender.Send(command, cancellationToken);
@@ -728,6 +750,34 @@ public class InClassShiftsController(
         }
 
         securityMonitor?.ClearParticipantHold(id, studentId);
+        return Ok(result.Value);
+    }
+
+    public sealed record SuspendRequest(string Reason);
+
+    [HttpPost("{id:guid}/participants/{studentId:guid}/suspend")]
+    [HttpPost("/api/v1/lecturer/in-class-shifts/{id:guid}/participants/{studentId:guid}/suspend")]
+    [Authorize(Roles = "lecturer")]
+    public async Task<IActionResult> SuspendParticipant(Guid id, Guid studentId,
+        [FromBody] SuspendRequest body, CancellationToken cancellationToken)
+    {
+        var actor = GetAuthenticatedUserId();
+        if (actor == Guid.Empty) return Unauthorized();
+        var result = await sender.Send(new MarkInClassParticipantAbsentCommand(
+            actor, id, studentId, Suspend: true, Reason: body.Reason), cancellationToken);
+        if (!result.IsSuccess) return MapShiftFailure(result.Error);
+        if (inClassHubContext is not null)
+        {
+            try
+            {
+                await inClassHubContext.Clients.Group(InClassShiftHub.StudentGroupName(id, studentId))
+                    .InClassParticipantSuspended(new { shiftId = id });
+            }
+            catch (Exception)
+            {
+                // The persisted status is authoritative. Clients also check it on reconnect.
+            }
+        }
         return Ok(result.Value);
     }
 
@@ -1160,9 +1210,19 @@ public class InClassShiftsController(
         return Ok(result.Value);
     }
 
-    /// <summary>
-    /// Sinh viên nộp bài làm transcript vấn đáp, đẩy vào hàng đợi chấm tự động.
-    /// </summary>
+    [HttpPut("/api/v1/student/in-class-shifts/{id:guid}/writing-drafts/{questionId:guid}")]
+    [Authorize(Roles = "student")]
+    public async Task<IActionResult> SaveWritingDraft(Guid id, Guid questionId,
+        [FromBody] WritingDraftRequest request, CancellationToken cancellationToken)
+    {
+        var studentId = GetAuthenticatedUserId();
+        if (studentId == Guid.Empty) return Unauthorized();
+        var result = await sender.Send(new SubmitInClassShiftAnswerCommand(
+            studentId, id, questionId, request.Text ?? string.Empty, InputModality: "TEXT", SaveWritingDraft: true), cancellationToken);
+        if (!result.IsSuccess) return MapShiftFailure(result.Error);
+        return NoContent();
+    }
+
     [HttpPost("{id}/submit-answer")]
     [HttpPost("/api/v1/student/in-class-shifts/{id}/submit-answer")]
     [Authorize(Roles = "student")]
@@ -1194,7 +1254,8 @@ public class InClassShiftsController(
             request.ParentSubmissionId,
             request.FollowUpIndex ?? 0,
             request.QuestionItemId,
-            request.InputModality
+            request.InputModality,
+            request.ClozeAudio
         );
 
         var result = await sender.Send(command, cancellationToken);
@@ -1318,6 +1379,15 @@ public class InClassShiftsController(
 
         return Ok(orderedSubmissions);
     }
+    [Authorize(Roles = "student")]
+    [HttpPost("/api/v1/student/in-class-shifts/{id:guid}/parts/{number:int}/advance")]
+    public async Task<IActionResult> AdvancePart(Guid id, int number, CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(new OralExamination.Application.Features.AdvanceExamPart(
+            id, GetAuthenticatedUserId(), number, true), cancellationToken);
+        return result.IsSuccess ? Ok(new { remainingSeconds = result.Value })
+            : Problem(statusCode: 409, detail: result.Error);
+    }
 }
 
 public sealed record CreateInClassShiftRequest(
@@ -1336,7 +1406,7 @@ public sealed record CreateInClassShiftRequest(
     IReadOnlyList<string>? SelectedDifficulties = null,
     IReadOnlyList<Guid>? SelectedCloIds = null,
     IReadOnlyList<ResultSectionInput>? Sections = null,
-    IReadOnlyList<InClassShiftTypeAllocationInput>? TypeAllocations = null
+    IReadOnlyList<InClassShiftTypeAllocationInput>? TypeAllocations = null, IReadOnlyList<ClassPart>? Blueprint = null
 );
 
 public sealed record EnterInClassShiftRequest(string OtpCode, string? DeviceId = null);
@@ -1359,7 +1429,9 @@ public sealed record UpdateInClassShiftRequest(
     bool IsAutoPublishGrades = false, int ExamDurationMinutes = 20,
     IReadOnlyList<string>? SelectedDifficulties = null, IReadOnlyList<Guid>? SelectedCloIds = null,
     IReadOnlyList<ResultSectionInput>? Sections = null,
-    IReadOnlyList<InClassShiftTypeAllocationInput>? TypeAllocations = null);
+    IReadOnlyList<InClassShiftTypeAllocationInput>? TypeAllocations = null, IReadOnlyList<ClassPart>? Blueprint = null);
+
+public sealed record WritingDraftRequest(string? Text);
 
 public sealed record SubmitInClassAnswerRequest(
     Guid QuestionId,
@@ -1369,7 +1441,8 @@ public sealed record SubmitInClassAnswerRequest(
     int? FollowUpIndex = 0,
     string? Transcript = null,
     Guid? QuestionItemId = null,
-    string? InputModality = null
+    string? InputModality = null,
+    byte[]? ClozeAudio = null
 );
 
 public sealed record AdjustSubmissionScoreRequest(
@@ -1386,4 +1459,5 @@ public sealed record AdjustSubmissionScoreRequest(
         : !string.IsNullOrWhiteSpace(OverrideReason)
             ? OverrideReason
             : LecturerComment;
+
 }

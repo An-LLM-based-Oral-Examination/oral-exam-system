@@ -1,19 +1,10 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { ReviewContext } from '@/components/question/ReviewContext'
 import { ExamPrompt } from '@/components/question/ExamPrompt'
 import { drawerButtons } from '@/design/drawerButtons'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import {
-  FileAudio2,
-  FileText,
-  LoaderCircle,
-  MessageSquareQuote,
-  Play,
-  RefreshCw,
-  ShieldCheck,
-  Sparkles,
-  X,
-} from 'lucide-react'
+import { FileAudio2, FileText, LoaderCircle, MessageSquareQuote, Play, ShieldCheck, Sparkles, X } from 'lucide-react'
 import { appealsService } from '@/services/appeals.service'
 import type {
   AuditEvidenceItem,
@@ -471,19 +462,7 @@ export function AppealRegradeEvidenceDrawer({
               <span>Đang tải bản ghi âm, nội dung chuyển giọng nói và nhận xét AI…</span>
             </div>
           ) : error ? (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-4 py-3 text-xs font-semibold text-[#a43d4b]"
-            >
-              <span>{error}</span>
-              <button
-                type="button"
-                onClick={() => void loadEvidence()}
-                className={drawerButtons.secondary}
-              >
-                <RefreshCw className="size-3.5" /> Thử lại
-              </button>
-            </div>
+            <ErrorState title={error} onRetry={() => void loadEvidence()} />
           ) : evidence ? (
             <>
               <div className="grid gap-3 sm:grid-cols-3">

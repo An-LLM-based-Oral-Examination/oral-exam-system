@@ -26,7 +26,7 @@ public static class InClassShiftLifecycle
     }
 
     public static DateTime GetPersonalExamEndsAt(InClassShiftParticipant participant, InClassExamShift shift) =>
-        GetPersonalExamEndsAt(participant.JoinedAt, shift.ExamDurationMinutes, shift.EndTime);
+        GetPersonalExamEndsAt(participant.PartClockStart ?? participant.JoinedAt, shift.ExamDurationMinutes, shift.EndTime);
 
     public static DateTime GetPersonalExamEndsAt(
         DateTime joinedAt,

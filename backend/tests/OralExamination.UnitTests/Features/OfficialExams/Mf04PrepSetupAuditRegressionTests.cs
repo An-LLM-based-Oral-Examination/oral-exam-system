@@ -204,7 +204,7 @@ public sealed class Mf04PrepSetupAuditRegressionTests
         await using var db = CreateDb();
         var head = new User { Email = "head-a3@fpt.edu.vn", FullName = "TBM A3", Role = UserRole.DepartmentHead, IsActive = true };
         var lecturer = new User { Email = "lec-a3@fpt.edu.vn", FullName = "GV A3", Role = UserRole.Lecturer, IsActive = true };
-        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Code = "PRN231", Name = "API", SemesterId = semester.Id, DepartmentHeadUserId = head.Id, IsActive = true };
         var v1 = new ExamStructure { CourseId = course.Id, CreatedBy = head.Id, Name = "BP v1", Version = 1, StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 30, IsActive = false };
         var v2 = new ExamStructure { CourseId = course.Id, CreatedBy = head.Id, Name = "BP v2", Version = 2, StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 30, IsActive = true, ParentStructureId = v1.Id };
@@ -619,7 +619,7 @@ public sealed class Mf04PrepSetupAuditRegressionTests
         await using var db = CreateDb();
         var officer = new User { Email = "eo-a9@fpt.edu.vn", FullName = "EO A9", Role = UserRole.ExaminationOfficer, IsActive = true };
         var student = new User { Email = "sv-a9@fpt.edu.vn", FullName = "SV A9", StudentCode = "SE189001", Role = UserRole.Student, IsActive = true };
-        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Code = "PRN231", Name = "API", SemesterId = semester.Id, IsActive = true };
         var inProgressSession = new OfficialExamSession { CourseId = course.Id, SemesterId = semester.Id, Title = "InProg", ExamDate = new(2026, 11, 1), Status = "in_progress" };
         var terminalStatuses = new[] { "concluded", "completed", "cancelled", "grading", "auditing" };

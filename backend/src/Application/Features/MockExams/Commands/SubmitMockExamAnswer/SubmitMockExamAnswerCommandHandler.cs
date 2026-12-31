@@ -1,3 +1,5 @@
+using System.IO;
+using OralExamination.Application.Common;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -53,6 +55,7 @@ public sealed class SubmitMockExamAnswerCommandHandler
         CancellationToken cancellationToken)
     {
         // Pha 1 (Ngoài khóa DB): Nạp bản chụp AsNoTracking để xác thực ban đầu và thực thi STT/AI (tránh giữ lock PostgreSQL khi gọi mạng).
+        var receivedAt = DateTime.UtcNow;
         var sessionSnapshot = await _context.MockExamSessions
             .AsNoTracking()
             .Include(s => s.Course)
@@ -77,12 +80,6 @@ public sealed class SubmitMockExamAnswerCommandHandler
         {
             return Result<SubmitMockExamAnswerResponse>.Failure(
                 "CONFLICT: Ca thi đã kết thúc hoặc đã nộp bài, không thể ghi nhận thêm câu trả lời.");
-        }
-
-        if (sessionSnapshot.PausedAt.HasValue)
-        {
-            return Result<SubmitMockExamAnswerResponse>.Failure(
-                "CONFLICT: Ca thi đang tạm dừng, vui lòng tiếp tục (resume) trước khi nộp câu trả lời.");
         }
 
         var now = DateTime.UtcNow;
@@ -142,6 +139,8 @@ public sealed class SubmitMockExamAnswerCommandHandler
                 "UNPROCESSABLE: INVALID_QUESTION_ITEM: Câu hỏi ngữ liệu nhiều ý (STIMULUS_MULTI_ORAL) bắt buộc chỉ định questionItemId hợp lệ.");
         }
 
+        if (isCloze && normalizedRequestedModality == "TEXT")
+            return Result<SubmitMockExamAnswerResponse>.Failure("VOICE_ONLY_MODE: Hãy ghi âm từng từ.");
         var answerSnapshot = ResolveTargetAnswer(sessionSnapshot, request.QuestionId, request.QuestionItemId, request.AnswerId);
         if (answerSnapshot == null)
         {
@@ -149,6 +148,14 @@ public sealed class SubmitMockExamAnswerCommandHandler
         }
 
         // Kiểm tra xem câu này đã từng được trả lời trước đó chưa
+        if (!answerSnapshot.IsFollowUp && sessionSnapshot.Answers.Any(a =>
+                a.IsFollowUp && a.ParentAnswerId == answerSnapshot.Id && !string.IsNullOrWhiteSpace(a.AnswerText)))
+            return Result<SubmitMockExamAnswerResponse>.Failure(
+                "CONFLICT: Đã trả lời câu phụ nên không thể thay đổi câu trả lời chính.");
+
+        if (MockSectionClock.Validate(sessionSnapshot, answerSnapshot, receivedAt, request.SectionAutoSave) is { } partError)
+            return Result<SubmitMockExamAnswerResponse>.Failure(partError);
+
         var wasAlreadyAnswered =
             string.Equals(answerSnapshot.Status, "answered", StringComparison.OrdinalIgnoreCase)
             && !string.IsNullOrWhiteSpace(answerSnapshot.AnswerText);
@@ -189,6 +196,18 @@ public sealed class SubmitMockExamAnswerCommandHandler
             {
                 return Result<SubmitMockExamAnswerResponse>.Failure(
                     "VOICE_ONLY_MODE: Môn học này chỉ cho phép trả lời trực tiếp bằng giọng nói, không cho phép nhập văn bản (TEXT).");
+            }
+
+            if (isCloze && answerSnapshot.QuestionItemId.HasValue)
+            {
+                if (request.AudioStream is null || request.QuestionItemId != answerSnapshot.QuestionItemId)
+                    return Result<SubmitMockExamAnswerResponse>.Failure("VALIDATION: Cần bản ghi âm riêng cho từng từ.");
+                using var recording = new MemoryStream();
+                await request.AudioStream!.CopyToAsync(recording, cancellationToken);
+                answerSnapshot.ClozeAudio = recording.ToArray();
+                if (!WebCloze.Valid(answerSnapshot.ClozeAudio))
+                    return Result<SubmitMockExamAnswerResponse>.Failure("VALIDATION: Bản ghi từ không hợp lệ hoặc quá lớn.");
+                request = request with { AudioStream = new MemoryStream(answerSnapshot.ClozeAudio), DirectTranscript = null };
             }
 
             var transcriptResult = await ResolveTranscriptAsync(
@@ -238,11 +257,12 @@ public sealed class SubmitMockExamAnswerCommandHandler
         }
 
         // Pha 2 (Trong khóa tuần tự PostgreSQL): Nạp lại tươi trạng thái phiên & ghi kết quả nguyên tử,
-        // đảm bảo câu trả lời chạy STT/AI chậm tuyệt đối không ghi đè vào ca thi đã submitted/graded/paused.
+        // đảm bảo câu trả lời chạy STT/AI chậm tuyệt đối không ghi đè vào ca thi đã submitted/graded.
         return await _context.ExecuteMockExamGradingAsync(request.SessionId, async lockCt =>
         {
             var freshSession = await _context.MockExamSessions
                 .Include(s => s.Course)
+                    .ThenInclude(c => c.AcademicProgram)
                 .Include(s => s.Answers)
                     .ThenInclude(a => a.AiEvaluations)
                         .ThenInclude(e => e.Details)
@@ -265,17 +285,12 @@ public sealed class SubmitMockExamAnswerCommandHandler
                     "CONFLICT: Ca thi đã kết thúc hoặc đã nộp bài, không thể ghi nhận thêm câu trả lời.");
             }
 
-            if (freshSession.PausedAt.HasValue)
-            {
-                return Result<SubmitMockExamAnswerResponse>.Failure(
-                    "CONFLICT: Ca thi đang tạm dừng, vui lòng tiếp tục (resume) trước khi nộp câu trả lời.");
-            }
-
             var freshBaseDurationMinutes = await MockExamClockHelper.ResolveBaseDurationMinutesAsync(
                 _context,
                 freshSession,
                 lockCt);
-            if (MockExamClockHelper.IsSessionExpired(freshSession, DateTime.UtcNow, freshBaseDurationMinutes, graceSeconds: 10))
+            var checkTime = MockSectionClock.DurationMinutes(freshSession) > 0 ? receivedAt : DateTime.UtcNow;
+            if (MockExamClockHelper.IsSessionExpired(freshSession, checkTime, freshBaseDurationMinutes, graceSeconds: 10))
             {
                 return Result<SubmitMockExamAnswerResponse>.Failure("SESSION_EXPIRED: Ca thi đã hết thời gian làm bài.");
             }
@@ -292,9 +307,39 @@ public sealed class SubmitMockExamAnswerCommandHandler
                 return Result<SubmitMockExamAnswerResponse>.Failure("VALIDATION: Câu hỏi không thuộc đề thi này.");
             }
 
+            if (!freshAnswer.IsFollowUp && freshSession.Answers.Any(a =>
+                    a.IsFollowUp && a.ParentAnswerId == freshAnswer.Id && !string.IsNullOrWhiteSpace(a.AnswerText)))
+                return Result<SubmitMockExamAnswerResponse>.Failure(
+                    "CONFLICT: Đã trả lời câu phụ nên không thể thay đổi câu trả lời chính.");
+
+            if (MockSectionClock.Validate(freshSession, freshAnswer, receivedAt, request.SectionAutoSave) is { } freshPartError)
+                return Result<SubmitMockExamAnswerResponse>.Failure(freshPartError);
+
             var freshWasAlreadyAnswered =
                 string.Equals(freshAnswer.Status, "answered", StringComparison.OrdinalIgnoreCase)
                 && !string.IsNullOrWhiteSpace(freshAnswer.AnswerText);
+
+            if (freshWasAlreadyAnswered && freshAnswer.QuestionItemId.HasValue && freshAnswer.ClozeAudio is { } original)
+            {
+                if (answerSnapshot.ClozeAudio is null || !original.SequenceEqual(answerSnapshot.ClozeAudio))
+                    return Result<SubmitMockExamAnswerResponse>.Failure("CONFLICT: Ô này đã được xác nhận.");
+                return Result<SubmitMockExamAnswerResponse>.Success(new SubmitMockExamAnswerResponse(
+                    AnswerId: freshAnswer.Id,
+                    QuestionId: freshAnswer.QuestionId,
+                    Transcript: freshAnswer.AnswerText ?? string.Empty,
+                    Status: freshAnswer.Status,
+                    AnsweredAt: freshAnswer.AnsweredAt,
+                    IsFollowUp: freshAnswer.IsFollowUp,
+                    ParentAnswerId: freshAnswer.ParentAnswerId,
+                    NeedsFollowUp: false,
+                    FollowUpPrompt: null,
+                    FollowUpAnswerId: null,
+                    FollowUpIndex: 0,
+                    MaxFollowUps: GetMaxFollowUps(freshSession),
+                    QuestionItemId: freshAnswer.QuestionItemId,
+                    InputModality: freshAnswer.InputModality
+                ));
+            }
 
             if (followUpPlan?.GeneratedCachedEvaluation is { } cachedEval)
             {
@@ -321,6 +366,7 @@ public sealed class SubmitMockExamAnswerCommandHandler
                 freshAnswer.InitialVoiceTranscript = resolvedInitialVoiceTranscript;
             }
 
+            freshAnswer.ClozeAudio = answerSnapshot.ClozeAudio;
             freshAnswer.AnswerText = resolvedTranscript;
             freshAnswer.InputModality = resolvedModality;
             freshAnswer.TimeTakenSeconds = request.TimeTakenSeconds;
@@ -543,7 +589,8 @@ public sealed class SubmitMockExamAnswerCommandHandler
                     fileName,
                     vocabularyHint: sttHint,
                     cancellationToken);
-                transcript = detailed?.Text ?? string.Empty;
+                transcript = targetAnswer.ClozeAudio is not null && !string.IsNullOrWhiteSpace(detailed?.RawText)
+                    ? detailed.RawText : detailed?.Text ?? string.Empty;
                 serverConfidence = detailed?.ConfidenceScore;
 
                 if (detailed is null && string.IsNullOrWhiteSpace(transcript) && (isVoiceOnly || string.IsNullOrWhiteSpace(normalizedClient)))
@@ -985,7 +1032,8 @@ public sealed class SubmitMockExamAnswerCommandHandler
             try
             {
                 var allOrderedCriteria = orderedCriteria;
-                var isEnglishCourse = FollowUpPromptBuilder.IsEnglishCourse(
+                var isEnglishCourse = ExamDistributionModes.IsEnglishDistributionCode(session.Course?.AcademicProgram?.Code)
+                    || FollowUpPromptBuilder.IsEnglishCourse(
                     session.Course?.Code,
                     allOrderedCriteria.Select(c => c.CriterionName),
                     question.Content);
@@ -1039,6 +1087,7 @@ public sealed class SubmitMockExamAnswerCommandHandler
                     SampleAnswer = question.SampleAnswer ?? string.Empty,
                     Transcript = justAnswered.AnswerText ?? string.Empty,
                     CourseCode = session.Course?.Code,
+                    AcademicProgramCode = session.Course?.AcademicProgram?.Code,
                     QuestionImageUrl = question.ImageUrl,
                     QuestionImageDescription = question.ImageDescription,
                     Criteria = orderedCriteria.Select(c => new AiGradingCriterion
@@ -1325,7 +1374,8 @@ public sealed class SubmitMockExamAnswerCommandHandler
             sampleAnswer: null,
             studentTranscript: justAnswered.AnswerText,
             originalAnswerTranscript: parentMain.AnswerText,
-            previousFollowUpPrompts: previousFollowUpPrompts);
+            previousFollowUpPrompts: previousFollowUpPrompts,
+            academicProgramCode: session.Course?.AcademicProgram?.Code);
 
         return (resolvedPrompt, generatedCachedEval);
     }

@@ -259,8 +259,16 @@ public interface IApplicationDbContext
     }
 
     /// <summary>
-    /// Tải toàn bộ ngữ cảnh đọc cho hot-path nộp bài MF-05 trong 1 truy vấn duy nhất (có override EF.CompileAsyncQuery tại OralExamDbContext).
+    /// Khóa theo ca và sinh viên trước khi đọc và xử lý bài nộp trong cùng giao dịch.
     /// </summary>
+    Task<T> ExecuteInClassSubmissionWithSnapshotAsync<T>(
+        Guid shiftId, Guid studentId, Guid questionId, int followUpIndex, Guid? questionItemId,
+        Func<InClassSubmissionSnapshot?, CancellationToken, Task<T>> submit,
+        CancellationToken cancellationToken) =>
+        ExecuteInClassSubmissionAsync(shiftId, studentId, async ct =>
+            await submit(await LoadInClassSubmissionSnapshotAsync(shiftId, studentId, questionId, followUpIndex, questionItemId, ct), ct),
+            cancellationToken);
+
     Task<InClassSubmissionSnapshot?> LoadInClassSubmissionSnapshotAsync(
         Guid shiftId,
         Guid studentId,
@@ -396,6 +404,8 @@ public interface IApplicationDbContext
 
 public sealed class InClassSubmissionSnapshot
 {
+    public string? StandardOralInputMode { get; init; }
+    public string? ResultSectionsJson { get; init; }
     public Guid ShiftId { get; init; }
     public string Status { get; init; } = string.Empty;
     public bool IsLocked { get; init; }

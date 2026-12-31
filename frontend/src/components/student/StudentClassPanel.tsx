@@ -465,16 +465,7 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
                     Đang tìm lớp…
                   </p>
                 ) : searchFailed ? (
-                  <div className="flex items-center justify-between gap-2 px-4 py-3 text-sm text-[#a43c47]">
-                    <span>Không thể tải kết quả tìm kiếm.</span>
-                    <button
-                      type="button"
-                      onClick={() => setSearchRetryTick((tick) => tick + 1)}
-                      className={cn(ds.outlineButton, 'h-7 min-h-7 shrink-0 px-2.5 text-xs')}
-                    >
-                      Thử lại
-                    </button>
-                  </div>
+                  <ErrorState title="Không tải được kết quả tìm kiếm" onRetry={() => setSearchRetryTick((tick) => tick + 1)} />
                 ) : openClasses.length === 0 ? (
                   <div role="status" className="flex items-start gap-3 px-4 py-4">
                     <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-[#E7F3FB] text-[#1C4D8D]">
@@ -614,21 +605,7 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
                     <LoaderCircle className="size-5 animate-spin text-[#1C4D8D]" /> Đang tìm lớp...
                   </div>
                 ) : searchFailed ? (
-                  <div
-                    role="alert"
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm text-[#a43c47]"
-                  >
-                    <p className="min-w-0 flex-1 font-medium">
-                      Không thể tải kết quả tìm kiếm. Vui lòng thử lại.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => setSearchRetryTick((tick) => tick + 1)}
-                      className={cn(ds.outlineButton, 'h-8 min-h-8 shrink-0 px-3 text-xs')}
-                    >
-                      Thử lại
-                    </button>
-                  </div>
+                  <ErrorState title="Không tải được kết quả tìm kiếm" onRetry={() => setSearchRetryTick((tick) => tick + 1)} />
                 ) : openClasses.length === 0 ? (
                   <EmptyState
                     icon={UsersRound}

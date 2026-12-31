@@ -870,7 +870,8 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                     effectiveSampleAnswer,
                     transcript,
                     originalTranscript,
-                    previousFollowUpPrompts);
+                    previousFollowUpPrompts,
+                    academicProgramCode: question.Course?.AcademicProgram?.Code);
 
                 if (!string.IsNullOrWhiteSpace(validated))
                 {
@@ -896,6 +897,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                     QuestionContent = effectiveQuestionContent,
                     SampleAnswer = effectiveSampleAnswer,
                     CourseCode = question.Course?.Code,
+                    AcademicProgramCode = question.Course?.AcademicProgram?.Code,
                     Transcript = transcript,
                     Criteria = criteriaContext,
                     QuestionImageUrl = question.ImageUrl,
@@ -930,7 +932,8 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                         effectiveSampleAnswer,
                         transcript,
                         originalTranscript,
-                        previousFollowUpPrompts);
+                        previousFollowUpPrompts,
+                        academicProgramCode: question.Course?.AcademicProgram?.Code);
 
                     if (!string.IsNullOrWhiteSpace(validated))
                     {

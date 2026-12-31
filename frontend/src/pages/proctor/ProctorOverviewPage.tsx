@@ -189,7 +189,7 @@ export function ProctorOverviewPage() {
           {loading ? (
             <LoadingState label="Đang tải ca coi thi…" />
           ) : error ? (
-            <ErrorState title="Không tải được tổng quan ca thi" description={error} onRetry={() => setRefreshVersion((version) => version + 1)} />
+            <ErrorState title="Không tải được tổng quan ca thi" onRetry={() => setRefreshVersion((version) => version + 1)} />
           ) : priorityShifts.length === 0 ? (
             <EmptyState
               icon={CalendarDays}

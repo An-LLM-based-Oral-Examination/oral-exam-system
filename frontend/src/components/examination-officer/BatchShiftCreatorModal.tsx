@@ -414,11 +414,13 @@ function BatchShiftCreatorModalContent({
           : `Còn ${remainingEmptySlots} vị trí chưa đủ Giám thị/Giám khảo khả dụng không trùng nhau — bạn có thể chọn thủ công.`,
       )
     } else if (filledSlots > 0) {
-      setAutoFillNotice(
+      setAutoFillNotice('')
+      toast.success(
         'Đã tự điền đầy đủ Giám thị không trùng nhau và chia đều Giám khảo cho tất cả các phòng.',
       )
     } else {
-      setAutoFillNotice('Tất cả các phòng đã có đủ Giám thị và Giám khảo.')
+      setAutoFillNotice('')
+      toast.info('Tất cả các phòng đã có đủ Giám thị và Giám khảo.')
     }
   }
 

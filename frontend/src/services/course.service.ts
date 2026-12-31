@@ -70,6 +70,7 @@ function normalizeCourse(value: unknown): CourseDto {
   return {
     id,
     code,
+    academicProgramCode: readString(value, 'academicProgramCode') ?? undefined,
     name,
     credits,
     transcriptBufferSeconds,
@@ -95,6 +96,7 @@ function normalizeConfiguration(value: unknown): CourseConfigurationDto {
   return {
     courseId: course.id,
     courseCode: course.code,
+    academicProgramCode: course.academicProgramCode,
     courseName: course.name,
     transcriptBufferSeconds: course.transcriptBufferSeconds,
     maxFollowUpQuestions: course.maxFollowUpQuestions,
@@ -177,7 +179,7 @@ export const courseService = {
    * Trưởng BM chỉ nhận môn phụ trách; Admin nhận toàn bộ môn active.
    * Danh sách rỗng được giữ nguyên, không cấp thêm môn bằng fallback toàn bộ.
    */
-  async getLecturerCourses(): Promise<Array<{ id: string; code: string; name: string }>> {
+  async getLecturerCourses(): Promise<Array<{ id: string; code: string; name: string; academicProgramCode?: string }>> {
     const response = await apiClient.get<unknown>('/lecturer/courses')
     const payload = response.data
     const rawList = Array.isArray(payload)
@@ -196,9 +198,10 @@ export const courseService = {
           const code = readString(item, 'code')
           const name = readString(item, 'name')
           if (!id || !code || !name) return null
-          return { id, code, name }
+          const academicProgramCode = readString(item, 'academicProgramCode')
+          return { id, code, name, ...(academicProgramCode ? { academicProgramCode } : {}) }
         })
-        .filter((item): item is { id: string; code: string; name: string } => item !== null)
+        .filter((item) => item !== null)
 
       return assigned
     }

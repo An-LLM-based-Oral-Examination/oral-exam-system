@@ -1,3 +1,4 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { DateField, ClockField } from '@/components/common/DateTimeFields'
 import { StatusTabs } from '@/components/common/StatusTabs'
@@ -9,26 +10,7 @@ import { TwoStepProgress } from '@/design/TwoStepProgress'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import {
-  AlertCircle,
-  CheckCircle2,
-  ChevronRight,
-  CircleStop,
-  ClipboardList,
-  Clock3,
-  Layers,
-  LoaderCircle,
-  Lock,
-  Pencil,
-  Plus,
-  Presentation,
-  RefreshCw,
-  Save,
-  Timer,
-  Trash2,
-  UsersRound,
-  X,
-} from 'lucide-react'
+import { AlertCircle, CheckCircle2, ChevronRight, CircleStop, ClipboardList, Clock3, Layers, LoaderCircle, Lock, Pencil, Plus, Presentation, Save, Timer, Trash2, UsersRound, X } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
@@ -58,6 +40,7 @@ import type {
   InClassCreatePoolMode,
   InClassDifficulty,
   InClassShift,
+  ClassPart,
   InClassShiftPoolStats,
   InClassShiftStatus,
   InClassShiftTypeAllocationInput,
@@ -293,6 +276,7 @@ function CreateInClassShiftDialog({
   const [cloExpanded, setCloExpanded] = useState(false)
   const [draftCloIds, setDraftCloIds] = useState<string[]>([])
   const [showDraftCloWarning, setShowDraftCloWarning] = useState(false)
+  const [parts, setParts] = useState<ClassPart[]>([])
   const [typeAllocations, setTypeAllocations] = useState<Record<string, number>>({})
   const [selectedQuestionIds, setSelectedQuestionIds] = useState<string[]>([])
   const [basketExpanded, setBasketExpanded] = useState(false)
@@ -308,6 +292,19 @@ function CreateInClassShiftDialog({
   const [busy, setBusy] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const submitPendingRef = useRef(false)
+
+  const useBlueprint = poolStats?.isEnglishCourse === true && (!editingShift || Boolean(editingShift.blueprint?.length))
+  function applyParts(next: ClassPart[]) {
+    setParts(next)
+    const ids = next.flatMap(part => part.questionTypeIds)
+    const counts: Record<string, number> = {}
+    for (const id of ids) counts[id] = (counts[id] ?? 0) + 1
+    setTypeAllocations(counts)
+    setQuestionCountInput(String(ids.length))
+    setExamMinutesInput(String(next.reduce((sum, part) => sum + part.minutes, 0)))
+    setPoolMode('QUESTION_TYPES')
+    setLegacyPoolPendingChoice(false)
+  }
 
   const examMinutes = useMemo(() => {
     const trimmed = examMinutesInput.trim()
@@ -334,6 +331,7 @@ function CreateInClassShiftDialog({
       setStartClock(toClock(start))
       setEndClock(toClock(end))
       setExamMinutesInput(String(editingShift?.examDurationMinutes ?? 20))
+      setParts(editingShift?.blueprint ?? [])
       setDescription(editingShift?.description ?? '')
       setQuestionCountInput(String(editingShift?.questionCount ?? 2))
       setHasFollowUp(Boolean(editingShift?.hasFollowUp))
@@ -400,7 +398,7 @@ function CreateInClassShiftDialog({
           const validCloSet = new Set(stats.clos.map((item) => item.cloId))
           setSelectedCloIds((current) => current.filter((id) => validCloSet.has(id)))
           const validTypes = (stats.questionTypes ?? []).filter(
-            (qt) => !isPart4Archetype(qt.archetypeCode),
+            (qt) => qt.code !== 'MOCK_STD' && !isPart4Archetype(qt.archetypeCode),
           )
           const validTypeSet = new Set(validTypes.map((qt) => qt.questionTypeId))
           setTypeAllocations((current) => {
@@ -415,6 +413,14 @@ function CreateInClassShiftDialog({
             (stats.isEnglishCourse || validTypes.length > 0)
           ) {
             setPoolMode((current) => (current === 'ALL_COURSE_BANK' ? 'QUESTION_TYPES' : current))
+          }
+          if (stats.isEnglishCourse && (!editingShift || editingShift.blueprint?.length)) {
+            const previous = editingShift?.blueprint
+            const ids = editingShift?.typeAllocations?.flatMap(a => Array<string>(a.questionCount).fill(a.questionTypeId))
+            applyParts(previous?.length ? previous : [{
+              title: 'Phần 1', minutes: editingShift?.examDurationMinutes ?? 20,
+              questionTypeIds: ids?.length ? ids : validTypes.slice(0, 1).map(t => t.questionTypeId),
+            }])
           }
           const nonZeroDiffs = IN_CLASS_DIFFICULTIES.map((item) => item.value).filter((diff) => {
             if (validTypes.length > 0 || stats.isEnglishCourse) {
@@ -445,14 +451,16 @@ function CreateInClassShiftDialog({
       cancelled = true
       cancelStart()
     }
-  }, [open, classId, selectedCourseId, poolReloadTick, isEditing])
+  }, [open, classId, selectedCourseId, poolReloadTick, isEditing, editingShift])
 
   const englishQuestionTypes = useMemo(
-    () => (poolStats?.questionTypes ?? []).filter((qt) => !isPart4Archetype(qt.archetypeCode)),
+    () => (poolStats?.questionTypes ?? []).filter((qt) => qt.code !== 'MOCK_STD' && !isPart4Archetype(qt.archetypeCode)),
     [poolStats?.questionTypes],
   )
   const isEnglishCourse = Boolean(poolStats?.isEnglishCourse || englishQuestionTypes.length > 0)
 
+  const oralBlueprint = poolStats && !poolStats.isEnglishCourse && poolMode !== 'QUESTION_TYPES' &&
+    (!editingShift || Boolean(editingShift.blueprint?.length))
   const activeTypeAllocations = useMemo<InClassShiftTypeAllocationInput[]>(() => {
     if (poolMode !== 'QUESTION_TYPES') return []
     return englishQuestionTypes
@@ -464,12 +472,13 @@ function CreateInClassShiftDialog({
   }, [englishQuestionTypes, poolMode, typeAllocations])
 
   const followUpIncompatible = useMemo(() => {
+    if (useBlueprint) return true
     if (poolMode !== 'QUESTION_TYPES') return false
     return activeTypeAllocations.some((alloc) => {
       const stat = englishQuestionTypes.find((qt) => qt.questionTypeId === alloc.questionTypeId)
       return stat ? !isFollowUpCompatibleWithArchetype(stat.archetypeCode) : false
     })
-  }, [activeTypeAllocations, englishQuestionTypes, poolMode])
+  }, [activeTypeAllocations, englishQuestionTypes, poolMode, useBlueprint])
 
   useEffect(() => {
     if (!followUpIncompatible) return
@@ -533,6 +542,15 @@ function CreateInClassShiftDialog({
     const num = Number(trimmed)
     return Number.isFinite(num) ? num : Number.NaN
   }, [questionCountInput])
+  const oralParts: ClassPart[] = parts.length > 1 ? parts : [{
+    title: parts[0]?.title ?? 'Phần 1', minutes: examMinutes, questionCount: parsedQuestionCount, questionTypeIds: [],
+  }]
+  function applyOralParts(next: ClassPart[]) {
+    setParts(next)
+    setQuestionCountInput(String(next.reduce((sum, p) => sum + (p.questionCount ?? 0), 0)))
+    setExamMinutesInput(String(next.reduce((sum, p) => sum + p.minutes, 0)))
+  }
+
 
   const poolEvaluation = useMemo(
     () =>
@@ -849,9 +867,11 @@ function CreateInClassShiftDialog({
       questionPoolMode: poolMode,
       totalQuestionsPerStudent: parsedQuestionCount,
       selectedDifficulties: orderedDifficulties,
+      ...(oralBlueprint ? { blueprint: oralParts } : {}),
       ...(poolMode === 'SELECTED_CLOS' ? { selectedCloIds } : {}),
       ...(poolMode === 'QUESTION_TYPES'
         ? {
+            ...(useBlueprint ? { blueprint: parts } : {}),
             typeAllocations: activeTypeAllocations,
             ...(selectedQuestionIds.length > 0 ? { selectedQuestionIds } : {}),
           }
@@ -901,6 +921,9 @@ function CreateInClassShiftDialog({
     selectedCloIds.length > parsedQuestionCount
 
   const canSubmitStep2 =
+    (!oralBlueprint || oralParts.every(p => p.title.trim() && p.title.length <= 120 &&
+      Number.isInteger(p.minutes) && p.minutes > 0 && (p.questionCount ?? 0) > 0 && Number.isInteger(p.questionCount))) &&
+    (!useBlueprint || (parts.length > 0 && parts.every(part => part.title.trim() && Number.isInteger(part.minutes) && part.minutes > 0 && part.questionTypeIds.length > 0 && part.questionTypeIds.every(id => englishQuestionTypes.some(t => t.questionTypeId === id))))) &&
     !busy &&
     !poolLoading &&
     !poolLoadError &&
@@ -1403,7 +1426,7 @@ function CreateInClassShiftDialog({
                     min={1}
                     max={60}
                     step={1}
-                    disabled={busy}
+                    disabled={busy || useBlueprint || Boolean(oralBlueprint && parts.length > 1)}
                     value={examMinutesInput}
                     aria-invalid={Boolean(fieldErrors.examMinutes) || undefined}
                     onChange={(event) => {
@@ -1413,7 +1436,7 @@ function CreateInClassShiftDialog({
                     className={cn(ds.field, 'h-10 w-16 shrink-0 px-2 text-center tabular-nums', fieldErrors.examMinutes && fieldInvalidClass)}
                   />
                   </div>
-                  <input type="range" min={1} max={60} step={1} disabled={busy}
+                  <input type="range" min={1} max={60} step={1} disabled={busy || useBlueprint || Boolean(oralBlueprint && parts.length > 1)}
                     aria-label="Thời gian thanh trượt"
                     value={Math.min(60, Math.max(1, Number.isFinite(examMinutes) ? examMinutes : 1))}
                     onChange={(event) => { setExamMinutesInput(event.target.value); clearFieldError('examMinutes') }}
@@ -1434,7 +1457,7 @@ function CreateInClassShiftDialog({
                     min={1}
                     max={10}
                     step={1}
-                    disabled={busy}
+                    disabled={busy || useBlueprint || Boolean(oralBlueprint && parts.length > 1)}
                     value={questionCountInput}
                     aria-label="Số câu mỗi đề"
                     aria-invalid={questionCountInvalid || undefined}
@@ -1445,7 +1468,7 @@ function CreateInClassShiftDialog({
                     className={cn(ds.field, 'h-10 w-16 shrink-0 px-2 text-center tabular-nums', questionCountInvalid && fieldInvalidClass)}
                   />
                   </div>
-                  <input type="range" min={1} max={10} step={1} disabled={busy}
+                  <input type="range" min={1} max={10} step={1} disabled={busy || useBlueprint || Boolean(oralBlueprint && parts.length > 1)}
                     aria-label="Số câu mỗi đề thanh trượt"
                     value={Math.min(10, Math.max(1, Number(questionCountInput) || 1))}
                     onChange={(event) => { setQuestionCountInput(event.target.value); clearFieldError('questionCount', 'pool') }}
@@ -1594,6 +1617,25 @@ function CreateInClassShiftDialog({
                     <strong>Theo chuẩn đầu ra (CLO)</strong> bên dưới trước khi lưu.
                   </div>
                 )}
+                {oralBlueprint && (
+                  <fieldset disabled={busy} className="my-3 space-y-3 rounded-xl border border-blue-200 bg-sky-50 p-3">
+                    <legend className="font-bold text-[#0F2854]">Khung kiểm tra · {questionCountInput} câu · {examMinutesInput} phút</legend>
+                    {oralParts.map((part, i) => {
+                      const change = (patch: Partial<ClassPart>) => applyOralParts(oralParts.map((p, j) => i === j ? { ...p, ...patch } : p))
+                      return <div key={i} className="flex flex-wrap items-end gap-2">
+                        <label className="min-w-32 flex-1">Tên phần
+                          <input className="block w-full rounded-lg border bg-white p-2" maxLength={120} value={part.title} onChange={e => change({ title: e.target.value })} />
+                        </label>
+                        <label>Số câu<input className="block w-20 rounded-lg border bg-white p-2" type="number" min={1} max={10} value={part.questionCount || ''} onChange={e => change({ questionCount: Number(e.target.value) })} /></label>
+                        <label>Phút<input className="block w-20 rounded-lg border bg-white p-2" type="number" min={1} max={60} value={part.minutes || ''} onChange={e => change({ minutes: Number(e.target.value) })} /></label>
+                        {oralParts.length > 1 && <button type="button" className={ds.outlineButton} onClick={() => applyOralParts(oralParts.filter((_, j) => i !== j))}>Xóa phần</button>}
+                      </div>
+                    })}
+                    <button type="button" className={ds.outlineButton} disabled={parsedQuestionCount >= 10 || examMinutes >= 60 || oralParts.length >= 10}
+                      onClick={() => applyOralParts([...oralParts, { title: 'Phần ' + (oralParts.length + 1), questionCount: 1, minutes: Math.min(5, 60 - examMinutes), questionTypeIds: [] }])}>+ Thêm phần</button>
+                  </fieldset>
+                )}
+                {useBlueprint ? <p className="mt-1 text-sm">Khung kiểm tra riêng của ca. Số bài và thời gian được tính từ các phần bên dưới.</p> : (
                 <div
                   role="radiogroup"
                   aria-label="Nguồn câu hỏi"
@@ -1691,6 +1733,7 @@ function CreateInClassShiftDialog({
                     </label>
                   )}
                 </div>
+                )}
               </div>
 
               {poolLoading ? (
@@ -1706,23 +1749,43 @@ function CreateInClassShiftDialog({
                   role="alert"
                   className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs text-rose-900"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="font-bold text-rose-800">{poolLoadError.title}</p>
-                    <button
-                      type="button"
-                      onClick={() => setPoolReloadTick((tick) => tick + 1)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-rose-500 bg-white px-2.5 py-1 text-xs font-bold text-rose-800 hover:bg-rose-100"
-                    >
-                      <RefreshCw className="size-3" />
-                      Thử lại
-                    </button>
-                  </div>
+                  <ErrorState title={poolLoadError.title} onRetry={() => setPoolReloadTick((tick) => tick + 1)} />
                   <p className="mt-1 leading-relaxed text-rose-800">{poolLoadError.detail}</p>
                 </div>
               ) : poolStats ? (
                 <div>
                   {!legacyPoolPendingChoice && poolMode === 'QUESTION_TYPES' && (
                     <div className="space-y-3">
+                      {useBlueprint ? (
+                        <fieldset disabled={busy} className="space-y-3">
+                          <legend className="font-bold text-[#0F2854]">Khung kiểm tra · {questionCountInput} bài · {examMinutesInput} phút</legend>
+                          {parts.map((part, index) => {
+                            const change = (patch: Partial<ClassPart>) => applyParts(parts.map((p, i) => i === index ? { ...p, ...patch } : p))
+                            return (
+                              <div key={index} className="space-y-3 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] p-4">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <input aria-label={`Tên phần ${index + 1}`} className="min-w-0 flex-1 rounded-lg border bg-white p-2 font-bold" maxLength={120} placeholder="Tên phần" value={part.title} onChange={e => change({ title: e.target.value })} />
+                                  <input aria-label={`Số phút phần ${index + 1}`} type="number" min={1} max={60} className="w-20 rounded-lg border bg-white p-2" value={part.minutes || ''} onChange={e => change({ minutes: Number(e.target.value) })} /> phút
+                                  <button type="button" className="text-sm text-red-700 disabled:opacity-40" disabled={parts.length === 1} onClick={() => applyParts(parts.filter((_, i) => i !== index))}>Xóa phần</button>
+                                </div>
+                                {part.questionTypeIds.map((id, j) => (
+                                  <div key={j} className="flex items-center gap-3 text-sm">
+                                    Bài {j + 1}
+                                    <select aria-label={`Loại bài ${j + 1} phần ${index + 1}`} value={id} className="min-w-0 flex-1 rounded-lg border bg-white p-2" onChange={e => change({ questionTypeIds: part.questionTypeIds.map((v, k) => k === j ? e.target.value : v) })}>
+                                      {!englishQuestionTypes.some(t => t.questionTypeId === id) && <option value={id}>Không còn trong kho</option>}
+                                      {englishQuestionTypes.map(t => <option key={t.questionTypeId} value={t.questionTypeId}>{t.name} ({sumCountsForDifficulties(t.counts, selectedDifficulties)} bài)</option>)}
+                                    </select>
+                                    <button type="button" disabled={part.questionTypeIds.length === 1} className="text-red-700 disabled:opacity-40" onClick={() => change({ questionTypeIds: part.questionTypeIds.filter((_, k) => k !== j) })}>Xóa bài</button>
+                                  </div>
+                                ))}
+                                <button type="button" className={ds.outlineButton} disabled={parsedQuestionCount >= 10 || !englishQuestionTypes.length} onClick={() => change({ questionTypeIds: [...part.questionTypeIds, englishQuestionTypes[0].questionTypeId] })}>+ Thêm bài</button>
+                              </div>
+                            )
+                          })}
+                          <button type="button" className={ds.outlineButton} disabled={parsedQuestionCount >= 10 || !englishQuestionTypes.length} onClick={() => applyParts([...parts, { title: `Phần ${parts.length + 1}`, minutes: 5, questionTypeIds: [englishQuestionTypes[0].questionTypeId] }])}>+ Thêm phần</button>
+                          <p className="text-xs">Tối đa 10 bài và 60 phút mỗi ca. Mỗi phần cần có tên và ít nhất 1 phút.</p>
+                        </fieldset>
+                      ) : (
                       <section
                         aria-labelledby="shift-question-types-heading"
                         className="rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] p-4"
@@ -1827,6 +1890,7 @@ function CreateInClassShiftDialog({
                           </ul>
                         )}
                       </section>
+                      )}
 
                       <section className="rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] p-4">
                         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2158,7 +2222,7 @@ export function InClassShiftHubPage({
         </div>
 
         <div className={embedded ? undefined : ds.sectionBody}>
-          {!loading && loadError && <SectionListError title="Không tải được danh sách ca kiểm tra" onRetry={() => setReloadKey((key) => key + 1)} />}
+          {!loading && loadError && <SectionListError hasRefresh title="Không tải được danh sách ca kiểm tra" onRetry={() => setReloadKey((key) => key + 1)} />}
           {loading ? (
             <SectionListLoading label="Đang tải danh sách ca..." />
           ) : loadError && filtered.length === 0 ? null : filtered.length === 0 ? (

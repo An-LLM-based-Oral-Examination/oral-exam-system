@@ -1,3 +1,4 @@
+import { isLanguageCourse } from '@/lib/courseLanguage'
 import apiClient from './api.client'
 import { normalizeExamInputMode } from '@/lib/examInputMode'
 import type {
@@ -562,6 +563,7 @@ function normalizeSessionDetail(payload: unknown): PracticeSessionDetail {
   return {
     sessionId: requireGuid(candidate, 'sessionId', 'Chi tiết phiên thiếu sessionId hợp lệ.'),
     courseId: requireGuid(candidate, 'courseId', 'Chi tiết phiên thiếu courseId hợp lệ.'),
+    academicProgramCode: nullableString(candidate, 'academicProgramCode', 'Mã chương trình không hợp lệ.'),
     courseCode: requireString(candidate, 'courseCode', 'Chi tiết phiên thiếu mã môn học.'),
     courseName: requireString(candidate, 'courseName', 'Chi tiết phiên thiếu tên môn học.'),
     studentId: requireGuid(candidate, 'studentId', 'Chi tiết phiên thiếu studentId hợp lệ.'),
@@ -863,11 +865,11 @@ function normalizeLiveTokenResponse(payload: unknown): CreateLivePracticeTokenRe
   const courseCode = requireNonEmptyString(candidate, 'courseCode', 'Phiên trò chuyện thiếu mã môn học.')
   const rawCourseName = nullableString(candidate, 'courseName', 'Tên môn học không hợp lệ.')
   const rawIsEnglish = field(candidate, 'isEnglishCourse')
-  const upperCode = courseCode.trim().toUpperCase()
+  const program = field(candidate, 'academicProgramCode')
   const isEnglishCourse =
     typeof rawIsEnglish === 'boolean'
       ? rawIsEnglish
-      : upperCode.startsWith('ENT') || upperCode.startsWith('ENG')
+      : isLanguageCourse(courseCode, typeof program === 'string' ? program : undefined)
   const activeClosCount = optionalNonNegativeInteger(candidate, 'activeClosCount') ?? 0
 
   const rawQuestionId = field(candidate, 'questionId')

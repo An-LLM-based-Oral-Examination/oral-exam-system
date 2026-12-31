@@ -23,6 +23,7 @@ interface FilterDropMenuProps {
   buttonClassName?: string
   menuMinWidth?: number
   matchTriggerWidth?: boolean
+  expandBeyondDialogBody?: boolean
   followTrigger?: boolean
   compact?: boolean
   wrapOptions?: boolean
@@ -81,6 +82,7 @@ export function FilterDropMenu({
   buttonClassName,
   menuMinWidth,
   matchTriggerWidth,
+  expandBeyondDialogBody = false,
   followTrigger,
   compact = false,
   wrapOptions = false,
@@ -209,8 +211,12 @@ export function FilterDropMenu({
           return
         }
 
-        const spaceBelow = visibleBottom - triggerRect.bottom - gap
-        const spaceAbove = triggerRect.top - visibleTop - gap
+        // Keep the trigger inside the scrollable body, but allow the menu to overlap the footer.
+        const expand = isWithinDialog && expandBeyondDialogBody
+        const menuBottom = expand ? window.innerHeight - viewportPad : visibleBottom
+        const menuTop = expand ? Math.max(viewportPad, stickyHeaderBottom) : visibleTop
+        const spaceBelow = menuBottom - triggerRect.bottom - gap
+        const spaceAbove = triggerRect.top - menuTop - gap
         const opensAbove = spaceBelow < 160 && spaceAbove > spaceBelow
         const maxHeight = Math.min(256, Math.max(64, opensAbove ? spaceAbove : spaceBelow))
         const requestedWidth = resolvedMatchTriggerWidth ? triggerRect.width : Math.max(triggerRect.width, resolvedMenuMinWidth)
@@ -280,6 +286,7 @@ export function FilterDropMenu({
     options.length,
     resolvedMenuMinWidth,
     resolvedMatchTriggerWidth,
+    expandBeyondDialogBody,
     resolvedFollowTrigger,
     isWithinDialog,
     isWithinClippingContainer,

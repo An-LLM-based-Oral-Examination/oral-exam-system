@@ -1,3 +1,4 @@
+import { notifyLoadFailure } from '@/components/common/usePageRefresh'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -198,6 +199,7 @@ export function AiCalibrationDashboardPage() {
         setData(result)
       } catch (err) {
         if (signal?.aborted || isAbortedError(err) || requestSeq !== requestSeqRef.current) return
+        notifyLoadFailure()
         setError(
           extractProblemDetails(
             err,

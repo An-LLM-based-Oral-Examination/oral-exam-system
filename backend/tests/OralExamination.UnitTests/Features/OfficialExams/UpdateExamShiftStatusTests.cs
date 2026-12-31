@@ -43,7 +43,7 @@ public class UpdateExamShiftStatusTests
             Code = "FA26",
             Name = "Fall 2026",
             StartDate = new DateOnly(2026, 9, 1),
-            EndDate = new DateOnly(2026, 12, 31),
+            EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)),
             IsActive = true
         };
         context.Semesters.Add(semester);

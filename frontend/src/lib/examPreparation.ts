@@ -11,10 +11,8 @@ export const PAPER_LABELS: Record<string, string> = {
   HANDED_OVER: 'Đã bàn giao',
 }
 export const PREPARATION_LABELS: Record<string, string> = {
-  REQUESTED: 'Chưa cấu hình',
-  CONFIGURED: 'Chờ phân công',
-  IN_PROGRESS: 'Đang chuẩn bị',
-  READY_FOR_HANDOVER: 'Đủ đề bàn giao',
+  REQUESTED: 'Chưa phân công',
+  PREPARING: 'Đang chuẩn bị',
   HANDED_OVER: 'Đã bàn giao',
 }
 export const DIFFICULTY_LABELS: Record<string, string> = {
@@ -28,6 +26,8 @@ const PREPARATION_ERROR_PREFIX =
   /^(?:VALIDATION|CONFLICT|NOT_FOUND|FORBIDDEN|UNPROCESSABLE|LOCKED|UNAUTHORIZED|BAD_REQUEST|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\s*[:—–]\s*/
 
 export const MF04_V4_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  FE_RE_QUESTION_CONFLICT:
+    'Không thể dùng chung câu hỏi giữa FE và RE của cùng môn trong một học kỳ.',
   QUESTION_TYPE_ARCHETYPE_IN_USE:
     'Không thể đổi kiểu bài học thuật vì loại câu hỏi này đang được câu hỏi hoặc khung đề tham chiếu.',
   SLOT_CARRY_OVER_REQUIRES_STRICT_TIMERS:
@@ -278,13 +278,16 @@ export function preparationDate(value?: string | null) {
   if (!value || !Number.isFinite(Date.parse(value))) return '—'
   return formatViDateTime(new Date(value), { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
+export function departmentPreparationStatus(item: ExamPreparation) {
+  const delivered = Math.max(item.handedOverSetCount ?? 0, getHandedOverSetIds(item).size)
+  const legacyHandover = item.status === 'HANDED_OVER' && !item.handedOverSets && delivered === 0
+  if (legacyHandover || (delivered > 0 && delivered >= item.requiredSetCount)) return 'HANDED_OVER'
+  // Bank availability does not tell us whether a lecturer has been assigned.
+  return item.assignments?.length ? 'PREPARING' : 'REQUESTED'
+}
+
 export function preparationMatches(item: ExamPreparation, value: string) {
-  return (
-    !value ||
-    (value === 'PREPARING'
-      ? item.status === 'CONFIGURED' || item.status === 'IN_PROGRESS'
-      : item.status === value)
-  )
+  return !value || departmentPreparationStatus(item) === value
 }
 export function getHandedOverSetIds(
   preparation?: Pick<ExamPreparation, 'handedOverSets'> | null,

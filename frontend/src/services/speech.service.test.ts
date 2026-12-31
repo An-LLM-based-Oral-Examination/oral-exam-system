@@ -100,6 +100,11 @@ describe('sanitizeTextForTts', () => {
 })
 
 describe('getTtsVoiceForCourse', () => {
+  it('uses the program for neutral text and avoids false matches from SE names', () => {
+    expect(getTtsVoiceForCourse('COM101', '', '', 'PEN27')).toBe(DEFAULT_ENGLISH_TTS_VOICE)
+    expect(getTtsVoiceForCourse('SWT301', 'Testing in English', '', 'SE')).toBe(DEFAULT_TTS_VOICE)
+  })
+
   it('selects Vietnamese or English voice after stripping (Y1) markers', () => {
     expect(getTtsVoiceForCourse('SWT301', 'Software Testing', '(Y1) Giải thích Black-box testing.')).toBe(
       DEFAULT_TTS_VOICE,

@@ -212,19 +212,17 @@ describe('AuditEvidencePage word pronunciation review blocking', () => {
       ),
     )
 
-    // Switching to another shift clears the previous shift's notice
+    // Assert immediately after rerender so the toast timeout cannot mask a stale notice.
     rerender(
       <MemoryRouter>
         <AuditEvidencePage detailShiftId="shift-toast-2" />
       </MemoryRouter>,
     )
-    await waitFor(() =>
-      expect(officialExamService.getAuditEvidence).toHaveBeenCalledWith('shift-toast-2'),
+    expect(getToasts()).not.toContainEqual(
+      expect.objectContaining({ message: 'Đã lưu điểm hậu kiểm và lý do giải trình.' }),
     )
     await waitFor(() =>
-      expect(
-        getToasts().some((item) => item.message === 'Đã lưu điểm hậu kiểm và lý do giải trình.'),
-      ).toBe(false),
+      expect(officialExamService.getAuditEvidence).toHaveBeenCalledWith('shift-toast-2'),
     )
   })
 

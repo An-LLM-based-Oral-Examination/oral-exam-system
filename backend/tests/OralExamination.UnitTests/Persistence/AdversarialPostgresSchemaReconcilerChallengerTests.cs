@@ -199,20 +199,28 @@ public class AdversarialPostgresSchemaReconcilerChallengerTests
             "20261226110000_RemovePracticeSections",
             "20261228100000_AppealAnswerScores",
             "20261229114254_AddEnglishPracticeBankAndMockBlueprints",
+            "20261229140000_InClassSuspension",
             "20261230120000_TimeBasedRoleplay",
-            "20261230153000_RoleplayRetry");
+            "20261230153000_RoleplayRetry",
+            "20261231100000_MockExamGradingClaim",
+            "20270101090000_ExamPartProgress",
+            "20270101100000_ClozeAudio",
+            "20270101110000_InClassWritingDrafts");
 
         var migrator = db.GetService<IMigrator>();
         var upSql = migrator.GenerateScript(fromMigration: Migration.InitialDatabase, toMigration: migrations[^1]);
         var v4DeltaSql = migrator.GenerateScript(fromMigration: BaselineMigrationId, toMigration: Mf04V4MigrationId);
         var downSql = migrator.GenerateScript(fromMigration: migrations[^1], toMigration: Migration.InitialDatabase);
-        var retryUp = migrator.GenerateScript(migrations[^2], migrations[^1]);
+        const string beforeRoleplay = "20261229140000_InClassSuspension";
+        const string roleplay = "20261230120000_TimeBasedRoleplay";
+        const string roleplayRetry = "20261230153000_RoleplayRetry";
+        var retryUp = migrator.GenerateScript(roleplay, roleplayRetry);
         retryUp.Should().Contain("roleplay_retry_attempts BETWEEN 0 AND 2").And.Contain("pending_roleplay_prompt");
-        migrator.GenerateScript(migrations[^1], migrations[^2]).Should().Contain("Cannot discard saved Roleplay retry progress");
-        var roleplayUp = migrator.GenerateScript(migrations[^3], migrations[^2]);
+        migrator.GenerateScript(roleplayRetry, roleplay).Should().Contain("Cannot discard saved Roleplay retry progress");
+        var roleplayUp = migrator.GenerateScript(beforeRoleplay, roleplay);
         roleplayUp.Should().Contain("finished_roleplay_question_ids")
             .And.Contain("ck_exam_question_submissions_roleplay");
-        var roleplayDown = migrator.GenerateScript(migrations[^2], migrations[^3]);
+        var roleplayDown = migrator.GenerateScript(roleplay, beforeRoleplay);
         roleplayDown.Should().Contain("Rollback blocked: time-based roleplay is in use")
             .And.Contain("follow_up_index <= 5");
         const string beforeVoiceWait = "20261222115647_EnforceSingleActiveOfficialBlueprintPerCourse";

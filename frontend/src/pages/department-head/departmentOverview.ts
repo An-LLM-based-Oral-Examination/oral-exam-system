@@ -109,6 +109,7 @@ async function papers(courses: ManagedCloCourse[], signal: AbortSignal) {
 }
 
 export function useDepartmentOverview() {
+  const [settled, setSettled] = useState(0)
   const [revision, refresh] = useState(0)
   const [data, setData] = useState<Partial<Data>>({})
   const [errors, setErrors] = useState<(keyof Data)[]>([])
@@ -132,7 +133,9 @@ export function useDepartmentOverview() {
         () => {
           if (!signal.aborted) setErrors((current) => [...current, key])
         },
-      )
+      ).finally(() => {
+        if (!signal.aborted) setSettled(count => count + 1)
+      })
     }
     const semester = classService.listSemesters().then((rows) => {
       const term = pickCurrentSemester(rows)
@@ -184,9 +187,9 @@ export function useDepartmentOverview() {
     )
     return () => controller.abort()
   }, [revision])
-  const busy = Object.keys(data).length + errors.length < 7
+  const busy = settled < 7
   function reload() {
-    setData({})
+    setSettled(0)
     setErrors([])
     refresh((v) => v + 1)
   }

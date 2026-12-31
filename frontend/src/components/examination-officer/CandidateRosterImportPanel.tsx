@@ -149,7 +149,6 @@ export function CandidateRosterImportPanel({
   const [removingBusy, setRemovingBusy] = useState(false)
   const [error, setError] = useState('')
   const [isReplaceConflictError, setIsReplaceConflictError] = useState(false)
-  const [notice, setNotice] = useState('')
   const [manualQuery, setManualQuery] = useState('')
   const [debouncedManualQuery, setDebouncedManualQuery] = useState('')
   const [lookupResults, setLookupResults] = useState<OfficialExamStudentLookup[]>([])
@@ -294,7 +293,6 @@ export function CandidateRosterImportPanel({
     manualAddPendingRef.current = true
     setManualAdding(true)
     setError('')
-    setNotice('')
     setManualResult(null)
     try {
       if (checkSetupAccess && !(await checkSetupAccess())) return
@@ -304,11 +302,9 @@ export function CandidateRosterImportPanel({
       if (idCount > 0) setSelectedStudentIds([])
       if (codeCount > 0) setManualCodesInput('')
       if (response.addedCount > 0) {
-        const msg = `Đã thêm thủ công ${response.addedCount} thí sinh vào đợt ${formatAttemptTypeLabel(response.examAttemptType)} (tổng ${response.totalCandidateCount} SV · đề xuất ${response.recommendedTotalRooms} phòng).`
-        setNotice(msg)
-        toast.success(`Đã thêm ${response.addedCount} thí sinh vào đợt thi.`)
+        toast.success(`Đã thêm thủ công ${response.addedCount} thí sinh vào đợt ${formatAttemptTypeLabel(response.examAttemptType)} (tổng ${response.totalCandidateCount} SV · đề xuất ${response.recommendedTotalRooms} phòng).`)
       } else {
-        setNotice(
+        toast.info(
           `Không có thí sinh mới nào được thêm (tổng hiện tại ${response.totalCandidateCount} SV).`,
         )
       }
@@ -393,7 +389,6 @@ export function CandidateRosterImportPanel({
     manualAddPendingRef.current = true
     setManualAdding(true)
     setError('')
-    setNotice('')
     setManualResult(null)
     const candidateById = new Map(
       (retakeCandidates?.candidates ?? []).map((candidate) => [candidate.studentId, candidate]),
@@ -434,7 +429,8 @@ export function CandidateRosterImportPanel({
         })
       }
       setRetakeSelectedStudentIds([])
-      setNotice(
+      const notify = addedCount > 0 ? toast.success : toast.info
+      notify(
         addedCount > 0
           ? `Đã thêm ${addedCount} thí sinh vắng thi/chưa đạt từ đợt FE vào danh sách RE.`
           : 'Không có thí sinh mới được thêm; các mã đã chọn có thể đã nằm trong đợt RE.',
@@ -463,7 +459,6 @@ export function CandidateRosterImportPanel({
       setPreviewing(true)
       setError('')
       setIsReplaceConflictError(false)
-      setNotice('')
       try {
         const result = await officialExamService.previewCandidateImport(sessionId, file, targetMode)
         if (epoch !== previewEpochRef.current) return
@@ -524,7 +519,6 @@ export function CandidateRosterImportPanel({
     setPreviewFilter('all')
     setError('')
     setIsReplaceConflictError(false)
-    setNotice('')
     void runPreview(file, mode)
   }
 
@@ -622,12 +616,7 @@ export function CandidateRosterImportPanel({
         result.mode === 'APPEND'
           ? `Đã thêm ${result.importedCount} thí sinh mới vào đợt ${formatAttemptTypeLabel(result.examAttemptType)} (tổng ${result.totalCandidateCount} SV · đề xuất ${result.recommendedTotalRooms} phòng).`
           : `Đã cập nhật danh sách gồm ${result.importedCount} thí sinh cho đợt ${formatAttemptTypeLabel(result.examAttemptType)} (tổng ${result.totalCandidateCount} SV · đề xuất ${result.recommendedTotalRooms} phòng)${revokedSuffix}.`
-      setNotice(successMsg)
-      toast.success(
-        result.mode === 'APPEND'
-          ? `Đã thêm ${result.importedCount} thí sinh mới vào đợt thi.`
-          : `Đã thay thế danh sách thí sinh (${result.totalCandidateCount} SV).`,
-      )
+      toast.success(successMsg)
       if (pageNumber !== 1) {
         setPageNumber(1)
       } else {
@@ -919,15 +908,6 @@ export function CandidateRosterImportPanel({
             </div>
           ) : null}
 
-          {notice ? (
-            <div
-              role="status"
-              className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800"
-            >
-              <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
-              <span>{notice}</span>
-            </div>
-          ) : null}
 
         {manualResult?.unenrolledWarningCodes?.length ? (
           <div role="status" className="mx-5 mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900">

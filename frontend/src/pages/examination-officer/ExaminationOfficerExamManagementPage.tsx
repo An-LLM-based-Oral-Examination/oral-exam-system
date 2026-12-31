@@ -1,12 +1,7 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import {
-  ArrowRight,
-  CalendarDays,
-  Plus,
-  RefreshCw,
-  Send,
-} from 'lucide-react'
+import { ArrowRight, CalendarDays, Plus, Send } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { apiClient } from '@/services/api.client'
 import { authService } from '@/services/auth.service'
@@ -2407,79 +2402,62 @@ export function ExaminationOfficerExamManagementPage() {
 
   return (
     <div className={eoUi.page}>
-      {error && !isCreateShiftOpen ? (
-        <div
-          role="alert"
-          className={cn(
-            eoUi.focusDanger,
-            'flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm font-medium text-[#B8344B]',
-          )}
-        >
-          <span>{error}</span>
-          <button type="button" onClick={() => void loadPage()} className={eoUi.btnOutline}>
-            <RefreshCw className="size-4" /> Thử lại
+      <header className={eoUi.pageHeader}>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className={eoUi.pageTitle}>Kỳ thi chính thức</h2>
+            <span className={eoUi.bannerPill}>
+              {isLoading ? '…' : `${visibleSessions.length} đợt thi`}
+            </span>
+          </div>
+          <p className={eoUi.pageSubtitle}>
+            Theo dõi lịch thi, trạng thái và số lượng thí sinh trong học kỳ.
+          </p>
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <button
+            ref={selectedCourseWorkspace ? createShiftButtonRef : undefined}
+            type="button"
+            onClick={() => {
+              const targetAttemptType = selectedCourseWorkspace
+                ? selectedCourseWorkspace.feSessions.length === 0
+                  ? 'FE'
+                  : selectedCourseWorkspace.reSessions.length === 0
+                    ? 'RE'
+                    : 'FE'
+                : undefined
+              openCreateShift(selectedCourseWorkspaceId || undefined, targetAttemptType)
+            }}
+            disabled={isLoading || semesters.length === 0}
+            className={eoUi.bannerBtnPrimary}
+          >
+            <Plus className="size-4" />{' '}
+            {selectedCourseWorkspace?.sessions.length === 0
+              ? 'Thiết lập đợt thi đầu tiên'
+              : 'Tạo đợt thi'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsSemesterPrepOpen(true)}
+            disabled={isLoading || semesters.length === 0}
+            className={eoUi.bannerBtnOutline}
+          >
+            <Send className="size-4" /> Yêu cầu đề theo kỳ
           </button>
         </div>
-      ) : null}
-
-      {preparationsLoadError && !isCreateShiftOpen ? (
-        <div
-          role="status"
-          className={cn(
-            eoUi.focusWarn,
-            'flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs font-medium text-[#8A5307]',
-          )}
-        >
-          <span>{preparationsLoadError}</span>
-          <button type="button" onClick={() => void loadPage()} className={eoUi.btnOutline}>
-            <RefreshCw className="size-4" /> Thử lại
-          </button>
-        </div>
-      ) : null}
+      </header>
 
       <section className={eoUi.card}>
-        <div className={cn(eoUi.cardHeader, 'space-y-3')}>
-          <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <span className={eoUi.contentPageIconWrap}>
-                <CalendarDays className={eoUi.contentPageIcon} aria-hidden="true" />
-              </span>
-              <h3 className={eoUi.contentPageTitle}>Danh sách đợt thi</h3>
-              <span className={eoUi.contentPagePill}>
-                {isLoading ? '…' : `${visibleSessions.length} đợt thi`}
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                ref={selectedCourseWorkspace ? createShiftButtonRef : undefined}
-                type="button"
-                onClick={() => {
-                  const targetAttemptType = selectedCourseWorkspace
-                    ? selectedCourseWorkspace.feSessions.length === 0
-                      ? 'FE'
-                      : selectedCourseWorkspace.reSessions.length === 0
-                        ? 'RE'
-                        : 'FE'
-                    : undefined
-                  openCreateShift(selectedCourseWorkspaceId || undefined, targetAttemptType)
-                }}
-                disabled={isLoading || semesters.length === 0}
-                className={eoUi.btnPrimary}
-              >
-                <Plus className="size-4" />{' '}
-                {selectedCourseWorkspace?.sessions.length === 0
-                  ? 'Thiết lập đợt thi đầu tiên'
-                  : 'Tạo đợt thi'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsSemesterPrepOpen(true)}
-                disabled={isLoading || semesters.length === 0}
-                className={eoUi.btnOutline}
-              >
-                <Send className="size-4" /> Yêu cầu đề theo kỳ
-              </button>
-            </div>
+        {(error || preparationsLoadError) && !isCreateShiftOpen ? (
+          <ErrorState hasRefresh title={error || preparationsLoadError} onRetry={() => void loadPage()} />
+        ) : null}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#CBD8E6] bg-white px-4 py-3 sm:px-5">
+          <div className="min-w-0">
+            <h3 className="text-sm font-bold text-[#0F2854]">Danh sách đợt thi</h3>
+            <p className="mt-0.5 text-xs text-[#416084]">
+              Lọc theo học kỳ, môn học, loại thi hoặc trạng thái.
+            </p>
           </div>
           <div className="grid grid-cols-1 items-center gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] 2xl:grid-cols-[minmax(0,1fr)_auto]">
             <label className="relative min-w-0 flex-1" htmlFor="session-search">

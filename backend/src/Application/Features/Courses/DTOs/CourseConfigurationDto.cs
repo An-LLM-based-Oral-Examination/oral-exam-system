@@ -9,6 +9,7 @@ namespace OralExamination.Application.Features.Courses.DTOs;
 public sealed class CourseConfigurationDto
 {
     public Guid CourseId { get; set; }
+    public string? AcademicProgramCode { get; set; }
     public string CourseCode { get; set; } = null!;
     public string CourseName { get; set; } = null!;
     public int TranscriptBufferSeconds { get; set; }

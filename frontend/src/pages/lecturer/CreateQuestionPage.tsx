@@ -232,7 +232,7 @@ function isUuid(value: string) {
 
 function getGeneratedQuestionValidity(question: GeneratedQuestionDraft) {
   const total = question.rubric.criteria.reduce((sum, criterion) => sum + criterion.maxScore, 0)
-  return Math.abs(total - 10) < 0.001 && question.modelAnswer.trim().length >= 50
+  return Math.abs(total - 10) < 0.001 && question.modelAnswer.trim().length > 0
 }
 
 function getDifficultyLabel(value: QuestionDifficulty) {
@@ -408,7 +408,6 @@ export function CreatePracticeQuestionForm({
   const [manualErrors, setManualErrors] = useState<ManualFieldErrors>({})
   const [criterionErrors, setCriterionErrors] = useState<CriterionFieldErrors>({})
   const [collapsedCriteriaIds, setCollapsedCriteriaIds] = useState<Record<string, boolean>>({})
-  const [manualNotice, setManualNotice] = useState('')
   const [isSaving, setIsSaving] = useState(false)
   const [savedQuestionId, setSavedQuestionId] = useState('')
   const [imageUrl, setImageUrl] = useState<string | null>(null)
@@ -658,7 +657,7 @@ export function CreatePracticeQuestionForm({
     [criteria],
   )
   const rubricIsValid = Math.abs(totalRubricScore - 10) < 0.001
-  const sampleAnswerIsValid = sampleAnswer.trim().length >= 50
+  const sampleAnswerIsValid = sampleAnswer.trim().length > 0
   const numberOfQuestions =
     (Number.isFinite(easyCount) ? easyCount : 0) +
     (Number.isFinite(mediumCount) ? mediumCount : 0) +
@@ -835,7 +834,6 @@ export function CreatePracticeQuestionForm({
     if (fileInputRef.current) fileInputRef.current.value = ''
     setManualErrors({})
     setCriterionErrors({})
-    setManualNotice('')
   }
 
   const editGeneratedDraft = (question: GeneratedQuestionDraft) => {
@@ -912,7 +910,7 @@ export function CreatePracticeQuestionForm({
     if (fileInputRef.current) fileInputRef.current.value = ''
     setManualErrors({})
     setCriterionErrors({})
-    setManualNotice('Đã nạp đề xuất AI. Hãy rà soát và chỉnh sửa trước khi lưu bản nháp.')
+    toast.info('Đã nạp đề xuất AI. Hãy rà soát và chỉnh sửa trước khi lưu bản nháp.')
     setMode('manual')
     setStep(1)
     window.scrollTo({
@@ -1030,7 +1028,7 @@ export function CreatePracticeQuestionForm({
       if (clozeError) errors.items = clozeError
     }
     if (!isReadingWordsArchetype && !sampleAnswerIsValid) {
-      errors.sampleAnswer = 'Đáp án mẫu bắt buộc có ít nhất 50 ký tự.'
+      errors.sampleAnswer = 'Đáp án mẫu không được để trống.'
     }
     if (!isReadingWordsArchetype) {
       const trimmedRubricName = rubricName.trim()
@@ -1152,7 +1150,6 @@ export function CreatePracticeQuestionForm({
     const effectiveDifficulty: QuestionDifficulty = isEnglishCourse ? 'medium' : difficulty
     const effectiveBloomLevel: BloomLevel = isEnglishCourse ? 'Understand' : bloomLevel
 
-    setManualNotice('')
     setIsSaving(true)
     try {
       const manualRubric = {
@@ -1238,7 +1235,7 @@ export function CreatePracticeQuestionForm({
         onCreated?.(createdQuestionId)
         return
       }
-      setManualNotice(
+      if (!isDialog || !onCreated) toast.success(
         isDirectDepartmentHeadPublish
           ? 'Đã lưu và duyệt thẳng câu hỏi vào kho luyện tập.'
           : isExamScope
@@ -1275,7 +1272,6 @@ export function CreatePracticeQuestionForm({
     }
 
     setIsSubmittingReview(true)
-    setManualNotice('')
     try {
       const result = await questionService.batchSubmitForReview({
         courseId: courseId.trim(),
@@ -1285,7 +1281,7 @@ export function CreatePracticeQuestionForm({
           : 'Giảng viên gửi câu hỏi luyện tập lên Trưởng Bộ môn thẩm định.',
         lecturerId: user?.id,
       })
-      setManualNotice(
+      toast.success(
         result.message ||
           (isExamScope
             ? 'Đã gửi câu hỏi đề thi thật lên Trưởng Bộ môn. Trạng thái: Chờ duyệt.'
@@ -1916,15 +1912,6 @@ export function CreatePracticeQuestionForm({
       {mode === 'manual' ? (
         <>
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-            {manualNotice && (
-              <p
-                className="mr-auto max-w-28 truncate text-xs font-semibold text-[#176f58]"
-                title={manualNotice}
-                role="status"
-              >
-                {manualNotice}
-              </p>
-            )}
             {(step === 2 || isReadingWordsArchetype) && savedQuestionId ? (
               <>
                 <button type="button" onClick={resetManualDraft} disabled={dialogBusy} className={cn(ds.outlineButton, 'enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB]')}>
@@ -2589,14 +2576,6 @@ export function CreatePracticeQuestionForm({
                   )}
                 >
                   <span>Đáp án mẫu<RequiredMark /></span>
-                  <span
-                    className={cn(
-                      'normal-case',
-                      sampleAnswerIsValid ? 'text-[#0f765b]' : 'text-[#b03a46]',
-                    )}
-                  >
-                    {sampleAnswer.trim().length}/50 ký tự tối thiểu
-                  </span>
                 </span>
                 <textarea
                   rows={3}
@@ -2868,14 +2847,6 @@ export function CreatePracticeQuestionForm({
             )}
           >
 
-            {manualNotice && !isDialog && (
-              <div
-                className="rounded-2xl border border-[#bce4d7] bg-[#effaf6] p-4 text-xs leading-relaxed font-semibold text-[#176f58]"
-                role="status"
-              >
-                {manualNotice}
-              </div>
-            )}
 
             {!isDialog && (
               <>

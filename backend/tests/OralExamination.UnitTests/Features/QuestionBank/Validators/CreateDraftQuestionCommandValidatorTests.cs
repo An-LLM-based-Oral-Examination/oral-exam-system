@@ -81,29 +81,20 @@ public class CreateDraftQuestionCommandValidatorTests
         result.Errors.Should().BeEmpty();
     }
 
-    [Fact(DisplayName = "3. Pass khi SampleAnswer là null hoặc rỗng (chưa cung cấp câu trả lời mẫu khi tạo nháp)")]
-    public void Validate_Should_Pass_When_SampleAnswer_Is_Null_Or_Empty()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void RejectsBlankSampleAnswer(string? answer)
     {
-        var commandWithNull = CreateValidCommand(sampleAnswer: null);
-        var resultNull = _validator.Validate(commandWithNull);
-        resultNull.IsValid.Should().BeTrue();
-
-        var commandWithEmpty = CreateValidCommand(sampleAnswer: "");
-        var resultEmpty = _validator.Validate(commandWithEmpty);
-        resultEmpty.IsValid.Should().BeTrue();
+        var result = _validator.Validate(CreateValidCommand(sampleAnswer: answer));
+        result.Errors.Should().Contain(e => e.PropertyName == nameof(CreateDraftQuestionCommand.SampleAnswer));
     }
 
-    [Fact(DisplayName = "4. Fail khi Model Answer được cung cấp nhưng ngắn hơn 50 ký tự (49 ký tự)")]
-    public void Validate_Should_Fail_When_SampleAnswer_Has_Fewer_Than_50_Characters()
+    [Fact]
+    public void AcceptsOneCharacterSampleAnswer()
     {
-        string sampleAnswer49 = new string('C', 49);
-        var command = CreateValidCommand(sampleAnswer: sampleAnswer49);
-
-        var result = _validator.Validate(command);
-
-        result.IsValid.Should().BeFalse();
-        result.Errors.Should().Contain(e => e.PropertyName == nameof(CreateDraftQuestionCommand.SampleAnswer) &&
-                                            e.ErrorMessage.Contains("50 ký tự trở lên"));
+        _validator.Validate(CreateValidCommand(sampleAnswer: "A")).IsValid.Should().BeTrue();
     }
 
     [Fact(DisplayName = "5. Fail khi CourseId rỗng (Guid.Empty)")]

@@ -738,6 +738,7 @@ function normalizeExamSet(value: unknown): ExamSet {
   const questions = field(record, 'questions')
   return {
     id: requiredString(record, 'id', 'Bộ đề thiếu mã.'),
+    academicProgramCode: readNullableString(record, 'academicProgramCode'),
     structureId: requiredString(record, 'structureId', 'Bộ đề thiếu cấu trúc.'),
     courseId: requiredString(record, 'courseId', 'Bộ đề thiếu mã môn.'),
     courseCode: requiredString(record, 'courseCode', 'Bộ đề thiếu mã môn hiển thị.'),

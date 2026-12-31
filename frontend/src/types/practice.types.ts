@@ -107,6 +107,7 @@ export type PracticeAnswerStatus = 'pending' | 'grading' | 'graded' | 'failed'
 export type ExamInputMode = 'VoiceOnly' | 'VoiceWithTranscriptEdit'
 
 export interface PracticeSessionConfig {
+  academicProgramCode?: string | null
   courseId: string
   courseName: string
   courseCode: string
@@ -118,6 +119,7 @@ export interface PracticeSessionConfig {
 }
 
 export interface CourseDto {
+  academicProgramCode?: string | null
   id: string
   code: string
   name: string
@@ -131,6 +133,7 @@ export interface CourseDto {
 }
 
 export interface CourseConfigurationDto {
+  academicProgramCode?: string | null
   courseId: string
   courseCode: string
   courseName: string
@@ -275,6 +278,7 @@ export interface PracticeAnswerDetail extends PracticeAnswerMetadata {
 }
 
 export interface PracticeSessionDetail {
+  academicProgramCode?: string | null
   sessionId: string
   courseId: string
   courseCode: string

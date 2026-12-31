@@ -16,7 +16,7 @@ public sealed class SubmitInClassShiftAnswerCommandValidator : AbstractValidator
             .NotEmpty().WithMessage("QuestionId không được để trống.");
 
         RuleFor(x => x.TranscriptText)
-            .NotEmpty().WithMessage(InClassShiftErrors.EmptyTranscript);
+            .NotEmpty().WithMessage(InClassShiftErrors.EmptyTranscript).Unless(x => x.SaveWritingDraft);
 
         RuleFor(x => x.InputModality)
             .Must(m => string.IsNullOrWhiteSpace(m)

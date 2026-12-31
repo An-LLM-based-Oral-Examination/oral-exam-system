@@ -19,7 +19,7 @@ public sealed record UpdateInClassShiftCommand(
     int ExamDurationMinutes = 20, IReadOnlyList<string>? SelectedDifficulties = null,
     IReadOnlyList<Guid>? SelectedCloIds = null,
     IReadOnlyList<ResultSectionInput>? Sections = null,
-    IReadOnlyList<InClassShiftTypeAllocationInput>? TypeAllocations = null) : IRequest<Result>;
+    IReadOnlyList<InClassShiftTypeAllocationInput>? TypeAllocations = null, IReadOnlyList<ClassPart>? Blueprint = null) : IRequest<Result>;
 
 public sealed class UpdateInClassShiftCommandValidator : AbstractValidator<UpdateInClassShiftCommand>
 {
@@ -258,16 +258,28 @@ public sealed class UpdateInClassShiftCommandHandler(IApplicationDbContext conte
             shift.SelectedDifficultiesJson = InClassShiftPoolConfig.SerializeDifficulties(selectedDifficulties);
             shift.SelectedCloIdsJson = InClassShiftPoolConfig.SerializeGuidList(orderedCloIds);
 
+            if (request.Blueprint == null && InClassBlueprint.Read(shift.ResultSectionsJson).Length > 0)
+                return Result.Failure(InClassBlueprint.Invalid);
+            var english = request.Blueprint != null && SpeechCourseLanguage.IsEnglishAcademicCourse(shift.Class.Course.AcademicProgram?.Code, shift.Class.Course.Code);
+            var oral = !english && questionTypesPlan == null && request.Blueprint is { Count: > 0 };
+            var blueprint = oral
+                ? InClassBlueprint.BuildOral(request.Blueprint!, request.TotalQuestionsPerStudent, request.ExamDurationMinutes)
+                : english ? InClassBlueprint.Build(request.Blueprint) : [];
+            if (oral && blueprint.Length == 0)
+                return Result.Failure(InClassBlueprint.Invalid);
+            if (english && !InClassBlueprint.Matches(blueprint, questionTypesPlan, request.ExamDurationMinutes))
+                return Result.Failure(InClassBlueprint.Invalid);
+
             var effectiveSections = request.Sections is { Count: > 0 }
                 ? request.Sections
                 : questionTypesPlan?.ToResultSectionInputs();
 
             if (!ResultSection.TryCreate(effectiveSections, request.TotalQuestionsPerStudent, out var layout)
-                || (effectiveSections is null && shift.ResultSectionsJson != null
+                || (!oral && effectiveSections is null && shift.ResultSectionsJson != null
                     && shift.TotalQuestionsPerStudent != request.TotalQuestionsPerStudent))
                 return Result.Failure("UNPROCESSABLE: " + ResultSection.Invalid);
-            if (effectiveSections != null)
-                shift.ResultSectionsJson = layout;
+            if (oral || effectiveSections != null)
+                shift.ResultSectionsJson = english || oral ? System.Text.Json.JsonSerializer.Serialize(blueprint) : layout;
             else if (mode != InClassShiftPoolConfig.QuestionTypes && request.Sections is null)
                 shift.ResultSectionsJson = null;
 
@@ -349,7 +361,7 @@ public sealed class UpdateInClassShiftCommandHandler(IApplicationDbContext conte
                 }
             }
 
-            var effectiveHasFollowUp = questionTypesPlan is { ForbidsFollowUp: true } ? false : request.HasFollowUp;
+            var effectiveHasFollowUp = english || questionTypesPlan is { ForbidsFollowUp: true } ? false : request.HasFollowUp;
             shift.TotalQuestionsPerStudent = request.TotalQuestionsPerStudent;
             shift.HasFollowUp = effectiveHasFollowUp;
             shift.MaxFollowUpQuestions = effectiveHasFollowUp ? (request.MaxFollowUpQuestions == 0 ? 2 : request.MaxFollowUpQuestions) : 0;

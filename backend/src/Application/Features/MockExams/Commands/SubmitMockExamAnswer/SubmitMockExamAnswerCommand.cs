@@ -21,5 +21,6 @@ public sealed record SubmitMockExamAnswerCommand(
     string? DirectTranscript = null,
     Guid? AnswerId = null,
     Guid? QuestionItemId = null,
-    string? InputModality = null
+    string? InputModality = null,
+    bool SectionAutoSave = false
 ) : IRequest<Result<SubmitMockExamAnswerResponse>>;

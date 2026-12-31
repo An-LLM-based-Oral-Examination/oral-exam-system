@@ -15,7 +15,6 @@ using OralExamination.Application.Features.MockExams.DTOs;
 using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.Practice.Common;
 using OralExamination.Application.Features.QuestionBank;
-using OralExamination.Application.Features.QuestionBank.Commands.GenerateQuestionsFromClo;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
@@ -122,14 +121,12 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
         }
 
         // 5. Lấy danh sách câu hỏi từ kho practice_questions (CÔ LẬP TUYỆT ĐỐI VỚI exam_questions)
-        var rawAvailableQuestions = await _context.PracticeQuestions
-            .AsNoTracking()
+        var rawAvailableQuestions = await MockQuestionBank.Approved(_context, request.CourseId)
             .Include(q => q.QuestionType)
             .Include(q => q.Items)
             .AsSplitQuery()
             // Pha 1: Tải danh sách câu hỏi ứng viên (chưa nạp sâu Rubric.Criteria của toàn bộ kho)
             // Pha 2 bên dưới sẽ nạp Rubric.Criteria cho đúng các câu được chọn
-            .Where(q => q.CourseId == request.CourseId && q.IsActive && !q.IsDeleted && q.ApprovalStatus == ApprovalStatus.Approved)
             .ToListAsync(cancellationToken);
 
         // Chặn tuyệt đối các câu hỏi Part 4 khỏi cả luồng 2 tầng lẫn luồng phẳng (SE) của MF-02
@@ -137,7 +134,25 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
             .Where(q => !PracticeQuestionAuthoringHelper.IsPart4Archetype(q.QuestionType?.ArchetypeCode?.Trim().ToUpperInvariant()))
             .ToList();
 
-        if (MockExamTwoTierHelper.IsTwoTierBlueprint(course, structure))
+        var twoTier = MockExamTwoTierHelper.IsTwoTierBlueprint(course, structure);
+        var legacyDifficulty = structure.EasyCount + structure.MediumCount + structure.HardCount == 0 &&
+            string.IsNullOrWhiteSpace(course.MockExamDifficultyDistribution);
+        Guid[] matchedIds = [];
+        if (orderedBlueprintSlots.Count > 0 && (twoTier || !legacyDifficulty))
+        {
+            if (orderedBlueprintSlots.Any(x => x.Slot.QuestionType is not { IsActive: true }))
+                return Result<StartMockExamResponse>.Failure("CONFLICT: Loại câu hỏi trong khung thi thử không còn hoạt động.");
+            var requirements = orderedBlueprintSlots.Select(x => new MockQuestionBank.Requirement(
+                x.Slot.QuestionType!, x.Slot.Difficulty, x.Slot.MinSubItems, x.Slot.MaxSubItems)).ToList();
+            var pool = allAvailableQuestions.Select(q => new MockQuestionBank.Candidate(
+                q.Id, q.QuestionTypeId, q.Difficulty, q.Items.Count, q.AudioObjectKey)).ToArray();
+            Random.Shared.Shuffle(pool);
+            var match = MockQuestionBank.Match(course, requirements, pool, legacyDifficulty);
+            if (match.Error != null) return Result<StartMockExamResponse>.Failure(match.Error);
+            matchedIds = match.Ids;
+        }
+
+        if (twoTier)
         {
             return await HandleTwoTierBlueprintAsync(
                 request,
@@ -145,7 +160,7 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
                 structure,
                 orderedBlueprintSections,
                 orderedBlueprintSlots,
-                allAvailableQuestions,
+                matchedIds,
                 quota,
                 maxDailyQuota,
                 defaultDurationMinutes,
@@ -153,6 +168,10 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
                 todayVn,
                 cancellationToken);
         }
+
+        // Flat sessions only render standard oral answers. Keep untyped legacy SE questions eligible.
+        allAvailableQuestions.RemoveAll(q => q.QuestionType != null &&
+            q.QuestionType.ArchetypeCode != QuestionArchetype.OralStandard);
 
         var useDifficulty = !string.IsNullOrWhiteSpace(course.MockExamDifficultyDistribution);
 
@@ -190,6 +209,13 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
                 ["Understand"] = 2,
                 ["Apply"] = 2
             };
+        }
+
+        if (orderedBlueprintSlots.Count > 0)
+        {
+            useDifficulty = true;
+            bloomDict = orderedBlueprintSlots.GroupBy(x => x.Slot.Difficulty, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
         }
 
         var difficultyQuestionSum = useDifficulty ? bloomDict.Values.Where(v => v > 0).Sum() : 0;
@@ -232,7 +258,11 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
         // Fallback: Nếu thiếu câu theo mức Bloom, bù từ các câu còn lại trong kho practice_questions của môn học
         if (selectedQuestions.Count < targetTotalQuestions)
         {
-            if (useDifficulty)
+            // Legacy slots may only have the default difficulty, without a configured distribution.
+            var legacySlots = orderedBlueprintSlots.Count > 0 &&
+                structure.EasyCount + structure.MediumCount + structure.HardCount == 0 &&
+                string.IsNullOrWhiteSpace(course.MockExamDifficultyDistribution);
+            if (useDifficulty && !legacySlots)
             {
                 return Result<StartMockExamResponse>.Failure(
                     "CONFLICT:Kho câu hỏi luyện tập chưa đủ câu theo phân bổ độ khó của môn học. Vui lòng liên hệ giảng viên.");
@@ -263,20 +293,23 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
             .Select(slot => (
                 slot.GlobalOrderIndex,
                 SlotDifficulty: slot.Difficulty,
-                Part: new ResultSection(part.Id, part.OrderIndex, part.Title))))
+                Part: new ResultSection(part.Id, part.OrderIndex, part.Title) { MaxPoints = slot.MaxPoints })))
             .OrderBy(x => x.GlobalOrderIndex).ToList();
         if (slots.Count > 0)
         {
             if (!slots.Select(x => x.GlobalOrderIndex).SequenceEqual(Enumerable.Range(1, selectedQuestions.Count)))
                 return Result<StartMockExamResponse>.Failure("CONFLICT:" + ResultSection.Invalid);
-            layout = slots.Select(x => x.Part.Id).Distinct().Count() > 1
-                ? System.Text.Json.JsonSerializer.Serialize(slots.Select(x => x.Part)) : null;
+            layout = JsonSerializer.Serialize(slots.Select(x => x.Part));
         }
         else if (!ResultSection.TryCreate(request.Sections, selectedQuestions.Count, out layout))
             return Result<StartMockExamResponse>.Failure("UNPROCESSABLE: " + ResultSection.Invalid);
 
         List<Guid> selectedIds;
-        if (slots.Count > 0)
+        if (matchedIds.Length > 0)
+        {
+            selectedIds = matchedIds.ToList();
+        }
+        else if (slots.Count > 0)
         {
             var shuffledPool = selectedQuestions.OrderBy(_ => Guid.NewGuid()).ToList();
             var shuffledAllAvailable = allAvailableQuestions.OrderBy(_ => Guid.NewGuid()).ToList();
@@ -354,6 +387,13 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
         // Có Follow-up: cộng thêm 15 phút (tối thiểu 45 phút).
         var baseDuration = structure.DurationMinutes > 0 ? structure.DurationMinutes : defaultDurationMinutes;
         var durationMinutes = request.HasFollowUp ? Math.Max(45, baseDuration + 15) : baseDuration;
+        if (slots.Count > 0 && orderedBlueprintSections.All(s => s.DurationMinutes > 0 && s.Slots.Count > 0))
+        {
+            // The authored duration includes follow-ups, which share their parent's time window.
+            durationMinutes = orderedBlueprintSections.Sum(s => s.DurationMinutes);
+            layout = JsonSerializer.Serialize(orderedBlueprintSlots.Select(x => new TimedMockSlot(
+                x.Section.Id, x.Section.OrderIndex, x.Section.Title, x.Section.DurationMinutes, x.Slot.MaxPoints)));
+        }
         var startedAt = now;
         var expiresAt = startedAt.AddMinutes(durationMinutes);
 
@@ -457,7 +497,8 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
             ServerNowUtc: now,
             RemainingSeconds: remainingSeconds,
             EnglishStt: SpeechCourseLanguage.UsesEnglishStt(course.AcademicProgram?.Code, course.Code),
-            ExamInputMode: CourseLearningPolicyHelper.NormalizeExamInputMode(course.ExamInputMode)
+            ExamInputMode: CourseLearningPolicyHelper.NormalizeExamInputMode(course.ExamInputMode),
+            OralParts: MockSectionClock.OralParts(session)
         );
 
         return Result<StartMockExamResponse>.Success(response);
@@ -469,7 +510,7 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
         ExamStructure structure,
         List<ExamStructureSection> orderedSections,
         List<(ExamStructureSection Section, ExamStructureSlot Slot)> orderedSlots,
-        List<PracticeQuestion> allAvailableQuestions,
+        Guid[] matchedIds,
         MockExamQuota? quota,
         int maxDailyQuota,
         int defaultDurationMinutes,
@@ -483,54 +524,8 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
                 "CONFLICT: MOCK_BANK_INSUFFICIENT: Cấu trúc đề thi thử 2 tầng chưa có Slot câu hỏi hợp lệ.");
         }
 
-        // Loại bỏ mọi câu hỏi Part 4 khỏi nguồn bốc đề luyện tập/thi thử
-        var eligibleBank = allAvailableQuestions
-            .Where(q => !PracticeQuestionAuthoringHelper.IsPart4Archetype(q.QuestionType?.ArchetypeCode))
-            .ToList();
-
-        // 1. Lắp ráp đủ toàn bộ Slot TRƯỚC KHI trừ hạn ngạch ngày (Quota-Safety Order)
-        var usedQuestionIds = new HashSet<Guid>();
-        var assembledSlots = new List<(ExamStructureSection Section, ExamStructureSlot Slot, Guid QuestionId)>(orderedSlots.Count);
-
-        foreach (var (section, slot) in orderedSlots)
-        {
-            var isListeningSlot = slot.QuestionType is not null
-                && string.Equals(slot.QuestionType.ArchetypeCode, QuestionArchetype.StimulusMultiOral, StringComparison.OrdinalIgnoreCase)
-                && GenerateQuestionsFromCloCommandHandler.IsListeningQuestionType(slot.QuestionType);
-
-            var slotCandidates = eligibleBank
-                .Where(q => !usedQuestionIds.Contains(q.Id) && q.QuestionTypeId == slot.QuestionTypeId)
-                .Where(q => slot.MinSubItems <= 0 || q.Items.Count >= slot.MinSubItems)
-                .Where(q => !isListeningSlot || PracticeQuestionDtoHelper.IsValidCourseScopedPrivateAudioKey(q.AudioObjectKey, course.Id))
-                .ToList();
-
-            if (slotCandidates.Count == 0)
-            {
-                var typeLabel = slot.QuestionType?.Name ?? slot.QuestionTypeId.ToString();
-                return Result<StartMockExamResponse>.Failure(
-                    $"CONFLICT: MOCK_BANK_INSUFFICIENT: Kho câu hỏi luyện tập chưa đủ câu đạt chuẩn cho loại '{typeLabel}' (Slot #{slot.GlobalOrderIndex}).");
-            }
-
-            var chosen = slotCandidates
-                .Where(q => string.Equals(q.Difficulty, slot.Difficulty, StringComparison.OrdinalIgnoreCase)
-                            && (slot.MaxSubItems <= 0 || q.Items.Count <= slot.MaxSubItems))
-                .OrderBy(_ => Guid.NewGuid())
-                .FirstOrDefault()
-                ?? slotCandidates
-                    .Where(q => string.Equals(q.Difficulty, slot.Difficulty, StringComparison.OrdinalIgnoreCase))
-                    .OrderBy(_ => Guid.NewGuid())
-                    .FirstOrDefault()
-                ?? slotCandidates
-                    .Where(q => slot.MaxSubItems <= 0 || q.Items.Count <= slot.MaxSubItems)
-                    .OrderBy(_ => Guid.NewGuid())
-                    .FirstOrDefault()
-                ?? slotCandidates
-                    .OrderBy(_ => Guid.NewGuid())
-                    .First();
-
-            usedQuestionIds.Add(chosen.Id);
-            assembledSlots.Add((section, slot, chosen.Id));
-        }
+        var assembledSlots = orderedSlots.Select((entry, index) =>
+            (entry.Section, entry.Slot, QuestionId: matchedIds[index])).ToList();
 
         // Nạp đầy đủ Rubric, QuestionType, CLO, Items cho các câu đã chọn
         var selectedIds = assembledSlots.Select(x => x.QuestionId).ToList();
@@ -546,8 +541,12 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
             .ToDictionaryAsync(q => q.Id, cancellationToken);
 
         // Snapshot ResultSectionsJson cho cả trường hợp 1 Section hay nhiều Section để giữ ổn định version Blueprint
-        var layout = JsonSerializer.Serialize(
-            assembledSlots.Select(x => new ResultSection(x.Section.Id, x.Section.OrderIndex, x.Section.Title)));
+        var timed = orderedSections.All(s => s.DurationMinutes > 0);
+        var layout = timed
+            ? JsonSerializer.Serialize(assembledSlots.Select(x => new TimedMockSlot(
+                x.Section.Id, x.Section.OrderIndex, x.Section.Title, x.Section.DurationMinutes)))
+            : JsonSerializer.Serialize(assembledSlots.Select(x => new ResultSection(
+                x.Section.Id, x.Section.OrderIndex, x.Section.Title)));
 
         // 2. Sau khi lắp ráp thành công mới cập nhật Daily Quota
         if (quota == null)
@@ -574,8 +573,8 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
             ? structure.DurationMinutes
             : (sumSectionDuration > 0 ? sumSectionDuration : defaultDurationMinutes);
         var hasFollowUpCapableSlot = orderedSlots.Any(x => x.Slot.HasFollowUp);
-        var effectiveHasFollowUp = request.HasFollowUp && hasFollowUpCapableSlot;
-        var durationMinutes = effectiveHasFollowUp ? Math.Max(45, baseDuration + 15) : baseDuration;
+        var effectiveHasFollowUp = !timed && request.HasFollowUp && hasFollowUpCapableSlot;
+        var durationMinutes = timed ? sumSectionDuration : effectiveHasFollowUp ? Math.Max(45, baseDuration + 15) : baseDuration;
         var startedAt = now;
         var expiresAt = startedAt.AddMinutes(durationMinutes);
 
@@ -599,7 +598,8 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
             var q = selectedEntitiesMap[qId];
             var archetype = slot.QuestionType?.ArchetypeCode ?? q.QuestionType?.ArchetypeCode ?? QuestionArchetype.OralStandard;
 
-            if (string.Equals(archetype, QuestionArchetype.StimulusMultiOral, StringComparison.OrdinalIgnoreCase)
+            if ((string.Equals(archetype, QuestionArchetype.StimulusMultiOral, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(archetype, QuestionArchetype.OralClozeReadAloud, StringComparison.OrdinalIgnoreCase))
                 && q.Items is { Count: > 0 })
             {
                 foreach (var item in q.Items.OrderBy(i => i.OrderIndex))
@@ -665,6 +665,7 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
             course.Id,
             cancellationToken,
             selectedEntitiesMap);
+        MockSectionClock.Attach(session, sectionDtos);
 
         var usedQuota = quota.UsedCount;
         var remainingQuota = Math.Max(0, maxDailyQuota - usedQuota);

@@ -219,7 +219,7 @@ public sealed class Round2Mf04AndSwaggerHardeningTests
         var s1 = MakeUser(UserRole.Student, "sv1", "SE100001");
         var s2 = MakeUser(UserRole.Student, "sv2", "SE100002");
         var s3 = MakeUser(UserRole.Student, "sv3", "SE100003");
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = ".NET", SemesterId = semester.Id, Semester = semester };
         var structure = new ExamStructure { Id = Guid.NewGuid(), Course = course, Name = "S", TotalQuestions = 1, CreatedBy = officer.Id };
         var session = new OfficialExamSession { Id = Guid.NewGuid(), Course = course, Semester = semester, ExamStructure = structure, Title = "Session", ExamDate = new(2026, 11, 20) };
@@ -693,7 +693,7 @@ public sealed class Round2Mf04AndSwaggerHardeningTests
         var sSealed = MakeUser(UserRole.Student, "sv-seal", "SE173002");
         var sAuto = MakeUser(UserRole.Student, "sv-auto", "SE173003");
 
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = ".NET", SemesterId = semester.Id, IsActive = true };
         var structure = new ExamStructure { Id = Guid.NewGuid(), Course = course, Name = "S", CreatedBy = officer.Id, IsActive = true };
         var session = new OfficialExamSession { Id = Guid.NewGuid(), Course = course, Semester = semester, ExamStructure = structure, Title = "FE PRN", ExamDate = new(2026, 12, 10), Status = "scheduled", CreatedBy = officer.Id };

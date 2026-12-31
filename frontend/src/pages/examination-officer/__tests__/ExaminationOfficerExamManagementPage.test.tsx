@@ -1,6 +1,6 @@
 import { MemoryRouter } from 'react-router-dom'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExaminationOfficerExamManagementPage } from '../ExaminationOfficerExamManagementPage'
 import { toast } from '@/components/common/toastStore'
 import { classService } from '@/services/class.service'
@@ -211,7 +211,13 @@ describe('ExaminationOfficerExamManagementPage', () => {
     fireEvent.click(submitButton)
   }
 
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-10-15T03:00:00Z'))
     officialExamService.batchOpenShifts = batchOpenShifts
     vi.clearAllMocks()
     listSemesters.mockResolvedValue([semester])
@@ -732,6 +738,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
   })
 
   it('keeps exam cards concise while retaining status, progress, and actions', async () => {
+    vi.setSystemTime(new Date('2026-11-21T03:00:00Z'))
     getSessions.mockResolvedValueOnce([{ ...existingSession, candidateCount: 6 }])
     getShifts.mockResolvedValue([
       {

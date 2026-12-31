@@ -268,6 +268,7 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
             .ToListAsync(ct);
 
         var assignmentIds = assignmentsRaw.Select(a => a.Id).ToList();
+        var returnedAssignments = await ExamPaperRules.ReturnedAssignmentsAsync(db, assignmentIds, ct);
         var setStatsByAssignment = assignmentIds.Count == 0
             ? new Dictionary<Guid, List<(Guid Id, string Status)>>()
             : (await db.ExamSets.AsNoTracking()
@@ -443,7 +444,8 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
                         Pending = stats.Count(s => s.Status == ExamSetStatus.SubmittedForReview),
                         NeedsRevision = stats.Count(s => s.Status == ExamSetStatus.NeedsRevision),
                         Rejected = stats.Count(s => s.Status == ExamSetStatus.Rejected),
-                        Approved = stats.Count(s => s.Status == ExamSetStatus.Official),
+                        HasReturnedPapers = returnedAssignments.Contains(a.Id),
+                        Approved = stats.Count(s => s.Status is ExamSetStatus.Official or ExamSetStatus.HandedOver),
                         HandedOver = stats.Count(s => sessionHandedSetIds.Contains(s.Id))
                     };
                 }).ToList()

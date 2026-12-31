@@ -1,3 +1,4 @@
+import { notifyLoadFailure } from '@/components/common/usePageRefresh'
 import { useEffect, useState } from 'react'
 import { ArrowRight, CalendarDays, Database, FileCheck2 } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -29,7 +30,9 @@ import {
   EXAM_PREPARATION_PATH,
   preparationDate,
   preparationError,
-  preparationMatches,
+  getHandedOverSetIds,
+  departmentPreparationStatus,
+  preparationMatches as matchesTab,
 } from '@/lib/examPreparation'
 import type { ExamPreparation } from '@/types/examPreparation.types'
 import type { OfficialExamSession } from '@/types/officialExam.types'
@@ -41,12 +44,12 @@ import { ArrowLeft } from 'lucide-react'
 import { CourseBankCurationPanel } from '@/components/official-exams/CourseBankCurationPanel'
 
 const filters = [
-  { value: 'REQUESTED', label: 'Chưa cấu hình', dotClass: 'bg-[#d99a10]' },
+  { value: 'REQUESTED', label: 'Chưa phân công', dotClass: 'bg-[#d99a10]' },
   { value: 'PREPARING', label: 'Đang chuẩn bị', dotClass: 'bg-[#4988C4]' },
-  { value: 'READY_FOR_HANDOVER', label: 'Đủ đề bàn giao', dotClass: 'bg-[#16836a]' },
   { value: 'HANDED_OVER', label: 'Đã bàn giao', dotClass: 'bg-[#16836a]' },
   { value: '', label: 'Tất cả', dotClass: 'bg-[#4988C4]' },
 ]
+
 interface PageData {
   preparations: ExamPreparation[]
   sessions: OfficialExamSession[]
@@ -97,7 +100,9 @@ export function ExamPreparationPage() {
           setResult({ revision, data: { preparations, sessions, semesters, courses } })
       })
       .catch((error) => {
-        if (!controller.signal.aborted) setResult({ revision, error: preparationError(error) })
+        if (controller.signal.aborted) return
+        notifyLoadFailure()
+        setResult(current => ({ revision, data: current?.data, error: preparationError(error) }))
       })
     return () => controller.abort()
   }, [activeView, allowed, revision])
@@ -111,8 +116,11 @@ export function ExamPreparationPage() {
     ? (requestedSemester ?? '')
     : (pickCurrentSemester(data?.semesters ?? [])?.id ?? '')
   const courseId = params.get('course') ?? ''
-  const status =
-    filters.find((item) => item.value === params.get('status'))?.value ?? filters[0].value
+  const rawStatus = params.get('status')
+  const requestedStatus = rawStatus === 'CONFIGURED' ? 'REQUESTED' : rawStatus
+  const status = requestedStatus === 'READY_FOR_HANDOVER'
+    ? 'PREPARING'
+    : filters.find((item) => item.value === requestedStatus)?.value ?? filters[0].value
   const termRows = (data?.preparations ?? []).filter((p) => p.semesterId === semesterId)
   useEffect(() => {
     if (!allowed || activeView !== 'preparations' || !data) return
@@ -120,7 +128,7 @@ export function ExamPreparationPage() {
       data.preparations.filter(
         (p) =>
           p.semesterId === semesterId &&
-          ['REQUESTED', 'CONFIGURED', 'IN_PROGRESS'].includes(p.status),
+          departmentPreparationStatus(p) !== 'HANDED_OVER',
       ).length,
     )
   }, [activeView, allowed, data, setPreparation, semesterId])
@@ -132,7 +140,7 @@ export function ExamPreparationPage() {
         .toLocaleLowerCase('vi-VN')
         .includes(search.query.toLocaleLowerCase('vi-VN')),
   )
-  const rows = courseRows.filter((p) => preparationMatches(p, status))
+  const rows = courseRows.filter((p) => matchesTab(p, status))
   const pageCount = Math.max(1, Math.ceil(rows.length / 8))
   const page = Math.min(Math.max(1, Math.trunc(Number(params.get('page')) || 1)), pageCount)
   const courseOptions = (data?.courses ?? [])
@@ -206,16 +214,16 @@ export function ExamPreparationPage() {
               value={status}
               options={filters.map((f) => ({
                 ...f,
-                count: courseRows.filter((p) => preparationMatches(p, f.value)).length,
+                count: courseRows.filter((p) => matchesTab(p, f.value)).length,
               }))}
               onChange={(v) => change('status', v)}
             />
           </div>
           {loading ? (
             <LoadingState />
-          ) : result?.error ? (
+          ) : result?.error && !data ? (
             <div className="p-5">
-              <ExamLoadError message={result.error} onRetry={() => setRevision((n) => n + 1)} />
+              <EmptyState compact title="Chưa thể hiển thị dữ liệu" />
             </div>
           ) : !rows.length ? (
             <div className="p-5">
@@ -234,8 +242,13 @@ export function ExamPreparationPage() {
               <DividedList as="div" className={cn(ds.rowList, '@container')}>
                 {rows.slice((page - 1) * 8, page * 8).map((item) => {
                   const session = data?.sessions.find((s) => s.id === item.sessionId)
-                  const finished = item.status === 'HANDED_OVER'
-                  const approved = finished ? item.handedOverSetCount : item.approvedSetCount
+                  const delivered = Math.max(item.handedOverSetCount, getHandedOverSetIds(item).size)
+                  const stage = departmentPreparationStatus(item)
+                  const finished = stage === 'HANDED_OVER'
+                  // OFFICIAL includes sets already handed over. Only count pending delivery here.
+                  const approved = finished ? delivered : (item.assignments ?? [])
+                    .filter((assignment) => assignment.structureId === item.examStructureId)
+                    .reduce((sum, assignment) => sum + Math.max(0, assignment.approved - assignment.handedOver), 0)
                   const late = !finished && Date.parse(item.deadline) < now
                   return (
                     <Link
@@ -253,7 +266,7 @@ export function ExamPreparationPage() {
                           <span className="font-mono text-xs font-bold text-[#1C4D8D]">
                             {item.courseCode}
                           </span>
-                          <ExamStatusBadge status={item.status} preparation />
+                          <ExamStatusBadge status={stage} preparation />
                           {late && <span className={ds.dangerChip}>Đã quá hạn</span>}
                         </div>
                         <h3 className="mt-1 text-base font-bold wrap-anywhere text-[#0F2854]">
@@ -363,17 +376,23 @@ function DepartmentExamBank() {
     setOfferingError(false)
     setRevision((value) => value + 1)
   }
-  if (error) return <ExamLoadError message={error} onRetry={retry} />
+  if (error) return (
+    <section className={ds.section}>
+      <SectionHeader icon={Database} title="Ngân hàng đề" />
+      <div className="p-4"><ExamLoadError message={error} onRetry={retry} /></div>
+    </section>
+  )
   if (!courses) return <LoadingState label="Đang tải danh sách môn học…" />
   const requested = params.get('bankCourse')
   const course = courses.find((row) => row.id === requested) ?? (requested ? undefined : courses[0])
   if (!courses.length) return <EmptyState icon={Database} title="Chưa có môn học được phân công" />
   return (
-    <>
-      {offeringError && (
-        <ExamLoadError message="Không tải được phân công giảng viên của môn học." onRetry={retry} />
-      )}
       <CourseExamSetBankPanel
+        offeringError={offeringError && (
+          <div className="p-4">
+            <ExamLoadError message="Không tải được phân công giảng viên của môn học." onRetry={retry} />
+          </div>
+        )}
         courseId={requested ? (course?.id ?? '') : ''}
         courseCode={course?.code ?? ''}
         courses={courses.map((row) => ({
@@ -392,6 +411,5 @@ function DepartmentExamBank() {
           setParams(next, { replace: !id })
         }}
       />
-    </>
   )
 }

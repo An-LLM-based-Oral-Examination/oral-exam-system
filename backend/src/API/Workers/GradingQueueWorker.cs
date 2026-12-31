@@ -443,6 +443,7 @@ public class GradingQueueWorker : BackgroundService
 
         var question = await dbContext.PracticeQuestions
             .Include(q => q.Course)
+                .ThenInclude(c => c!.AcademicProgram)
             .Include(q => q.QuestionType)
             .Include(q => q.Items)
             .Include(q => q.Rubric)
@@ -545,7 +546,8 @@ public class GradingQueueWorker : BackgroundService
         var isEnglishCourse = FollowUpPromptBuilder.IsEnglishCourse(
             question.Course?.Code,
             allOrderedCriteria.Select(c => c.CriterionName),
-            question.Content);
+            question.Content,
+            question.Course?.AcademicProgram?.Code);
 
         if (gradingTask.IsFollowUp && !isEnglishCourse && allOrderedCriteria.Count > 1)
         {
@@ -660,6 +662,7 @@ public class GradingQueueWorker : BackgroundService
                 QuestionContent = questionContentForAi,
                 SampleAnswer = sampleAnswerForAi,
                 CourseCode = question.Course?.Code,
+                AcademicProgramCode = question.Course?.AcademicProgram?.Code,
                 Transcript = gradingTask.AnswerText,
                 Criteria = criteriaContext,
                 QuestionImageUrl = question.ImageUrl,
@@ -906,7 +909,8 @@ public class GradingQueueWorker : BackgroundService
                         null,
                         gradingTask.AnswerText,
                         originalAnswerTranscript,
-                        previousFollowUpPrompts);
+                        previousFollowUpPrompts,
+                        academicProgramCode: question.Course?.AcademicProgram?.Code);
 
                     if (!string.IsNullOrWhiteSpace(candidateFollowUp))
                     {
@@ -1375,6 +1379,7 @@ public class GradingQueueWorker : BackgroundService
         // 1. Tải câu hỏi và barem Rubric chuẩn 10.0đ từ kho PracticeQuestions (Cô lập R8)
         var practiceQ = await dbContext.PracticeQuestions
             .Include(q => q.Course)
+                .ThenInclude(c => c!.AcademicProgram)
             .Include(q => q.QuestionType)
             .Include(q => q.Items)
             .Include(q => q.Rubric)
@@ -1447,16 +1452,14 @@ public class GradingQueueWorker : BackgroundService
         AiGradingResult gradingResult;
         if (string.Equals(archetype, QuestionArchetype.OralClozeReadAloud, StringComparison.OrdinalIgnoreCase))
         {
-            var clozeOutcome = OralExamination.Application.Common.ClozeAnswerGradingHelper.Evaluate(
-                practiceQ,
-                questionItem,
-                originalTranscript,
-                effectiveInputModality);
+            var clozeOutcome = await OralExamination.Application.Common.WebCloze.GradeAsync(
+                practiceQ, questionItem, originalTranscript, effectiveInputModality, submission.ClozeAudio,
+                practiceQ.Course?.Code, null, scope.ServiceProvider.GetService<IPronunciationAssessmentService>(), cancellationToken);
             gradingResult = new AiGradingResult
             {
                 Score = clozeOutcome.Score,
-                ConfidenceScore = 1.0m,
-                IsSuspicious = false,
+                ConfidenceScore = clozeOutcome.Review ? 0.5m : 1.0m,
+                IsSuspicious = clozeOutcome.Review,
                 CotTrace = clozeOutcome.CotTrace,
                 Feedback = clozeOutcome.Feedback,
                 FollowUpPrompt = null,
@@ -1505,6 +1508,7 @@ public class GradingQueueWorker : BackgroundService
                 QuestionContent = questionContentForAi,
                 SampleAnswer = sampleAnswerForAi,
                 CourseCode = courseCode,
+                AcademicProgramCode = practiceQ.Course?.AcademicProgram?.Code,
                 Transcript = originalTranscript,
                 Criteria = criteriaContext,
                 QuestionImageUrl = practiceQ.ImageUrl,
@@ -1652,7 +1656,8 @@ public class GradingQueueWorker : BackgroundService
                 sampleAnswer,
                 originalTranscript,
                 originalAnswerTranscript,
-                previousFollowUpPrompts);
+                previousFollowUpPrompts,
+                academicProgramCode: practiceQ.Course?.AcademicProgram?.Code);
         }
 
         // Khóa tuần tự theo (ShiftId, StudentId) khi đọc lại tươi, lưu điểm bài nộp và tổng hợp InClassShiftParticipant
@@ -1784,7 +1789,7 @@ public class GradingQueueWorker : BackgroundService
                         p => p.ShiftId == shiftId && p.StudentId == studentId,
                         ct);
 
-                if (participant != null)
+                if (participant != null && participant.Status != "SUSPENDED")
                 {
                     var otherSubs = await dbContext.InClassExamSubmissions
                         .AsNoTracking()
@@ -1842,8 +1847,7 @@ public class GradingQueueWorker : BackgroundService
                             .ToHashSet();
                         var allMainSubmitted = requiredSlots.Count == 0 || requiredSlots.All(mainSubmittedSlots.Contains);
                         var allGraded = allSubs.Count > 0 && allSubs.All(s =>
-                            !string.Equals(s.Status, "SUBMITTED", StringComparison.OrdinalIgnoreCase) &&
-                            (s.FinalScore.HasValue || s.AiScore.HasValue));
+                            InClassScoreAggregator.HasCompletedGrade(s.Status, s.FinalScore, s.AiScore));
 
                         var hasUnansweredFollowUp = false;
                         if (string.Equals(participant.Status, "IN_PROGRESS", StringComparison.OrdinalIgnoreCase) &&

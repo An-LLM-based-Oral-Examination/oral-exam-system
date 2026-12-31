@@ -1,3 +1,5 @@
+import { notifyLoadFailure } from '@/components/common/usePageRefresh'
+import { ErrorState } from '@/components/common/ErrorState'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { ArrowRight, CalendarDays, Clock3, DoorOpen, RefreshCw, Ticket } from 'lucide-react'
@@ -135,6 +137,9 @@ export function ProctorShiftsPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const epochRef = useRef(0)
 
+  useEffect(() => {
+    if (error && shifts.length) notifyLoadFailure()
+  }, [error, shifts.length])
   const load = useCallback(async () => {
     if (!userId) return
     const epoch = ++epochRef.current
@@ -284,25 +289,8 @@ export function ProctorShiftsPage() {
         </div>
 
         <div className={cn(ds.sectionBody, 'p-3 sm:p-5 sm:pt-3')}>
-          {error ? (
-            <div
-              role="alert"
-              className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm font-semibold text-[#a43c47]"
-            >
-              <span>{error}</span>
-              <button
-                type="button"
-                onClick={() => void load()}
-                disabled={loading}
-                className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[#c2415b] bg-white px-3 text-xs font-bold text-[#a43c47] transition hover:bg-[#ffe9ed] disabled:opacity-50"
-              >
-                <RefreshCw
-                  className={cn('size-3.5', loading && 'animate-spin motion-reduce:animate-none')}
-                  aria-hidden="true"
-                />
-                Thử lại
-              </button>
-            </div>
+          {error && !shifts.length ? (
+            <ErrorState hasRefresh title={error} onRetry={() => void load()} disabled={loading} />
           ) : null}
 
           {loading ? (

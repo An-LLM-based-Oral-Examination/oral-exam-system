@@ -1,3 +1,4 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { classService } from '@/services/class.service'
 import type { SemesterOption } from '@/types/class.types'
 import { ShiftKioskPolicyFields } from '@/components/examination-officer/ShiftKioskPolicyFields'
@@ -3111,22 +3112,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
               </div>
             </div>
             {preparationLoadError ? (
-              <div
-                role="alert"
-                className={cn(
-                  eoUi.focusDanger,
-                  'mx-5 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-3 text-xs font-medium text-rose-700',
-                )}
-              >
-                <span>{preparationLoadError}</span>
-                <button
-                  type="button"
-                  onClick={() => void load()}
-                  className={cn(eoUi.btnOutline, 'h-8 px-3 text-xs')}
-                >
-                  Thử lại
-                </button>
-              </div>
+              <ErrorState hasRefresh title={preparationLoadError} onRetry={() => void load()} />
             ) : null}
             {activeShifts.length === 0 ? (
               <div

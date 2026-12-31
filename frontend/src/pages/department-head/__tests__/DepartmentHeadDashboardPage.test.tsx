@@ -1,3 +1,4 @@
+import { PageRefreshAction, PageRefreshProvider } from '@/components/common/PageRefresh'
 import apiClient from '@/services/api.client'
 import { MemoryRouter } from 'react-router-dom'
 import { fireEvent, render, screen } from '@testing-library/react'
@@ -180,11 +181,14 @@ describe('DepartmentHeadDashboardPage', () => {
     vi.mocked(questionReviewRequestService.list).mockRejectedValueOnce(new Error('offline'))
     render(
       <MemoryRouter>
-        <DepartmentHeadDashboardPage />
+        <PageRefreshProvider>
+          <header><PageRefreshAction /></header>
+          <DepartmentHeadDashboardPage />
+        </PageRefreshProvider>
       </MemoryRouter>,
     )
-    expect(await screen.findByText('Không tải được danh sách.')).toBeVisible()
-    expect(screen.getByRole('button', { name: /Thử lại/ })).toBeVisible()
+    expect(await screen.findByText('Chưa thể hiển thị dữ liệu')).toBeVisible()
+    expect(await screen.findByRole('button', { name: /Làm mới/ })).toBeVisible()
     expect(screen.getByText('50%')).toBeVisible()
     expect(screen.queryByText('Không có yêu cầu chờ duyệt')).toBeNull()
   })

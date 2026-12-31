@@ -741,16 +741,16 @@ describe('MF-05 CT-7 security service contract & UI integration', () => {
     expect(await screen.findByText('Vào lại từ thiết bị khác: 1')).toBeInTheDocument()
     expect(screen.getByText('2 cảnh báo an ninh')).toBeInTheDocument()
 
-    // Giảng viên bấm "Tạm khóa bài" -> nhập lý do -> gọi setParticipantHold và đổi sang "Đang tạm khóa" + "Mở khóa bài"
-    const holdButtons = screen.getAllByRole('button', { name: /^Tạm khóa bài$/i })
+    // Tạm khóa từ cảnh báo giám sát qua hộp thoại xử lý vi phạm.
+    const holdButtons = screen.getAllByRole('button', { name: /^Xử lý vi phạm$/i })
     fireEvent.click(holdButtons[0])
 
-    expect(await screen.findByText('Tạm khóa bài làm sinh viên')).toBeInTheDocument()
+    expect(await screen.findByRole('radio', { name: 'Tạm khóa bài' })).toBeChecked()
     fireEvent.change(screen.getByLabelText(/Lý do tạm khóa/i), {
       target: { value: 'Kiểm tra đổi thiết bị tại lớp' },
     })
     const dialogSubmitBtn = screen
-      .getAllByRole('button', { name: /^Tạm khóa bài$/i })
+      .getAllByRole('button', { name: /^Xác nhận tạm khóa$/i })
       .find((btn) => btn.closest('[role="dialog"]'))
     expect(dialogSubmitBtn).toBeDefined()
     fireEvent.click(dialogSubmitBtn!)

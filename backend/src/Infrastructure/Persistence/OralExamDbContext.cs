@@ -1105,6 +1105,8 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.StartedAt).HasColumnName("started_at").HasDefaultValueSql("CURRENT_TIMESTAMP");
             entity.Property(e => e.ExpiresAt).HasColumnName("expires_at").IsRequired();
             entity.Property(e => e.PausedAt).HasColumnName("paused_at").IsConcurrencyToken();
+            entity.Property(e => e.ClosedPartCount).HasColumnName("closed_part_count");
+            entity.Property(e => e.GradingClaimedAt).HasColumnName("grading_claimed_at");
             entity.Property(e => e.SubmittedAt).HasColumnName("submitted_at");
             entity.Property(e => e.Status).HasColumnName("status").HasMaxLength(20).HasDefaultValue("in_progress");
             entity.Property(e => e.TotalScore).HasColumnName("total_score").HasPrecision(4, 2);
@@ -1988,7 +1990,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
         {
             entity.ToTable("in_class_shift_participants", t =>
             {
-                t.HasCheckConstraint("ck_in_class_shift_participants_status", "status IN ('JOINED', 'IN_PROGRESS', 'SUBMITTED', 'GRADED', 'FINALIZED', 'ABSENT')");
+                t.HasCheckConstraint("ck_in_class_shift_participants_status", "status IN ('JOINED', 'IN_PROGRESS', 'SUBMITTED', 'GRADED', 'FINALIZED', 'ABSENT', 'SUSPENDED')");
             });
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
@@ -2001,6 +2003,13 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.JoinedAt).HasColumnName("joined_at").HasDefaultValueSql("CURRENT_TIMESTAMP");
             entity.Property(e => e.FinishedAt).HasColumnName("finished_at");
             entity.Property(e => e.Status).HasColumnName("status").HasMaxLength(20).HasDefaultValue("JOINED").IsRequired();
+
+            entity.Property(e => e.ClosedPartCount).HasColumnName("closed_part_count");
+            entity.Property(e => e.WritingDraftsJson).HasColumnName("writing_drafts").HasColumnType("jsonb");
+            entity.Property(e => e.PartClockStart).HasColumnName("part_clock_start");
+            entity.Property(e => e.SuspensionReason).HasColumnName("suspension_reason").HasMaxLength(500);
+            entity.Property(e => e.SuspendedBy).HasColumnName("suspended_by");
+            entity.Property(e => e.SuspendedAt).HasColumnName("suspended_at").IsConcurrencyToken();
 
             // Unique constraint on (ShiftId, StudentId)
             entity.HasIndex(e => new { e.ShiftId, e.StudentId })

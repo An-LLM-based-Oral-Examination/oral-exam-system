@@ -279,8 +279,9 @@ public sealed class OfficialExamFourStepSchedulingTests
     {
         await using var context = CreateContext();
         var officer = CreateUser(UserRole.ExaminationOfficer, "EO", 1);
-        var semFa26 = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31) };
-        var semSp27 = new Semester { Id = Guid.NewGuid(), Code = "SP27", Name = "Spring 2027", StartDate = new DateOnly(2027, 1, 1), EndDate = new DateOnly(2027, 4, 30) };
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var semFa26 = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = today.AddDays(-60), EndDate = today.AddDays(60) };
+        var semSp27 = new Semester { Id = Guid.NewGuid(), Code = "SP27", Name = "Spring 2027", StartDate = today.AddDays(61), EndDate = today.AddDays(180) };
 
         var course1 = new Course
         {
@@ -332,7 +333,7 @@ public sealed class OfficialExamFourStepSchedulingTests
         var createResult = await handler.Handle(new BatchCreateOfficialExamSessionsCommand(
             officer.Id,
             semFa26.Id,
-            new DateOnly(2026, 12, 15),
+            today.AddDays(15),
             ExamInputMode.VoiceOnly,
             90,
             SkipExisting: false,
@@ -355,7 +356,7 @@ public sealed class OfficialExamFourStepSchedulingTests
         var conflictResult = await handler.Handle(new BatchCreateOfficialExamSessionsCommand(
             officer.Id,
             semFa26.Id,
-            new DateOnly(2026, 12, 15),
+            today.AddDays(15),
             ExamInputMode.VoiceWithTranscriptEdit,
             60,
             SkipExisting: false,
@@ -373,7 +374,7 @@ public sealed class OfficialExamFourStepSchedulingTests
         var skipResult = await handler.Handle(new BatchCreateOfficialExamSessionsCommand(
             officer.Id,
             semFa26.Id,
-            new DateOnly(2026, 12, 16),
+            today.AddDays(16),
             ExamInputMode.VoiceWithTranscriptEdit,
             60,
             SkipExisting: true,
@@ -392,7 +393,7 @@ public sealed class OfficialExamFourStepSchedulingTests
         var sp27Result = await handler.Handle(new BatchCreateOfficialExamSessionsCommand(
             officer.Id,
             semSp27.Id,
-            new DateOnly(2027, 4, 20),
+            today.AddDays(100),
             ExamInputMode.VoiceWithTranscriptEdit,
             60,
             SkipExisting: false,

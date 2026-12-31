@@ -14,5 +14,7 @@ public sealed record SubmitInClassShiftAnswerCommand(
     Guid? ParentSubmissionId = null,
     int FollowUpIndex = 0,
     Guid? QuestionItemId = null,
-    string? InputModality = null
+    string? InputModality = null,
+    byte[]? ClozeAudio = null,
+    bool SaveWritingDraft = false
 ) : IRequest<Result<SubmitInClassAnswerResponse>>;

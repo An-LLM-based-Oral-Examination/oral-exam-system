@@ -448,4 +448,26 @@ describe('inClassShiftService CT-5 English In-Class Shift contract', () => {
     expect(rows[0].aiScore).toBe(9)
     expect(rows[0].finalScore).toBe(9)
   })
+  it('keeps the next main question number and review context after multiple oral items', async () => {
+    const config = '{"minWords":150}'
+    const audio = '/audio/listening.mp3'
+    const questions = [
+      { questionId: 'q1', archetypeCode: 'STIMULUS_MULTI_ORAL', audioPreviewUrl: audio,
+        items: [1, 2].map(n => ({ id: 'item-' + n, orderIndex: n, promptText: 'Item ' + n })) },
+      { questionId: 'q2', archetypeCode: 'TEXT_WRITING', authoringConfigJson: config },
+    ]
+    const participant = { studentId: 'stu', status: 'GRADED', assignedQuestions: questions }
+    const blueprint = ['Listening', 'Writing'].map(title => ({ title, minutes: 5, questionTypeIds: [title] }))
+    const submissions = ['q1', 'q1', 'q2'].map((questionId, idx) => ({
+      id: 'answer-' + idx, studentId: 'stu', questionId, status: 'AI_GRADED', aiScore: 7,
+      ...(idx < 2 ? { questionItemId: 'item-' + (idx + 1), questionItemOrderIndex: idx + 1 } : {}),
+    }))
+    vi.mocked(apiClient.get).mockImplementation(async (url: string) => ({
+      data: url.endsWith('/submissions') ? submissions : { participants: [participant], blueprint },
+    }) as never)
+    const [student] = await inClassShiftService.listSubmissions('shift')
+    expect(student.answers.map(a => a.mainOrderIndex)).toEqual([1, 1, 2])
+    expect(student.answers.map(a => a.partTitle)).toEqual(['Listening', 'Listening', 'Writing'])
+    expect(student.answers[2].authoringConfigJson).toBe(config)
+  })
 })

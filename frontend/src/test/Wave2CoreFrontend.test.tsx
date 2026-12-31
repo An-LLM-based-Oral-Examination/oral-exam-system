@@ -1,3 +1,4 @@
+import { ToastHost } from '@/components/common/toast'
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -453,6 +454,7 @@ describe('Wave 2B Core Frontend Fixes (MF-03, MF-01, MF-02, MF-05, Admin)', () =
 
     render(
       <MemoryRouter>
+        <ToastHost />
         <CreatePracticeQuestionForm initialUsageScope="exam" />
       </MemoryRouter>,
     )

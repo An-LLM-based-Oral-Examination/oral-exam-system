@@ -1283,6 +1283,7 @@ public sealed partial class OfficialExamGradingWorker : BackgroundService
                 questionContentForAi, slotQuestionArchetype, submission.ExamQuestion!.AuthoringConfigJson),
             SampleAnswer = sampleAnswerForAi,
             CourseCode = submission.ExamQuestion!.Course?.Code,
+            AcademicProgramCode = submission.ExamQuestion!.Course?.AcademicProgram?.Code,
             Transcript = answerTextForGrading ?? string.Empty,
             QuestionImageUrl = submission.ExamQuestion.ImageUrl,
             QuestionImageDescription = submission.ExamQuestion.ImageDescription,

@@ -1,3 +1,4 @@
+import { PageRefreshAction } from '@/components/common/PageRefresh'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
@@ -270,6 +271,7 @@ function AdminNavbar({
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        <PageRefreshAction />
         <CommandPaletteTrigger
           onClick={onOpenPalette}
           label="Tìm nhanh phân hệ Quản trị"

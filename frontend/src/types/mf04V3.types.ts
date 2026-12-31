@@ -405,6 +405,7 @@ export interface CourseAuthoringAssignmentDto {
   assignedAt: string
   draft: number
   pending: number
+  hasReturnedPapers?: boolean
   needsRevision: number
   rejected: number
   approved: number
