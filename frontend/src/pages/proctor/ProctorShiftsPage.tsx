@@ -1,3 +1,4 @@
+import '@/components/official-exams/room/examMotion.css'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { ArrowRight, CalendarDays, Clock3, DoorOpen, RefreshCw, Ticket } from 'lucide-react'
@@ -233,7 +234,7 @@ export function ProctorShiftsPage() {
   }, [pageShifts, statusFilter])
 
   return (
-    <div lang="vi" className={ds.page}>
+    <div lang="vi" className={cn(ds.page, 'exam-motion exam-enter')}>
       <section className={ds.section} aria-labelledby="proctor-shifts-title">
         <div
           className={cn(
@@ -252,11 +253,6 @@ export function ProctorShiftsPage() {
                   : 'Lịch phân công'}
               </h1>
             </div>
-            <p className={ds.sectionHint}>
-              {isHistoryPage
-                ? 'Các ca đã kết thúc hoặc bị hủy trong lịch phân công của bạn'
-                : 'Các ca đang diễn ra và sắp tới bạn được phân công coi thi'}
-            </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -332,7 +328,7 @@ export function ProctorShiftsPage() {
               }
             />
           ) : (
-            <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <ul key={statusFilter} className="exam-enter grid grid-cols-1 gap-3 md:grid-cols-2">
               {filtered.map((shift) => (
                 <li
                   key={shift.id}
@@ -347,7 +343,7 @@ export function ProctorShiftsPage() {
                     </h3>
                     <div className="shrink-0">{statusChip(shift.status)}</div>
                   </div>
-                  <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs font-semibold text-[#1E3A5F] sm:text-sm">
+                  <div className="mt-3 mb-4 flex flex-1 flex-wrap items-center gap-x-3 gap-y-2 text-xs font-semibold text-[#1E3A5F] sm:text-sm">
                     <span className="inline-flex min-w-0 items-center gap-1.5">
                       <DoorOpen className="size-3.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
                       <span className="break-words">{shift.roomLab}</span>
@@ -372,7 +368,7 @@ export function ProctorShiftsPage() {
                     aria-label={`${ctaLabel(shift.status)}: ${shift.shiftName}`}
                     className={cn(
                       isActiveStatus(shift.status) ? ds.primaryButton : ds.outlineButton,
-                      'group mt-4 min-h-11 w-full px-3 text-sm whitespace-nowrap no-underline',
+                      'group mt-auto min-h-10 self-end px-4 text-sm whitespace-nowrap no-underline',
                     )}
                   >
                     {ctaLabel(shift.status)}
