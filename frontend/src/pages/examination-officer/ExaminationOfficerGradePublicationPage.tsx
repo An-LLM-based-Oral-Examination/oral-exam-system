@@ -1,4 +1,5 @@
 import { formatViDateTime } from '@/lib/formatViDateTime'
+import { canSuspendTicket, useDisciplineWindow } from '@/hooks/useDisciplineWindow'
 import { RefreshCw } from 'lucide-react'
 import { DialogScope } from '@/design/DialogContext'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -513,15 +514,20 @@ export function ExaminationOfficerGradePublicationPage() {
     }
   }
 
+  const disciplineOpen = useDisciplineWindow(
+    overview?.status ?? shift?.status,
+    overview?.startTime ?? shift?.startTime,
+    overview?.endTime ?? shift?.endTime,
+  )
   const pendingDisciplineByTicket = useMemo(() => {
     const map = new Map<string, IncidentRow>()
     for (const row of pendingDisciplineIncidents) {
-      if (!map.has(row.ticketId)) {
+      if (disciplineOpen && row.canSuspend && !map.has(row.ticketId)) {
         map.set(row.ticketId, row)
       }
     }
     return map
-  }, [pendingDisciplineIncidents])
+  }, [pendingDisciplineIncidents, disciplineOpen])
 
   const overviewStudentByTicket = useMemo(() => {
     const map = new Map<string, ShiftOverviewStudent>()
@@ -627,9 +633,9 @@ export function ExaminationOfficerGradePublicationPage() {
   )
 
   const canUnsuspendAny =
-    !isAlreadyPublished && typeof officialExamService.unsuspendTicket === 'function'
+    !gradingFinalized && effectiveShiftStatus !== 'cancelled' && typeof officialExamService.unsuspendTicket === 'function'
   const canSuspendAny =
-    !isAlreadyPublished && typeof proctorService.suspendTicket === 'function'
+    !gradingFinalized && disciplineOpen && overview?.isExamPublished !== false && typeof proctorService.suspendTicket === 'function'
   const showRowActionColumn = canUnsuspendAny || canSuspendAny
 
   const publishedTimestamp =
@@ -1069,7 +1075,7 @@ export function ExaminationOfficerGradePublicationPage() {
                       fullName: student.fullName,
                       seatNumber: student.seatNumber,
                       suspensionReason: student.overrideReason,
-                      canReopenForExam: false,
+                      canReopenForExam: disciplineOpen,
                     })
                 : undefined
             }
@@ -1355,7 +1361,6 @@ export function ExaminationOfficerGradePublicationPage() {
                 const displayedFinalScore = item.ticketTotalFinalScore ?? item.finalScore
                 const pendingDiscipline = pendingDisciplineByTicket.get(item.ticketId) ?? null
                 const overviewStudent = overviewStudentByTicket.get(item.ticketId)
-                const normalizedItemStatus = item.status.trim().toUpperCase()
                 const hasPendingDiscipline = Boolean(
                   pendingDiscipline && !isSuspended && !item.isLocked,
                 )
@@ -1364,12 +1369,10 @@ export function ExaminationOfficerGradePublicationPage() {
                   Boolean(item.isSuspicious) ||
                   (overviewStudent?.violationCount ?? 0) > 0
                 const isEligibleForSuspend =
-                  effectiveShiftStatus !== 'cancelled' &&
-                  effectiveShiftStatus !== 'scheduled' &&
                   !isSuspended &&
                   !isAbsent &&
-                  normalizedItemStatus !== 'SCHEDULED' &&
-                  normalizedItemStatus !== 'PUBLISHED'
+                  canSuspendTicket(item) &&
+                  canSuspendTicket(overviewStudent)
                 const canUnsuspendRow = Boolean(
                   canUnsuspendAny && isSuspended && !item.isLocked,
                 )
@@ -1478,7 +1481,7 @@ export function ExaminationOfficerGradePublicationPage() {
                                 fullName: item.fullName,
                                 seatNumber: item.seatNumber,
                                 suspensionReason: item.overrideReason,
-                                canReopenForExam: false,
+                                canReopenForExam: disciplineOpen,
                               })
                             }
                             className={cn(eoUi.btnOutline, 'h-8 px-3 text-xs')}
@@ -1571,7 +1574,7 @@ export function ExaminationOfficerGradePublicationPage() {
       />
 
       <UnsuspendTicketDialog
-        open={Boolean(unsuspendTarget)}
+        open={Boolean(unsuspendTarget && canUnsuspendAny && (!unsuspendTarget.canReopenForExam || disciplineOpen))}
         target={unsuspendTarget}
         onClose={() => setUnsuspendTarget(null)}
         onUnsuspended={() => void load()}
@@ -1579,7 +1582,7 @@ export function ExaminationOfficerGradePublicationPage() {
 
       <SuspendTicketDialog
         key={suspendTarget?.ticketId ?? 'suspend-closed'}
-        open={Boolean(suspendTarget)}
+        open={Boolean(suspendTarget && canSuspendAny && canSuspendTicket(overviewStudentByTicket.get(suspendTarget.ticketId)))}
         target={suspendTarget}
         onClose={() => setSuspendTarget(null)}
         onSuspended={() => void load()}

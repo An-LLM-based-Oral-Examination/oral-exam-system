@@ -1,4 +1,5 @@
 import { Fragment, useMemo, useState } from 'react'
+import { canSuspendTicket, useDisciplineWindow } from '@/hooks/useDisciplineWindow'
 import {
   Ban,
   ChevronDown,
@@ -105,6 +106,7 @@ export function ShiftOverviewPanel({
   const [logsOpen, setLogsOpen] = useState(false)
   const [expandedTicket, setExpandedTicket] = useState<string | null>(null)
   const [studentFilter, setStudentFilter] = useState<OverviewStudentFilter>('all')
+  const disciplineOpen = useDisciplineWindow(overview?.status, overview?.startTime, overview?.endTime)
 
   const students = useMemo(() => overview?.students ?? [], [overview?.students])
   const auditLogs = useMemo(() => overview?.recentAuditLogs ?? [], [overview?.recentAuditLogs])
@@ -424,18 +426,13 @@ export function ShiftOverviewPanel({
                       !student.isLocked &&
                       !overview.isGradesPublished,
                     )
-                    const normalizedStudentStatus = student.status.trim().toUpperCase()
                     const canSuspend = Boolean(
                       onSuspendStudent &&
-                      !student.isSuspended &&
-                      !student.isAbsent &&
-                      !student.isLocked &&
+                      disciplineOpen &&
+                      overview.isExamPublished &&
+                      !overview.gradingFinalizedAt &&
                       !overview.isGradesPublished &&
-                      normalizedStudentStatus !== 'SCHEDULED' &&
-                      overview.status.trim().toLowerCase() !== 'cancelled' &&
-                      (student.isViolationLocked ||
-                        (overview.status.trim().toLowerCase() === 'in_progress' &&
-                          normalizedStudentStatus !== 'PUBLISHED')),
+                      canSuspendTicket(student),
                     )
                     const expanded = expandedTicket === student.ticketId
                     return (
@@ -567,60 +564,60 @@ export function ShiftOverviewPanel({
           </div>
         ) : null}
 
-        {logsOpen ? (
-          <div className={cn(eoUi.insetBox, 'eo-step-enter mt-3 space-y-2.5 p-4')}>
-            <h3 className="text-xs font-semibold text-[#0F2854]">
-              Nhật ký tác động ca thi gần đây ({auditLogs.length})
-            </h3>
-            {auditLogs.length === 0 ? (
-              <p className="text-xs text-[#3A5A80]">
-                Chưa ghi nhận tác động vận hành nào trên ca thi này.
-              </p>
-            ) : (
-              <ul className="divide-y divide-[#9ABCE0]">
-                {auditLogs.map((log) => {
-                  const tone = getShiftAuditTone(log.action)
-                  const detail = formatShiftAuditDetail(log.action, log.detail)
-                  const toneClass =
-                    tone === 'danger'
-                      ? 'bg-rose-500 ring-rose-100'
-                      : tone === 'success'
-                        ? 'bg-emerald-500 ring-emerald-100'
-                        : tone === 'warning'
-                          ? 'bg-amber-500 ring-amber-100'
-                          : 'bg-[#4C83B4] ring-[#EAF5FC]'
-                  return (
-                    <li
-                      key={log.id}
-                      className="flex flex-col gap-1 py-2.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4"
-                    >
-                      <div className="flex min-w-0 gap-3">
-                        <span
-                          aria-hidden="true"
-                          className={cn('mt-1.5 size-2.5 shrink-0 rounded-full ring-4', toneClass)}
-                        />
-                        <div className="min-w-0">
-                          <p className="text-xs font-semibold text-[#0F2854]">
-                            {formatShiftAuditActionLabel(log.action)}{' '}
-                            <span className="font-medium text-[#1C4D8D]">
-                              · {log.actorName || 'Hệ thống tự động'}
-                            </span>
-                          </p>
-                          {detail ? (
-                            <p className="mt-1 text-xs leading-5 text-[#475569]">{detail}</p>
-                          ) : null}
+        <div className={monitorOnly ? 'exam-fold' : undefined} aria-hidden={!logsOpen} inert={!logsOpen} hidden={!monitorOnly && !logsOpen}>
+          <div>
+            <div className={cn(eoUi.insetBox, 'mt-3 space-y-2.5 p-4')}>
+
+              {auditLogs.length === 0 ? (
+                <p className="text-xs text-[#3A5A80]">
+                  Chưa có thao tác nào.
+                </p>
+              ) : (
+                <ul className="divide-y divide-[#9ABCE0]">
+                  {auditLogs.map((log) => {
+                    const tone = getShiftAuditTone(log.action)
+                    const detail = formatShiftAuditDetail(log.action, log.detail)
+                    const toneClass =
+                      tone === 'danger'
+                        ? 'bg-rose-500 ring-rose-100'
+                        : tone === 'success'
+                          ? 'bg-emerald-500 ring-emerald-100'
+                          : tone === 'warning'
+                            ? 'bg-amber-500 ring-amber-100'
+                            : 'bg-[#4C83B4] ring-[#EAF5FC]'
+                    return (
+                      <li
+                        key={log.id}
+                        className="flex flex-col gap-1 py-2.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4"
+                      >
+                        <div className="flex min-w-0 gap-3">
+                          <span
+                            aria-hidden="true"
+                            className={cn('mt-1.5 size-2.5 shrink-0 rounded-full ring-4', toneClass)}
+                          />
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-[#0F2854]">
+                              {formatShiftAuditActionLabel(log.action)}{' '}
+                              <span className="font-medium text-[#1C4D8D]">
+                                · {log.actorName || 'Hệ thống tự động'}
+                              </span>
+                            </p>
+                            {detail ? (
+                              <p className="mt-1 text-xs leading-5 text-[#475569]">{detail}</p>
+                            ) : null}
+                          </div>
                         </div>
-                      </div>
-                      <span className="shrink-0 pl-[22px] font-mono text-[11px] font-medium text-[#64748B] tabular-nums sm:pl-0">
-                        {formatEoDateTime(log.createdAt)}
-                      </span>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
+                        <span className="shrink-0 pl-[22px] font-mono text-[11px] font-medium text-[#64748B] tabular-nums sm:pl-0">
+                          {formatEoDateTime(log.createdAt)}
+                        </span>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </div>
           </div>
-        ) : null}
+        </div>
       </div>
     </section>
   )

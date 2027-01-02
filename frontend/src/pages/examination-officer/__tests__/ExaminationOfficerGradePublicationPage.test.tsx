@@ -1,5 +1,5 @@
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExaminationOfficerGradePublicationPage } from '../ExaminationOfficerGradePublicationPage'
 import { officialExamService } from '@/services/officialExam.service'
@@ -306,6 +306,7 @@ describe('ExaminationOfficerGradePublicationPage', () => {
   })
 
   it('supports one-click mark absent (0đ) and unsuspend dialog on suspended unlocked tickets', async () => {
+    getShifts.mockResolvedValue([{ ...baseShift, gradingFinalizedAt: null }])
     getAuditEvidence.mockResolvedValue([
       {
         ...auditedItem,
@@ -346,6 +347,7 @@ describe('ExaminationOfficerGradePublicationPage', () => {
     const unsuspendBtn = await screen.findByRole('button', { name: /Gỡ đình chỉ/i })
     fireEvent.click(unsuspendBtn)
     const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).queryByRole('radio')).toBeNull()
     fireEvent.change(dialog.querySelector('textarea') as HTMLTextAreaElement, {
       target: {
         value: 'Đã xác minh lại biên bản giám thị, sự cố do hệ điều hành bật thông báo ngoài ý muốn.',
@@ -361,20 +363,7 @@ describe('ExaminationOfficerGradePublicationPage', () => {
     )
   })
 
-  it('allows EO to suspend a Kiosk auto-locked ticket after shift completion directly on GradePublicationPage', async () => {
-    suspendTicket.mockResolvedValue({
-      ticketId: 'ticket-autolock-1',
-      shiftId: 'shift-grade-1',
-      studentId: 'sv-1',
-      studentCode: 'SE170099',
-      fullName: 'Pham Van D',
-      seatNumber: 9,
-      ipAddress: null,
-      status: 'AUDITED',
-      isSuspended: true,
-      suspensionReason: '[SUSPENDED] Xác nhận vi phạm chuyển cửa sổ sau khi đóng ca thi.',
-      updatedAt: '2026-11-20T10:00:00.000Z',
-    })
+  it('shows the kiosk auto-lock but prevents EO suspension after shift completion', async () => {
     getAuditEvidence.mockResolvedValue([
       {
         ...auditedItem,
@@ -393,23 +382,8 @@ describe('ExaminationOfficerGradePublicationPage', () => {
     renderGradePage()
 
     expect(await screen.findByText('Kiosk tự khóa')).toBeInTheDocument()
-    const suspendBtn = screen.getByRole('button', { name: /Đình chỉ thi/i })
-    fireEvent.click(suspendBtn)
-
-    const dialog = await screen.findByRole('dialog')
-    fireEvent.change(dialog.querySelector('textarea') as HTMLTextAreaElement, {
-      target: {
-        value: 'Xác nhận vi phạm chuyển cửa sổ sau khi đóng ca thi.',
-      },
-    })
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận đình chỉ/i }))
-
-    await waitFor(() =>
-      expect(suspendTicket).toHaveBeenCalledWith('ticket-autolock-1', {
-        reason: 'Xác nhận vi phạm chuyển cửa sổ sau khi đóng ca thi.',
-        blurViolationCount: 0,
-      }),
-    )
+    expect(screen.queryByRole('button', { name: /Đình chỉ thi/i })).toBeNull()
+    expect(suspendTicket).not.toHaveBeenCalled()
   })
 
   it('blocks grade publication and highlights students with pending pronunciation review', async () => {
