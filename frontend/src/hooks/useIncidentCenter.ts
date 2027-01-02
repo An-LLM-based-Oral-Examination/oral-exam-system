@@ -1,13 +1,14 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import { createAntiCheatHubConnection } from '@/services/signalr.service'
-import { incidentSummary } from '@/services/incidentCenter.service'
+import { incidentSummary, type PendingIncident } from '@/services/incidentCenter.service'
 
-export const IncidentCount = createContext(0)
-export const useIncidentCount = () => useContext(IncidentCount)
+export const PendingIncidents = createContext<readonly PendingIncident[] | null>(null)
+export const usePendingIncidents = () => useContext(PendingIncidents)
+export const useIncidentCount = () => usePendingIncidents()?.length ?? 0
 type Notice = { text: string; to: string }
 
 export function useOfficerInbox(enabled: boolean) {
-  const [count, setCount] = useState(0)
+  const [items, setItems] = useState<PendingIncident[] | null>(null)
   const [notice, setNotice] = useState<Notice>()
   useEffect(() => {
     if (!enabled) return
@@ -37,7 +38,7 @@ export function useOfficerInbox(enabled: boolean) {
         const current = new Set(items.map((item) => item.id))
         const arrived = known ? items.filter((i) => !known?.has(i.id)) : []
         known = current
-        setCount(items.length)
+        setItems(items)
         pending = [...pending.filter((i) => current.has(i.id)), ...arrived]
         if (!pending.length) setNotice(undefined)
         else {
@@ -51,7 +52,7 @@ export function useOfficerInbox(enabled: boolean) {
                 (item.kind === 'DISCIPLINE' ? ' · Đề nghị đình chỉ' : ' · Sự cố thi')
               : pending.length +
                 ' yêu cầu mới từ ' +
-                new Set(pending.map((i) => i.roomLab)).size +
+                new Set(pending.map((i) => i.shiftId)).size +
                 ' phòng',
             to:
               '/examination-officer/monitor?tab=incidents' +
@@ -123,5 +124,5 @@ export function useOfficerInbox(enabled: boolean) {
       void hub?.stop().catch(() => {})
     }
   }, [enabled])
-  return { count, notice }
+  return { count: items?.length ?? 0, items, notice }
 }
