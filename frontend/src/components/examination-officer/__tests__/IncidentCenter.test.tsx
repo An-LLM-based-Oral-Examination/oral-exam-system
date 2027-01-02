@@ -16,7 +16,10 @@ vi.mock('@/services/incidentCenter.service', () => ({
   markViewed: vi.fn(),
 }))
 vi.mock('@/services/proctor.service', () => ({
-  proctorService: { getShiftAttendance: async () => ({ seats: [{ ticketId: 'ticket' }] }) },
+  proctorService: { getShiftAttendance: async () => ({
+    shiftStatus: 'IN_PROGRESS',
+    seats: [{ ticketId: 'ticket', status: 'IN_PROGRESS', isCheckedIn: true }],
+  }) },
 }))
 vi.mock('@/services/officialExam.service', () => ({
   officialExamService: { getAntiCheatLogs: async () => [] },
@@ -64,6 +67,9 @@ const report = {
   id: 'three',
   studentCode: 'SV3',
   kind: 'DISCIPLINE',
+  canSuspend: true,
+  startTime: new Date(Date.now() - 60_000).toISOString(),
+  endTime: new Date(Date.now() + 3_600_000).toISOString(),
   groupId: null,
   reason: 'Phát hiện điện thoại',
 }
@@ -79,6 +85,24 @@ beforeEach(() => {
   vi.mocked(listIncidents).mockResolvedValue([blocked, row, report])
 })
 afterEach(cleanup)
+it('scopes incidents to a shift, including when rooms have identical names, and allows removing the filter', async () => {
+  vi.mocked(listIncidents).mockResolvedValue([row, { ...blocked, roomLab: row.roomLab }])
+  render(
+    <MemoryRouter initialEntries={['/monitor?tab=incidents&shiftId=A']}>
+      <IncidentCenter />
+    </MemoryRouter>,
+  )
+  await screen.findByText('SV1')
+  expect(screen.queryByText('SV2')).toBeNull()
+  expect(screen.getByText('1 yêu cầu chờ xử lý')).toBeInTheDocument()
+  const search = screen.getByRole('searchbox')
+  fireEvent.change(search, { target: { value: 'SV1' } })
+  fireEvent.click(screen.getByRole('button', { name: /Bỏ lọc LAB A/ }))
+  expect(screen.getByRole('searchbox')).toHaveValue('SV1')
+  expect(screen.queryByText('SV2')).toBeNull()
+  fireEvent.change(search, { target: { value: '' } })
+  await screen.findByText('SV2')
+})
 it('shows archived recording cases as read-only history and excludes them from filters', async () => {
   vi.mocked(listIncidents).mockResolvedValue([
     { ...blocked, kind: 'RECORDING_REFUND', status: 'RECORDING_GRANTED', bucket: 'done' },
@@ -112,6 +136,22 @@ it('orders by wait, excludes individual reviews and safety holds from bulk appro
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(approveGroup).toHaveBeenCalledWith(['one'], 'Sự cố mạng diện rộng')
 })
+it.each(['', '   ', ' Đúng ', 'x'.repeat(500)])('allows approval with an optional officer note %#', async (note) => {
+  open()
+  fireEvent.click(await screen.findByRole('button', { name: 'Xem sự cố SV3' }))
+  await screen.findByText('Phát hiện điện thoại')
+  fireEvent.click(screen.getByText('Đình chỉ thi'))
+  const field = screen.getByRole('textbox', { name: /Ghi chú bổ sung/ })
+  expect(field).not.toBeRequired()
+  const confirm = screen.getByText('Xác nhận đình chỉ')
+  fireEvent.change(field, { target: { value: 'x'.repeat(501) } })
+  expect(confirm).toBeDisabled()
+  fireEvent.change(field, { target: { value: note } })
+  expect(confirm).toBeEnabled()
+  fireEvent.click(confirm)
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(reviewDiscipline).toHaveBeenCalledWith('three', true, note.trim())
+})
 it('keeps search on a failed and successful discipline review, preserving the report', async () => {
   open()
   await screen.findByRole('table')
@@ -119,10 +159,21 @@ it('keeps search on a failed and successful discipline review, preserving the re
   fireEvent.click(screen.getByRole('button', { name: 'Xem sự cố SV3' }))
   await screen.findByText('Phát hiện điện thoại')
   expect(markViewed).toHaveBeenCalledWith('three')
+  expect(screen.queryByRole('button', { name: 'Quay lại' })).toBeNull()
+  expect(within(screen.getByRole('dialog')).getByText(/^\d{2}:\d{2}:\d{2}$/)).toBeVisible()
   fireEvent.click(screen.getByText('Đình chỉ thi'))
-  expect(screen.getByText('Xác nhận đình chỉ')).toBeDisabled()
+  expect(screen.getByText('Xác nhận đình chỉ')).toBeEnabled()
   fireEvent.click(screen.getByText('Hủy'))
   fireEvent.click(screen.getByText('Không đình chỉ'))
+  const confirm = screen.getByText('Xác nhận không đình chỉ')
+  expect(confirm).toBeDisabled()
+  const note = screen.getByRole('textbox', { name: /Lý do không đình chỉ/ })
+  fireEvent.change(note, { target: { value: '   chưa đủ   ' } })
+  expect(confirm).toBeDisabled()
+  fireEvent.change(note, { target: { value: 'x'.repeat(501) } })
+  expect(confirm).toBeDisabled()
+  fireEvent.change(note, { target: { value: '  Không đủ căn cứ để đình chỉ.  ' } })
+  expect(confirm).toBeEnabled()
   vi.mocked(reviewDiscipline)
     .mockRejectedValueOnce(new Error('failure'))
     .mockResolvedValue(undefined)
@@ -131,8 +182,37 @@ it('keeps search on a failed and successful discipline review, preserving the re
   expect(screen.getByRole('dialog')).toBeInTheDocument()
   fireEvent.click(screen.getByText('Xác nhận không đình chỉ'))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  expect(reviewDiscipline).toHaveBeenCalledWith('three', false, '')
+  expect(reviewDiscipline).toHaveBeenCalledWith('three', false, 'Không đủ căn cứ để đình chỉ.')
   expect(screen.getByRole('searchbox')).toHaveValue('sv3')
+})
+it.each([
+  { canSuspend: false },
+  { shiftStatus: 'COMPLETED' },
+  { endTime: new Date(Date.now() - 1000).toISOString() },
+  { status: 'EXPIRED' },
+])('keeps the proctor report read-only when discipline is unavailable: %o', async (overrides) => {
+  vi.mocked(listIncidents).mockResolvedValue([{ ...report, ...overrides }])
+  open()
+  fireEvent.click(await screen.findByRole('button', { name: 'Xem sự cố SV3' }))
+  expect(await screen.findByText('Phát hiện điện thoại')).toBeVisible()
+  expect(screen.getByText('Đã hết hạn xem xét đình chỉ')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Đình chỉ thi' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Không đình chỉ' })).toBeNull()
+  expect(reviewDiscipline).not.toHaveBeenCalled()
+})
+it('excludes a newly reported formal suspension request from a batch already open', async () => {
+  vi.mocked(listIncidents).mockResolvedValue([row])
+  open()
+  fireEvent.click(await screen.findByLabelText(/Chọn tất cả/))
+  fireEvent.click(screen.getByRole('button', { name: /Duyệt hàng loạt/ }))
+  const dialog = within(screen.getByRole('dialog'))
+  fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'Mạng phòng thi bị ngắt' } })
+  expect(dialog.getByRole('button', { name: 'Duyệt 1 yêu cầu' })).toBeEnabled()
+  vi.mocked(listIncidents).mockResolvedValue([{ ...row, pendingDisciplineId: report.id }])
+  window.dispatchEvent(new Event('oes:incidents'))
+  await screen.findByText('Chờ xem xét đình chỉ')
+  expect(dialog.getByRole('button', { name: 'Duyệt 0 yêu cầu' })).toBeDisabled()
+  expect(approveGroup).not.toHaveBeenCalled()
 })
 it('retains live search when events arrive and opens history including closed shifts', async () => {
   open()

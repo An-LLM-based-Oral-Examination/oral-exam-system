@@ -15,7 +15,8 @@ const sampleTarget = {
   fullName: 'Nguyễn Văn A',
   seatNumber: 4,
   deviceId: 'BYOD-LAPTOP-ABC12345',
-  deviceUnlockCount: 0,
+  hasStartedExam: false,
+  requireDeviceChange: true,
 }
 
 describe('UnlockDeviceDialog (EO-only BYOD Device Unlock)', () => {
@@ -39,29 +40,22 @@ describe('UnlockDeviceDialog (EO-only BYOD Device Unlock)', () => {
     const onClose = vi.fn()
     const onUnlocked = vi.fn()
     render(
-      <UnlockDeviceDialog
-        open
-        target={sampleTarget}
-        onClose={onClose}
-        onUnlocked={onUnlocked}
-      />,
+      <UnlockDeviceDialog open target={sampleTarget} onClose={onClose} onUnlocked={onUnlocked} />,
     )
 
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
     expect(screen.getByText('0/500')).toBeInTheDocument()
-    const textarea = screen.getByLabelText(/Lý do mở khóa thiết bị/)
+    const textarea = screen.getByLabelText(/Lý do đổi máy/)
     fireEvent.change(textarea, { target: { value: 'Quá ngắn' } })
     expect(screen.getByText('8/500')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận mở khóa thiết bị/ }))
-    expect(
-      await screen.findByText('Lý do mở khóa thiết bị cần ít nhất 10 ký tự.'),
-    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Đổi máy thi/ }))
+    expect(await screen.findByText('Lý do đổi máy cần ít nhất 10 ký tự.')).toBeInTheDocument()
     expect(officialExamService.unlockTicketDevice).not.toHaveBeenCalled()
 
     const validReason = 'Laptop cá nhân bị sập nguồn, chuyển máy dự phòng Lab 301.'
     fireEvent.change(textarea, { target: { value: validReason } })
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận mở khóa thiết bị/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Đổi máy thi/ }))
 
     await waitFor(() =>
       expect(officialExamService.unlockTicketDevice).toHaveBeenCalledWith(
@@ -82,19 +76,12 @@ describe('UnlockDeviceDialog (EO-only BYOD Device Unlock)', () => {
     })
 
     const onClose = vi.fn()
-    render(
-      <UnlockDeviceDialog
-        open
-        target={sampleTarget}
-        onClose={onClose}
-        onUnlocked={vi.fn()}
-      />,
-    )
+    render(<UnlockDeviceDialog open target={sampleTarget} onClose={onClose} onUnlocked={vi.fn()} />)
 
-    fireEvent.change(screen.getByLabelText(/Lý do mở khóa thiết bị/), {
+    fireEvent.change(screen.getByLabelText(/Lý do đổi máy/), {
       target: { value: 'Yêu cầu mở khóa khi vé thi đã hoàn tất nộp bài.' },
     })
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận mở khóa thiết bị/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Đổi máy thi/ }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Không thể mở khóa thiết bị cho vé thi đã nộp bài hoặc đã bị khóa điểm.',
@@ -123,7 +110,6 @@ describe('UnlockDeviceDialog (EO-only BYOD Device Unlock)', () => {
         target={{
           ...sampleTarget,
           hasStartedExam: true,
-          examStartedAt: '2026-11-20T08:05:00.000Z',
         }}
         onClose={onClose}
         onUnlocked={onUnlocked}
@@ -131,30 +117,24 @@ describe('UnlockDeviceDialog (EO-only BYOD Device Unlock)', () => {
     )
 
     const checkbox = screen.getByRole('checkbox', {
-      name: 'Tôi xác nhận đã đối soát dữ liệu bài làm trên thiết bị cũ cùng Giám thị trước khi mở khóa đổi máy.',
+      name: 'Đã đối soát bài làm trên máy cũ với Giám thị.',
     })
     expect(checkbox).not.toBeChecked()
-    expect(
-      screen.getByText(
-        'Lưu ý: Số câu chờ đồng bộ bằng 0 có thể là báo cáo cũ trước lúc máy mất mạng; cần đối chiếu trực tiếp với Giám thị và máy cũ trước khi xác nhận.',
-      ),
-    ).toBeInTheDocument()
-
     const validReason = 'Máy cũ mất nguồn giữa ca, đã đối soát dữ liệu cùng Giám thị.'
-    fireEvent.change(screen.getByLabelText(/Lý do mở khóa thiết bị/), {
+    fireEvent.change(screen.getByLabelText(/Lý do đổi máy/), {
       target: { value: validReason },
     })
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận mở khóa thiết bị/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Đổi máy thi/ }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Vui lòng xác nhận đã đối soát dữ liệu trên máy cũ trước khi mở khóa đổi thiết bị.',
+      'Vui lòng xác nhận đã đối soát bài làm trên máy cũ.',
     )
     expect(officialExamService.unlockTicketDevice).not.toHaveBeenCalled()
 
     fireEvent.click(checkbox)
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận mở khóa thiết bị/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Đổi máy thi/ }))
 
     await waitFor(() =>
       expect(officialExamService.unlockTicketDevice).toHaveBeenCalledWith(
@@ -172,7 +152,8 @@ describe('UnlockDeviceDialog (EO-only BYOD Device Unlock)', () => {
     vi.mocked(officialExamService.unlockTicketDevice).mockRejectedValue({
       status: 422,
       code: 'PENDING_ANSWERS_OR_SYNC_TIMEOUT',
-      detail: 'Máy cũ vẫn còn dữ liệu bài làm chưa đồng bộ xong (SYNC_TIMEOUT). Không thể mở khóa đổi thiết bị.',
+      detail:
+        'Máy cũ vẫn còn dữ liệu bài làm chưa đồng bộ xong (SYNC_TIMEOUT). Không thể mở khóa đổi thiết bị.',
     })
 
     const onClose = vi.fn()
@@ -181,22 +162,22 @@ describe('UnlockDeviceDialog (EO-only BYOD Device Unlock)', () => {
         open
         target={{
           ...sampleTarget,
-          examStartedAt: '2026-11-20T08:05:00.000Z',
+          hasStartedExam: true,
         }}
         onClose={onClose}
         onUnlocked={vi.fn()}
       />,
     )
 
-    fireEvent.change(screen.getByLabelText(/Lý do mở khóa thiết bị/), {
+    fireEvent.change(screen.getByLabelText(/Lý do đổi máy/), {
       target: { value: 'Đổi sang máy dự phòng sau khi thí sinh báo sập nguồn.' },
     })
     fireEvent.click(
       screen.getByRole('checkbox', {
-        name: /Tôi xác nhận đã đối soát dữ liệu bài làm trên thiết bị cũ/,
+        name: /Đã đối soát bài làm trên máy cũ/,
       }),
     )
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận mở khóa thiết bị/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Đổi máy thi/ }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Máy cũ vẫn còn dữ liệu bài làm chưa đồng bộ xong (SYNC_TIMEOUT). Không thể mở khóa đổi thiết bị.',
@@ -204,189 +185,26 @@ describe('UnlockDeviceDialog (EO-only BYOD Device Unlock)', () => {
     expect(onClose).not.toHaveBeenCalled()
   })
 
-  it('D6: defaults to same-device unlock when ticketStatus is LOCKED and resumeState is not BLOCKED, and supports switching to device-change mode', async () => {
-    vi.mocked(officialExamService.unlockTicketDevice).mockResolvedValue({
-      ticketId: 'ticket-1',
-      shiftId: 'shift-1',
-      studentCode: 'SE170001',
-      seatNumber: 4,
-      previousDeviceId: 'BYOD-LAPTOP-ABC12345',
-      deviceUnlockCount: 1,
-      unlockedBy: 'eo-1',
-      unlockedAt: '2026-11-20T08:22:00.000Z',
-      reason: 'Thí sinh lỡ chạm thoát focus, xác nhận cho thi tiếp trên máy hiện tại.',
-    })
-
-    const onClose = vi.fn()
-    const onUnlocked = vi.fn()
-    const { rerender } = render(
+  it('keeps the current device and skips reconciliation after start, including pending retries', async () => {
+    const submit = vi.mocked(officialExamService.unlockTicketDevice)
+    submit.mockImplementation(() => new Promise(() => {}))
+    render(
       <UnlockDeviceDialog
         open
-        target={{
-          ...sampleTarget,
-          ticketStatus: 'LOCKED',
-          resumeState: 'ACTIVE',
-        }}
-        onClose={onClose}
-        onUnlocked={onUnlocked}
-      />,
-    )
-
-    const changeDeviceRadio = screen.getByRole('radio', {
-      name: 'Đổi sang thiết bị mới (chặn thiết bị cũ kết nối lại)',
-    })
-    const sameDeviceRadio = screen.getByRole('radio', {
-      name: 'Mở khóa tiếp tục thi trên thiết bị hiện tại',
-    })
-
-    expect(sameDeviceRadio).toBeChecked()
-    expect(changeDeviceRadio).not.toBeChecked()
-
-    const validReason = 'Thí sinh lỡ chạm thoát focus, xác nhận cho thi tiếp trên máy hiện tại.'
-    fireEvent.change(screen.getByLabelText(/Lý do mở khóa thiết bị/), {
-      target: { value: validReason },
-    })
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận mở khóa thiết bị/ }))
-
-    await waitFor(() =>
-      expect(officialExamService.unlockTicketDevice).toHaveBeenCalledWith(
-        'ticket-1',
-        validReason,
-        false,
-        false,
-      ),
-    )
-
-    vi.mocked(officialExamService.unlockTicketDevice).mockClear()
-    rerender(
-      <UnlockDeviceDialog
-        open
-        target={{
-          ...sampleTarget,
-          ticketId: 'ticket-2',
-          ticketStatus: 'LOCKED',
-          resumeState: null,
-        }}
-        onClose={onClose}
-        onUnlocked={onUnlocked}
-      />,
-    )
-
-    const nextChangeRadio = screen.getByRole('radio', {
-      name: 'Đổi sang thiết bị mới (chặn thiết bị cũ kết nối lại)',
-    })
-    const nextSameRadio = screen.getByRole('radio', {
-      name: 'Mở khóa tiếp tục thi trên thiết bị hiện tại',
-    })
-    expect(nextSameRadio).toBeChecked()
-
-    fireEvent.click(nextChangeRadio)
-    expect(nextChangeRadio).toBeChecked()
-    expect(nextSameRadio).not.toBeChecked()
-
-    const switchReason = 'Chuyển sang máy dự phòng do máy hiện tại bị lỗi phần cứng.'
-    fireEvent.change(screen.getByLabelText(/Lý do mở khóa thiết bị/), {
-      target: { value: switchReason },
-    })
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận mở khóa thiết bị/ }))
-
-    await waitFor(() =>
-      expect(officialExamService.unlockTicketDevice).toHaveBeenCalledWith(
-        'ticket-2',
-        switchReason,
-        false,
-        true,
-      ),
-    )
-  })
-
-  it('D6: defaults to device-change mode when ticketStatus is LOCKED with resumeState BLOCKED or ticketStatus is IN_PROGRESS, and allows switching to same-device mode', async () => {
-    vi.mocked(officialExamService.unlockTicketDevice).mockResolvedValue({
-      ticketId: 'ticket-blocked',
-      shiftId: 'shift-1',
-      studentCode: 'SE170001',
-      seatNumber: 4,
-      previousDeviceId: 'BYOD-LAPTOP-ABC12345',
-      deviceUnlockCount: 2,
-      unlockedBy: 'eo-1',
-      unlockedAt: '2026-11-20T08:30:00.000Z',
-      reason: 'Chuyển sang thiết bị mới sau khi trạng thái phục hồi bị chặn.',
-    })
-
-    const { rerender } = render(
-      <UnlockDeviceDialog
-        open
-        target={{
-          ...sampleTarget,
-          ticketId: 'ticket-blocked',
-          ticketStatus: 'LOCKED',
-          resumeState: 'BLOCKED',
-        }}
+        target={{ ...sampleTarget, requireDeviceChange: false, hasStartedExam: true }}
         onClose={vi.fn()}
         onUnlocked={vi.fn()}
       />,
     )
-
-    expect(
-      screen.getByRole('radio', {
-        name: 'Đổi sang thiết bị mới (chặn thiết bị cũ kết nối lại)',
-      }),
-    ).toBeChecked()
-
-    const blockedReason = 'Chuyển sang thiết bị mới sau khi trạng thái phục hồi bị chặn.'
-    fireEvent.change(screen.getByLabelText(/Lý do mở khóa thiết bị/), {
-      target: { value: blockedReason },
-    })
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận mở khóa thiết bị/ }))
-
-    await waitFor(() =>
-      expect(officialExamService.unlockTicketDevice).toHaveBeenCalledWith(
-        'ticket-blocked',
-        blockedReason,
-        false,
-        true,
-      ),
-    )
-
-    vi.mocked(officialExamService.unlockTicketDevice).mockClear()
-    rerender(
-      <UnlockDeviceDialog
-        open
-        target={{
-          ...sampleTarget,
-          ticketId: 'ticket-in-progress',
-          ticketStatus: 'IN_PROGRESS',
-          resumeState: 'ACTIVE',
-        }}
-        onClose={vi.fn()}
-        onUnlocked={vi.fn()}
-      />,
-    )
-
-    const changeRadio = screen.getByRole('radio', {
-      name: 'Đổi sang thiết bị mới (chặn thiết bị cũ kết nối lại)',
-    })
-    const sameRadio = screen.getByRole('radio', {
-      name: 'Mở khóa tiếp tục thi trên thiết bị hiện tại',
-    })
-    expect(changeRadio).toBeChecked()
-
-    fireEvent.click(sameRadio)
-    expect(sameRadio).toBeChecked()
-
-    const continueReason = 'Xác nhận mở khóa tiếp tục ngay trên thiết bị hiện tại.'
-    fireEvent.change(screen.getByLabelText(/Lý do mở khóa thiết bị/), {
-      target: { value: continueReason },
-    })
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận mở khóa thiết bị/ }))
-
-    await waitFor(() =>
-      expect(officialExamService.unlockTicketDevice).toHaveBeenCalledWith(
-        'ticket-in-progress',
-        continueReason,
-        false,
-        false,
-      ),
-    )
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    const field = screen.getByLabelText(/Lý do mở khóa/)
+    expect(field).toHaveAttribute('maxlength', '500')
+    fireEvent.change(field, { target: { value: '   Khôi phục máy cũ   ' } })
+    const button = screen.getByRole('button', { name: 'Mở khóa máy' })
+    fireEvent.click(button)
+    fireEvent.click(button)
+    expect(submit).toHaveBeenCalledExactlyOnceWith('ticket-1', 'Khôi phục máy cũ', false, false)
+    expect(button).toBeDisabled()
   })
 })
