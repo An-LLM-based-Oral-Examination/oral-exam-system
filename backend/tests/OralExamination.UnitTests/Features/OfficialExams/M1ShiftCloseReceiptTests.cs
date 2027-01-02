@@ -186,4 +186,187 @@ public sealed class M1ShiftCloseReceiptTests
         Assert.Equal(allowed, result.IsSuccess);
         if (!allowed) Assert.Contains("SHIFT_STILL_ACTIVE_FOR_RECONCILIATION", result.Error);
     }
+
+    [Fact]
+    public async Task ForceZeroRejectsTicketWhenLecturerAuditIsAlreadyLocked()
+    {
+        await using var db = NewDb();
+        var (ticket, answer, _) = Seed(db);
+        var courseId = db.ExamStructures.Local.Single().CourseId;
+        var deptHead = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "dh@example.org",
+            FullName = "DH",
+            Role = UserRole.DepartmentHead,
+            IsActive = true
+        };
+        var course = new Course
+        {
+            Id = courseId,
+            Code = "PEN401",
+            Name = "English",
+            DepartmentHeadUserId = deptHead.Id,
+            IsActive = true
+        };
+        answer.WrittenAnswerText = "Submitted text";
+        var lockedAudit = new LecturerAudit
+        {
+            Id = Guid.NewGuid(),
+            TicketId = ticket.Id,
+            LecturerId = deptHead.Id,
+            OriginalAiScore = 7m,
+            AuditedScore = 7m,
+            OverrideReason = "Locked audit",
+            IsLocked = true,
+            AuditedAt = End
+        };
+        db.AddRange(
+            deptHead,
+            course,
+            lockedAudit,
+            new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                EntityName = "student_exam_tickets",
+                EntityId = ticket.Id,
+                Action = "RECONCILIATION_05A_REQUIRED",
+                CreatedAt = End
+            });
+        await db.SaveChangesAsync();
+
+        var result = await new ResolveTicketReconciliationCommandHandler(db, new Clock(125)).Handle(
+            new(ticket.Id, deptHead.Id, deptHead.Role, "FORCE_ZERO", "Biên bản đã khóa sổ không được ghi đè."),
+            default);
+
+        Assert.False(result.IsSuccess);
+        Assert.Contains("TICKET_LOCKED", result.Error);
+        Assert.True((await db.LecturerAudits.AsNoTracking().SingleAsync(a => a.Id == lockedAudit.Id)).IsLocked);
+        Assert.Equal(7m, (await db.LecturerAudits.AsNoTracking().SingleAsync(a => a.Id == lockedAudit.Id)).AuditedScore);
+    }
+
+    [Fact]
+    public async Task GradeAsIsDoesNotPromoteSubmittedTicketWhenNoScoreTargetSubmissionsExist()
+    {
+        await using var db = NewDb();
+        var (ticket, answer, _) = Seed(db);
+        var courseId = db.ExamStructures.Local.Single().CourseId;
+        var deptHead = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "dh2@example.org",
+            FullName = "DH2",
+            Role = UserRole.DepartmentHead,
+            IsActive = true
+        };
+        var course = new Course
+        {
+            Id = courseId,
+            Code = "PEN402",
+            Name = "English 2",
+            DepartmentHeadUserId = deptHead.Id,
+            IsActive = true
+        };
+        // Timed roleplay follow-up turn only (not a score target because IsFollowUp && RoleplayResponseMode != null)
+        answer.IsFollowUp = true;
+        answer.RoleplayResponseMode = "AUDIO_ONLY";
+        answer.ParentSubmissionId = Guid.NewGuid();
+        answer.FollowUpIndex = 1;
+        answer.FollowUpPrompt = "Can you elaborate?";
+        answer.WrittenAnswerText = "Follow-up response";
+        answer.GradingStatus = "ai_graded";
+        answer.AiScore = 6m;
+        db.AddRange(
+            deptHead,
+            course,
+            new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                EntityName = "student_exam_tickets",
+                EntityId = ticket.Id,
+                Action = "RECONCILIATION_05A_REQUIRED",
+                CreatedAt = End
+            });
+        await db.SaveChangesAsync();
+
+        var result = await new ResolveTicketReconciliationCommandHandler(db, new Clock(125)).Handle(
+            new(ticket.Id, deptHead.Id, deptHead.Role, "GRADE_AS_IS", "Giải tỏa cờ đối soát chờ chấm câu chính."),
+            default);
+
+        Assert.True(result.IsSuccess, result.Error);
+        Assert.Equal(ExamTicketStatus.Submitted, (await db.StudentExamTickets.AsNoTracking().SingleAsync(t => t.Id == ticket.Id)).Status);
+    }
+
+    [Fact]
+    public async Task GetShiftOverviewHydratesReconciliationMetadataForDepartmentHead()
+    {
+        await using var db = NewDb();
+        var (ticket, answer, _) = Seed(db);
+        var courseId = db.ExamStructures.Local.Single().CourseId;
+        var deptHead = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "dh-overview@example.org",
+            FullName = "Trưởng Bộ Môn",
+            Role = UserRole.DepartmentHead,
+            IsActive = true
+        };
+        var student = new User
+        {
+            Id = ticket.StudentId,
+            Email = "sv05a@example.org",
+            StudentCode = "SE180999",
+            FullName = "Lê Văn B",
+            Role = UserRole.Student,
+            IsActive = true
+        };
+        var session = db.OfficialExamSessions.Local.Single();
+        var semester = new Semester
+        {
+            Id = session.SemesterId,
+            Code = "FA26",
+            Name = "Fall 2026",
+            StartDate = DateOnly.FromDateTime(End.AddMonths(-2)),
+            EndDate = DateOnly.FromDateTime(End.AddMonths(1))
+        };
+        var course = new Course
+        {
+            Id = courseId,
+            SemesterId = semester.Id,
+            Code = "PEN401",
+            Name = "English",
+            DepartmentHeadUserId = deptHead.Id,
+            IsActive = true
+        };
+        answer.WrittenAnswerText = "Submitted essay";
+        answer.GradingStatus = "ai_graded";
+        answer.AiScore = 7.5m;
+        db.AddRange(
+            semester,
+            deptHead,
+            student,
+            course,
+            new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                EntityName = "student_exam_tickets",
+                EntityId = ticket.Id,
+                Action = "RECONCILIATION_05A_REQUIRED",
+                NewValues = System.Text.Json.JsonSerializer.Serialize(new { trigger = "DEAD_DEVICE_SWITCH" }),
+                CreatedAt = End
+            });
+        await db.SaveChangesAsync();
+
+        var overview = await new OralExamination.Application.Features.OfficialExams.Queries.GetShiftOverview.GetShiftOverviewQueryHandler(db)
+            .Handle(new(ticket.ShiftId, deptHead.Id, deptHead.Role), default);
+
+        Assert.True(overview.IsSuccess, overview.Error);
+        var row = Assert.Single(overview.Value!.Students);
+        Assert.True(row.HasPending05AReconciliation);
+        Assert.NotNull(row.Reconciliation);
+        Assert.Equal("Đổi máy khi chưa đồng bộ", row.Reconciliation!.Cause);
+        Assert.Equal(1, row.Reconciliation.Received);
+        Assert.Equal(0, row.Reconciliation.Missing);
+        Assert.Null(row.Reconciliation.Decision);
+    }
 }

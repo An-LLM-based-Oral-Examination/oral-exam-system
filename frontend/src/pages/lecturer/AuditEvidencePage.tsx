@@ -69,7 +69,9 @@ import type {
   AuditMainSubmissionItem,
   ExamShift,
   ExamTicketStatus,
+  ShiftOverview,
 } from '@/types/officialExam.types'
+import { DepartmentHeadReconciliationPanel } from './DepartmentHeadReconciliationPanel'
 import { cn } from '@/lib/utils'
 import { formatSectionHeading } from '@/lib/examPaperAuthoring'
 import {
@@ -301,6 +303,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
   const effectiveShiftInput =
     draftShiftState.baseRouteShiftId === routeShiftId ? draftShiftState.value : routeShiftId
   const [evidence, setEvidence] = useState<AuditEvidenceItem[]>([])
+  const [shiftOverview, setShiftOverview] = useState<ShiftOverview | null>(null)
   const [selectedTicketId, setSelectedTicketId] = useState('')
   const [selectedSubmissionId, setSelectedSubmissionId] = useState('')
   const [filter, setFilter] = useState<AuditFilter>('attention')
@@ -402,8 +405,15 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
         setNotice('')
       }
       try {
-        const result = await officialExamService.getAuditEvidence(routeShiftId)
+        const [result, overviewResult] = await Promise.all([
+          officialExamService.getAuditEvidence(routeShiftId),
+          normalizedRole === 'DepartmentHead' &&
+          typeof officialExamService.getShiftOverview === 'function'
+            ? officialExamService.getShiftOverview(routeShiftId)
+            : Promise.resolve(null),
+        ])
         if (!isActive) return
+        setShiftOverview(overviewResult)
         const sorted = [...result].sort((left, right) => {
           const getPriority = (candidate: AuditEvidenceItem) =>
             needsLecturerAttention(candidate) ? 0 : isPendingEvaluation(candidate) ? 1 : 2
@@ -423,6 +433,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
       } catch (loadError) {
         if (isActive) {
           setEvidence([])
+          setShiftOverview(null)
           setSelectedTicketId('')
           setSelectedSubmissionId('')
           setError(getErrorMessage(loadError))
@@ -439,7 +450,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
       isActive = false
       window.clearTimeout(timer)
     }
-  }, [routeShiftId, reloadKey])
+  }, [routeShiftId, reloadKey, normalizedRole])
 
   const shiftBlocksAudit = Boolean(activeShift) && !shiftEnded
   useEffect(() => {
@@ -575,10 +586,24 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
     }
   }, [evidence, shiftEnded])
 
+  const pending05ACount = useMemo(() => {
+    if (normalizedRole !== 'DepartmentHead' || !shiftOverview) return 0
+    const pendingFromStudents = shiftOverview.students.filter(
+      (student) =>
+        Boolean(student.hasPending05AReconciliation || student.reconciliation) &&
+        !student.isLocked &&
+        !student.gradesPublishedAt,
+    ).length
+    return Math.max(shiftOverview.summary.pending05AReconciliationCount ?? 0, pendingFromStudents)
+  }, [normalizedRole, shiftOverview])
+
   const finalizeBlockedReason = useMemo(() => {
     if (alreadyPublished) return 'Ca thi đã được Phòng Khảo thí công bố điểm.'
     if (activeShift && !shiftEnded) return 'Ca thi chưa kết thúc nên chưa thể chốt điểm toàn ca.'
     if (gradingFinalized) return 'Ca thi đã hoàn tất hậu kiểm.'
+    if (pending05ACount > 0) {
+      return `Còn ${pending05ACount} vé cần đối soát hồ sơ bất thường 05-A trước khi hoàn tất hậu kiểm.`
+    }
     if (!shiftEnded && finalizeStats.kioskAutoLockedCount > 0) {
       return `Còn ${finalizeStats.kioskAutoLockedCount} vé bị Kiosk tự khóa chờ Phòng Khảo thí xử lý.`
     }
@@ -598,6 +623,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
     activeShift,
     alreadyPublished,
     embedded,
+    pending05ACount,
     pendingAuditCount,
     pendingWords,
     finalizeStats.kioskAutoLockedCount,
@@ -1185,6 +1211,37 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
           setNotice('')
         }}
       />
+
+      {routeShiftId && normalizedRole === 'DepartmentHead' && shiftOverview ? (
+        <DepartmentHeadReconciliationPanel
+          students={shiftOverview.students}
+          alreadyPublished={alreadyPublished}
+          canInspectTicket={(ticketId) => {
+            const allSource = embedded ? reviewGroups.all : evidence
+            const matched = allSource.find((item) => item.ticketId === ticketId)
+            return Boolean(matched && !isAbsentCandidate(matched, shiftEnded))
+          }}
+          onInspectTicket={(ticketId) => {
+            const allSource = embedded ? reviewGroups.all : evidence
+            const matched = allSource.find((item) => item.ticketId === ticketId)
+            if (!matched || isAbsentCandidate(matched, shiftEnded)) return
+            const targetKey = getEvidenceItemKey(matched)
+            setCandidateSearch('')
+            setFilter('all')
+            const allIndex = allSource.findIndex((item) => getEvidenceItemKey(item) === targetKey)
+            if (embedded && allIndex >= 0) {
+              setCandidatePage(Math.floor(allIndex / SECTION_LIST_PAGE_SIZE) + 1)
+            }
+            setSelectedTicketId(targetKey)
+            setSelectedSubmissionId('')
+            setDrawerOpen(true)
+          }}
+          onResolved={(noticeMessage) => {
+            setNotice(noticeMessage)
+            refreshShift()
+          }}
+        />
+      ) : null}
 
       {!routeShiftId ? (
         <EmptyState

@@ -879,21 +879,53 @@ public sealed class Mf04V3BlueprintBankAndKioskRuntimeTests
         await db.SaveChangesAsync();
 
         var unlockRes = await new UnlockExamTicketDeviceCommandHandler(db).Handle(
-            new UnlockExamTicketDeviceCommand(officer.Id, ticket.Id, "Thí sinh đổi máy BYOD dự phòng sau sự cố", ReconciliationConfirmed: true), default);
+            new UnlockExamTicketDeviceCommand(
+                officer.Id,
+                ticket.Id,
+                "Thí sinh đổi máy BYOD dự phòng sau sự cố",
+                ReconciliationConfirmed: true,
+                RequireDeviceChange: true),
+            default);
         unlockRes.IsSuccess.Should().BeTrue(unlockRes.Error);
 
         var rebindDevice = "BYOD-LAPTOP-00002";
-        var rebindRes = await checkInHandler.Handle(new CheckInExamTicketCommand(
+        var initialRebindRes = await checkInHandler.Handle(new CheckInExamTicketCommand(
             student.Id, ticket.Id, "127.0.0.1", DateTime.UtcNow, rebindDevice, "1.0.0"), default);
+        initialRebindRes.IsSuccess.Should().BeTrue(initialRebindRes.Error);
+        var reboundSessionToken = initialRebindRes.Value.ActiveSessionToken;
+
+        var resumeRes = await new OralExamination.Application.Features.OfficialExams.Common.RecoveryHandler(db).Handle(
+            new OralExamination.Application.Features.OfficialExams.Common.RecoveryRequest(
+                student.Id,
+                ticket.Id,
+                new OralExamination.Application.Features.OfficialExams.Common.SyncReport(0),
+                DeviceId: rebindDevice,
+                SessionToken: reboundSessionToken,
+                ResumeId: unlockRes.Value.RecoveryIncidentId),
+            default);
+        resumeRes.IsSuccess.Should().BeTrue(resumeRes.Error);
+
+        var rebindRes = await new OralExamination.Application.Features.OfficialExams.Commands.KioskHeartbeat.KioskHeartbeatCommandHandler(db).Handle(
+            new OralExamination.Application.Features.OfficialExams.Commands.KioskHeartbeat.KioskHeartbeatCommand(
+                student.Id,
+                ticket.Id,
+                rebindDevice,
+                reboundSessionToken,
+                "1.0.0",
+                "127.0.0.1",
+                65,
+                true,
+                1),
+            default);
         rebindRes.IsSuccess.Should().BeTrue(rebindRes.Error);
-        rebindRes.Value.AutoSubmittedOnTimeout.Should().BeFalse();
+        rebindRes.Value.ShouldTerminateExam.Should().BeFalse();
         rebindRes.Value.ActiveSectionId.Should().Be(sec3.Id);
         rebindRes.Value.SectionStates!.Single(s => s.SectionId == sec2.Id).Status.Should().Be(TicketSectionStatus.TimedOut);
         rebindRes.Value.SectionStates!.Single(s => s.SectionId == sec3.Id).Status.Should().Be(TicketSectionStatus.InProgress);
 
         // 6. SubmitOfficialExam đóng phần đang mở sang COMPLETED / EXAM_SUBMITTED / UnusedSecondsCarriedOut = 0
         var submitRes = await new SubmitOfficialExamCommandHandler(db).Handle(
-            new SubmitOfficialExamCommand(student.Id, ticket.Id, "127.0.0.1", null, rebindDevice, rebindRes.Value.ActiveSessionToken, FinalizePerTurn: true), default);
+            new SubmitOfficialExamCommand(student.Id, ticket.Id, "127.0.0.1", null, rebindDevice, reboundSessionToken, FinalizePerTurn: true), default);
         submitRes.IsSuccess.Should().BeTrue(submitRes.Error);
         var sec3AfterSubmit = await db.TicketSectionStates.AsNoTracking().SingleAsync(s => s.TicketId == ticket.Id && s.SectionId == sec3.Id);
         sec3AfterSubmit.Status.Should().Be(TicketSectionStatus.Completed);

@@ -166,7 +166,8 @@ public sealed class GetShiftOverviewQueryHandler(
         var pending05AByTicket = await OfficialExamReconciliation05AHelper
             .GetPendingRequiredAuditIdsAsync(context, ticketIds, cancellationToken);
 
-        var pendingIds = actor.Role == UserRole.ExaminationOfficer
+        var canViewReconciliationDetails = actor.Role is UserRole.ExaminationOfficer or UserRole.DepartmentHead;
+        var pendingIds = canViewReconciliationDetails
             ? pending05AByTicket.Keys.ToArray() : Array.Empty<Guid>();
         var auditIds = pendingIds.SelectMany(id => pending05AByTicket[id]).ToArray();
         var pendingIncidents = pendingIds.Length == 0 ? [] : await context.OperationalIncidents()
@@ -273,7 +274,7 @@ public sealed class GetShiftOverviewQueryHandler(
             var answeredSubmissionCount = isProctor ? 0 : OfficialExamTicketScoreHelper.CountSubstantiveAnswers(ticket);
 
             OfficerReconciliationDto? reconciliation = null;
-            if (actor.Role == UserRole.ExaminationOfficer && pending05AByTicket.TryGetValue(ticket.Id, out var ids))
+            if (canViewReconciliationDetails && pending05AByTicket.TryGetValue(ticket.Id, out var ids))
             {
                 var reasons = evidence.Where(l => ids.Contains(l.Id)).ToList();
                 var incidents = pendingIncidents.Where(i => i.TicketId == ticket.Id).ToList();
@@ -284,8 +285,11 @@ public sealed class GetShiftOverviewQueryHandler(
                     roots, ticket.Submissions, incidents, losses.Contains(ticket.Id), ticket.PendingAnswerCount);
                 var delivery = incidents.Where(i => verifiedIds.Contains(i.Id) && PostShiftDelivery.Waiting(i))
                     .OrderBy(i => i.Status == "LATE_ALLOWED").FirstOrDefault();
+                var suggestedDecision = delivery == null && actor.Role == UserRole.ExaminationOfficer
+                    ? OfficialExamReconciliation05AHelper.OfficerDecision(ticket)
+                    : null;
                 reconciliation = new OfficerReconciliationDto(
-                    delivery == null ? OfficialExamReconciliation05AHelper.OfficerDecision(ticket) : null,
+                    suggestedDecision,
                     receipts?.Count(r => r.State == OfficialExamReconciliation05AHelper.StateReceived),
                     receipts?.Count(r => r.State == OfficialExamReconciliation05AHelper.StateMissingEvidence),
                     OfficialExamReconciliation05AHelper.CauseLabel(reasons.FirstOrDefault()?.NewValues),

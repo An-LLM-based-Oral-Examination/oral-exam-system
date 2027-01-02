@@ -120,7 +120,10 @@ public sealed class ResolveTicketReconciliationCommandHandler(
                     }
                 }
 
-                if (ticket.IsLocked || string.Equals(ticket.Status, ExamTicketStatus.Published, StringComparison.Ordinal))
+                if (ticket.IsLocked
+                    || ticket.LecturerAudit?.IsLocked == true
+                    || ticket.GradesPublishedAt.HasValue
+                    || string.Equals(ticket.Status, ExamTicketStatus.Published, StringComparison.Ordinal))
                 {
                     return Result<ResolveTicketReconciliationResponse>.Failure(
                         "LOCKED: TICKET_LOCKED — Vé thi đã khóa điểm một chiều hoặc đã công bố điểm, không thể đối soát 05-A.");
@@ -320,6 +323,9 @@ public sealed class ResolveTicketReconciliationCommandHandler(
                         var nonDraftAfterSettle = trackedSubmissions
                             .Where(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
                             .ToList();
+                        var scoreTargetsAfterSettle = nonDraftAfterSettle
+                            .Where(OfficialExamTicketScoreHelper.IsScoreTarget)
+                            .ToList();
 
                         if (nonDraftAfterSettle.Count == 0 && ticket.LecturerAudit is null)
                         {
@@ -339,8 +345,8 @@ public sealed class ResolveTicketReconciliationCommandHandler(
                             ticket.Status = ExamTicketStatus.Audited;
                         }
                         else if (string.Equals(ticket.Status, ExamTicketStatus.Submitted, StringComparison.Ordinal)
-                            && nonDraftAfterSettle.Count > 0
-                            && nonDraftAfterSettle.Where(OfficialExamTicketScoreHelper.IsScoreTarget).All(s =>
+                            && scoreTargetsAfterSettle.Count > 0
+                            && scoreTargetsAfterSettle.All(s =>
                                 (string.Equals(s.GradingStatus, "ai_graded", StringComparison.OrdinalIgnoreCase)
                                     || string.Equals(s.GradingStatus, "audited", StringComparison.OrdinalIgnoreCase))
                                 && (s.GradingJob is null || string.Equals(s.GradingJob.Status, "completed", StringComparison.OrdinalIgnoreCase))

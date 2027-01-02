@@ -265,6 +265,7 @@ public class PostgresSchemaReconcilerTests
             await PostgresSchemaReconciler.VerifyOfficialExamSchemaInvariantsAsync(db);
             await PostgresSchemaReconciler.VerifyPracticeLiveVoiceSchemaInvariantsAsync(db);
             await PostgresSchemaReconciler.VerifyEnglishPracticeBankSchemaInvariantsAsync(db);
+            await PostgresSchemaReconciler.VerifyWave4AndRoleplaySchemaInvariantsAsync(db);
         };
 
         // Assert
@@ -329,5 +330,10 @@ public class PostgresSchemaReconcilerTests
         reconcilerSource.Should().Contain("\"target_question_id\"");
         reconcilerSource.Should().Contain("\"target_item_id\"");
         reconcilerSource.Should().Contain("grading_finalized_at");
+        reconcilerSource.Should().Contain("VerifyWave4AndRoleplaySchemaInvariantsAsync");
+        reconcilerSource.Should().Contain("roleplay_retry_attempts");
+        reconcilerSource.Should().Contain("ck_in_class_suspension");
+        reconcilerSource.Should().Contain("writing_drafts");
+        reconcilerSource.Should().Contain("cloze_audio");
     }
 }
