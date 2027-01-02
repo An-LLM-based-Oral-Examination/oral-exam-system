@@ -323,7 +323,7 @@ public sealed class Mf04Wave1HotfixRegressionTests
         await context.SaveChangesAsync();
 
         // 1. Suspend: phải đóng GradingJob đang pending sang completed + LastError="TICKET_SUSPENDED"
-        var suspendRes = await new SuspendExamTicketCommandHandler(context)
+        var suspendRes = await new SuspendExamTicketCommandHandler(context, clock)
             .Handle(new SuspendExamTicketCommand(officer.Id, ticket.Id, "Tạm đình chỉ để xác minh cảnh báo chuyển cửa sổ.", 4), CancellationToken.None);
         suspendRes.IsSuccess.Should().BeTrue(suspendRes.Error);
 

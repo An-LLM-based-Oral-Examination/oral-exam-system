@@ -530,7 +530,7 @@ public sealed class M3OfficialExamReadinessRegressionTests
 
         var unlockHandler = new UnlockExamTicketDeviceCommandHandler(db);
         var unlockRes = await unlockHandler.Handle(
-            new UnlockExamTicketDeviceCommand(officer.Id, ticket.Id, "Giám thị xác nhận lỗi kỹ thuật, cho phép đổi máy thi tiếp."),
+            new UnlockExamTicketDeviceCommand(officer.Id, ticket.Id, "Giám thị xác nhận lỗi kỹ thuật, cho phép đổi máy thi tiếp.", RequireDeviceChange: true),
             CancellationToken.None);
 
         unlockRes.IsSuccess.Should().BeTrue(unlockRes.Error);

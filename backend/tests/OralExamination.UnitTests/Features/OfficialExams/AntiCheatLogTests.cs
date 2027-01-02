@@ -431,7 +431,7 @@ public class AntiCheatLogTests
         // Khảo thí mở khóa thiết bị/vé thi
         var unlockHandler = new UnlockExamTicketDeviceCommandHandler(context);
         var unlockRes = await unlockHandler.Handle(
-            new UnlockExamTicketDeviceCommand(officer.Id, ticket.Id, "Giám thị xác nhận lỗi cửa sổ Windows Update, cho phép thi tiếp."),
+            new UnlockExamTicketDeviceCommand(officer.Id, ticket.Id, "Giám thị xác nhận lỗi cửa sổ Windows Update, đổi máy thi.", RequireDeviceChange: true),
             CancellationToken.None);
         unlockRes.IsSuccess.Should().BeTrue();
 

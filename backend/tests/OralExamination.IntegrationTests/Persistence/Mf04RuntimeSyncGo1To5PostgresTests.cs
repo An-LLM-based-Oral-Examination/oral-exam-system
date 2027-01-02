@@ -298,7 +298,7 @@ public sealed class Mf04RuntimeSyncGo1To5PostgresTests(PostgresFixture fixture)
 
             // Resolve second REQUIRED with FORCE_ZERO -> sets Audited 0đ and unblocks Lock/Finalize/Publish!
             var secondResolve = await resolveHandler.Handle(
-                new(ticketId, officerId, UserRole.ExaminationOfficer, "FORCE_ZERO", "Xác nhận hủy điểm về 0 theo biên bản đối soát."), default);
+                new(ticketId, deptHeadId, UserRole.DepartmentHead, "FORCE_ZERO", "Xác nhận hủy điểm về 0 theo biên bản đối soát."), default);
             secondResolve.IsSuccess.Should().BeTrue(secondResolve.Error);
             secondResolve.Value.ResolutionDecision.Should().Be("FORCE_ZERO");
 
@@ -415,10 +415,10 @@ public sealed class Mf04RuntimeSyncGo1To5PostgresTests(PostgresFixture fixture)
         {
             var clock = new MutableTimeProvider(new DateTimeOffset(actionUtc, TimeSpan.Zero));
             var resolveRes = await new ResolveTicketReconciliationCommandHandler(dbResolve, clock).Handle(
-                new(ticketId, officerId, UserRole.ExaminationOfficer, "FORCE_ZERO", "Xác nhận chấm 0 điểm và đóng hàng đợi AI đang kẹt."),
+                new(ticketId, officerId, UserRole.ExaminationOfficer, "CONFIRM_NO_DATA", "Đã kiểm tra khôi phục và không có bản ghi.", true),
                 default);
             resolveRes.IsSuccess.Should().BeTrue(resolveRes.Error);
-            resolveRes.Value.ResolutionDecision.Should().Be("FORCE_ZERO");
+            resolveRes.Value.ResolutionDecision.Should().Be("CONFIRM_NO_DATA");
 
             var settledSub = await dbResolve.ExamQuestionSubmissions.AsNoTracking().SingleAsync(s => s.Id == submissionId);
             settledSub.FinalScore.Should().Be(0.00m);
@@ -427,7 +427,7 @@ public sealed class Mf04RuntimeSyncGo1To5PostgresTests(PostgresFixture fixture)
 
             var settledJob = await dbResolve.GradingJobs.AsNoTracking().SingleAsync(j => j.Id == jobId);
             settledJob.Status.Should().Be("completed");
-            settledJob.LastError.Should().Be("RECONCILIATION_05A_FORCE_ZERO");
+            settledJob.LastError.Should().Be("RECONCILIATION_05A_CONFIRM_NO_DATA");
 
             // Lock, Finalize, and Publish all succeed cleanly!
             var lockRes = await new LockExamTicketCommandHandler(dbResolve).Handle(new(examinerId, ticketId), default);
@@ -577,7 +577,7 @@ public sealed class Mf04RuntimeSyncGo1To5PostgresTests(PostgresFixture fixture)
             res1.IsSuccess.Should().BeTrue(res1.Error);
 
             var res2 = await handler.Handle(
-                new(unstartedNoSetTicketId, officerId, UserRole.ExaminationOfficer, "GRADE_AS_IS", "Xác nhận hồ sơ sự cố chưa gắn đề không có bài làm thực tế."),
+                new(unstartedNoSetTicketId, officerId, UserRole.ExaminationOfficer, "CONFIRM_NO_DATA", "Xác nhận hồ sơ sự cố chưa gắn đề không có bài làm thực tế.", true),
                 default);
             res2.IsSuccess.Should().BeTrue(res2.Error);
 

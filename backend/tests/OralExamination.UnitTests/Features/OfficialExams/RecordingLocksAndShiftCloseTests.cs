@@ -384,7 +384,7 @@ public sealed class RecordingLocksAndShiftCloseTests
     {
         await using var db = CreateDbContext(withLockInterceptor: true);
         var now = DateTime.UtcNow;
-        var seed = await SeedOfficialTicketAsync(db, now.AddHours(-2), now.AddHours(-1));
+        var seed = await SeedOfficialTicketAsync(db, now.AddHours(-2), now.AddMinutes(-3), ExamShiftWindow.InProgress);
 
         var keepKey = $"official-exams/{seed.Shift.Id:D}/{seed.Ticket.Id:D}/keep.webm";
         var discardKey = $"official-exams/{seed.Shift.Id:D}/{seed.Ticket.Id:D}/discard.webm";
@@ -442,8 +442,7 @@ public sealed class RecordingLocksAndShiftCloseTests
             StudentId = student2.Id,
             SeatNumber = 2,
             Status = ExamTicketStatus.Locked,
-            IsLocked = false,
-            SubmittedAt = now.AddMinutes(-5)
+            IsLocked = false
         };
         var keep2 = $"official-exams/{seed.Shift.Id:D}/{ticket2.Id:D}/keep2.webm";
         var discard2 = $"official-exams/{seed.Shift.Id:D}/{ticket2.Id:D}/discard2.webm";
@@ -483,7 +482,7 @@ public sealed class RecordingLocksAndShiftCloseTests
         db.ExamQuestionSubmissions.Add(sub2);
         await db.SaveChangesAsync();
 
-        var suspendResult = await new SuspendExamTicketCommandHandler(db).Handle(
+        var suspendResult = await new SuspendExamTicketCommandHandler(db, new FixedTimeProvider(seed.Shift.EndTime.AddMinutes(-1))).Handle(
             new SuspendExamTicketCommand(seed.Officer.Id, ticket2.Id, "Đình chỉ do chuyển cửa sổ quá quy định."),
             CancellationToken.None);
         suspendResult.IsSuccess.Should().BeTrue(suspendResult.Error);

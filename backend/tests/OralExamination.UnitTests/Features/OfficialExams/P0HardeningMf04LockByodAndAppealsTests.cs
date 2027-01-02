@@ -82,7 +82,7 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
             Code = $"FA{Guid.NewGuid():N}"[..8],
             Name = "Fall 2026",
             StartDate = new DateOnly(2026, 9, 1),
-            EndDate = new DateOnly(2026, 12, 31),
+            EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(1)),
             IsActive = true
         };
         var course = new Course
@@ -1677,7 +1677,7 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         inner.Users.Add(appealLecturer);
 
         ticket1.Status = ExamTicketStatus.AiGraded;
-        ticket2.Status = ExamTicketStatus.AiGraded;
+        ticket2.Status = ExamTicketStatus.InProgress;
 
         var sub1 = new ExamQuestionSubmission
         {
@@ -1706,8 +1706,10 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
             CancellationToken.None);
         overrideRes.IsSuccess.Should().BeTrue(because: overrideRes.Error);
 
-        // 2. SuspendExamTicketCommandHandler (on ticket2 before publish)
-        var suspendRes = await new SuspendExamTicketCommandHandler(spy).Handle(
+        // 2. SuspendExamTicketCommandHandler (on ticket2 before submission)
+        var duringShift = new Mock<TimeProvider>();
+        duringShift.Setup(c => c.GetUtcNow()).Returns(new DateTimeOffset(shift.StartTime.AddMinutes(5)));
+        var suspendRes = await new SuspendExamTicketCommandHandler(spy, duringShift.Object).Handle(
             new SuspendExamTicketCommand(officer.Id, ticket2.Id, "Đình chỉ thi do vi phạm quy chế phòng thi Lab."),
             CancellationToken.None);
         suspendRes.IsSuccess.Should().BeTrue(because: suspendRes.Error);
