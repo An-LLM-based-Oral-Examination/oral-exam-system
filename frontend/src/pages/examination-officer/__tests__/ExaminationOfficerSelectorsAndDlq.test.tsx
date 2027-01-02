@@ -1,4 +1,5 @@
 import { MemoryRouter } from 'react-router-dom'
+import { PendingIncidents } from '@/hooks/useIncidentCenter'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExaminationOfficerGradeSelectorPage } from '../ExaminationOfficerGradeSelectorPage'
@@ -226,8 +227,54 @@ describe('EO GradeSelector, MonitorSelector & DLQ UX upgrades', () => {
     expect(screen.queryByText('Ca Hoàn Tất')).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('tab', { name: /Tất cả/i }))
-    const headings = (await screen.findAllByRole('heading', { level: 3 })).map((h) => h.textContent)
-    expect(headings).toEqual(['Ca Đang Giám Sát', 'Ca Lên Lịch Gần', 'Ca Lên Lịch Xa', 'Ca Hoàn Tất'])
+    expect(screen.getAllByText(/^Ca /).map((el) => el.textContent)).toEqual([
+      'Ca Đang Giám Sát', 'Ca Lên Lịch Gần', 'Ca Lên Lịch Xa', 'Ca Hoàn Tất',
+    ])
+  })
+
+  it('prioritizes impact then wait time and links to the exact shift even with identical room names', async () => {
+    mockGetShifts.mockResolvedValue(['A', 'B', 'C', 'D'].map((id) =>
+      makeShift({ id, shiftName: 'Ca ' + id, roomLab: 'LAB 1', status: 'in_progress' }),
+    ))
+    const issue = { roomLab: 'LAB 1', seatNumber: 1, kind: 'SESSION_INTERRUPTED', queuedAt: '2026-12-06T08:12:00Z' }
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/monitor?semester=ALL']}>
+        <PendingIncidents.Provider value={[
+          { ...issue, id: '1', shiftId: 'B' },
+          { ...issue, id: '2', shiftId: 'C', queuedAt: '2026-12-06T08:10:00Z' },
+          { ...issue, id: '3', shiftId: 'D', kind: 'DISCIPLINE' },
+          { ...issue, id: '4', shiftId: 'D', kind: 'UPLOAD_PENDING' },
+        ]}>
+          <ExaminationOfficerMonitorSelectorPage />
+        </PendingIncidents.Provider>
+      </MemoryRouter>,
+    )
+    await screen.findByText('Ca D')
+    expect(screen.getAllByText(/^Ca [A-D]$/).map((el) => el.textContent)).toEqual(['Ca D', 'Ca C', 'Ca B', 'Ca A'])
+    expect(screen.getAllByRole('heading', { level: 3, name: /LAB 1/ })).toHaveLength(4)
+    expect(screen.getByText('0 sự cố chờ xử lý')).toBeInTheDocument()
+    const link = screen.getByRole('link', { name: '2 sự cố chờ xử lý' }) as HTMLAnchorElement
+    expect(Object.fromEntries(new URL(link.href).searchParams)).toMatchObject({ tab: 'incidents', shiftId: 'D' })
+  })
+
+  it('refreshes stale room status when a newly opened room sends its first request', async () => {
+    const a = makeShift({ id: 'A', shiftName: 'Ca A', status: 'in_progress' })
+    const b = makeShift({ id: 'B', shiftName: 'Ca B', status: 'scheduled' })
+    mockGetShifts.mockResolvedValueOnce([a, b]).mockResolvedValue([a, { ...b, status: 'in_progress' }])
+    const issue = { id: '1', shiftId: 'B', roomLab: 'LAB 1', seatNumber: 1, kind: 'SESSION_INTERRUPTED', queuedAt: '2026-12-06T08:12:00Z' }
+    const page = (items: typeof issue[]) => (
+      <MemoryRouter initialEntries={['/examination-officer/monitor?semester=ALL']}>
+        <PendingIncidents.Provider value={items}>
+          <ExaminationOfficerMonitorSelectorPage />
+        </PendingIncidents.Provider>
+      </MemoryRouter>
+    )
+    const { rerender } = render(page([]))
+    await screen.findByText('Ca A')
+    expect(screen.queryByText('Ca B')).toBeNull()
+    rerender(page([issue]))
+    await screen.findByText('Ca B')
+    expect(screen.getAllByText(/^Ca [AB]$/)[0]).toHaveTextContent('Ca B')
   })
 
   it('DlqPage uses StatusTabs defaulting to pending and loads resolved/all on tab click', async () => {

@@ -1,25 +1,25 @@
+import '@/components/official-exams/room/examMotion.css'
 import { FormDialog } from '@/design/overlays'
+import { canSuspendTicket, useDisciplineWindow } from '@/hooks/useDisciplineWindow'
 import { DialogScope } from '@/design/DialogContext'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   Ban,
-  Camera,
   CheckCircle2,
   FileBarChart2,
-  KeyRound,
-  Laptop,
-  LogOut,
   Play,
-  RotateCcw,
   ScanSearch,
   FolderOpen,
   RefreshCw,
   ShieldAlert,
+  TriangleAlert,
   UserX,
 } from 'lucide-react'
 import { Link, useParams } from 'react-router-dom'
 import { proctorService } from '@/services/proctor.service'
+import { listIncidents, type IncidentRow } from '@/services/incidentCenter.service'
+import { IncidentReview } from '@/components/examination-officer/IncidentReview'
 import {
   ExamRecoveryPanel,
   type RecoveryBlock,
@@ -63,51 +63,46 @@ import {
   TicketCheckInPhotoDialog,
   type TicketCheckInPhotoTarget,
 } from '@/components/official-exams/TicketCheckInPhotoDialog'
-import {
-  formatRoomLabLabel,
-  formatSuspensionReason,
-} from '@/components/examination-officer/eoFormatters'
+import { formatRoomLabLabel } from '@/components/examination-officer/eoFormatters'
 import { extractMf04ErrorCode } from '@/lib/examPreparation'
 import { userMessage } from '@/lib/userMessage'
 
 const NON_UNLOCKABLE_TICKET_STATUSES = new Set(['SUBMITTED', 'AI_GRADED', 'AUDITED', 'PUBLISHED'])
 
-const NON_SUSPENDABLE_TICKET_STATUSES = new Set([
-  'SCHEDULED',
-  'SUBMITTED',
-  'AI_GRADED',
-  'AUDITED',
-  'PUBLISHED',
-])
 // Trạng thái vé có thể chuyển sang SUBMITTED ngay sau khi Desktop nộp bài.
 // Poll ngắn giữ bộ đếm và sơ đồ ghế của Khảo thí đồng bộ với Backend mà
 // không phụ thuộc vào lần người dùng bấm "Làm mới".
 const EO_MONITOR_POLL_INTERVAL_MS = 3_000
-const filters = {
-  all: 'Tất cả',
-  not_checked_in: 'Chưa điểm danh',
-  in_progress: 'Đang thi',
-  received: 'Đã nộp bài',
-  review: 'Sự cố chờ xử lý',
-  flagged: 'SV có cảnh báo',
-  locked: 'Máy tự khóa',
-  suspended: 'Đình chỉ',
-} as const
-type SeatFilter = keyof typeof filters
-import { RoomMonitorHeader, RoomStatusFilter } from '@/components/official-exams/room/RoomMonitor'
+import { usePendingIncidents } from '@/hooks/useIncidentCenter'
+import { FilterDropMenu } from '@/components/common/FilterDropMenu'
+import {
+  officerDeviceActions,
+  officerSeatStatus,
+  pendingBySeat,
+  mainFilters,
+  extraFilters,
+  type SeatFilter,
+} from '@/components/examination-officer/officerSeatStatus'
+import { OfficerReconciliation } from '@/components/examination-officer/OfficerReconciliation'
+import { RoomMonitorHeader } from '@/components/official-exams/room/RoomMonitor'
 import { RoomSeatGrid } from '@/components/official-exams/room/RoomSeatGrid'
 import {
-  resolveSeatStatus,
+  alertSource,
   searchable,
   matchesSeat,
   isAssignedSeat,
   buildRoomSeats,
 } from '@/components/official-exams/room/roomStatus'
-import {
-  StudentInspector,
-  StudentHeader,
-  MonitoringEventList,
-} from '@/components/official-exams/room/StudentInspector'
+import { StudentInspector } from '@/components/official-exams/room/StudentInspector'
+import { OfficerSeatDetail } from '@/components/examination-officer/OfficerSeatDetail'
+const seatIcons = {
+  technical: { Icon: TriangleAlert, label: 'Sự cố kỹ thuật', color: 'text-amber-700' },
+  proposal: { Icon: ShieldAlert, label: 'Chờ quyết định', color: 'text-rose-700' },
+  suspended: { Icon: Ban, label: 'Đình chỉ', color: 'text-rose-700' },
+  alert: { Icon: ShieldAlert, label: 'Cảnh báo hệ thống', color: 'text-amber-700' },
+  received: { Icon: CheckCircle2, label: 'Đã nhận bài', color: 'text-emerald-700' },
+}
+
 type ExtendedAntiCheatLog = ExamAntiCheatLog & {
   isLocked?: boolean
   remainingStrikes?: number
@@ -173,11 +168,6 @@ function isShiftDurationShorterError(error: unknown): boolean {
   return false
 }
 
-function formatDeviceShort(deviceId?: string | null) {
-  if (!deviceId) return 'Chưa gắn thiết bị'
-  return deviceId.length > 14 ? `${deviceId.slice(0, 12)}…` : deviceId
-}
-
 export function ExaminationOfficerShiftMonitorPage() {
   const { shiftId = '' } = useParams<{ shiftId: string }>()
   const [attendance, setAttendance] = useState<ShiftAttendanceMonitor | null>(null)
@@ -186,6 +176,8 @@ export function ExaminationOfficerShiftMonitorPage() {
   const [antiCheatLogs, setAntiCheatLogs] = useState<ExamAntiCheatLog[]>([])
   const [unlockTarget, setUnlockTarget] = useState<UnlockDeviceTarget | null>(null)
   const [suspendTarget, setSuspendTarget] = useState<SuspendTicketTarget | null>(null)
+  const [proposal, setProposal] = useState<IncidentRow | null>(null)
+  const [checkingProposal, setCheckingProposal] = useState(false)
   const [unsuspendTarget, setUnsuspendTarget] = useState<UnsuspendTicketTarget | null>(null)
   const [reassignTarget, setReassignTarget] = useState<ReassignShiftStaffTarget | null>(null)
   const [emergencyExitTarget, setEmergencyExitTarget] = useState<EmergencyExitTarget | null>(null)
@@ -193,7 +185,7 @@ export function ExaminationOfficerShiftMonitorPage() {
   const [confirmMarkAbsentOpen, setConfirmMarkAbsentOpen] = useState(false)
   const [markAbsentBusy, setMarkAbsentBusy] = useState(false)
   const [seatFilter, setSeatFilter] = useState<SeatFilter>('all')
-  const [selectedSeatNumber, setSelectedSeatNumber] = useState<number | null>(null)
+  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null)
   const [issueTicket, setIssueTicket] = useState<string>()
   const [query, setQuery] = useState('')
   const [showOverviewPanel, setShowOverviewPanel] = useState(false)
@@ -211,12 +203,24 @@ export function ExaminationOfficerShiftMonitorPage() {
   useEffect(() => {
     const timer = window.setInterval(() => {
       setReferenceNowMs(Date.now())
-    }, 30_000)
+    }, 1_000)
     return () => window.clearInterval(timer)
   }, [])
   const loadEpochRef = useRef(0)
   const prevShiftIdRef = useRef(shiftId)
+  const roomRef = useRef<HTMLElement>(null)
   const activeShiftIdRef = useRef(shiftId)
+  function focusRoomElement(selector: string) {
+    requestAnimationFrame(() => {
+      const target = roomRef.current?.querySelector<HTMLElement>(selector)
+      if (!target || window.matchMedia?.('(min-width: 64rem)').matches) return
+      target.focus({ preventScroll: true })
+      target.scrollIntoView?.({
+        block: 'center',
+        behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+      })
+    })
+  }
   const abortControllerRef = useRef<AbortController | null>(null)
   const statusBusyRef = useRef(false)
   const markAbsentPendingRef = useRef(false)
@@ -301,6 +305,7 @@ export function ExaminationOfficerShiftMonitorPage() {
         setAntiCheatLogs([])
         setUnlockTarget(null)
         setSuspendTarget(null)
+        setProposal(null)
         setUnsuspendTarget(null)
         setReassignTarget(null)
         setEmergencyExitTarget(null)
@@ -308,7 +313,7 @@ export function ExaminationOfficerShiftMonitorPage() {
         setConfirmMarkAbsentOpen(false)
         setConfirmShiftAction(null)
         setSeatFilter('all')
-        setSelectedSeatNumber(null)
+        setSelectedTicketId(null)
         setIssueTicket(undefined)
         setQuery('')
         setShowOverviewPanel(false)
@@ -361,78 +366,90 @@ export function ExaminationOfficerShiftMonitorPage() {
   const seats = useMemo(() => attendance?.seats ?? [], [attendance])
   const [recovery, setRecovery] = useState<RecoveryBlock>()
   const deliverySnapshot = recovery?.shiftId === shiftId ? recovery : undefined
-  const alertTickets = new Map<string, number>()
-  for (const log of mergedLogs)
-    if (log.ticketId) alertTickets.set(log.ticketId, (alertTickets.get(log.ticketId) ?? 0) + 1)
-  const renderedSeats = useMemo(() => (attendance ? buildRoomSeats(attendance) : []), [attendance])
+  const normalizedShiftStatus = (attendance?.shiftStatus ?? '').trim().toLowerCase()
+  const disciplineOpen = useDisciplineWindow(normalizedShiftStatus, attendance?.startTime, attendance?.endTime)
+  const canUseDiscipline = disciplineOpen && !overview?.isGradesPublished && !overview?.gradingFinalizedAt && overview?.isExamPublished !== false
+  const pending = usePendingIncidents()
+  const queue = useMemo(() => pendingBySeat(pending, shiftId), [pending, shiftId])
+  const loggedTickets = new Set(mergedLogs.map((log) => log.ticketId))
+  const alertTickets = new Set(
+    mergedLogs.filter((log) => alertSource(log) === 'Hệ thống').map((log) => log.ticketId),
+  )
+  const absentTickets = new Set(overview?.students?.filter((s) => s.isAbsent).map((s) => s.ticketId))
+  const renderedSeats = useMemo(() => attendance ? buildRoomSeats(attendance) : [], [attendance])
   const term = searchable(query)
-  const seatRows = seats
-    .filter(isAssignedSeat)
-    .filter((seat) => matchesSeat(seat, term))
-    .map((seat) => {
-      const id = seat.ticketId
-      const meta = resolveSeatStatus(seat, deliverySnapshot)
-      const flags: Record<SeatFilter, boolean> = {
-        all: true,
-        not_checked_in: meta.label === 'Chưa điểm danh',
-        in_progress: Boolean(meta.active),
-        received: meta.received,
-        review: Boolean(id && deliverySnapshot?.forwarded?.has(id)),
-        flagged: Boolean((seat.violationCount ?? 0) > 0 || (id && alertTickets.has(id))),
-        locked:
-          seat.status?.toUpperCase() === 'LOCKED' && !isSeatHardLocked(seat) && !seat.isSuspended,
-        suspended: meta.suspended,
-      }
-      return { seat, flags }
-    })
-  const filteredSeats = seatRows.filter((row) => row.flags[seatFilter]).map((row) => row.seat)
+  const statuses = new Map(seats.filter(isAssignedSeat).map((seat) => [
+    seat.seatNumber,
+    officerSeatStatus(
+      seat, deliverySnapshot, queue, canUseDiscipline,
+      absentTickets.has(seat.ticketId ?? ''),
+      alertTickets.has(seat.ticketId ?? '') ||
+        (!loggedTickets.has(seat.ticketId ?? '') && (seat.violationCount ?? 0) > 0),
+    ),
+  ]))
+  const seatRows = seats.filter((seat) => isAssignedSeat(seat) && matchesSeat(seat, term))
+  const filterCount = (key: SeatFilter) => {
+    if (key === 'received' && !deliverySnapshot?.confirmed) return '—'
+    if (key === 'review' && !queue) return '—'
+    return seatRows.filter((seat) => statuses.get(seat.seatNumber)?.flags[key]).length
+  }
+  const filteredSeats = seatRows.filter((seat) => statuses.get(seat.seatNumber)?.flags[seatFilter])
   const matches = new Set(filteredSeats.map((seat) => seat.seatNumber))
-  const selectedSeat = (() => {
-    const pool = filteredSeats
-    if (pool.length === 0) return null
-    if (selectedSeatNumber !== null) {
-      const explicit = pool.find((seat) => seat.seatNumber === selectedSeatNumber)
-      if (explicit) return explicit
-    }
-    const waiting = pool.find(
-      (seat) => seat.ticketId && deliverySnapshot?.forwarded?.has(seat.ticketId),
-    )
-    if (waiting) return waiting
-    const autoLockedPriority = pool.find(
-      (seat) =>
-        (seat.status ?? '').trim().toUpperCase() === 'LOCKED' &&
-        !seat.isSuspended &&
-        !isSeatHardLocked(seat),
-    )
-    if (autoLockedPriority) return autoLockedPriority
-    const flaggedPriority = pool.find((seat) => {
-      const liveViolations = Math.max(
-        seat.violationCount ?? 0,
-        seat.ticketId ? (liveViolationCountByTicket.get(seat.ticketId) ?? 0) : 0,
-      )
-      return seat.isSuspended || liveViolations > 0
-    })
-    if (flaggedPriority) return flaggedPriority
-    return pool.find((seat) => seat.isOccupied) ?? pool[0]
-  })()
+  const selectFilter = (next: SeatFilter) => {
+    setSeatFilter(next === seatFilter ? 'all' : next)
+    setSelectedTicketId(null)
+  }
+  // Only explicit filtering changes the selection. A live update may dim a selected seat.
+  const selectedSeat = (selectedTicketId && seats.find((seat) => seat.ticketId === selectedTicketId)) ||
+    filteredSeats.find((seat) => statuses.get(seat.seatNumber)?.flags.review) ||
+    filteredSeats.find((seat) => statuses.get(seat.seatNumber)?.flags.locked) ||
+    filteredSeats.find((seat) => statuses.get(seat.seatNumber)?.flags.flagged) ||
+    filteredSeats[0]
+  if (!loading && selectedSeat?.ticketId && selectedSeat.ticketId !== selectedTicketId) {
+    setSelectedTicketId(selectedSeat.ticketId)
+  }
 
   const selectedSeatLogs = selectedSeat?.ticketId
     ? mergedLogs.filter((log) => log.ticketId === selectedSeat.ticketId)
     : []
 
-  const normalizedShiftStatus = (attendance?.shiftStatus ?? '').trim().toLowerCase()
+  const selectedView = selectedSeat && statuses.get(selectedSeat.seatNumber)
+  const deviceActions = selectedSeat?.ticketId && selectedSeat.deviceId && selectedView &&
+    disciplineOpen && !overview?.isGradesPublished && !overview?.gradingFinalizedAt &&
+    !selectedSeat.isLocked && !selectedSeat.submittedAt &&
+    !selectedView.flags.absent && !selectedView.flags.suspended && !selectedView.flags.received &&
+    !NON_UNLOCKABLE_TICKET_STATUSES.has(selectedSeat.status?.toUpperCase() ?? '')
+    ? officerDeviceActions(selectedSeat, selectedView, deliverySnapshot)
+    : undefined
+  // A background refresh may change the device, the required confirmation or the action itself.
+  if (unlockTarget && (
+    !deviceActions ||
+    selectedSeat?.ticketId !== unlockTarget.ticketId ||
+    selectedSeat.deviceId !== unlockTarget.deviceId ||
+    Boolean(selectedSeat.examStartedAt) !== unlockTarget.hasStartedExam ||
+    (unlockTarget.requireDeviceChange
+      ? deviceActions.changeDisabled
+      : !deviceActions.canShowUnlock || deviceActions.unlockDisabled)
+  )) {
+    setUnlockTarget(null)
+  }
 
-  const closeBlock = recovery?.shiftId === shiftId ? recovery.reason : 'Đang đối soát bài nộp…'
+  const ending = normalizedShiftStatus === 'in_progress' && referenceNowMs >= Date.parse(attendance?.endTime ?? '')
+  const pastAttendance = referenceNowMs > Date.parse(attendance?.startTime ?? '') + 600_000
+  const unfinished = seats.some(seat => {
+    if (!isAssignedSeat(seat)) return false
+    const status = seat.status?.trim().toUpperCase() ?? ''
+    if (['SUBMITTED', 'AI_GRADED', 'AUDITED', 'PUBLISHED', 'ABSENT'].includes(status)) return false
+    return !(pastAttendance && status === 'SCHEDULED' && !seat.isCheckedIn && !seat.checkedInAt && !seat.examStartedAt && !seat.isLocked)
+  })
+  const closeBlock = ending ? 'Hệ thống đang kết thúc ca thi.'
+    : unfinished ? 'Còn thí sinh chưa hoàn tất ca thi.'
+    : recovery?.shiftId === shiftId ? recovery.reason : 'Đang đối soát bài nộp…'
 
   const handleRecovery = useCallback((snapshot: RecoveryBlock) => {
     if (snapshot.shiftId !== activeShiftIdRef.current) return
     setRecovery(snapshot)
     if (snapshot.reason) setConfirmShiftAction((action) => (action === 'completed' ? null : action))
-    setUnlockTarget((target) => {
-      if (!target) return null
-      if (!snapshot.blockedDevices) return target
-      return snapshot.blockedDevices.has(target.ticketId) ? null : target
-    })
   }, [])
 
   useEffect(() => {
@@ -456,6 +473,41 @@ export function ExaminationOfficerShiftMonitorPage() {
     }
   }, [normalizedShiftStatus, refreshAttendanceQuietly, shiftId])
   const canSuspendTickets = typeof proctorService.suspendTicket === 'function'
+  function reviewSelectedDiscipline() {
+    if (!selectedSeat?.ticketId) return
+    const { ticketId, fullName, studentCode, studentId, seatNumber, violationCount } = selectedSeat
+    void openDiscipline(
+      {
+        ticketId,
+        studentCode: studentCode || studentId || 'Thí sinh',
+        fullName,
+        seatNumber,
+        violationCount: Math.max(violationCount ?? 0, liveViolationCountByTicket.get(ticketId) ?? 0),
+      },
+      statuses.get(seatNumber)?.icon === 'proposal',
+    )
+  }
+  async function openDiscipline(target: SuspendTicketTarget, proposalOnly = false) {
+    if (checkingProposal) return
+    setCheckingProposal(true)
+    try {
+      const rows = await listIncidents()
+      if (activeShiftIdRef.current !== shiftId) return
+      const pending = rows.find((row) =>
+        row.shiftId === shiftId && row.ticketId === target.ticketId &&
+        row.kind === 'DISCIPLINE' && row.status === 'FORWARDED' && row.canSuspend,
+      )
+      if (pending) setProposal(pending)
+      else if (proposalOnly) {
+        window.dispatchEvent(new Event('oes:refresh-incidents'))
+        toast.error('Đề nghị đình chỉ không còn chờ xử lý.')
+      } else setSuspendTarget(target)
+    } catch (error) {
+      toast.error(userMessage(error, 'Chưa kiểm tra được đề nghị đình chỉ. Vui lòng thử lại.'))
+    } finally {
+      setCheckingProposal(false)
+    }
+  }
   const canUnsuspendTickets = typeof officialExamService.unsuspendTicket === 'function'
   const canUpdateShiftStatus = typeof officialExamService.updateShiftStatus === 'function'
   const assignedTicketsCount = attendance?.assignedTicketsCount ?? 0
@@ -553,14 +605,14 @@ export function ExaminationOfficerShiftMonitorPage() {
 
   return (
     <DialogScope name={attendance?.shiftName}>
-      <div className="space-y-2">
+      <div className="exam-motion exam-enter space-y-3">
         <RoomMonitorHeader
           id="officer-shift-title"
           title={attendance?.shiftName || 'Giám sát phòng thi'}
           room={attendance ? formatRoomLabLabel(attendance.roomLab) : ''}
           start={attendance?.startTime}
           end={attendance?.endTime}
-          status={normalizedShiftStatus}
+          status={ending ? 'ending' : normalizedShiftStatus}
           interrupted={['offline', 'reconnecting'].includes(antiCheatHub.status)}
           expandStaff
           readableCountdown
@@ -602,7 +654,7 @@ export function ExaminationOfficerShiftMonitorPage() {
                   <Play className="size-3.5" /> Bắt đầu ca thi
                 </button>
               ) : null}
-              {canUpdateShiftStatus && normalizedShiftStatus === 'in_progress' ? (
+              {canUpdateShiftStatus && normalizedShiftStatus === 'in_progress' && !ending ? (
                 <span className="ml-1 border-l border-slate-300 pl-2">
                   <button
                     type="button"
@@ -655,21 +707,44 @@ export function ExaminationOfficerShiftMonitorPage() {
             </>
           }
         >
-          <RoomStatusFilter
-            items={(Object.keys(filters) as SeatFilter[]).map(
-              (key) =>
-                [
-                  key,
-                  filters[key],
-                  (key === 'received' || key === 'review') && !deliverySnapshot?.confirmed
-                    ? '—'
-                    : seatRows.filter((row) => row.flags[key]).length,
-                ] as const,
-            )}
-            value={seatFilter}
-            onChange={setSeatFilter}
-          />
+          <div className="flex flex-wrap items-stretch gap-1.5 px-3 py-2">
+            {Object.entries(mainFilters).map(([key, label]) => {
+              const filter = key as SeatFilter
+              return (
+                <button
+                  type="button"
+                  key={key}
+                  aria-pressed={seatFilter === key}
+                  onClick={() => selectFilter(filter)}
+                  className={cn(
+                    'flex min-h-9 flex-auto items-center justify-center gap-2 rounded-lg border px-2 text-xs font-semibold xl:text-sm',
+                    seatFilter === key
+                      ? 'border-blue-800 bg-blue-800 text-white'
+                      : 'border-slate-200 bg-white text-blue-950 hover:bg-sky-50',
+                  )}
+                >
+                  {label} <strong className="rounded-md bg-current/5 px-1.5 tabular-nums">{filterCount(filter)}</strong>
+                </button>
+              )
+            })}
+            <FilterDropMenu
+              label="Lọc thêm"
+              value={seatFilter in extraFilters ? seatFilter : ''}
+              options={Object.entries(extraFilters).map(([value, label]) => ({
+                value, label: label + ' · ' + filterCount(value as SeatFilter),
+              }))}
+              onChange={(value) => selectFilter(value as SeatFilter)}
+              buttonClassName={cn(
+                'h-full min-h-9 rounded-lg border text-xs font-semibold',
+                seatFilter in extraFilters && 'border-blue-800 bg-blue-50 text-blue-900',
+              )}
+              compact
+              wrapOptions
+              menuMinWidth={222}
+            />
+          </div>
         </RoomMonitorHeader>
+        <OfficerReconciliation key={`reconcile-${shiftId}`} students={overview?.students ?? []} room={overview ? formatRoomLabLabel(overview.roomLab) : ''} reload={load} />
 
         {error ? (
           <div
@@ -733,9 +808,6 @@ export function ExaminationOfficerShiftMonitorPage() {
             >
               <div className="min-w-0">
                 <h2 className={eoUi.cardTitle}>Cấu hình chung</h2>
-                <p className={eoUi.cardHint}>
-                  Chỉ xem tại đây. Thay đổi tại Bước 2 · Tạo Ca trong chi tiết kỳ thi.
-                </p>
               </div>
               {environmentPolicyDetails?.shiftId === shiftId ? (
                 <div className="flex flex-wrap items-center gap-2">
@@ -751,7 +823,7 @@ export function ExaminationOfficerShiftMonitorPage() {
               {environmentPolicyDetails?.shiftId === shiftId ? (
                 <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
                   <div className="rounded-xl border-[1.5px] border-[#649ACE] bg-[#EAF5FC] px-3.5 py-2.5 shadow-[0_2px_6px_rgba(15,40,84,0.08)]">
-                    <p className="text-xs font-semibold text-[#1E3E68]">Giám sát mất focus</p>
+                    <p className="text-xs font-semibold text-[#1E3E68]">Giám sát chuyển cửa sổ</p>
                     <p className="mt-1 text-sm font-bold text-[#0F2854]">
                       {(environmentPolicyDetails.enableFocusMonitoring ?? true)
                         ? 'Đang bật'
@@ -807,7 +879,7 @@ export function ExaminationOfficerShiftMonitorPage() {
             key={shiftId}
             shiftId={shiftId}
             shiftEndTimeUtc={attendance.endTime}
-          reloadKey={antiCheatHub.incidentRevision}
+            reloadKey={antiCheatHub.incidentRevision}
             seats={attendance.seats}
             officer
             issueMode
@@ -824,89 +896,58 @@ export function ExaminationOfficerShiftMonitorPage() {
             }}
           />
         )}
-        <section className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,31%)] lg:items-start">
+        <section ref={roomRef} className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,31%)] lg:items-start">
           <RoomSeatGrid
             seats={renderedSeats}
             selected={selectedSeat?.seatNumber}
             recovery={deliverySnapshot}
             matches={matches}
             query={query}
-            onQuery={setQuery}
+            onQuery={(value) => {
+              setQuery(value)
+              setSelectedTicketId(null)
+            }}
             filtered={seatFilter !== 'all'}
             reset={() => {
               setSeatFilter('all')
               setQuery('')
+              setSelectedTicketId(null)
             }}
             onSelect={(seat) => {
               if (!matches.has(seat.seatNumber)) {
                 setSeatFilter('all')
                 setQuery('')
               }
-              setSelectedSeatNumber(seat.seatNumber)
+              setSelectedTicketId(seat.ticketId)
+              focusRoomElement('aside')
             }}
-
             indicator={(seat) => {
-              const n = alertTickets.get(seat.ticketId ?? '') ?? 0
+              const view = statuses.get(seat.seatNumber)
+              if (!view) return {}
+              const icon = view.icon && seatIcons[view.icon]
               return {
-                pending: deliverySnapshot?.forwarded?.has(seat.ticketId ?? ''),
-                icons: n ? (
-                  <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-rose-50 px-1 text-rose-700">
-                    <ShieldAlert className="size-3" />
-                    {n}
-                  </span>
-                ) : null,
+                status: view.meta,
+                pending: view.flags.review,
+                cardClass: view.cardClass,
+                title: icon?.label,
+                icons: icon && <icon.Icon aria-label={icon.label} className={cn('size-3.5 shrink-0', icon.color)} />,
               }
             }}
           />
           <StudentInspector label="Chi tiết ghế đang chọn" fitContent>
+            {selectedSeat && <button type="button" className="flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-[#1C4D8D] lg:hidden"
+              onClick={() => focusRoomElement('[aria-label="Sơ đồ ghế"] button[aria-pressed="true"]')}>
+              <ArrowLeft className="size-4" aria-hidden="true" /> Sơ đồ ghế
+            </button>}
             {selectedSeat ? (
               (() => {
-                const liveViolations = Math.max(
-                  selectedSeat.violationCount ?? 0,
-                  selectedSeat.ticketId
-                    ? (liveViolationCountByTicket.get(selectedSeat.ticketId) ?? 0)
-                    : 0,
-                )
                 const statusUpper = (selectedSeat.status || 'SCHEDULED').toUpperCase()
-                const isShiftActive = normalizedShiftStatus === 'in_progress'
                 const seatHardLocked = isSeatHardLocked(selectedSeat)
-                const deviceBlock =
-                  recovery?.shiftId !== shiftId || !recovery.blockedDevices
-                    ? 'Chưa xác minh được dữ liệu trên máy thi.'
-                    : selectedSeat.ticketId && recovery.blockedDevices.has(selectedSeat.ticketId)
-                      ? 'Chưa thể đổi máy. Cần đối soát dữ liệu hoặc lượt ghi âm trên máy cũ.'
-                      : ''
-                const canUnlock = Boolean(
-                  isShiftActive &&
-                  selectedSeat.ticketId &&
-                  selectedSeat.deviceId &&
-                  !selectedSeat.isSuspended &&
-                  !seatHardLocked &&
-                  !NON_UNLOCKABLE_TICKET_STATUSES.has(statusUpper),
-                )
-                const student = overview?.students.find(
-                  (item) => item.ticketId === selectedSeat.ticketId,
-                )
-                const canSuspendFromProfile =
-                  student &&
-                  !student.isSuspended &&
-                  !student.isAbsent &&
-                  !student.isLocked &&
-                  student.status.toUpperCase() !== 'SCHEDULED' &&
-                  overview?.status.toLowerCase() !== 'cancelled' &&
-                  (student.isViolationLocked ||
-                    (overview?.status.toLowerCase() === 'in_progress' &&
-                      student.status.toUpperCase() !== 'PUBLISHED'))
                 const canSuspend = Boolean(
-                  (isShiftActive ||
-                    (normalizedShiftStatus === 'completed' &&
-                      (statusUpper === 'LOCKED' || canSuspendFromProfile))) &&
-                  !overview?.isGradesPublished &&
+                  canUseDiscipline &&
                   canSuspendTickets &&
                   selectedSeat.ticketId &&
-                  !selectedSeat.isSuspended &&
-                  !seatHardLocked &&
-                  (!NON_SUSPENDABLE_TICKET_STATUSES.has(statusUpper) || canSuspendFromProfile),
+                  canSuspendTicket(selectedSeat),
                 )
                 const canIssueEmergencyExit = Boolean(
                   normalizedShiftStatus !== 'cancelled' &&
@@ -920,184 +961,51 @@ export function ExaminationOfficerShiftMonitorPage() {
                   selectedSeat.ticketId &&
                   selectedSeat.isSuspended &&
                   !seatHardLocked &&
+                  normalizedShiftStatus !== 'cancelled' &&
+                  !overview?.gradingFinalizedAt &&
                   !overview?.isGradesPublished,
                 )
                 const canViewCheckInPhoto = Boolean(
                   selectedSeat.ticketId && selectedSeat.hasCheckInPhoto,
                 )
-                const formattedSuspensionReason = formatSuspensionReason(
-                  selectedSeat.suspensionReason,
-                )
-
-                const meta = resolveSeatStatus(selectedSeat, deliverySnapshot)
+                const view = statuses.get(selectedSeat.seatNumber)!
+                const student = {
+                  ticketId: selectedSeat.ticketId!,
+                  studentCode: selectedSeat.studentCode || selectedSeat.studentId || 'Thí sinh',
+                  fullName: selectedSeat.fullName,
+                  seatNumber: selectedSeat.seatNumber,
+                }
                 return (
-                  <>
-                    {' '}
-                    <StudentHeader selectedSeat={selectedSeat} statusMeta={meta} />
-                    <div
-                      key={selectedSeat.ticketId}
-                      className="min-h-0 space-y-3 overflow-y-auto p-3 lg:flex-1"
-                    >
-                      <div className="flex items-center justify-between">
-                        <div className="min-w-0">
-                          {!canViewCheckInPhoto && (
-                            <span className="text-xs">Chưa chụp ảnh đối chiếu</span>
-                          )}
-                          <p
-                            className="mt-0.5 flex items-center gap-1 truncate font-mono text-[11px] text-[#314D70]"
-                            title={selectedSeat.deviceId ?? undefined}
-                          >
-                            <Laptop className="size-3 shrink-0 text-[#1C4D8D]" />
-                            {formatDeviceShort(selectedSeat.deviceId)}
-                          </p>
-                        </div>
-                        {canViewCheckInPhoto ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPhotoTarget({
-                                ticketId: selectedSeat.ticketId!,
-                                studentCode: selectedSeat.studentCode || selectedSeat.studentId,
-                                fullName: selectedSeat.fullName,
-                                seatNumber: selectedSeat.seatNumber,
-                                capturedAtUtc: selectedSeat.checkInPhotoCapturedAtUtc ?? null,
-                              })
-                            }
-                            className={cn(eoUi.btnOutline, 'h-8 shrink-0 px-2.5 text-xs')}
-                          >
-                            <Camera className="size-3.5" /> Xem ảnh
-                          </button>
-                        ) : null}
-                      </div>
-                      {meta.received && meta.suspended && (
-                        <p className="text-sm font-semibold text-emerald-800">Đã nộp bài.</p>
-                      )}
-                      {selectedSeat.ticketId &&
-                      (deliverySnapshot?.tickets?.get(selectedSeat.ticketId)?.incidents.length ||
-                        deliverySnapshot?.attention?.has(selectedSeat.ticketId) ||
-                        deliverySnapshot?.pending?.has(selectedSeat.ticketId) ||
-                        deliverySnapshot?.forwarded?.has(selectedSeat.ticketId)) ? (
-                        <button
-                          type="button"
-                          className={cn(eoUi.btnOutline, 'w-full')}
-                          onClick={() => {
-                            setIssueTicket(selectedSeat.ticketId ?? undefined)
-                          }}
-                        >
-                          {deliverySnapshot?.forwarded?.has(selectedSeat.ticketId)
-                            ? 'Xem yêu cầu chờ duyệt'
-                            : 'Xem sự cố và đối soát'}
-                        </button>
-                      ) : null}
-                      {selectedSeat.isSuspended && formattedSuspensionReason ? (
-                        <div className="rounded-xl border border-rose-500/30 bg-[#FDF0F2] px-3 py-2.5 text-xs font-medium text-[#B8344B]">
-                          {formattedSuspensionReason}
-                        </div>
-                      ) : null}
-                      <span className={liveViolations > 0 ? eoUi.pillDanger : eoUi.pillNeutral}>
-                        Vi phạm: {liveViolations} lần
-                      </span>
-                      <MonitoringEventList logs={selectedSeatLogs} />
-                      {canUnlock || canIssueEmergencyExit ? (
-                        <div className="space-y-2">
-                          <p className="text-xs font-medium text-[#314D70]">Hỗ trợ thiết bị BYOD</p>
-                          {canUnlock && deviceBlock && (
-                            <p className="text-xs text-amber-800">{deviceBlock}</p>
-                          )}
-                          {canUnlock ? (
-                            <button
-                              type="button"
-                              disabled={Boolean(deviceBlock)}
-                              onClick={() =>
-                                setUnlockTarget({
-                                  ticketId: selectedSeat.ticketId!,
-                                  studentCode:
-                                    selectedSeat.studentCode ||
-                                    selectedSeat.studentId ||
-                                    'Thí sinh',
-                                  fullName: selectedSeat.fullName,
-                                  seatNumber: selectedSeat.seatNumber,
-                                  deviceId: selectedSeat.deviceId,
-                                  deviceUnlockCount: selectedSeat.deviceUnlockCount,
-                                  hasStartedExam: Boolean(selectedSeat.examStartedAt),
-                                  examStartedAt: selectedSeat.examStartedAt ?? null,
-                                  ticketStatus: selectedSeat.status ?? null,
-                                  resumeState:
-                                    deliverySnapshot?.tickets?.get(selectedSeat.ticketId!)
-                                      ?.resumeState ?? null,
-                                })
-                              }
-                              className={cn(eoUi.btnOutline, 'w-full justify-start text-xs')}
-                            >
-                              <KeyRound className="size-3.5 text-[#1C4D8D]" /> Mở khóa máy
-                            </button>
-                          ) : null}
-                          {canIssueEmergencyExit ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setEmergencyExitTarget({
-                                  ticketId: selectedSeat.ticketId!,
-                                  studentCode:
-                                    selectedSeat.studentCode ||
-                                    selectedSeat.studentId ||
-                                    'Thí sinh',
-                                  fullName: selectedSeat.fullName,
-                                  seatNumber: selectedSeat.seatNumber,
-                                  deviceId: selectedSeat.deviceId,
-                                })
-                              }
-                              className={cn(eoUi.btnOutline, 'w-full justify-start text-xs')}
-                            >
-                              <LogOut className="size-3.5 text-[#8A5307]" /> Cấp mã thoát khẩn cấp
-                            </button>
-                          ) : null}
-                        </div>
-                      ) : null}
-                    </div>
-                    {canSuspend || canUnsuspendSeat ? (
-                      <div className="shrink-0 space-y-2 border-t border-slate-200 p-3">
-                        <p className="text-xs font-medium text-rose-700">Kỷ luật phòng thi</p>
-                        {canSuspend ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSuspendTarget({
-                                ticketId: selectedSeat.ticketId!,
-                                studentCode:
-                                  selectedSeat.studentCode || selectedSeat.studentId || 'Thí sinh',
-                                fullName: selectedSeat.fullName,
-                                seatNumber: selectedSeat.seatNumber,
-                                violationCount: liveViolations,
-                              })
-                            }
-                            className={cn(eoUi.btnDangerSoft, 'w-full text-xs')}
-                          >
-                            <Ban className="size-3.5" /> Đình chỉ thi
-                          </button>
-                        ) : null}
-                        {canUnsuspendSeat ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setUnsuspendTarget({
-                                ticketId: selectedSeat.ticketId!,
-                                studentCode:
-                                  selectedSeat.studentCode || selectedSeat.studentId || 'Thí sinh',
-                                fullName: selectedSeat.fullName,
-                                seatNumber: selectedSeat.seatNumber,
-                                suspensionReason: selectedSeat.suspensionReason,
-                                canReopenForExam: isShiftActive,
-                              })
-                            }
-                            className={cn(eoUi.btnOutline, 'w-full text-xs')}
-                          >
-                            <RotateCcw className="size-3.5" /> Gỡ đình chỉ
-                          </button>
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </>
+                  <OfficerSeatDetail
+                    key={student.ticketId}
+                    seat={selectedSeat}
+                    view={view}
+                    logs={selectedSeatLogs}
+                    recovery={deliverySnapshot}
+                    actions={deviceActions}
+                    checkingProposal={checkingProposal}
+                    onIssue={() => setIssueTicket(student.ticketId)}
+                    onPhoto={canViewCheckInPhoto ? () => setPhotoTarget({
+                      ...student,
+                      capturedAtUtc: selectedSeat.checkInPhotoCapturedAtUtc ?? null,
+                    }) : undefined}
+                    onUnlock={(requireDeviceChange) => setUnlockTarget({
+                      ...student,
+                      deviceId: selectedSeat.deviceId!,
+                      hasStartedExam: Boolean(selectedSeat.examStartedAt),
+                      requireDeviceChange,
+                    })}
+                    onEmergencyExit={canIssueEmergencyExit ? () => setEmergencyExitTarget({
+                      ...student,
+                      deviceId: selectedSeat.deviceId,
+                    }) : undefined}
+                    onDiscipline={canSuspend ? reviewSelectedDiscipline : undefined}
+                    onUnsuspend={canUnsuspendSeat ? () => setUnsuspendTarget({
+                      ...student,
+                      suspensionReason: selectedSeat.suspensionReason,
+                      canReopenForExam: canUseDiscipline,
+                    }) : undefined}
+                  />
                 )
               })()
             ) : (
@@ -1120,9 +1028,21 @@ export function ExaminationOfficerShiftMonitorPage() {
           onUnlocked={() => void load()}
         />
 
+        {proposal && (
+          <IncidentReview
+            key={proposal.id}
+            row={proposal}
+            close={() => setProposal(null)}
+            complete={() => {
+              setProposal(null)
+              window.dispatchEvent(new Event('oes:refresh-incidents'))
+              void load()
+            }}
+          />
+        )}
         <SuspendTicketDialog
           key={suspendTarget?.ticketId ?? 'suspend-closed'}
-          open={Boolean(suspendTarget)}
+          open={Boolean(suspendTarget && canUseDiscipline && canSuspendTicket(seats.find((seat) => seat.ticketId === suspendTarget.ticketId)))}
           target={suspendTarget}
           onClose={() => setSuspendTarget(null)}
           onSuspended={() => void load()}
@@ -1136,7 +1056,7 @@ export function ExaminationOfficerShiftMonitorPage() {
         />
 
         <UnsuspendTicketDialog
-          open={Boolean(unsuspendTarget)}
+          open={Boolean(unsuspendTarget && (!unsuspendTarget.canReopenForExam || canUseDiscipline))}
           target={unsuspendTarget}
           onClose={() => setUnsuspendTarget(null)}
           onUnsuspended={() => void load()}
@@ -1162,9 +1082,9 @@ export function ExaminationOfficerShiftMonitorPage() {
             variant="calm"
             tone="warning"
             icon={UserX}
-            eyebrow="CHỐT VẮNG THI (0.00Đ)"
+            eyebrow={attendance?.shiftName}
             title={`Chốt vắng thi (0đ) cho ${scheduledAbsentSeatsCount} thí sinh?`}
-            message={`Hệ thống sẽ ghi nhận 0.00 điểm vắng thi cho ${scheduledAbsentSeatsCount} thí sinh chưa vào phòng sau khi ca thi kết thúc.`}
+            message="Áp dụng cho thí sinh chưa điểm danh sau khi ca thi kết thúc."
             confirmLabel="Xác nhận chốt vắng thi"
             cancelLabel="Hủy"
             pending={markAbsentBusy}
@@ -1173,7 +1093,7 @@ export function ExaminationOfficerShiftMonitorPage() {
           />
         ) : null}
 
-        {confirmShiftAction
+        {confirmShiftAction && !(confirmShiftAction === 'completed' && closeBlock)
           ? (() => {
               const activeInProgressCount = attendance?.inProgressCount ?? 0
               const isEarlyClose =
@@ -1186,16 +1106,16 @@ export function ExaminationOfficerShiftMonitorPage() {
                   eyebrow={isEarlyClose ? 'CẢNH BÁO KẾT THÚC CA SỚM' : 'ĐIỀU KHIỂN CA THI'}
                   title={
                     confirmShiftAction === 'in_progress'
-                      ? 'Bắt đầu ca thi phòng thi này?'
+                      ? 'Bắt đầu ca thi?'
                       : isEarlyClose
-                        ? 'Kết thúc ca thi khi vẫn còn thí sinh hoặc thời gian?'
+                        ? 'Kết thúc ca thi trước giờ?'
                         : 'Kết thúc ca thi hiện tại?'
                   }
                   message={
                     confirmShiftAction === 'in_progress'
                       ? 'Ca thi sẽ chuyển sang trạng thái Đang diễn ra và mở đề thi cho các thí sinh đã điểm danh.'
                       : isEarlyClose
-                        ? `${earlyCloseRemainingMinutes > 0 ? `Ca thi vẫn còn khoảng ${earlyCloseRemainingMinutes} phút mới hết giờ` : 'Ca thi đã đến giờ kết thúc'}${activeInProgressCount > 0 ? ` và đang có ${activeInProgressCount} thí sinh đang làm bài` : ''}. Kết thúc ca sẽ buộc nộp các bài còn lại nếu máy chủ cho phép. Câu chưa trả lời được tính 0 điểm. Không thể mở lại ca thi.`
+                        ? `Ca thi còn khoảng ${earlyCloseRemainingMinutes} phút. Sau khi kết thúc, bạn không thể mở lại ca thi.`
                         : 'Ca thi sẽ chuyển sang trạng thái Đã kết thúc để chuyển sang bước hậu kiểm và công bố điểm.'
                   }
                   confirmLabel={
