@@ -2,6 +2,8 @@ import '@/components/official-exams/room/examMotion.css'
 import { useIncidentCount, usePendingIncidents } from '@/hooks/useIncidentCenter'
 import type { PendingIncident } from '@/services/incidentCenter.service'
 import { compareQueuedIssues } from '@/lib/examRecoveryRules'
+import { toast } from '@/components/common/toastStore'
+import { ErrorState } from '@/components/common/ErrorState'
 import { IncidentCenter } from '@/components/examination-officer/IncidentCenter'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, DoorOpen, CircleAlert, Clock3, RefreshCw, ScanSearch } from 'lucide-react'
@@ -26,6 +28,10 @@ import {
 } from '@/components/examination-officer/eoFormatters'
 import { ExamCardsSkeleton } from '@/components/examination-officer/PortalVipPrimitives'
 import { userMessage } from '@/lib/userMessage'
+import {
+  getAcademicProgramFilterOptions,
+  matchesAcademicProgram,
+} from '@/components/examination-officer/academicProgramFilters'
 
 const SELECTOR_PAGE_SIZE = 12
 
@@ -116,9 +122,9 @@ function RoomSelector() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [semesters, setSemesters] = useState<SemesterOption[]>([])
   const [semesterFilter, setSemesterFilter] = useState<string>('ALL')
-  const [semesterFallbackNotice, setSemesterFallbackNotice] = useState('')
   const [shifts, setShifts] = useState<ExamShift[]>([])
   const [sessions, setSessions] = useState<OfficialExamSession[]>([])
+  const academicProgramFilter = searchParams.get('program')?.trim() || 'ALL'
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<MonitorTabValue>('ALL')
   const [pageNumber, setPageNumber] = useState(1)
@@ -129,6 +135,7 @@ function RoomSelector() {
   const loadEpochRef = useRef(0)
   const initialSemesterParamRef = useRef(searchParams.get('semester')?.trim() ?? '')
   const semesterFilterRef = useRef<string>('ALL')
+  const fallbackSemesterRef = useRef('')
   const userPickedSemesterRef = useRef(false)
   const userPickedTabRef = useRef(false)
 
@@ -180,30 +187,26 @@ function RoomSelector() {
     let resolvedSemesterFilter = semesterFilterRef.current
 
     if (!userPickedSemesterRef.current) {
+      let fallbackCode = ''
       const requested = initialSemesterParamRef.current
       const currentSemester = pickCurrentSemester(sortedSemesters)
       if (requested.toUpperCase() === 'ALL') {
         resolvedSemesterFilter = 'ALL'
-        setSemesterFallbackNotice('')
       } else if (requested) {
         const matched = sortedSemesters.find(
           (item) => item.id === requested || item.code.toLowerCase() === requested.toLowerCase(),
         )
         if (matched) {
           resolvedSemesterFilter = matched.id
-          setSemesterFallbackNotice('')
         } else if (currentSemester) {
           const hasInCurrent = loadedShifts.some((shift) =>
             shiftMatchesSemester(shift, currentSemester, sessionMap),
           )
           if (hasInCurrent || loadedShifts.length === 0) {
             resolvedSemesterFilter = currentSemester.id
-            setSemesterFallbackNotice('')
           } else {
             resolvedSemesterFilter = 'ALL'
-            setSemesterFallbackNotice(
-              `Kỳ ${currentSemester.code} chưa có ca thi — đang hiển thị tất cả học kỳ.`,
-            )
+            fallbackCode = currentSemester.code
           }
         }
       } else if (currentSemester) {
@@ -212,14 +215,15 @@ function RoomSelector() {
         )
         if (hasInCurrent || loadedShifts.length === 0) {
           resolvedSemesterFilter = currentSemester.id
-          setSemesterFallbackNotice('')
         } else {
           resolvedSemesterFilter = 'ALL'
-          setSemesterFallbackNotice(
-            `Kỳ ${currentSemester.code} chưa có ca thi — đang hiển thị tất cả học kỳ.`,
-          )
+          fallbackCode = currentSemester.code
         }
       }
+      if (fallbackCode && fallbackCode !== fallbackSemesterRef.current) {
+        toast.info(`Kỳ ${fallbackCode} chưa có ca thi — đang hiển thị tất cả học kỳ.`)
+      }
+      fallbackSemesterRef.current = fallbackCode
       setSemesterFilter(resolvedSemesterFilter)
     }
 
@@ -309,12 +313,28 @@ function RoomSelector() {
     return shifts.filter((shift) => shiftMatchesSemester(shift, activeSemester, sessionsById))
   }, [activeSemester, sessionsById, shifts])
 
+  const academicProgramOptions = useMemo(
+    () => getAcademicProgramFilterOptions(sessions),
+    [sessions],
+  )
+
+  const programScopedShifts = useMemo(
+    () =>
+      semesterScopedShifts.filter((shift) => {
+        const session = sessionsById.get(shift.sessionId)
+        return session
+          ? matchesAcademicProgram(session, academicProgramFilter)
+          : academicProgramFilter === 'ALL'
+      }),
+    [academicProgramFilter, semesterScopedShifts, sessionsById],
+  )
+
   const tabCounts = useMemo(() => {
     let inProgress = 0
     let scheduled = 0
     let completed = 0
     let cancelled = 0
-    for (const shift of semesterScopedShifts) {
+    for (const shift of programScopedShifts) {
       const status = shift.status.trim().toLowerCase()
       if (status === 'in_progress') inProgress += 1
       else if (status === 'scheduled') scheduled += 1
@@ -326,13 +346,13 @@ function RoomSelector() {
       scheduled,
       completed,
       cancelled,
-      all: semesterScopedShifts.length,
+      all: programScopedShifts.length,
     }
-  }, [semesterScopedShifts])
+  }, [programScopedShifts])
 
   const filteredShifts = useMemo(() => {
     const term = search.trim().toLowerCase()
-    const matched = semesterScopedShifts.filter((shift) => {
+    const matched = programScopedShifts.filter((shift) => {
       const session = sessionsById.get(shift.sessionId)
       const matchesStatus =
         statusFilter === 'ALL' || shift.status.trim().toLowerCase() === statusFilter
@@ -373,7 +393,7 @@ function RoomSelector() {
       }
       return startB - startA
     })
-  }, [queues, referenceNowMs, search, semesterScopedShifts, sessionsById, statusFilter])
+  }, [queues, referenceNowMs, search, programScopedShifts, sessionsById, statusFilter])
 
   const pageCount = Math.max(1, Math.ceil(filteredShifts.length / SELECTOR_PAGE_SIZE))
   const safePageNumber = Math.min(pageNumber, pageCount)
@@ -389,12 +409,24 @@ function RoomSelector() {
   const handleSemesterChange = (nextSemesterId: string) => {
     userPickedSemesterRef.current = true
     setSemesterFilter(nextSemesterId)
-    setSemesterFallbackNotice('')
     setPageNumber(1)
     setSearchParams(
       (previous) => {
         const next = new URLSearchParams(previous)
         next.set('semester', nextSemesterId)
+        return next
+      },
+      { replace: true },
+    )
+  }
+
+  const handleAcademicProgramChange = (nextProgramId: string) => {
+    setPageNumber(1)
+    setSearchParams(
+      (previous) => {
+        const next = new URLSearchParams(previous)
+        if (nextProgramId === 'ALL') next.delete('program')
+        else next.set('program', nextProgramId)
         return next
       },
       { replace: true },
@@ -436,6 +468,19 @@ function RoomSelector() {
                 options={semesterOptions}
                 onChange={handleSemesterChange}
                 className="w-full shrink-0 sm:w-56"
+                matchTriggerWidth
+                followTrigger
+                wrapOptions
+                buttonClassName={eoUi.filterButton}
+              />
+            ) : null}
+            {academicProgramOptions.length > 1 ? (
+              <FilterDropMenu
+                label="Lọc theo ngành"
+                value={academicProgramFilter}
+                options={academicProgramOptions}
+                onChange={handleAcademicProgramChange}
+                className="w-full shrink-0 sm:w-60"
                 matchTriggerWidth
                 followTrigger
                 wrapOptions
@@ -500,14 +545,6 @@ function RoomSelector() {
           />
         </div>
 
-        {semesterFallbackNotice ? (
-          <div
-            role="status"
-            className="mx-5 mt-4 rounded-xl border border-blue-200/80 bg-blue-50/60 px-4 py-2.5 text-xs font-medium text-[#1C4D8D]"
-          >
-            {semesterFallbackNotice}
-          </div>
-        ) : null}
 
         {sessionsWarning ? (
           <div
@@ -519,19 +556,11 @@ function RoomSelector() {
         ) : null}
 
         {error ? (
-          <div
-            role="alert"
-            className="mx-5 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm font-medium text-rose-700"
-          >
-            <span>{error}</span>
-            <button type="button" onClick={() => void load()} className={eoUi.btnOutline}>
-              <RefreshCw className="size-4" /> Thử lại
-            </button>
-          </div>
+          <ErrorState hasRefresh title={error} onRetry={() => void load()} />
         ) : null}
 
         <div
-          key={`${statusFilter}-${semesterFilter}-${safePageNumber}`}
+          key={`${statusFilter}-${semesterFilter}-${academicProgramFilter}-${safePageNumber}`}
           className={cn(eoUi.cardGridWell, 'exam-enter grid gap-3.5 md:grid-cols-2 xl:grid-cols-3')}
         >
           {loading && shifts.length === 0 ? (

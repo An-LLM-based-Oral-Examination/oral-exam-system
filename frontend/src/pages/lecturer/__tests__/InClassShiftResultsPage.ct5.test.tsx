@@ -38,7 +38,7 @@ describe('InClassShiftResultsPage CT-5 Multi-Item & Modality badges', () => {
     cleanup()
   })
 
-  it('renders multi-item tabs (Câu 1.1, Câu 1.2), item prompt text, QuestionTypeName, and InputModality badge', async () => {
+  it('renders grouped multi-item tabs, item prompt text, QuestionTypeName, and InputModality badge', async () => {
     vi.mocked(inClassShiftService.getShift).mockResolvedValue({
       id: 'shift-ent-res-1',
       classId: 'cls-ent',
@@ -147,15 +147,15 @@ describe('InClassShiftResultsPage CT-5 Multi-Item & Modality badges', () => {
     expect(await screen.findByText('Lê Minh Anh')).toBeInTheDocument()
     fireEvent.click(screen.getByText('Lê Minh Anh'))
 
-    expect(await screen.findByRole('tab', { name: 'Câu 1.1' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Câu 1.2' })).toBeInTheDocument()
+    expect(await screen.findByRole('tab', { name: 'Ý 1' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Ý 2' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Câu 2' })).toBeInTheDocument()
 
     expect(screen.getByText('Part 2.2: Listening')).toBeInTheDocument()
     expect(screen.getByText('Giọng nói (Voice)')).toBeInTheDocument()
     expect(screen.getByText('Where does the meeting take place?')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Câu 1.2' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Ý 2' }))
     expect(screen.getByText('What time will it start?')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('tab', { name: 'Câu 2' }))

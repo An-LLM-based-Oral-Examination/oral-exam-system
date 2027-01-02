@@ -1,3 +1,4 @@
+import { PageRefreshAction } from '@/components/common/PageRefresh'
 import {
   PortalHeader,
   PortalSidebar,
@@ -263,6 +264,7 @@ function OfficerNavbar({
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        <PageRefreshAction />
         <CommandPaletteTrigger onClick={onOpenPalette} label="Tìm nhanh phân hệ Khảo thí" />
         {hasNotifications && (
           <button

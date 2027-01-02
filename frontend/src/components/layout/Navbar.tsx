@@ -1,3 +1,4 @@
+import { PageRefreshAction } from '@/components/common/PageRefresh'
 import { useState } from 'react'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { useStudentNotifications } from '@/hooks/useStudentNotifications'
@@ -300,6 +301,7 @@ export function Navbar({ onOpenSidebar, headerClassName }: NavbarProps) {
         )}
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <PageRefreshAction />
           {hasNotifications && (
           <button
             type="button"

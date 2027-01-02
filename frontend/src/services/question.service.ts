@@ -19,6 +19,7 @@ import type {
   BatchSubmitForReviewRequest,
   BatchSubmitForReviewResponse,
   BloomLevel,
+  CefrLevel,
   CreateDraftQuestionRequest,
   CreateDraftQuestionResponse,
   ExamQuestionItemDto,
@@ -40,6 +41,8 @@ import type {
   RubricDetail,
   RubricDraft,
   UpdateQuestionDraftRequest,
+  TranscribeStimulusAudioRequest,
+  TranscribeStimulusAudioResponse,
   UploadQuestionAudioResponse,
   UploadQuestionImageResponse,
   UsageScope,
@@ -407,6 +410,13 @@ function normalizeRubricDraft(value: unknown): RubricDraft {
 
 function normalizeGeneratedDraft(value: unknown, index: number): GeneratedQuestionDraft {
   const record = isRecord(value) ? value : {}
+  const rawArchetype = field(record, 'archetypeCode')
+  const rawCefrLevel = readString(record, 'cefrLevel')?.trim().toUpperCase()
+  const cefrLevel =
+    rawCefrLevel === 'A1' || rawCefrLevel === 'A2' || rawCefrLevel === 'B1' || rawCefrLevel === 'B2'
+      ? (rawCefrLevel as CefrLevel)
+      : null
+  const rawItems = field(record, 'items')
   return {
     tempId: readString(record, 'tempId') ?? `draft-${index + 1}`,
     cloId: readTrimmedNullable(record, 'cloId'),
@@ -424,6 +434,14 @@ function normalizeGeneratedDraft(value: unknown, index: number): GeneratedQuesti
     hasFollowUp: readBoolean(record, 'hasFollowUp') ?? false,
     followUpPrompt: readNullableString(record, 'followUpPrompt'),
     rubric: normalizeRubricDraft(field(record, 'rubric')),
+    questionTypeId: readTrimmedNullable(record, 'questionTypeId'),
+    ...(rawArchetype !== undefined && rawArchetype !== null
+      ? { archetypeCode: normalizeQuestionArchetype(rawArchetype) }
+      : {}),
+    cefrLevel,
+    audioObjectKey: readTrimmedNullable(record, 'audioObjectKey'),
+    authoringConfigJson: readNullableString(record, 'authoringConfigJson'),
+    ...(Array.isArray(rawItems) ? { items: normalizeExamQuestionItemList(rawItems) } : {}),
   }
 }
 
@@ -569,6 +587,43 @@ export const questionService = {
       expiresAt: readString(record, 'expiresAt') ?? '',
       contentType: readString(record, 'contentType') || file.type || 'application/octet-stream',
       sizeBytes: readNumber(record, 'sizeBytes') ?? file.size,
+    }
+  },
+
+  async transcribeStimulusAudio(
+    payload: Readonly<TranscribeStimulusAudioRequest>,
+    signal?: AbortSignal,
+  ): Promise<TranscribeStimulusAudioResponse> {
+    const courseId = payload.courseId.trim()
+    const audioObjectKey = payload.audioObjectKey.trim()
+    if (!courseId || !audioObjectKey) {
+      return invalidApiResponse('Cần chọn môn học và tải âm thanh ngữ liệu trước khi gỡ băng.')
+    }
+
+    const response = await apiClient.post<unknown>(
+      '/questions/transcribe-stimulus-audio',
+      { courseId, audioObjectKey },
+      {
+        timeout: 120_000,
+        ...(signal ? { signal } : {}),
+      },
+    )
+    const record = unwrapRecord(response.data)
+    const transcript = record ? readString(record, 'transcript')?.trim() : null
+    const resolvedCourseId = record ? readString(record, 'courseId') : null
+    const resolvedAudioObjectKey = record ? readString(record, 'audioObjectKey') : null
+    if (!record || !transcript || !resolvedCourseId || !resolvedAudioObjectKey) {
+      return invalidApiResponse('API gỡ băng không trả về bản chép lời hợp lệ.')
+    }
+
+    return {
+      courseId: resolvedCourseId,
+      audioObjectKey: resolvedAudioObjectKey,
+      transcript,
+      rawTranscript: readString(record, 'rawTranscript') ?? transcript,
+      provider: readString(record, 'provider') ?? '',
+      usedFallback: readBoolean(record, 'usedFallback') ?? false,
+      confidenceScore: readNumber(record, 'confidenceScore'),
     }
   },
 

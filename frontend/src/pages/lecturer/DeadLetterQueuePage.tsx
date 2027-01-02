@@ -1,3 +1,4 @@
+import { toast } from '@/components/common/toastStore'
 import { formatViDateTime } from '@/lib/formatViDateTime'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
@@ -132,7 +133,6 @@ export function DeadLetterQueuePage() {
   const [loading, setLoading] = useState(true)
   const [busyId, setBusyId] = useState('')
   const [problem, setProblem] = useState<NormalizedProblem | null>(null)
-  const [notice, setNotice] = useState('')
   const [resolvingTask, setResolvingTask] = useState<DeadLetterQueueTask | null>(null)
   const [resolutionNotes, setResolutionNotes] = useState('')
   const [resolveNotesError, setResolveNotesError] = useState('')
@@ -209,7 +209,6 @@ export function DeadLetterQueuePage() {
     actionPendingRef.current = true
     setBusyId(task.id)
     setProblem(null)
-    setNotice('')
     try {
       const result = isAdmin
         ? await deadLetterQueueService.replayForAdmin(task.id)
@@ -217,7 +216,7 @@ export function DeadLetterQueuePage() {
           ? await deadLetterQueueService.replayForExaminationOfficer(task.id)
           : await deadLetterQueueService.replay(task.id)
       const msg = userMessage(result.message, 'Đã gửi yêu cầu chấm lại bài nộp.')
-      setNotice(msg)
+      toast.success(msg)
       await load()
     } catch (requestError) {
       const parsed = extractProblemDetails(
@@ -245,7 +244,6 @@ export function DeadLetterQueuePage() {
     setBusyId(resolvingTask.id)
     setResolveNotesError('')
     setResolveProblem(null)
-    setNotice('')
     try {
       const result = isAdmin
         ? await deadLetterQueueService.resolveForAdmin(resolvingTask.id, trimmedNotes)
@@ -253,7 +251,7 @@ export function DeadLetterQueuePage() {
           ? await deadLetterQueueService.resolveForExaminationOfficer(resolvingTask.id, trimmedNotes)
           : await deadLetterQueueService.resolve(resolvingTask.id, trimmedNotes)
       const msg = userMessage(result.message, 'Đã đánh dấu hoàn tất xử lý bài chấm.')
-      setNotice(msg)
+      toast.success(msg)
       setResolvingTask(null)
       setResolutionNotes('')
       setResolveNotesError('')
@@ -312,11 +310,9 @@ export function DeadLetterQueuePage() {
 
       <AdminStateBanner
         problem={problem}
-        statusMessage={notice}
         onRetry={problem ? () => void load() : undefined}
         onDismiss={() => {
           setProblem(null)
-          setNotice('')
         }}
       />
 

@@ -41,6 +41,8 @@ import {
   isWithinTurnaroundGap,
   MIN_SHIFT_GAP_MINUTES,
   normalizeRoomKey,
+  getBlueprintDurationError,
+  isPreOpenShift,
   isShiftWindowInsideSemester,
   suggestNextShiftGroupName,
   suggestNextShiftWindowFromExisting,
@@ -60,16 +62,13 @@ export interface ReorganizeShiftDialogProps {
   initialOperation: ReorganizeShiftOperation
   initialSourceShiftIds: string[]
   blueprintDurationMinutes?: number | null
+  requiredBlueprintDurationMinutes?: number | null
   semesterBounds?: SemesterDateBounds & { code?: string }
   proctors?: ShiftStaffCandidate[]
   examiners?: ShiftStaffCandidate[]
   busySchedules?: BusyScheduleShift[]
   onClose: () => void
   onCompleted: (result: ReorganizeSessionShiftsResponse, movedRoomId?: string) => Promise<void> | void
-}
-
-function isPreOpenShift(shift: ExamShift): boolean {
-  return (shift.status ?? '').trim().toLowerCase() === 'scheduled' && !shift.isExamPublished
 }
 
 function getPreviewActionMeta(action: string): { label: string; chipClass: string } {
@@ -94,6 +93,7 @@ export function ReorganizeShiftDialog({
   initialOperation,
   initialSourceShiftIds,
   blueprintDurationMinutes,
+  requiredBlueprintDurationMinutes = null,
   semesterBounds,
   proctors = [],
   examiners = [],
@@ -101,7 +101,11 @@ export function ReorganizeShiftDialog({
   onClose,
   onCompleted,
 }: ReorganizeShiftDialogProps) {
-  const preOpenShifts = useMemo(() => shifts.filter(isPreOpenShift), [shifts])
+  const [referenceNowMs] = useState(() => Date.now())
+  const preOpenShifts = useMemo(
+    () => shifts.filter((shift) => isPreOpenShift(shift, referenceNowMs)),
+    [referenceNowMs, shifts],
+  )
   const preOpenGroups = useMemo(
     () => groupShiftsIntoShiftGroups(preOpenShifts),
     [preOpenShifts],
@@ -119,7 +123,6 @@ export function ReorganizeShiftDialog({
   })
   const [targetShiftGroupName, setTargetShiftGroupName] = useState(defaultSplitName)
   const [manualWindow, setManualWindow] = useState<{ startTime: string; endTime: string } | null>(null)
-  const [referenceNowMs] = useState(() => Date.now())
   const suggestedWindow = useMemo(() => {
     const initial = suggestNextShiftWindowFromExisting(shifts, effectiveDurationMinutes, semesterBounds)
     const fallback = Date.parse(initial.startTime) > referenceNowMs
@@ -148,9 +151,7 @@ export function ReorganizeShiftDialog({
   const [enableExpandSeats, setEnableExpandSeats] = useState(false)
   const [expandSeatsUpTo, setExpandSeatsUpTo] = useState(String(MAX_SHIFT_CAPACITY))
   const [cancelReason, setCancelReason] = useState('')
-  const [renumberPreOpenShifts, setRenumberPreOpenShifts] = useState(
-    initialOperation === 'DISSOLVE_SHIFTS',
-  )
+  const [renumberPreOpenShifts, setRenumberPreOpenShifts] = useState(true)
   const [roomOverrides, updateRoomOverrides] = useState<ReorganizeRoomOverride[]>([])
 
   const [preview, setPreview] = useState<ReorganizeSessionShiftsResponse | null>(null)
@@ -268,6 +269,12 @@ export function ReorganizeShiftDialog({
       if (durationMinutes < 45) {
         return `Thời lượng ca mới (${durationMinutes} phút) phải tối thiểu 45 phút.`
       }
+      const blueprintDurationError = getBlueprintDurationError(
+        targetStartTime,
+        targetEndTime,
+        requiredBlueprintDurationMinutes,
+      )
+      if (blueprintDurationError) return blueprintDurationError
       const semCheck = isShiftWindowInsideSemester(targetStartTime, targetEndTime, semesterBounds)
       if (!semCheck.valid) {
         return semCheck.reason === 'end'
@@ -303,6 +310,7 @@ export function ReorganizeShiftDialog({
     expandSeatsUpTo,
     operation,
     roomOverrides,
+    requiredBlueprintDurationMinutes,
     semesterBounds,
     sourceShiftIds.length,
     targetEndTime,
@@ -437,7 +445,7 @@ export function ReorganizeShiftDialog({
     setRoomOverrides([])
     setCommitError('')
     setPreviewError('')
-    setRenumberPreOpenShifts(nextOp === 'DISSOLVE_SHIFTS')
+    setRenumberPreOpenShifts(true)
   }
 
   const canAutoResolveConflicts = Boolean(
@@ -717,12 +725,19 @@ export function ReorganizeShiftDialog({
                 disabled={commitBusy}
                 onChange={(event) => {
                   setTargetShiftGroupName(event.target.value)
+                  // Tên tự nhập phải được giữ, không để việc đánh số lại ghi đè.
+                  setRenumberPreOpenShifts(false)
                   setRoomOverrides([])
                   setCommitError('')
                 }}
                 placeholder="VD: Ca 2"
                 className={eoUi.inputField}
               />
+              {renumberPreOpenShifts ? (
+                <span className="font-medium text-[#526D8F]">
+                  Số ca sẽ được xếp lại theo giờ thi, ca thi trước là Ca 1.
+                </span>
+              ) : null}
             </label>
             <ShiftTimeRangePicker
               startId="reorganize-target-start"
@@ -734,6 +749,7 @@ export function ReorganizeShiftDialog({
               semesterBounds={semesterBounds}
               minDurationMinutes={45}
               recommendedDurationMinutes={blueprintDurationMinutes}
+              requiredDurationMinutes={requiredBlueprintDurationMinutes}
               disabled={commitBusy}
               onChange={(nextStart, nextEnd) => {
                 setManualWindow({ startTime: nextStart, endTime: nextEnd })

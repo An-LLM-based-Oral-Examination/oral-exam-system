@@ -40,6 +40,7 @@ export interface IncomingQuestion {
 export function PaperBankDialog({
   courseId,
   courseCode,
+  academicProgramCode,
   sessionId,
   paperId,
   blueprint,
@@ -51,6 +52,7 @@ export function PaperBankDialog({
   onApply,
 }: {
   courseId: string
+  academicProgramCode?: string | null
   courseCode?: string
   sessionId?: string | null
   paperId?: string
@@ -62,7 +64,7 @@ export function PaperBankDialog({
   onClose: () => void
   onApply: (questions: IncomingQuestion[], emptyOnly: boolean) => void
 }) {
-  const isEnglishCourse = isEnglishCourseCode(courseCode)
+  const isEnglishCourse = isEnglishCourseCode(courseCode, academicProgramCode)
   const questionTypeOptions = (() => {
     const opts = questionTypes.map((qt) => ({ value: qt.id, label: qt.name }))
     if (

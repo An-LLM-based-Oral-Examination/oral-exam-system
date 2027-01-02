@@ -262,6 +262,7 @@ public sealed class GetInClassShiftByIdQueryHandler(
                     canStudentViewScores && !hideAbsentScores ? p.TotalAiScore : null,
                     canStudentViewScores && !hideAbsentScores ? p.TotalFinalScore : null,
                     p.Student?.StudentCode,
+                    p.SuspensionReason,
                     isOnHold,
                     holdReason
                 );
@@ -308,12 +309,13 @@ public sealed class GetInClassShiftByIdQueryHandler(
                     s.Student?.StudentCode,
                     s.QuestionItemId,
                     itemInfo?.OrderIndex,
-                    itemInfo?.PromptText,
+                    s.ClozeAudio != null ? null : itemInfo?.PromptText,
                     s.InputModality,
                     qDto?.QuestionTypeId,
                     qDto?.QuestionTypeCode,
                     qDto?.QuestionTypeName,
-                    qDto?.ArchetypeCode
+                    qDto?.ArchetypeCode,
+            s.ClozeAudio != null
                 )
                 {
                     Section = sections.GetValueOrDefault(s.StudentId)?.GetValueOrDefault(s.QuestionId),
@@ -357,7 +359,7 @@ public sealed class GetInClassShiftByIdQueryHandler(
             shift.Class.Course?.Name,
             SpeechCourseLanguage.UsesEnglishStt(shift.Class.Course?.AcademicProgram?.Code, shift.Class.Course?.Code),
             securityAlerts,
-            typeAllocations.Count > 0 ? typeAllocations : null
+            typeAllocations.Count > 0 ? typeAllocations : null, InClassBlueprint.Parts(shift.ResultSectionsJson)
         );
         return Result<InClassShiftDetailResponse>.Success(detail);
     }

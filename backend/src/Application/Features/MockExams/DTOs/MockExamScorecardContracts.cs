@@ -48,6 +48,8 @@ public record MockExamQuestionScoreDto(
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public ResultSection? Section { get; init; }
+    public decimal? MaxPoints => IsFollowUp ? null : Section?.MaxPoints;
+    public decimal? EarnedPoints => MaxPoints is decimal max ? Common.MockExamPoints.Earned(Score, max) : null;
     public Guid? SectionId => Section?.Id;
     public int? SectionOrderIndex => Section?.Order;
     public string? SectionTitle => Section?.Title;
@@ -81,7 +83,8 @@ public record MockExamItemScorecardDto(
     string InputModality,
     string? Transcript,
     decimal Score,
-    string? Feedback
+    string? Feedback,
+    bool HasClozeAudio = false
 );
 
 /// <summary>
@@ -137,5 +140,6 @@ public record MockExamScorecardDto(
     int MaxFollowUps = 0,
     string ExamInputMode = "VoiceWithTranscriptEdit",
     List<MockExamSectionScorecardDto>? SectionBreakdowns = null,
-    List<MockExamSectionDto>? Sections = null
+    List<MockExamSectionDto>? Sections = null,
+    string? AcademicProgramCode = null
 );

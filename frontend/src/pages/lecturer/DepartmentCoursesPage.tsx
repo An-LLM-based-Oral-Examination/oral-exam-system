@@ -197,8 +197,8 @@ export default function DepartmentCoursesPage() {
         </div>
         <div className={cn(ds.sectionBody, coursePageCount > 1 && 'pb-0')}>
           {error ? (
-            <ErrorState
-              description={error}
+            <ErrorState hasRefresh
+              title={error}
               onRetry={() => {
                 setError('')
                 setReloadKey((current) => current + 1)

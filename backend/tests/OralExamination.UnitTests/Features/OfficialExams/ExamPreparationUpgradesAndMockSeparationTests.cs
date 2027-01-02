@@ -58,13 +58,14 @@ public sealed class ExamPreparationUpgradesAndMockSeparationTests
         var otherHead = new User { Id = Guid.NewGuid(), Email = "otherhead@ws1.test", FullName = "Trưởng BM khác", Role = UserRole.DepartmentHead, IsActive = true };
         var lecturer = new User { Id = Guid.NewGuid(), Email = "lec@ws1.test", FullName = "Giảng viên A", Role = UserRole.Lecturer, IsActive = true };
         var officer = new User { Id = Guid.NewGuid(), Email = "officer@ws1.test", FullName = "Khảo thí", Role = UserRole.ExaminationOfficer, IsActive = true };
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = today.AddDays(-60), EndDate = today.AddDays(60), IsActive = true };
         var program = new AcademicProgram { Id = Guid.NewGuid(), Code = "SE", Name = "Software Engineering", DepartmentHeadUserId = head.Id };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "Software Architecture", SemesterId = semester.Id, AcademicProgram = program, DepartmentHeadUserId = head.Id, IsActive = true };
         var clo1 = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "Design", BloomLevel = BloomLevel.Apply, OrderIndex = 1, IsActive = true };
         var clo2 = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO2", Description = "Evaluate", BloomLevel = BloomLevel.Evaluate, OrderIndex = 2, IsActive = true };
         var questionType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "THEORY", Name = "Lý thuyết", DisplayOrder = 1, IsActive = true, CreatedBy = head.Id };
-        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = semester.Id, Title = "Final FE SWD392", ExamDate = new DateOnly(2026, 12, 20), Status = "scheduled" };
+        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = semester.Id, Title = "Final FE SWD392", ExamDate = today.AddDays(15), Status = "scheduled" };
         var shift = new RealExamSessionShift
         {
             Id = Guid.NewGuid(),
@@ -536,7 +537,7 @@ public sealed class ExamPreparationUpgradesAndMockSeparationTests
             ExamAttemptType = OfficialExamAttemptType.RetakeExam,
             ExamStructureId = mock1.Value.Id,
             Title = "Retake RE SWD392",
-            ExamDate = new DateOnly(2026, 12, 28),
+            ExamDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(18)),
             Status = "scheduled"
         };
         db.OfficialExamSessions.Add(sessionRe);

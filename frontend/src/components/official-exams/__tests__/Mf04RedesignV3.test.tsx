@@ -1,3 +1,4 @@
+import { ToastHost } from '@/components/common/toast'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -291,7 +292,7 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
       },
     })
 
-    render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWP391" />)
+    render(<><ToastHost /><OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWP391" /></>)
     expect(await screen.findByText('Tổng điểm: 10.0 / 10đ')).toBeInTheDocument()
     const saveButton = screen.getByRole('button', { name: /Lưu khung đề/i })
     fireEvent.click(screen.getByRole('button', { name: /^Câu 1/ }))
@@ -339,7 +340,7 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
       ),
     )
     expect(
-      await screen.findByText(/nâng cấp Khung đề thi thật lên phiên bản v2/i),
+      await screen.findByText(/Đã tạo phiên bản 2 của khung đề/i),
     ).toBeInTheDocument()
   })
 
@@ -534,6 +535,7 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
         courseId: 'course-1',
         courseCode: 'SWP391',
         semesterId: 'sem-1',
+        examStructureId: 'structure-1',
         examAttemptType: 'FE',
         title: 'SWP391 FE Fall 2026',
         examDate: '2026-12-20T00:00:00Z',
@@ -563,6 +565,16 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
       proctors: [],
       examiners: [],
     })
+    vi.mocked(classService.listSemesters).mockResolvedValue([
+      {
+        id: 'sem-1',
+        code: 'FA26',
+        name: 'Fall 2026',
+        startDate: '2026-09-01',
+        endDate: '2099-12-31',
+        isActive: true,
+      },
+    ])
     vi.mocked(examPreparationService.list).mockResolvedValue([])
     vi.mocked(examPreparationService.request).mockResolvedValue({
       id: 'prep-early-1',
@@ -597,7 +609,7 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
 
     // Early exam preparation request: Step 3 request button stays enabled even with 0 shifts
     const requestPrepBtn = screen.getByRole('button', { name: /Yêu cầu chuẩn bị đề/i })
-    expect(requestPrepBtn).toBeEnabled()
+    await waitFor(() => expect(requestPrepBtn).toBeEnabled())
     expect(screen.getByText(/Đợt thi chưa có ca thi hoạt động nào/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Sang Bước 2 · Tạo Ca/i })).toBeEnabled()
   })
@@ -646,6 +658,29 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
     ).toThrow(/Loại câu hỏi/i)
   })
 
+  it('revokes both selected sets with a shared reason and refreshes once', async () => {
+    const revoke = vi.mocked(examSetBankService.revokeHandedOverSet)
+    revoke.mockImplementation(async (_, examSetId) => ({
+      examSetId, sessionSetId: 'session-' + examSetId, revokedAt: new Date().toISOString(),
+    }))
+    const onRevoked = vi.fn()
+    render(
+      <RevokeHandedOverSetDialog
+        sessionId="session-1"
+        targets={['A', 'B'].map((setCode) => ({ examSetId: 'set-' + setCode, setCode }))}
+        onClose={vi.fn()}
+        onRevoked={onRevoked}
+      />,
+    )
+    fireEvent.change(screen.getByLabelText(/Lý do thu hồi/i), { target: { value: 'Sai đáp án' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Thu hồi đề' }))
+    await waitFor(() => expect(onRevoked).toHaveBeenCalledTimes(1))
+    expect(revoke.mock.calls).toEqual([
+      ['session-1', 'set-A', 'Sai đáp án'],
+      ['session-1', 'set-B', 'Sai đáp án'],
+    ])
+  })
+
   it('CourseQuestionTypesPanel handles 409 QUESTION_TYPE_NAME_EXISTS on create and RevokeHandedOverSetDialog handles 409 EXAM_SET_IN_USE_BY_TICKET', async () => {
     vi.mocked(courseQuestionTypeService.list).mockResolvedValue([])
     vi.mocked(courseQuestionTypeService.create).mockRejectedValue({
@@ -679,8 +714,7 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
     render(
       <RevokeHandedOverSetDialog
         sessionId="session-1"
-        examSetId="set-1"
-        setCode="SWP391-SET-01"
+        targets={[{ examSetId: 'set-1', setCode: 'SWP391-SET-01' }]}
         onClose={vi.fn()}
         onRevoked={vi.fn()}
       />,

@@ -27,6 +27,7 @@ import type {
 } from '@/types/examPreparation.types'
 import { ExamLoadError, ExamRefreshButton } from './ExamPreparationShared'
 import { QuestionDifficultyBadge } from './QuestionDifficultyBadge'
+import { QuestionAudioStimulusField } from './QuestionAudioStimulusField'
 
 type BandFilter = 'ALL' | BankCurationBand
 const CURATION_PAGE_SIZE = 10
@@ -45,6 +46,37 @@ function bandLabel(band: string) {
   if (band === 'RED_80_PLUS') return 'Trùng cao'
   if (band === 'YELLOW_70_79') return 'Cần đối chiếu'
   return 'Tương đồng thấp'
+}
+
+function QuestionDetails({ questionId, items, hasAudio, audioObjectKey }: Pick<
+  BankCurationCandidate, 'questionId' | 'items' | 'hasAudio' | 'audioObjectKey'
+>) {
+  return (
+    <>
+      {hasAudio && (
+        <div className="flex flex-wrap items-center gap-x-2">
+          <span className={cn(ds.infoChip, 'mt-2')}>Có âm thanh</span>
+          <QuestionAudioStimulusField
+            key={questionId}
+            compact
+            readOnly
+            questionId={questionId}
+            audioObjectKey={audioObjectKey ?? null}
+            previewLabel="Nghe thử"
+          />
+        </div>
+      )}
+      {items && items.length > 0 && (
+        <ol className="mt-2 space-y-1.5 border-l-2 border-[#CBD8E6] pl-3 text-sm text-[#1E3A5F]">
+          {items.map((item) => (
+            <li key={item.id} className="whitespace-pre-wrap wrap-anywhere">
+              <strong>Ý {item.orderIndex}. </strong>{item.promptText}
+            </li>
+          ))}
+        </ol>
+      )}
+    </>
+  )
 }
 
 export function CourseBankCurationPanel({
@@ -189,7 +221,10 @@ function CourseBankCurationPanelView({
   const data = resultState?.data?.courseId === activeCourseId ? resultState.data : undefined
   const activeCourseCode =
     data?.courseCode ?? courses.find((c) => c.id === activeCourseId)?.code ?? ''
-  const isEnglishCourse = isEnglishCourseCode(activeCourseCode)
+  const isEnglishCourse = isEnglishCourseCode(
+    activeCourseCode,
+    courses.find((c) => c.id === activeCourseId)?.academicProgramCode,
+  )
   const error =
     coursesError || (resultState?.key === requestKey ? (resultState.error ?? '') : '')
 
@@ -663,6 +698,7 @@ function CandidateComparisonCard({
           <p className="mt-2 text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere text-[#0F2854]">
             {candidate.content}
           </p>
+          <QuestionDetails {...candidate} />
           <p className="mt-3 text-xs text-[#1E3A5F]">
             {candidate.submittedByName ? `Người soạn: ${candidate.submittedByName} · ` : ''}
             {preparationDate(candidate.createdAt)}
@@ -703,6 +739,7 @@ function CandidateComparisonCard({
                   <p className="mt-2 text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere text-[#1E3A5F]">
                     {match.content}
                   </p>
+                  <QuestionDetails {...match} questionId={match.comparedQuestionId} />
                 </div>
               ))}
             </div>

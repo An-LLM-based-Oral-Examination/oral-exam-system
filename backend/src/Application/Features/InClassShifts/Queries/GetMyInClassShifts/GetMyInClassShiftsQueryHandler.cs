@@ -87,7 +87,7 @@ public sealed class GetMyInClassShiftsQueryHandler(
                     .Count(),
                 s.Description,
                 s.QuestionPoolMode,
-                s.SelectedQuestionIdsJson,
+                s.SelectedQuestionIdsJson, s.ResultSectionsJson,
                 s.TotalQuestionsPerStudent,
                 s.HasFollowUp,
                 s.MaxFollowUpQuestions,
@@ -100,6 +100,7 @@ public sealed class GetMyInClassShiftsQueryHandler(
                     .Select(p => new
                     {
                         p.Status,
+                        p.PartClockStart,
                         p.JoinedAt,
                         p.TotalFinalScore,
                         p.TotalAiScore
@@ -183,7 +184,7 @@ public sealed class GetMyInClassShiftsQueryHandler(
                 DateTime? joinedAt = mine?.JoinedAt;
                 DateTime? examEndsAt = mine is null
                     ? null
-                    : InClassShiftLifecycle.GetPersonalExamEndsAt(mine.JoinedAt, s.ExamDurationMinutes, s.EndTime);
+                    : InClassShiftLifecycle.GetPersonalExamEndsAt(mine.PartClockStart ?? mine.JoinedAt, s.ExamDurationMinutes, s.EndTime);
                 int? remaining = examEndsAt is null
                     ? null
                     : InClassShiftLifecycle.GetRemainingExamSeconds(examEndsAt.Value, utcNow);
@@ -268,7 +269,7 @@ public sealed class GetMyInClassShiftsQueryHandler(
                     s.CourseCode,
                     s.CourseName,
                     myFinalScore,
-                    shiftTypeAllocations is { Count: > 0 } ? shiftTypeAllocations : null
+                    shiftTypeAllocations is { Count: > 0 } ? shiftTypeAllocations : null, InClassBlueprint.Parts(s.ResultSectionsJson)
                 );
             })
             .ToList();

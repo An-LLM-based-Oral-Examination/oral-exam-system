@@ -1,3 +1,4 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { formatViDateTime } from '@/lib/formatViDateTime'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { CheckCircle2, CircleHelp, LoaderCircle, RefreshCw, RotateCcw, Search, TriangleAlert } from 'lucide-react'
@@ -379,20 +380,7 @@ export function ExaminationOfficerDlqPage() {
   return (
     <div className={eoUi.page}>
       {error ? (
-        <div
-          role="alert"
-          className="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700"
-        >
-          <span>{error}</span>
-          <button
-            type="button"
-            className={eoUi.btnOutline}
-            onClick={() => void load()}
-            disabled={loading || isAnyTaskBusy}
-          >
-            <RefreshCw className="size-4" /> Thử lại
-          </button>
-        </div>
+        <ErrorState hasRefresh title={error} onRetry={() => void load()} disabled={loading || isAnyTaskBusy} />
       ) : null}
 
       <section className={eoUi.card}>

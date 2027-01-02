@@ -1,3 +1,4 @@
+import { isLanguageCourse } from '@/lib/courseLanguage'
 import type {
   LivePracticePersona,
   LivePracticeStoredTerminationReason,
@@ -7,10 +8,11 @@ import type {
 export function getDefaultPersonaForCourse(
   courseCode?: string,
   courseName?: string,
+  academicProgramCode?: string | null,
 ): LivePracticePersona {
   const code = (courseCode ?? '').trim().toUpperCase()
   const name = (courseName ?? '').trim().toLowerCase()
-  if (code.startsWith('ENT') || code.startsWith('ENG') || name.includes('english')) {
+  if (isLanguageCourse(code, academicProgramCode) || (!code && !academicProgramCode && name.includes('english'))) {
     return 'ent_examiner'
   }
   if (code.startsWith('SWR') || name.includes('requirement')) {

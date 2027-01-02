@@ -58,10 +58,12 @@ function UnlockDeviceDialogContent({
   const [error, setError] = useState('')
   const pendingRef = useRef(false)
 
+  const [dead, setDead] = useState(false)
+  const minimum = dead ? 15 : MIN_UNLOCK_REASON_LENGTH
   const trimmedLength = reason.trim().length
   const isLengthInvalid =
-    trimmedLength < MIN_UNLOCK_REASON_LENGTH || trimmedLength > MAX_UNLOCK_REASON_LENGTH
-  const requiresReconciliation = requireDeviceChange && target.hasStartedExam
+    trimmedLength < minimum || trimmedLength > MAX_UNLOCK_REASON_LENGTH
+  const requiresReconciliation = requireDeviceChange && !dead && target.hasStartedExam
   const isReconciliationError = error === RECONCILIATION_REQUIRED_ERROR
 
   const handleClose = () => {
@@ -73,8 +75,8 @@ function UnlockDeviceDialogContent({
     event.preventDefault()
     if (pendingRef.current || busy) return
     const trimmed = reason.trim()
-    if (trimmed.length < MIN_UNLOCK_REASON_LENGTH) {
-      setError(`${reasonLabel} cần ít nhất ${MIN_UNLOCK_REASON_LENGTH} ký tự.`)
+    if (trimmed.length < minimum) {
+      setError(`${reasonLabel} cần ít nhất ${minimum} ký tự.`)
       return
     }
     if (trimmed.length > MAX_UNLOCK_REASON_LENGTH) {
@@ -90,12 +92,15 @@ function UnlockDeviceDialogContent({
     setBusy(true)
     setError('')
     try {
-      const result = await officialExamService.unlockTicketDevice(
+      const args = [
         target.ticketId,
         trimmed,
         requiresReconciliation ? reconciliationConfirmed : false,
         requireDeviceChange,
-      )
+      ] as const
+      const result = dead
+        ? await officialExamService.unlockTicketDevice(...args, true)
+        : await officialExamService.unlockTicketDevice(...args)
       toast.success(requireDeviceChange ? 'Đã cho phép đổi máy thi.' : 'Đã mở khóa máy.')
       await Promise.resolve(onUnlocked(result))
       onClose()
@@ -192,6 +197,29 @@ function UnlockDeviceDialogContent({
           />
         </label>
 
+        {requireDeviceChange && (
+          <label className="flex items-start gap-2 rounded-xl border border-slate-200 p-3 text-sm">
+            <input
+              type="checkbox"
+              disabled={busy}
+              checked={dead}
+              className="mt-1"
+              onChange={(event) => {
+                setDead(event.target.checked)
+                setReconciliationConfirmed(false)
+                setError('')
+              }}
+            />
+            <span>
+              Máy cũ hỏng hoàn toàn, không thể truy cập
+              {dead && (
+                <span className="block text-xs text-amber-800">
+                  Lý do cần tối thiểu 15 ký tự. Bài chưa đồng bộ có thể bị mất.
+                </span>
+              )}
+            </span>
+          </label>
+        )}
         {requiresReconciliation && (
           <label className="flex cursor-pointer items-start gap-2.5 text-sm text-[#0F2854]">
             <input

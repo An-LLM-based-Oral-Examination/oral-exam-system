@@ -59,6 +59,12 @@ vi.mock('@/services/courseClo.service', () => ({
   },
 }))
 
+vi.mock('@/services/courseQuestionType.service', () => ({
+  courseQuestionTypeService: {
+    list: vi.fn().mockResolvedValue([{ id: 'type-1', name: 'Bài nghe ngắn', isActive: true }]),
+  },
+}))
+
 vi.mock('@/services/course.service', () => ({
   courseService: {
     getLecturerCourses: mocks.getLecturerCourses,
@@ -363,6 +369,22 @@ describe('QuestionStudioPage review queue & batch approval', () => {
     })))
   })
 
+  it.each(['NEEDS_REVISION', 'REJECTED'] as const)('guards actions for %s', async (approvalStatus) => {
+    mocks.role = 'Instructor'
+    const question = { ...selfSubmittedQuestion, approvalStatus }
+    mocks.getQuestions.mockResolvedValue({
+      items: [question], totalCount: 1, pageNumber: 1, pageSize: 12, totalPages: 1,
+    })
+    mocks.getQuestionById.mockResolvedValue(makeDetail(question))
+    render(<MemoryRouter initialEntries={['/lecturer/question-bank']}><QuestionStudioPage /></MemoryRouter>)
+    fireEvent.click(await screen.findByText(question.title))
+    expect(await screen.findByRole('button', { name: 'Thu hồi' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Gửi duyệt' })).toBeNull()
+    const edit = screen.queryByRole('button', { name: 'Chỉnh sửa' })
+    if (approvalStatus === 'REJECTED') expect(edit).toBeNull()
+    else expect(edit).toBeEnabled()
+  })
+
   it('restores the instructor draft tab and bank search independently across sidebar switches', async () => {
     mocks.role = 'Instructor'
     const draft = { ...selfSubmittedQuestion, approvalStatus: 'DRAFT' as const }
@@ -600,5 +622,23 @@ describe('QuestionStudioPage review queue & batch approval', () => {
       expect(mocks.setQuestionActive).toHaveBeenCalledWith('q-approved-toggle', false),
     )
     expect(await screen.findByRole('button', { name: 'Kích hoạt lại' })).toBeEnabled()
+  })
+
+  it('lọc theo loại câu của môn đang chọn', async () => {
+    render(
+      <MemoryRouter initialEntries={['/department-head/question-review']}>
+        <QuestionStudioPage />
+      </MemoryRouter>,
+    )
+    expect(screen.queryByRole('button', { name: 'Lọc theo loại câu' })).not.toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: 'Lọc theo môn học' }))
+    fireEvent.click(await screen.findByRole('option', { name: /PRN231/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Lọc theo loại câu' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Bài nghe ngắn' }))
+    await waitFor(() =>
+      expect(mocks.getQuestions).toHaveBeenLastCalledWith(
+        expect.objectContaining({ courseId: 'course-1', questionTypeId: 'type-1' }),
+      ),
+    )
   })
 })

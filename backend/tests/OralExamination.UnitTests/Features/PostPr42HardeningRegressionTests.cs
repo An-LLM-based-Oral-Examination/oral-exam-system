@@ -497,7 +497,7 @@ public sealed class PostPr42HardeningRegressionTests
         var now = DateTime.UtcNow;
 
         var officer = new User { Id = Guid.NewGuid(), Email = "eo.cap@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN", SemesterId = semester.Id, IsActive = true };
         var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = semester.Id, Title = "FE", ExamDate = DateOnly.FromDateTime(now.AddDays(1)), ExamAttemptType = OfficialExamAttemptType.FinalExam };
         var shift = new RealExamSessionShift
@@ -736,8 +736,8 @@ public sealed class PostPr42HardeningRegressionTests
 
         var officer = new User { Id = Guid.NewGuid(), Email = "eo.sem@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
         var semA = new Semester { Id = Guid.NewGuid(), Code = "SU26", Name = "Summer 2026", StartDate = new DateOnly(2026, 5, 1), EndDate = new DateOnly(2026, 8, 31), IsActive = true };
-        var semB = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
-        var semC = new Semester { Id = Guid.NewGuid(), Code = "SP27", Name = "Spring 2027", StartDate = new DateOnly(2027, 1, 1), EndDate = new DateOnly(2027, 4, 30), IsActive = true };
+        var semB = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
+        var semC = new Semester { Id = Guid.NewGuid(), Code = "SP27", Name = "Spring 2027", StartDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(91)), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(180)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN", SemesterId = semA.Id, IsActive = true };
         var offeringB = new CourseOffering { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = semB.Id, IsEnabled = true };
 
@@ -750,12 +750,12 @@ public sealed class PostPr42HardeningRegressionTests
         var handler = new CreateOfficialExamSessionCommandHandler(db, new CreateOfficialExamSessionCommandValidator());
 
         var validB = await handler.Handle(new CreateOfficialExamSessionCommand(
-            officer.Id, course.Id, null, "FE FA26", new DateOnly(2026, 11, 20), false, 2, ExamInputMode.VoiceOnly, 60, OfficialExamAttemptType.FinalExam, semB.Id), CancellationToken.None);
+            officer.Id, course.Id, null, "FE FA26", DateOnly.FromDateTime(DateTime.UtcNow.AddDays(10)), false, 2, ExamInputMode.VoiceOnly, 60, OfficialExamAttemptType.FinalExam, semB.Id), CancellationToken.None);
         validB.IsSuccess.Should().BeTrue(validB.Error);
         validB.Value.SemesterId.Should().Be(semB.Id);
 
         var invalidC = await handler.Handle(new CreateOfficialExamSessionCommand(
-            officer.Id, course.Id, null, "FE SP27", new DateOnly(2027, 3, 20), false, 2, ExamInputMode.VoiceOnly, 60, OfficialExamAttemptType.FinalExam, semC.Id), CancellationToken.None);
+            officer.Id, course.Id, null, "FE SP27", DateOnly.FromDateTime(DateTime.UtcNow.AddDays(120)), false, 2, ExamInputMode.VoiceOnly, 60, OfficialExamAttemptType.FinalExam, semC.Id), CancellationToken.None);
         invalidC.IsSuccess.Should().BeFalse();
         invalidC.Error.Should().StartWith("UNPROCESSABLE:");
     }

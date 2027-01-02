@@ -18,6 +18,7 @@ import {
   isRealMainSubmission,
   isPendingEvaluation,
   isPublishedShift,
+  isReviewedCandidate,
   reviewGroup,
   countPendingAuditTickets,
   pendingPronunciationCount,
@@ -137,6 +138,16 @@ function getTicketDisplayedScore(candidate: AuditEvidenceItem) {
   )
 }
 
+function isScoreAdjusted(candidate: AuditEvidenceItem) {
+  const ticketFinal = candidate.ticketTotalFinalScore ?? null
+  const ticketAi = candidate.ticketTotalAiScore ?? null
+  if (ticketFinal !== null && ticketAi !== null && ticketFinal !== ticketAi) return true
+  const parts = candidate.mainSubmissions?.length ? candidate.mainSubmissions : [candidate]
+  return parts.some(
+    (part) => part.finalScore != null && part.aiScore != null && part.finalScore !== part.aiScore,
+  )
+}
+
 function getSubDisplayedScore(sub: AuditMainSubmissionItem) {
   return sub.finalScore ?? sub.aiScore
 }
@@ -234,7 +245,7 @@ function ReviewStatusBadge({ candidate, published }: { candidate: AuditEvidenceI
   if (published || candidate.status.toUpperCase() === 'PUBLISHED') {
     return <span className={ds.successChip}>Đã công bố điểm</span>
   }
-  if (candidate.isManuallyReviewed) {
+  if (isReviewedCandidate(candidate)) {
     return <span className={ds.successChip}>Đã hậu kiểm</span>
   }
   if (candidate.isLocked) return <span className={ds.infoChip}>Chờ công bố điểm</span>
@@ -501,8 +512,21 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
     let pendingAiCount = 0
     let kioskAutoLockedCount = 0
     let kioskAutoLockedWithSubmissionsCount = 0
+    let zeroScoreCount = 0
+    let adjustedScoreCount = 0
+    const gradedScores: number[] = []
 
     for (const candidate of evidence) {
+      const score = getTicketDisplayedScore(candidate)
+      const isZeroByRule =
+        isSuspendedCandidate(candidate) ||
+        isAbsentOverrideReason(candidate.overrideReason) ||
+        (shiftEnded && candidate.status.toUpperCase() === 'SCHEDULED')
+      if (isZeroByRule || score === 0) zeroScoreCount += 1
+      if (!isZeroByRule && score != null) {
+        gradedScores.push(score)
+        if (isScoreAdjusted(candidate)) adjustedScoreCount += 1
+      }
       const statusUpper = candidate.status.toUpperCase()
       if (isSuspendedCandidate(candidate)) {
         suspendedTicketCount += 1
@@ -544,6 +568,10 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
       pendingAiCount,
       kioskAutoLockedCount,
       kioskAutoLockedWithSubmissionsCount,
+      zeroScoreCount,
+      adjustedScoreCount,
+      highestScore: gradedScores.length > 0 ? Math.max(...gradedScores) : null,
+      lowestScore: gradedScores.length > 0 ? Math.min(...gradedScores) : null,
     }
   }, [evidence, shiftEnded])
 
@@ -847,20 +875,18 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
     }
   }
 
-  const lockTicket = async () => {
+  const confirmTicketAudit = async () => {
     if (!activeCandidate || !canLockActiveTicket || !canAudit || lockPendingRef.current) return
     lockPendingRef.current = true
     setIsLocking(true)
     setError('')
     setNotice('')
     try {
-      if (activePendingWords) {
-        await officialExamService.lockTicket(activeCandidate.ticketId, pendingWordIds)
-      } else {
-        await officialExamService.lockTicket(activeCandidate.ticketId)
-      }
+      await officialExamService.confirmTicketAudit(activeCandidate.ticketId, {
+        ...(activePendingWords > 0 ? { acceptedPronunciationIds: pendingWordIds } : {}),
+      })
       setConfirmLockOpen(false)
-      setNotice('Đã xác nhận hậu kiểm bài thi.')
+      setNotice('Đã lưu xác nhận hậu kiểm. Điểm vẫn có thể điều chỉnh trước khi khóa sổ toàn ca.')
       if (embedded && filter === 'attention') {
         const remaining = reviewableEvidence.filter((item) => item.ticketId !== activeCandidate.ticketId)
         const nextIndex = Math.min(candidateIndex, remaining.length - 1)
@@ -872,9 +898,9 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
         }
       }
       setReloadKey((key) => key + 1)
-    } catch (lockError) {
+    } catch (confirmError) {
       setConfirmLockOpen(false)
-      setError(getErrorMessage(lockError))
+      setError(getErrorMessage(confirmError))
     } finally {
       lockPendingRef.current = false
       setIsLocking(false)
@@ -958,7 +984,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
       <strong className="text-[#0F2854]">
         Ghi chú gần nhất của cả bài{activeCandidate.auditedByName && ` (${activeCandidate.auditedByName})`}
       </strong>
-      {' · '}{activeCandidate.overrideReason || 'Đã xác nhận điểm hậu kiểm.'}
+      {' · '}{activeCandidate.overrideReason?.replace(/^\s*\[CONFIRMED\]\s*/i, '') || 'Đã xác nhận điểm hậu kiểm.'}
     </p>
   )
   const isWholeTicketOverride = !activeSubmissionId && !activeHasRealSubmissions
@@ -1041,7 +1067,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
         </button>}
         {showFinalizeControl && !gradingFinalized && <button type="button" className={ds.primaryButton}
           title={finalizeBlockedReason || undefined} disabled={Boolean(finalizeBlockedReason) || isFinalizingShift} onClick={() => setConfirmFinalizeOpen(true)}>
-          <CheckCheck className="size-4" aria-hidden="true" /> {isFinalizingShift ? 'Đang hoàn tất…' : 'Hoàn tất hậu kiểm'}
+          <CheckCheck className="size-4" aria-hidden="true" /> {isFinalizingShift ? 'Đang hoàn tất…' : 'Hoàn tất & Khóa sổ toàn ca'}
         </button>}
         <RefreshButton label="Tải lại bằng chứng" busy={isLoading} onClick={refreshShift} />
       </div>
@@ -1152,6 +1178,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
 
       <StatusToast
         notice={notice}
+        noticeScope={routeShiftId}
         error={error}
         onDismiss={() => {
           setError('')
@@ -1321,7 +1348,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                           className={cn(ds.primaryButton, 'h-9 px-3.5 text-xs')}
                         >
                           <CheckCheck className="size-4" />
-                          {isFinalizingShift ? 'Đang hoàn tất…' : 'Hoàn tất hậu kiểm'}
+                          {isFinalizingShift ? 'Đang hoàn tất…' : 'Hoàn tất & Khóa sổ toàn ca'}
                         </button>
                       ) : (
                         <span className={ds.successChip}>
@@ -1380,7 +1407,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                   {filter === 'ai-graded' && aiGradedCount > 0 ? (
                     <div className="mt-2.5 rounded-xl border border-[#b7e4cf] bg-[#effaf6] p-2.5 text-[11px] leading-relaxed font-semibold text-[#146c54]">
                       AI đã chấm ổn định — Giám khảo có thể rà nhanh hoặc giữ nguyên điểm AI và bấm
-                      Hoàn tất hậu kiểm.
+                      Hoàn tất & Khóa sổ toàn ca.
                     </div>
                   ) : null}
                   {filter === 'absent' && canMarkAbsent ? (
@@ -1663,7 +1690,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                     )}
                     <button type="button" className={drawerButtons.primary} disabled={!canLockActiveTicket || isLocking}
                       title={lockBlockedReason || undefined} onClick={() => setConfirmLockOpen(true)}>
-                      <BadgeCheck className="size-4" aria-hidden="true" /> {isLocking ? 'Đang chốt…' : 'Chốt điểm'}
+                      <BadgeCheck className="size-4" aria-hidden="true" /> {isLocking ? 'Đang lưu…' : 'Lưu xác nhận hậu kiểm'}
                     </button>
                     </>}
                   </footer>
@@ -2080,7 +2107,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#9EB7D2] bg-white p-4">
                         <p className="text-xs font-medium text-[#1E3A5F]">
                           {lockBlockedReason ||
-                            'Khóa điểm một chiều sau khi đã đối chiếu đầy đủ bằng chứng cho thí sinh này.'}
+                            'Lưu kết luận hậu kiểm cho vé này. Điểm chỉ bị khóa khi hoàn tất hậu kiểm toàn ca.'}
                         </p>
                         <button
                           type="button"
@@ -2090,7 +2117,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                           className={ds.dangerButton}
                         >
                           <LockKeyhole className="size-4" />
-                          {isLocking ? 'Đang xác nhận…' : 'Xác nhận'}
+                          {isLocking ? 'Đang lưu…' : 'Lưu xác nhận hậu kiểm'}
                         </button>
                       </div>
                     )}
@@ -2116,14 +2143,14 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
           tone="warning"
           icon={BadgeCheck}
           eyebrow="HẬU KIỂM BÀI THI"
-          title={pendingSummary ? 'Vẫn còn ' + pendingSummary + ' cần kiểm tra' : 'Xác nhận hậu kiểm bài thi?'}
+          title={pendingSummary ? 'Vẫn còn ' + pendingSummary + ' cần xác nhận' : 'Lưu xác nhận hậu kiểm?'}
           message={pendingSummary
-            ? `Bài của ${activeCandidate.studentCode} còn ${pendingSummary} cần kiểm tra. Nếu tiếp tục, hệ thống sẽ giữ nguyên điểm hiện tại và khóa bài. Bạn sẽ không thể sửa điểm sau đó.`
-            : `Điểm của ${[activeCandidate.studentCode, activeCandidate.fullName].filter(Boolean).join(' - ')} sẽ được khóa sau khi xác nhận. Bạn sẽ không thể sửa điểm bài này. Để chuyển kết quả cho Khảo thí, hãy chọn “Hoàn tất hậu kiểm” ở cấp ca.`}
-          confirmLabel={pendingSummary ? "Giữ điểm và xác nhận" : "Xác nhận"}
+            ? `Bài của ${activeCandidate.studentCode} còn ${pendingSummary} cần xác nhận. Kết quả hậu kiểm sẽ được lưu ở trạng thái có thể chỉnh sửa; điểm chưa bị khóa cho đến khi hoàn tất hậu kiểm toàn ca.`
+            : `Kết luận hậu kiểm của ${[activeCandidate.studentCode, activeCandidate.fullName].filter(Boolean).join(' - ')} sẽ được lưu ở trạng thái có thể chỉnh sửa. Điểm chỉ bị khóa khi Giám khảo hoàn tất hậu kiểm toàn ca.`}
+          confirmLabel="Lưu xác nhận hậu kiểm"
           cancelLabel="Kiểm tra lại"
           pending={isLocking}
-          onConfirm={() => void lockTicket()}
+          onConfirm={() => void confirmTicketAudit()}
           onCancel={() => {
             if (!isLocking) setConfirmLockOpen(false)
           }}
@@ -2136,18 +2163,32 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
           tone="warning"
           icon={CheckCheck}
           eyebrow="HẬU KIỂM TOÀN CA"
-          title="Hoàn tất hậu kiểm toàn ca?"
+          title="Hoàn tất hậu kiểm & Khóa sổ toàn ca?"
           message={embedded
             ? `Đã hậu kiểm ${reviewed}/${totalPapers} bài. ${unmarkedScheduledCount > 0 ? `${unmarkedScheduledCount} thí sinh chưa vào phòng sẽ được ghi nhận không có bài (0 điểm). ` : ''}Hệ thống sẽ khóa các bài còn mở và cho phép Phòng Khảo thí công bố điểm.`
             : `Tổng ${evidence.length} thí sinh gồm: ${finalizeStats.aiKeptCount} bài giữ điểm AI, ${finalizeStats.manualAuditedCount} bài đã hậu kiểm/chỉnh tay, ${finalizeStats.markedAbsentCount} bài Vắng thi (0đ), ${finalizeStats.suspendedTicketCount} bài Đình chỉ (0đ). Sau khi chốt điểm toàn ca, các bài chưa khóa sẽ được khóa điểm để Phòng Khảo thí công bố điểm chính thức.`}
-          confirmLabel="Hoàn tất hậu kiểm"
+          confirmLabel="Hoàn tất & Khóa sổ toàn ca"
           cancelLabel="Kiểm tra lại"
           pending={isFinalizingShift}
           onConfirm={() => void executeFinalizeShiftGrading()}
           onCancel={() => {
             if (!isFinalizingShift) setConfirmFinalizeOpen(false)
           }}
-        />
+        >
+          <dl aria-label="Đối chiếu điểm cả phòng" className="grid grid-cols-2 gap-2 text-sm">
+            {[
+              ['Điểm cao nhất', finalizeStats.highestScore?.toFixed(2) ?? '—'],
+              ['Điểm thấp nhất', finalizeStats.lowestScore?.toFixed(2) ?? '—'],
+              ['Số bài 0đ (gồm vắng, đình chỉ)', finalizeStats.zeroScoreCount],
+              ['Số bài chỉnh điểm', finalizeStats.adjustedScoreCount],
+            ].map(([label, value]) => (
+              <div key={label} className="rounded-lg border border-[#CBD8E6] bg-[#F8FBFF] px-3 py-2">
+                <dt className="text-xs font-medium text-[#526D8F]">{label}</dt>
+                <dd className="mt-0.5 font-bold text-[#0F2854] tabular-nums">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </ConfirmDialog>
       )}
 
       {confirmMarkAbsentOpen && (

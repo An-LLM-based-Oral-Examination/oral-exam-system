@@ -1,3 +1,4 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { formatViDateTime } from '@/lib/formatViDateTime'
 import { useEffect, useState } from 'react'
 import { ArrowRight, History } from 'lucide-react'
@@ -68,6 +69,7 @@ export function SentReviewRequestsDialog({
       })
     return () => controller.abort()
   }, [courseId, status, page, reload])
+  const pageCount = data && data.pageSize > 0 ? Math.ceil(data.totalCount / data.pageSize) : 0
   return (
     <FormDialog
       titleId="sent-review-requests-title"
@@ -87,12 +89,12 @@ export function SentReviewRequestsDialog({
         ) : undefined
       }
       footer={
-        !loading && !error && data?.items.length ? (
+        !loading && !error && data?.items.length && pageCount > 1 ? (
           <DialogFooter className="justify-center bg-white sm:justify-center">
             <CompactPagination
               label="Phân trang yêu cầu đã gửi"
               page={data.page}
-              pageCount={Math.max(1, Math.ceil(data.totalCount / data.pageSize))}
+              pageCount={pageCount}
               onPageChange={(value) => {
                 if (value !== data.page) {
                   setLoading(true)
@@ -147,20 +149,11 @@ export function SentReviewRequestsDialog({
         {loading ? (
           <LoadingState className="py-8" />
         ) : error ? (
-          <div role="alert" className="space-y-3 py-6 text-center">
-            <p className="text-sm text-[#a93d48]">{error}</p>
-            <button
-              type="button"
-              className={ds.outlineButton}
-              onClick={() => {
+          <ErrorState title="Không tải được yêu cầu gửi duyệt" onRetry={() => {
                 setLoading(true)
                 setError('')
                 setReload((value) => value + 1)
-              }}
-            >
-              Thử lại
-            </button>
-          </div>
+              }} />
         ) : !data?.items.length ? (
           <EmptyState
             icon={History}

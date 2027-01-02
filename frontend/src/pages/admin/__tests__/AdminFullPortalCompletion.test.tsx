@@ -1,3 +1,4 @@
+import { ToastHost } from '@/components/common/toast'
 import { MemoryRouter } from 'react-router-dom'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -304,6 +305,7 @@ describe('Admin Modular Portal Completion (Users, Offerings, CLOs 409, Notificat
 
     render(
       <MemoryRouter>
+        <ToastHost />
         <AdminCoursesPage />
       </MemoryRouter>,
     )
@@ -341,7 +343,7 @@ describe('Admin Modular Portal Completion (Users, Offerings, CLOs 409, Notificat
         orderIndex: 1,
         isActive: false,
       })
-      expect(screen.getByRole('status')).toHaveTextContent(/Ngừng hoạt động/i)
+      expect(screen.getAllByRole('status').at(-1)).toHaveTextContent(/Ngừng hoạt động/i)
     })
   })
 
@@ -670,6 +672,7 @@ describe('Admin Modular Portal Completion (Users, Offerings, CLOs 409, Notificat
 
     render(
       <MemoryRouter>
+        <ToastHost />
         <AdminCoursesPage />
       </MemoryRouter>,
     )
@@ -729,7 +732,7 @@ describe('Admin Modular Portal Completion (Users, Offerings, CLOs 409, Notificat
         bloomLevel: 'Analyze',
         orderIndex: 2,
       })
-      expect(screen.getByRole('status')).toHaveTextContent(
+      expect(screen.getAllByRole('status').at(-1)).toHaveTextContent(
         'Đã tạo chuẩn đầu ra [CLO2] cho môn PRN231.',
       )
       expect(screen.getAllByText('CLO2').length).toBeGreaterThan(0)
@@ -753,7 +756,7 @@ describe('Admin Modular Portal Completion (Users, Offerings, CLOs 409, Notificat
         orderIndex: 1,
         isActive: false,
       })
-      expect(screen.getByRole('status')).toHaveTextContent('Đã cập nhật chuẩn đầu ra [CLO1].')
+      expect(screen.getAllByRole('status').at(-1)).toHaveTextContent('Đã cập nhật chuẩn đầu ra [CLO1].')
     })
   })
 })

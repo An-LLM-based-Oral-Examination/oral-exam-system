@@ -127,7 +127,7 @@ public sealed class GetNextInClassFollowUpQueryHandler(
             string.Equals(participant.Status, "GRADED", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(participant.Status, "FINALIZED", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(participant.Status, "COMPLETED", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(participant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase) ||
+            (participant.Status == "SUSPENDED" || string.Equals(participant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase)) ||
             (string.Equals(participant.Status, "SUBMITTED", StringComparison.OrdinalIgnoreCase) &&
              string.IsNullOrWhiteSpace(submission.Transcript)))
         {
@@ -208,6 +208,7 @@ public sealed class GetNextInClassFollowUpQueryHandler(
             var question = await context.PracticeQuestions
                 .AsNoTracking()
                 .Include(q => q.Course)
+                    .ThenInclude(c => c!.AcademicProgram)
                 .Include(q => q.Rubric)
                     .ThenInclude(r => r!.Criteria)
                 .FirstOrDefaultAsync(q => q.Id == submission.QuestionId, cancellationToken);
@@ -257,6 +258,7 @@ public sealed class GetNextInClassFollowUpQueryHandler(
                         QuestionContent = question.Content,
                         SampleAnswer = question.SampleAnswer ?? string.Empty,
                         CourseCode = question.Course?.Code,
+                        AcademicProgramCode = question.Course?.AcademicProgram?.Code,
                         Transcript = submission.Transcript,
                         Criteria = criteriaContext,
                         QuestionImageUrl = question.ImageUrl,
@@ -288,7 +290,8 @@ public sealed class GetNextInClassFollowUpQueryHandler(
                             question.SampleAnswer,
                             submission.Transcript,
                             priorSubmissions.FirstOrDefault(s => !s.IsFollowUp)?.Transcript ?? submission.Transcript,
-                            previousFollowUpPrompts);
+                            previousFollowUpPrompts,
+                            academicProgramCode: question.Course?.AcademicProgram?.Code);
 
                         if (!string.IsNullOrWhiteSpace(validatedPrompt))
                         {
@@ -416,7 +419,7 @@ public sealed class GetNextInClassFollowUpQueryHandler(
                         string.Equals(latestParticipant.Status, "GRADED", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(latestParticipant.Status, "FINALIZED", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(latestParticipant.Status, "COMPLETED", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(latestParticipant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase) ||
+                        (latestParticipant.Status == "SUSPENDED" || string.Equals(latestParticipant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase)) ||
                         (string.Equals(latestParticipant.Status, "SUBMITTED", StringComparison.OrdinalIgnoreCase) &&
                          string.IsNullOrWhiteSpace(latestSubmission.Transcript)))
                     {

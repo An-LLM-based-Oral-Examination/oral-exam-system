@@ -75,7 +75,10 @@ export function isEnglishCourse(
   academicProgramCode?: string | null,
 ): boolean {
   const name = courseName?.trim().toLowerCase() ?? ''
-  return isEnglishCourseCode(courseCode, academicProgramCode) || /\benglish\b/.test(name)
+  return (
+    isEnglishCourseCode(courseCode, academicProgramCode) ||
+    (!courseCode?.trim() && !academicProgramCode?.trim() && /\benglish\b/.test(name))
+  )
 }
 
 const TTS_REQUIREMENT_MARKER_REGEX =

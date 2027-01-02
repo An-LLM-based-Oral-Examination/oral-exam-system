@@ -239,7 +239,7 @@ public sealed class InClassConcurrencyPostgresTests(PostgresFixture fixture)
         await using var database = await fixture.CreateDatabaseAsync();
         var data = await SeedShiftAsync(database, joiningStudents: 1, seedExistingQuestionUsage: false,
             seedJoinedParticipant: true);
-        var barrier = new MutationBarrier("in_class_exam_submissions", expectedArrivals: 2);
+        var barrier = new SubmissionTransactionBarrier();
         var queue = new RecordingQueue();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var studentId = data.JoiningStudentIds.Single();
@@ -360,6 +360,24 @@ public sealed class InClassConcurrencyPostgresTests(PostgresFixture fixture)
     }
 
     private sealed record ShiftData(Guid ShiftId, Guid[] JoiningStudentIds, Guid[] QuestionIds, string OtpCode);
+
+    // NpgsqlBatch bypasses EF command interceptors. Synchronize the two actual
+    // PostgreSQL transactions before either can acquire the submission lock.
+    private sealed class SubmissionTransactionBarrier : DbTransactionInterceptor
+    {
+        private readonly TaskCompletionSource _bothStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public ConcurrentDictionary<int, byte> ConnectionIds { get; } = new();
+
+        public override async ValueTask<DbTransaction> TransactionStartedAsync(
+            DbConnection connection, TransactionEndEventData eventData, DbTransaction result,
+            CancellationToken cancellationToken = default)
+        {
+            ConnectionIds.TryAdd(((NpgsqlConnection)connection).ProcessID, 0);
+            if (ConnectionIds.Count == 2) _bothStarted.TrySetResult();
+            await _bothStarted.Task.WaitAsync(TimeSpan.FromSeconds(20), cancellationToken);
+            return result;
+        }
+    }
 
     private sealed class MutationBarrier(string tableName, int expectedArrivals) : DbCommandInterceptor
     {

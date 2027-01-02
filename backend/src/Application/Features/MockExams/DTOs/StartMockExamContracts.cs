@@ -93,7 +93,8 @@ public record MockExamSectionDto(
     int OrderIndex,
     string Title,
     int DurationMinutes,
-    List<MockExamSlotDto> Slots
+    List<MockExamSlotDto> Slots,
+    int? EndsAtRemainingSeconds = null
 );
 
 /// <summary>
@@ -118,7 +119,8 @@ public record StartMockExamResponse(
     int RemainingSeconds = 0,
     bool EnglishStt = false,
     string ExamInputMode = "VoiceWithTranscriptEdit",
-    List<MockExamSectionDto>? Sections = null
+    List<MockExamSectionDto>? Sections = null,
+    List<OralMockPart>? OralParts = null
 );
 
 /// <summary>
@@ -174,5 +176,8 @@ public record ResumeMockExamResponse(
     int RemainingSeconds = 0,
     bool EnglishStt = false,
     string ExamInputMode = "VoiceWithTranscriptEdit",
-    List<MockExamSectionDto>? Sections = null
+    List<MockExamSectionDto>? Sections = null,
+    List<OralMockPart>? OralParts = null
 );
+
+public record OralMockPart(string Title, int QuestionCount, int Minutes);

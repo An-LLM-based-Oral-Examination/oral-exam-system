@@ -371,6 +371,8 @@ public sealed class UpdateExamStructureCommandHandler(IApplicationDbContext cont
             var (builtSections, builtSlots) = MockStructureBlueprintHelper.BuildEntities(targetStructure.Id, preparedPlan);
             _context.ExamStructureSections.AddRange(builtSections);
             _context.ExamStructureSlots.AddRange(builtSlots);
+            if (targetStructure.IsActive)
+                MockStructureBlueprintHelper.SyncCourse(structure.Course, preparedPlan);
         }
         else
         {

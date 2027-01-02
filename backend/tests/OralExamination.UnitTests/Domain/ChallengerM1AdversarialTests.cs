@@ -83,7 +83,7 @@ public class ChallengerM1AdversarialTests
     // SECTION 2: ADVERSARIAL STRESS TEST TRÊN INCLASSEXAMSUBMISSION & INVARIANT 8
     // =========================================================================
 
-    [Fact(DisplayName = "CHALLENGE-M1-03: Cam kết Bất biến 8: InClassExamSubmission và toàn bộ thực thể ca thi lớp TUYỆT ĐỐI KHÔNG chứa cột Audio")]
+    [Fact(DisplayName = "CHALLENGE-M1-03: Cam kết Bất biến 8: InClassExamSubmission và toàn bộ thực thể ca thi lớp chỉ hỗ trợ bản ghi Cloze nội bộ")]
     public void InClassExamSubmission_Zero_Audio_Strict_Audit()
     {
         var targetTypes = new[]
@@ -104,7 +104,7 @@ public class ChallengerM1AdversarialTests
 
             foreach (var term in forbiddenTerms)
             {
-                propNames.Should().NotContain(name => name.Contains(term),
+                propNames.Should().NotContain(name => name.Contains(term) && !(type == typeof(InClassExamSubmission) && name == "clozeaudio"),
                     $"Thực thể {type.Name} vi phạm Cam kết Bất biến 8: Chứa thuộc tính liên quan đến '{term}'");
             }
         }

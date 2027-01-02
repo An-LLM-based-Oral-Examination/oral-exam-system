@@ -255,7 +255,11 @@ public sealed class UpdateCourseConfigurationCommandHandler : IRequestHandler<Up
                 course.MockExamBloomDistribution = validatedBloomJson;
             }
 
-            await UpsertActiveMockExamStructureAsync(
+            if ((request.MockExamDurationMinutes.HasValue || request.MockExamTotalQuestions.HasValue ||
+                 request.MockExamDifficultyDistribution != null || validatedBloomJson != null) &&
+                !await _context.ExamStructures.Where(s => s.CourseId == course.Id && s.IsActive)
+                    .WhereMockOnly(_context).AnyAsync(s => s.Sections.Any(), cancellationToken))
+                await UpsertActiveMockExamStructureAsync(
                 course,
                 actorUserId!.Value,
                 validatedBloomJson,
@@ -269,6 +273,7 @@ public sealed class UpdateCourseConfigurationCommandHandler : IRequestHandler<Up
         {
             CourseId = course.Id,
             CourseCode = course.Code,
+            AcademicProgramCode = course.AcademicProgram?.Code,
             CourseName = course.Name,
             TranscriptBufferSeconds = course.TranscriptBufferSeconds,
             MaxFollowUpQuestions = course.MaxFollowUpQuestions,

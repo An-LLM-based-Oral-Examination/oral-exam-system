@@ -173,6 +173,7 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
   const mimeTypeRef = useRef('')
   const segmentIndexRef = useRef<number>(0)
   const lastEmittedSegmentRef = useRef<Blob | null>(null)
+  const captureStats = useRef<{ start: number; peak: number | null }>({ start: 0, peak: null })
   const lastTailBlobRef = useRef<Blob | null>(null)
   const onSegmentRef = useRef(options?.onSegment)
   const bindRecorderOnStreamRef = useRef<((stream: MediaStream) => MediaRecorder) | null>(null)
@@ -710,7 +711,7 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
         segmentTimerRef.current = null
       }
 
-      if (segmentDurationMs >= 5_000 && onSegmentRef.current) {
+      if ((segmentDurationMs >= 5_000 && onSegmentRef.current) || monitorInputLevel) {
         const rotateRecorderSegment = () => {
           const prevRecorder = recorderRef.current
           const activeStream = recordingStreamRef.current
@@ -735,7 +736,7 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
           }
         }
 
-        if (hasVadAnalyser && graph?.analyser && graph.buffer) {
+        if ((hasVadAnalyser || monitorInputLevel) && graph?.analyser && graph.buffer) {
           const analyser = graph.analyser
           const frequencyBins = monitorInputLevel && typeof analyser.getByteFrequencyData === 'function'
             ? new Uint8Array(analyser.frequencyBinCount)
@@ -762,7 +763,9 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
 
             const rms = computeRmsEnergy(analyser, buffer)
             if (monitorInputLevel) {
-              setInputLevel(normalizeMicrophoneLevel(rms))
+              const level = normalizeMicrophoneLevel(rms)
+              captureStats.current.peak = Math.max(captureStats.current.peak ?? 0, level)
+              setInputLevel(level)
               if (frequencyBins) {
                 analyser.getByteFrequencyData(frequencyBins)
                 setInputSpectrum(Array.from({ length: 36 }, (_, index) => {
@@ -772,6 +775,7 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
                 }))
               }
             }
+            if (!hasVadAnalyser) return
             if (rms >= VAD_SPEECH_RMS_THRESHOLD) {
               recorderVoicedMapRef.current.set(activeRecorder, true)
               consecutiveSilenceMs = 0
@@ -791,13 +795,14 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
               }
             }
           }, VAD_POLL_INTERVAL_MS)
-        } else {
+        } else if (segmentDurationMs >= 5_000 && onSegmentRef.current) {
           segmentTimerRef.current = window.setInterval(() => {
             rotateRecorderSegment()
           }, segmentDurationMs)
         }
       }
 
+      captureStats.current = { start: performance.now(), peak: null }
       setIsRecording(true)
     } catch (recordingError) {
       stopMediaStream(stream)
@@ -983,6 +988,7 @@ export function useAudioRecorder(options?: UseAudioRecorderOptions) {
     connectionState,
     activeDeviceLabel,
     startRecording,
+    getCaptureStats: () => ({ durationMs: performance.now() - captureStats.current.start, peak: captureStats.current.peak }),
     stopRecording,
     cancelRecording,
     reconnectMicrophone,

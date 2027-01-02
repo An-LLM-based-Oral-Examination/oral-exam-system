@@ -92,13 +92,16 @@ public sealed class AdjustInClassSubmissionScoreCommandHandler(
                     return Result<InClassExamSubmissionResponse>.Failure(InClassShiftErrors.LecturerNotAuthorized);
                 }
 
+                var participant = await context.InClassShiftParticipants
+                    .FirstOrDefaultAsync(p => p.ShiftId == submission.ShiftId && p.StudentId == submission.StudentId, ct);
+                if (participant?.Status == "SUSPENDED")
+                    return Result<InClassExamSubmissionResponse>.Failure("CONFLICT: Không thể sửa điểm bài bị đình chỉ.");
+
                 submission.FinalScore = Math.Round(request.FinalScore, 2, MidpointRounding.AwayFromZero);
                 submission.LecturerNotes = request.LecturerNotes?.Trim();
                 submission.Status = "AUDITED";
                 submission.GradedAt = DateTime.UtcNow;
 
-                var participant = await context.InClassShiftParticipants
-                    .FirstOrDefaultAsync(p => p.ShiftId == submission.ShiftId && p.StudentId == submission.StudentId, ct);
 
                 if (participant is not null)
                 {

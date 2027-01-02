@@ -1,3 +1,4 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
@@ -21,7 +22,7 @@ import { TextareaField } from '@/components/common/TextareaField'
 import { toast } from '@/components/common/toastStore'
 import { DialogFooter, FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
-import { preparationError } from '@/lib/examPreparation'
+import { getHandedOverSetIds, preparationError } from '@/lib/examPreparation'
 import { userMessage } from '@/lib/userMessage'
 import { cn } from '@/lib/utils'
 import { examPreparationService } from '@/services/examPreparation.service'
@@ -65,7 +66,10 @@ export function ExamBankDeliverySelector({
   const loadEpochRef = useRef(0)
   const loadControllerRef = useRef<AbortController | null>(null)
 
-  const alreadyHandedOverCount = preparation.handedOverSetCount
+  const alreadyHandedOverCount = Math.max(
+    preparation.handedOverSetCount,
+    getHandedOverSetIds(preparation).size,
+  )
   const remainingNeeded = Math.max(0, preparation.requiredSetCount - alreadyHandedOverCount)
   const isSupplemental = alreadyHandedOverCount > 0
 
@@ -414,22 +418,7 @@ export function ExamBankDeliverySelector({
           </div>
 
           {error && (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#f3bdc9] bg-[#fff1f3] px-3.5 py-2.5 text-sm text-[#9f1239]"
-            >
-              <span className="inline-flex items-center gap-2">
-                <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
-                {error}
-              </span>
-              <button
-                type="button"
-                className={cn(ds.outlineButton, 'h-8 px-3 text-xs')}
-                onClick={() => void load()}
-              >
-                Thử lại
-              </button>
-            </div>
+            <ErrorState title="Không tải được danh sách bộ đề" onRetry={() => void load()} />
           )}
 
           {loading ? (
@@ -611,8 +600,7 @@ export function ExamBankDeliverySelector({
       {revokeTarget && (
         <RevokeHandedOverSetDialog
           sessionId={preparation.sessionId}
-          examSetId={revokeTarget.examSetId}
-          setCode={revokeTarget.setCode}
+          targets={[revokeTarget]}
           nested
           onClose={() => setRevokeTarget(null)}
           onRevoked={() => {
@@ -658,8 +646,7 @@ function extractBankDeliveryError(error: unknown): { status?: number; text: stri
 
 interface RevokeHandedOverSetDialogProps {
   sessionId: string
-  examSetId: string
-  setCode: string
+  targets: { examSetId: string; setCode: string }[]
   nested?: boolean
   onClose: () => void
   onRevoked: () => void
@@ -667,8 +654,7 @@ interface RevokeHandedOverSetDialogProps {
 
 export function RevokeHandedOverSetDialog({
   sessionId,
-  examSetId,
-  setCode,
+  targets,
   nested = false,
   onClose,
   onRevoked,
@@ -681,7 +667,7 @@ export function RevokeHandedOverSetDialog({
 
   async function handleConfirm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (pendingRef.current) return
+    if (pendingRef.current || !targets.length) return
     const trimmed = reason.trim()
     if (!trimmed) {
       setReasonError('Vui lòng nhập lý do thu hồi đề.')
@@ -690,11 +676,20 @@ export function RevokeHandedOverSetDialog({
     pendingRef.current = true
     setBusy(true)
     setError('')
+    let completed = 0
     try {
-      await examSetBankService.revokeHandedOverSet(sessionId, examSetId, trimmed)
-      toast.success(`Đã thu hồi đề ${setCode} khỏi kỳ thi.`)
+      for (const target of targets) {
+        await examSetBankService.revokeHandedOverSet(sessionId, target.examSetId, trimmed)
+        completed++
+      }
+      toast.success(`Đã thu hồi ${completed} bộ đề khỏi kỳ thi.`)
       onRevoked()
     } catch (err) {
+      if (completed) {
+        toast.error(`Đã thu hồi ${completed}/${targets.length} bộ đề. Dừng ở ${targets[completed].setCode}. ${preparationError(err)}`)
+        onRevoked()
+        return
+      }
       const { status, text } = extractBankDeliveryError(err)
       if (
         status === 409 &&
@@ -741,7 +736,7 @@ export function RevokeHandedOverSetDialog({
       >
         <div className="rounded-xl border border-[#CBD8E6] bg-[#F4FBFD] px-3.5 py-3 text-sm leading-relaxed text-[#1E3A5F]">
           <p className="font-semibold wrap-anywhere text-[#0F2854]">
-            Thu hồi đề <strong>{setCode}</strong> khỏi kỳ thi?
+            Thu hồi đề <strong>{targets.map((target) => target.setCode).join(', ')}</strong> khỏi kỳ thi?
           </p>
           <p className="mt-1">
             Đề vẫn được giữ ở trạng thái đã duyệt trong ngân hàng đề.

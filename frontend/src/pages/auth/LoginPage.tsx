@@ -385,8 +385,7 @@ export function LoginPage() {
               </span>
             </h1>
             <p className="login-hero-description mt-5 max-w-[440px] text-[clamp(0.86rem,1.05vw,1rem)] leading-relaxed text-[#c4d0e2]">
-              Xây dựng sự tự tin cho các kỳ thi vấn đáp Kỹ thuật phần mềm với luyện tập và phản hồi
-              AI chi tiết theo từng tiêu chí.
+              Luyện vấn đáp chuyên ngành và tiếng Anh. Nhận phản hồi từ AI theo từng tiêu chí để biết bạn cần cải thiện điều gì.
             </p>
           </div>
 

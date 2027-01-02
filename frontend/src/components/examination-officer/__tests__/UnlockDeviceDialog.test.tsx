@@ -43,7 +43,9 @@ describe('UnlockDeviceDialog (EO-only BYOD Device Unlock)', () => {
       <UnlockDeviceDialog open target={sampleTarget} onClose={onClose} onUnlocked={onUnlocked} />,
     )
 
-    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('checkbox', { name: /Máy cũ hỏng hoàn toàn, không thể truy cập/ }),
+    ).not.toBeChecked()
     expect(screen.getByText('0/500')).toBeInTheDocument()
     const textarea = screen.getByLabelText(/Lý do đổi máy/)
     fireEvent.change(textarea, { target: { value: 'Quá ngắn' } })
@@ -206,5 +208,54 @@ describe('UnlockDeviceDialog (EO-only BYOD Device Unlock)', () => {
     fireEvent.click(button)
     expect(submit).toHaveBeenCalledExactlyOnceWith('ticket-1', 'Khôi phục máy cũ', false, false)
     expect(button).toBeDisabled()
+  })
+
+  it('requires explicit dead-device confirmation and sends the replacement flag for a fully broken device', async () => {
+    vi.mocked(officialExamService.unlockTicketDevice).mockResolvedValue({
+      ticketId: 'ticket-1',
+      shiftId: 'shift-1',
+      studentCode: 'SE170001',
+      seatNumber: 4,
+      previousDeviceId: 'BYOD-LAPTOP-ABC12345',
+      deviceUnlockCount: 1,
+      unlockedBy: 'eo-1',
+      unlockedAt: '2026-11-20T08:15:00.000Z',
+      reason: 'Máy cũ hỏng nguồn hoàn toàn, chuyển sang thiết bị dự phòng.',
+      deadDeviceReplaced: true,
+      freezeApplied: true,
+      reconciliation05ARequired: true,
+    })
+
+    render(
+      <UnlockDeviceDialog
+        open
+        target={sampleTarget}
+        onClose={vi.fn()}
+        onUnlocked={vi.fn()}
+      />,
+    )
+
+    const reason = screen.getByLabelText(/Lý do đổi máy/)
+    fireEvent.change(reason, { target: { value: 'Máy đã hỏng.' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: /Máy cũ hỏng hoàn toàn/ }))
+    expect(screen.getByText(/Lý do cần tối thiểu 15 ký tự/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /Đổi máy thi/ }))
+    expect(await screen.findByText(/cần ít nhất 15 ký tự/)).toBeInTheDocument()
+    expect(officialExamService.unlockTicketDevice).not.toHaveBeenCalled()
+
+    const validReason = 'Máy cũ hỏng nguồn hoàn toàn, chuyển sang thiết bị dự phòng.'
+    fireEvent.change(reason, { target: { value: validReason } })
+    fireEvent.click(screen.getByRole('button', { name: /Đổi máy thi/ }))
+
+    await waitFor(() =>
+      expect(officialExamService.unlockTicketDevice).toHaveBeenCalledWith(
+        'ticket-1',
+        validReason,
+        false,
+        true,
+        true,
+      ),
+    )
   })
 })

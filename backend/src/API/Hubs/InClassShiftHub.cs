@@ -13,6 +13,7 @@ public interface IInClassShiftClient
 {
     Task ReceiveGradingResult(PracticeAnswerDetailDto result);
     Task InClassSubmissionGraded(object payload);
+    Task InClassParticipantSuspended(object payload);
     Task InClassShiftClosed(object payload);
     Task InClassShiftGradesFinalized(object payload);
     Task ReceiveGradingError(Guid answerId, string error);

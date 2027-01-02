@@ -6,7 +6,7 @@ import type { StudentOfficialExamQuestionScorecard } from '@/types/officialExam.
 export function StudentRoleplayConversation({
   question,
 }: {
-  question: StudentOfficialExamQuestionScorecard
+  question: Pick<StudentOfficialExamQuestionScorecard, 'reviewConfigJson' | 'roleplayTurns' | 'studentTranscript'>
 }) {
   const { studentRole, examinerRole } = readPresentation(question.reviewConfigJson)
   const turns = question.roleplayTurns ?? []

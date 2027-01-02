@@ -285,4 +285,101 @@ describe('questionService batchApprove & batchApprovePendingQuestions', () => {
       { timeout: 90_000 },
     )
   })
+
+  it('transcribeStimulusAudio posts the private object key and returns editable transcript metadata', async () => {
+    const post = vi.spyOn(apiClient, 'post').mockResolvedValue({
+      data: {
+        courseId: 'course-1',
+        audioObjectKey: 'questions/source/listening.mp3',
+        transcript: 'Reviewed words are still editable in the form.',
+        rawTranscript: 'Reviewed words are still editable in the form.',
+        provider: 'speech',
+        usedFallback: false,
+        confidenceScore: 0.94,
+      },
+    } as never)
+    const controller = new AbortController()
+
+    const result = await questionService.transcribeStimulusAudio(
+      { courseId: ' course-1 ', audioObjectKey: ' questions/source/listening.mp3 ' },
+      controller.signal,
+    )
+
+    expect(post).toHaveBeenCalledWith(
+      '/questions/transcribe-stimulus-audio',
+      { courseId: 'course-1', audioObjectKey: 'questions/source/listening.mp3' },
+      { signal: controller.signal, timeout: 120_000 },
+    )
+    expect(result).toEqual({
+      courseId: 'course-1',
+      audioObjectKey: 'questions/source/listening.mp3',
+      transcript: 'Reviewed words are still editable in the form.',
+      rawTranscript: 'Reviewed words are still editable in the form.',
+      provider: 'speech',
+      usedFallback: false,
+      confidenceScore: 0.94,
+    })
+  })
+
+  it('normalizes generated English question type, CEFR, audio key, config and child items', async () => {
+    vi.spyOn(apiClient, 'post').mockResolvedValue({
+      data: {
+        courseId: 'course-1',
+        courseCode: 'ENT104',
+        generatedCount: 1,
+        questions: [{
+          tempId: 'generated-1',
+          title: 'Listening comprehension',
+          content: 'Answer the question based on the passage.',
+          difficulty: 'medium',
+          bloomLevel: 'Understand',
+          source: 'flm_api',
+          usageScope: 'exam',
+          modelAnswer: 'The model answer follows the verified source transcript.',
+          keyPoints: ['key detail'],
+          hasFollowUp: false,
+          followUpPrompt: null,
+          questionTypeId: 'type-1',
+          archetypeCode: 'AUDIO_PROMPT_ORAL',
+          cefrLevel: 'b1',
+          audioObjectKey: 'questions/source/listening.mp3',
+          authoringConfigJson: '{"requiresAudio":true}',
+          items: [{
+            id: 'item-1', orderIndex: 1, promptText: 'What did the speaker buy?',
+            expectedAnswer: 'A ticket', scoringNotes: 'Accept equivalent wording.',
+            internalWeight: 1, promptTtsAudioKey: null,
+          }],
+          rubric: {
+            name: 'Rubric', totalMaxScore: 10,
+            criteria: [{ criterionName: 'Accuracy', maxScore: 10, weight: 1, bloomLevel: 'Understand' }],
+          },
+        }],
+      },
+    } as never)
+
+    const result = await questionService.generateFromClo({
+      courseId: 'course-1',
+      selectedCloCodes: [],
+      topics: [],
+      numberOfQuestions: 1,
+      usageScope: 'exam',
+      targetBloomLevels: ['Understand'],
+      difficultyDistribution: { easy: 0, medium: 1, hard: 0 },
+    })
+
+    expect(result.questions[0]).toEqual(expect.objectContaining({
+      questionTypeId: 'type-1',
+      archetypeCode: 'AUDIO_PROMPT_ORAL',
+      cefrLevel: 'B1',
+      audioObjectKey: 'questions/source/listening.mp3',
+      authoringConfigJson: '{"requiresAudio":true}',
+      items: [expect.objectContaining({
+        orderIndex: 1,
+        promptText: 'What did the speaker buy?',
+        expectedAnswer: 'A ticket',
+        scoringNotes: 'Accept equivalent wording.',
+        internalWeight: 1,
+      })],
+    }))
+  })
 })

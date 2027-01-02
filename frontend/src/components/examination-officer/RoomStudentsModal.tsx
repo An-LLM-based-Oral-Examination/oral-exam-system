@@ -1,10 +1,12 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { Check, ChevronLeft, ChevronRight, LoaderCircle, Pencil, RefreshCw, Search, Trash2, UserPlus, UsersRound, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, LoaderCircle, Pencil, Search, Trash2, UserPlus, UsersRound, X } from 'lucide-react'
 import { officialExamService } from '@/services/officialExam.service'
 import { proctorService } from '@/services/proctor.service'
 import type { ExamShift, SessionCandidateItem } from '@/types/officialExam.types'
 import type { ProctorSeatItem } from '@/types/proctor.types'
 import { FormDialog } from '@/design/overlays'
+import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { EmptyState } from '@/components/common/EmptyState'
 import { toast } from '@/components/common/toastStore'
@@ -14,11 +16,14 @@ import { cn } from '@/lib/utils'
 import { DEFAULT_SHIFT_CAPACITY } from '@/lib/shiftCapacity'
 import { formatRoomLabLabel, getTicketStatusMeta } from './eoFormatters'
 import { eoUi } from './eoUi'
+import { isPreOpenShift } from './shiftStaffHelpers'
 
 const UNALLOCATED_PAGE_SIZE = 50
 const CANDIDATE_SEARCH_DEBOUNCE_MS = 250
 
 interface RoomStudentsModalProps {
+  readOnly?: boolean
+  checkSetupAccess?: () => Promise<boolean>
   open: boolean
   sessionId: string
   shift: ExamShift | null
@@ -35,18 +40,14 @@ function findNextAvailableSeat(occupiedSeats: ProctorSeatItem[], maxSeats: numbe
   return maxSeats
 }
 
-function isPreOpenShift(shift: ExamShift, referenceNowMs: number): boolean {
-  const endMs = Date.parse(shift.endTime)
-  const hasShiftEnded = Number.isFinite(endMs) && endMs <= referenceNowMs
-  return !shift.isExamPublished && shift.status.trim().toLowerCase() === 'scheduled' && !hasShiftEnded
-}
-
 export function RoomStudentsModal(props: RoomStudentsModalProps) {
   if (!props.open || !props.shift) return null
   return (
     <RoomStudentsModalContent
       key={props.shift.id}
       sessionId={props.sessionId}
+      readOnly={props.readOnly ?? false}
+      checkSetupAccess={props.checkSetupAccess}
       shift={props.shift}
       shifts={props.shifts ?? []}
       onClose={props.onClose}
@@ -57,12 +58,16 @@ export function RoomStudentsModal(props: RoomStudentsModalProps) {
 
 function RoomStudentsModalContent({
   sessionId,
+  readOnly,
+  checkSetupAccess,
   shift,
   shifts,
   onClose,
   onChanged,
 }: {
   sessionId: string
+  readOnly: boolean
+  checkSetupAccess?: () => Promise<boolean>
   shift: ExamShift
   shifts: ExamShift[]
   onClose: () => void
@@ -82,6 +87,11 @@ function RoomStudentsModalContent({
   const [seatNumber, setSeatNumber] = useState('1')
   const [adding, setAdding] = useState(false)
   const [removingTicketId, setRemovingTicketId] = useState<string | null>(null)
+  const [confirmation, setConfirmation] = useState<
+    | { action: 'add'; code: string; seatNumber: number }
+    | { action: 'remove'; seat: ProctorSeatItem }
+    | null
+  >(null)
   const [editingTicketId, setEditingTicketId] = useState<string | null>(null)
   const [editTargetShiftId, setEditTargetShiftId] = useState(shift.id)
   const [editSeatNumber, setEditSeatNumber] = useState('')
@@ -91,18 +101,15 @@ function RoomStudentsModalContent({
   const candidatesEpochRef = useRef(0)
   const addPendingRef = useRef(false)
 
-  const [referenceNowMs] = useState(() => Date.now())
+  const [referenceNowMs, setReferenceNowMs] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = window.setInterval(() => setReferenceNowMs(Date.now()), 15_000)
+    return () => window.clearInterval(timer)
+  }, [])
   const maxSeats = shift.maxSeats ?? DEFAULT_SHIFT_CAPACITY
-  const isShiftAssignable = useMemo(() => {
-    const status = shift.status.trim().toLowerCase()
-    const endMs = Date.parse(shift.endTime)
-    const hasShiftEnded = Number.isFinite(endMs) && endMs <= referenceNowMs
-    return status === 'scheduled' && !shift.isExamPublished && !hasShiftEnded
-  }, [referenceNowMs, shift.endTime, shift.isExamPublished, shift.status])
-
   const isPreOpenEditableShift = useMemo(
-    () => isPreOpenShift(shift, referenceNowMs),
-    [referenceNowMs, shift],
+    () => !readOnly && isPreOpenShift(shift, referenceNowMs),
+    [readOnly, referenceNowMs, shift],
   )
 
   const transferableShifts = useMemo(() => {
@@ -242,8 +249,7 @@ function RoomStudentsModalContent({
     candidateSearch.trim().length > 0
 
   const remainingSeats = Math.max(0, maxSeats - seats.length)
-  const canEditTickets =
-    typeof officialExamService.updateTicket === 'function' && isPreOpenEditableShift
+  const canEditTickets = !readOnly && typeof officialExamService.updateTicket === 'function'
   const canDeleteTickets =
     typeof officialExamService.deleteTicket === 'function' && isPreOpenEditableShift
   const isBusy = adding || Boolean(removingTicketId) || Boolean(savingTicketId)
@@ -264,9 +270,9 @@ function RoomStudentsModalContent({
     }
   }
 
-  const handleAddStudent = async (event: FormEvent<HTMLFormElement>) => {
+  const requestAddStudent = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (addPendingRef.current || isBusy) return
+    if (!isPreOpenEditableShift || addPendingRef.current || isBusy) return
     const normalizedCode = studentCode.trim().toUpperCase()
     const parsedSeat = Number(seatNumber)
     if (!normalizedCode) {
@@ -281,11 +287,17 @@ function RoomStudentsModalContent({
       setError('Phòng thi đã đủ số ghế tối đa.')
       return
     }
+    setConfirmation({ action: 'add', code: normalizedCode, seatNumber: parsedSeat })
+  }
+
+  const handleAddStudent = async (normalizedCode: string, parsedSeat: number) => {
+    if (!isPreOpenEditableShift || addPendingRef.current || isBusy) return
     addPendingRef.current = true
     setAdding(true)
     setError('')
     let added = false
     try {
+      if (checkSetupAccess && !(await checkSetupAccess())) return
       await officialExamService.assignTicket({
         shiftId: shift.id,
         studentCode: normalizedCode,
@@ -311,8 +323,10 @@ function RoomStudentsModalContent({
   const startEditTicket = (seat: ProctorSeatItem) => {
     if (!seat.ticketId || isBusy) return
     setEditingTicketId(seat.ticketId)
-    setEditTargetShiftId(shift.id)
-    setEditSeatNumber(String(seat.seatNumber))
+    const defaultTargetShift = transferableShifts.find((candidate) => candidate.id === shift.id)
+      ?? transferableShifts.find((candidate) => candidate.id !== shift.id)
+    setEditTargetShiftId(defaultTargetShift?.id ?? shift.id)
+    setEditSeatNumber(defaultTargetShift?.id === shift.id ? String(seat.seatNumber) : '')
     setError('')
   }
 
@@ -326,7 +340,7 @@ function RoomStudentsModalContent({
 
   const handleSaveTicketEdit = async (seat: ProctorSeatItem, event?: FormEvent<HTMLFormElement>) => {
     event?.preventDefault()
-    if (!seat.ticketId || isBusy || typeof officialExamService.updateTicket !== 'function') {
+    if (!canEditTickets || !seat.ticketId || isBusy || typeof officialExamService.updateTicket !== 'function') {
       return
     }
     const targetShift = transferableShifts.find((candidate) => candidate.id === editTargetShiftId)
@@ -338,6 +352,10 @@ function RoomStudentsModalContent({
     }
 
     const isRoomChange = targetShift.id !== shift.id
+    if (!isPreOpenEditableShift) {
+      setError('Phòng thi đã mở đề hoặc đã tới giờ bắt đầu nên danh sách thí sinh đã khóa.')
+      return
+    }
     const targetMaxSeats = targetShift.maxSeats ?? DEFAULT_SHIFT_CAPACITY
     const trimmedSeat = editSeatNumber.trim()
 
@@ -363,6 +381,7 @@ function RoomStudentsModalContent({
     setError('')
     let updatedSucceeded = false
     try {
+      if (checkSetupAccess && !(await checkSetupAccess())) return
       const updated = await officialExamService.updateTicket(seat.ticketId, {
         targetShiftId: targetShift.id,
         seatNumber: parsedSeat,
@@ -405,13 +424,14 @@ function RoomStudentsModalContent({
   }
 
   const handleRemoveTicket = async (seat: ProctorSeatItem) => {
-    if (!seat.ticketId || isBusy || typeof officialExamService.deleteTicket !== 'function') {
+    if (!canDeleteTickets || !seat.ticketId || isBusy || typeof officialExamService.deleteTicket !== 'function') {
       return
     }
     setRemovingTicketId(seat.ticketId)
     setError('')
     let removed = false
     try {
+      if (checkSetupAccess && !(await checkSetupAccess())) return
       await officialExamService.deleteTicket(seat.ticketId)
       removed = true
       toast.success(`Đã gỡ sinh viên ${seat.studentCode ?? ''} khỏi phòng ${shift.roomLab}.`)
@@ -442,9 +462,9 @@ function RoomStudentsModalContent({
       onClose={() => !isBusy && onClose()}
     >
       <div className="space-y-4">
-        {isShiftAssignable ? (
+        {isPreOpenEditableShift ? (
           <form
-            onSubmit={(event) => void handleAddStudent(event)}
+            onSubmit={requestAddStudent}
             className={cn(eoUi.modalSection, 'p-4')}
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -513,23 +533,9 @@ function RoomStudentsModalContent({
                 </label>
 
                 {candidatesError ? (
-                  <div
-                    role="alert"
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700"
-                  >
-                    <span>{candidatesError}</span>
-                    <button
-                      type="button"
-                      disabled={loadingCandidates || isBusy}
-                      onClick={() =>
+                  <ErrorState title={candidatesError} onRetry={() =>
                         void loadUnallocatedCandidates(candidatePage, debouncedCandidateSearch)
-                      }
-                      className={cn(eoUi.btnOutline, 'h-7 px-2.5 text-xs')}
-                    >
-                      <RefreshCw className={cn('size-3', loadingCandidates && 'animate-spin')} />
-                      Thử lại
-                    </button>
-                  </div>
+                      } disabled={loadingCandidates || isBusy} />
                 ) : null}
 
                 <FilterDropMenu
@@ -625,7 +631,7 @@ function RoomStudentsModalContent({
           </form>
         ) : (
           <p className={cn(eoUi.insetBox, 'px-3.5 py-2.5 text-xs font-medium text-[#1E3A5F]')}>
-            {shift.isExamPublished
+            {readOnly ? 'Chỉ xem danh sách thí sinh trong phòng.' : shift.isExamPublished
               ? 'Ca thi đã mở đề cho thí sinh, không thể thêm thí sinh mới.'
               : 'Ca thi đã mở, đã kết thúc hoặc đã hủy, không thể thêm thí sinh mới.'}
           </p>
@@ -649,7 +655,7 @@ function RoomStudentsModalContent({
             compact
             icon={UsersRound}
             title="Phòng chưa có thí sinh"
-            description="Nhập MSSV hoặc chọn sinh viên ở khung trên để xếp tay vào phòng thi này."
+            description={readOnly ? 'Chưa có thí sinh được xếp vào phòng này.' : 'Nhập MSSV hoặc chọn sinh viên ở khung trên để xếp tay vào phòng thi này.'}
           />
         ) : (
           <div className={cn(eoUi.innerCard, 'overflow-x-auto')}>
@@ -679,7 +685,10 @@ function RoomStudentsModalContent({
                     Boolean(seat.ticketId) &&
                     (seat.status ?? '').toUpperCase() === 'SCHEDULED' &&
                     !seat.deviceId
-                  const editable = canEditTickets && isScheduledUntouched
+                  const editable =
+                    canEditTickets &&
+                    isScheduledUntouched &&
+                    isPreOpenEditableShift
                   const removable = canDeleteTickets && isScheduledUntouched
                   const isEditingThisRow =
                     editable && Boolean(seat.ticketId && editingTicketId === seat.ticketId)
@@ -743,14 +752,16 @@ function RoomStudentsModalContent({
                                   className={cn(eoUi.btnOutline, 'h-8 shrink-0 px-2.5 text-xs whitespace-nowrap')}
                                 >
                                   <Pencil className="size-3.5" />
-                                  {isEditingThisRow ? 'Đang sửa' : 'Sửa'}
+                                  {isEditingThisRow
+                                    ? 'Đang sửa'
+                                    : 'Sửa'}
                                 </button>
                               ) : null}
                               {removable ? (
                                 <button
                                   type="button"
                                   disabled={isBusy}
-                                  onClick={() => void handleRemoveTicket(seat)}
+                                  onClick={() => setConfirmation({ action: 'remove', seat })}
                                   className={cn(eoUi.btnDangerOutline, 'h-8 shrink-0 px-2.5 text-xs whitespace-nowrap')}
                                 >
                                   {removingTicketId === seat.ticketId ? (
@@ -776,7 +787,8 @@ function RoomStudentsModalContent({
                               onSubmit={(event) => void handleSaveTicketEdit(seat, event)}
                             >
                               <div className="flex flex-wrap items-end gap-3">
-                                {transferableShifts.length > 1 ? (
+                                {transferableShifts.length > 1 ||
+                                !transferableShifts.some((candidate) => candidate.id === shift.id) ? (
                                   <label
                                     htmlFor={`edit-ticket-shift-${seat.ticketId}`}
                                     className="grid min-w-[200px] flex-1 gap-1.5 text-xs font-semibold text-[#334155]"
@@ -888,6 +900,26 @@ function RoomStudentsModalContent({
           </div>
         )}
       </div>
+      {confirmation && (
+        <ConfirmDialog
+          title={confirmation.action === 'add' ? 'Xếp thí sinh vào phòng?' : 'Gỡ thí sinh khỏi phòng?'}
+          tone={confirmation.action === 'add' ? 'info' : 'danger'}
+          message={confirmation.action === 'add'
+            ? `Xếp thí sinh ${confirmation.code} vào ghế số ${confirmation.seatNumber}, ${formatRoomLabLabel(shift.roomLab)}?`
+            : `Gỡ thí sinh ${confirmation.seat.studentCode || confirmation.seat.fullName || ''} khỏi ghế số ${confirmation.seat.seatNumber}, ${formatRoomLabLabel(shift.roomLab)}?`}
+          cancelLabel="Hủy"
+          confirmLabel={confirmation.action === 'add' ? 'Xác nhận xếp vào phòng' : 'Xác nhận gỡ'}
+          onCancel={() => setConfirmation(null)}
+          onConfirm={() => {
+            setConfirmation(null)
+            if (confirmation.action === 'add') {
+              void handleAddStudent(confirmation.code, confirmation.seatNumber)
+            } else {
+              void handleRemoveTicket(confirmation.seat)
+            }
+          }}
+        />
+      )}
     </FormDialog>
   )
 }

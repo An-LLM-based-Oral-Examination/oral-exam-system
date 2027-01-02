@@ -23,6 +23,7 @@ vi.mock('@/services/inClassShift.service', () => ({
     getStudentShift: vi.fn(),
     resumeStudentShift: vi.fn(),
     listStudentResults: vi.fn(),
+    saveWritingDraft: vi.fn().mockResolvedValue(undefined),
     submitStudentAnswer: vi.fn(),
     requestNextFollowUp: vi.fn(),
     finishStudentExam: vi.fn(),
@@ -180,6 +181,21 @@ describe('InClassExamSessionPage CT-5 English Part 1-2-3 modalities & multi-item
     vi.restoreAllMocks()
   })
 
+  it('locks later parts and advances without finishing the whole shift', async () => {
+    const essay = { title: 'Essay', content: 'Write a short essay.', archetypeCode: 'TEXT_WRITING' }
+    setupEnglishSession([
+      { ...essay, questionId: 'q-a', partTitle: 'Đọc', partOrder: 1, startSeconds: 0, endSeconds: 2 },
+      { ...essay, questionId: 'q-b', partTitle: 'Viết', partOrder: 2, startSeconds: 2, endSeconds: 1200 },
+    ])
+    const first = await screen.findByRole('button', { name: 'Chuyển tới câu 1' })
+    expect(screen.queryByRole('button', { name: 'Chuyển tới câu 2' })).toBeNull()
+    expect(await screen.findByRole('timer', { name: 'Thời gian còn lại của phần' })).toBeInTheDocument()
+    const second = await screen.findByRole('button', { name: 'Chuyển tới câu 2' }, { timeout: 5000 })
+    await waitFor(() => expect(second).toHaveAttribute('aria-current', 'step'))
+    expect(first).not.toBeInTheDocument()
+    expect(inClassShiftService.finishStudentExam).not.toHaveBeenCalled()
+  }, 10000)
+
   it('supports TEXT | VOICE toggle on Part 1 ORAL_CLOZE_READ_ALOUD and TEXT essay + word counter on Part 3 TEXT_WRITING', async () => {
     setupEnglishSession([
       {
@@ -197,7 +213,7 @@ describe('InClassExamSessionPage CT-5 English Part 1-2-3 modalities & multi-item
         questionTypeCode: 'ENGLISH_WRITING',
         questionTypeName: 'Part 3: Writing',
         archetypeCode: 'TEXT_WRITING',
-        authoringConfigJson: '{"minWords":5,"maxWords":50}',
+        authoringConfigJson: '{"minWords":8,"maxWords":50}',
       },
     ])
 
@@ -228,15 +244,21 @@ describe('InClassExamSessionPage CT-5 English Part 1-2-3 modalities & multi-item
 
     // Part 3 Writing: hiện bộ đếm từ live & không có micro; Space không kích hoạt ghi âm
     const essayArea = await screen.findByLabelText(/Bài viết trả lời \(Text\)/i)
-    expect(screen.getByTestId('writing-word-counter')).toHaveTextContent('0 từ')
+    expect(screen.getByTestId('writing-word-counter')).toHaveTextContent('0/8 từ')
     expect(screen.queryByRole('button', { name: 'Bắt đầu ghi âm' })).toBeNull()
 
+    fireEvent.change(essayArea, { target: { value: 'word '.repeat(51) } })
+    expect(screen.getByTestId('writing-word-counter')).toHaveTextContent('51/8 từ')
+    expect(screen.queryByText(/Còn thiếu|Vượt quá/)).toBeNull()
+    fireEvent.change(essayArea, { target: { value: 'word '.repeat(8) } })
+    expect(screen.queryByText(/Còn thiếu|Vượt quá/)).toBeNull()
     fireEvent.change(essayArea, {
       target: { value: 'Remote work improves employee productivity and flexibility.' },
     })
-    expect(screen.getByTestId('writing-word-counter')).toHaveTextContent('7 từ')
+    expect(screen.getByTestId('writing-word-counter')).toHaveTextContent('7/8 từ')
 
     fireEvent.click(screen.getByRole('button', { name: /^Nộp bài$/i }))
+    expect(await screen.findByText(/Writing câu 2 có 7\/8 từ.*Còn thiếu 1 từ/)).toBeInTheDocument()
     const confirmBtns = await screen.findAllByRole('button', { name: /^Nộp bài$/i })
     fireEvent.click(confirmBtns[confirmBtns.length - 1])
 
@@ -249,6 +271,52 @@ describe('InClassExamSessionPage CT-5 English Part 1-2-3 modalities & multi-item
       )
     })
     expect(await screen.findByText('Danh sách ca')).toBeInTheDocument()
+  })
+
+  it('keeps an autosaved essay editable and submits the most recent text', async () => {
+    setupEnglishSession([{ questionId: 'essay', title: 'Writing', content: 'Essay', archetypeCode: 'TEXT_WRITING' }])
+    const field = await screen.findByLabelText(/Bài viết trả lời/)
+    fireEvent.change(field, { target: { value: 'First draft' } })
+    await waitFor(() => expect(inClassShiftService.saveWritingDraft).toHaveBeenCalledWith(SHIFT_ID, 'essay', 'First draft'), { timeout: 3000 })
+    expect(field).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Rời phòng kiểm tra' }))
+    expect(await screen.findByText('Nộp bài và thoát phòng?')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Nộp và thoát' })).toBeEnabled()
+    expect(screen.getByText(/Rời phòng sẽ nộp bài và kết thúc lượt kiểm tra/)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Làm tiếp' }))
+    expect(field).toHaveValue('First draft')
+    expect(inClassShiftService.submitStudentAnswer).not.toHaveBeenCalled()
+    fireEvent.change(field, { target: { value: 'Final version' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Nộp bài' }))
+    const actions = await screen.findAllByRole('button', { name: 'Nộp bài' })
+    fireEvent.click(actions[actions.length - 1])
+    await waitFor(() => expect(inClassShiftService.submitStudentAnswer).toHaveBeenCalledWith(
+      SHIFT_ID, 'essay', 'Final version', expect.objectContaining({ inputModality: 'TEXT' }),
+    ))
+  })
+
+  it('records a separate voice clip for each cloze blank and moves the highlight', async () => {
+    setupEnglishSession([{
+      questionId: 'q-words', title: 'Read aloud', content: 'A [1:b___] and [2:p___]',
+      questionTypeCode: 'READ_ALOUD_CLOZE', questionTypeName: 'Cloze',
+      archetypeCode: 'ORAL_CLOZE_READ_ALOUD',
+      items: [1, 2].map(orderIndex => ({
+        id: 'word-' + orderIndex, orderIndex, promptText: 'Ô ' + orderIndex, internalWeight: 1,
+      })),
+    }])
+    expect(await screen.findByRole('group', { name: 'Trả lời' })).toContainElement(screen.getByLabelText('Trả lời từng từ'))
+    expect(await screen.findByText('(1) b___')).toHaveAttribute('aria-current', 'step')
+    expect(screen.queryByLabelText(/Điền từ khuyết/i)).toBeNull()
+    for (const name of ['Bắt đầu ghi âm', 'Dừng ghi âm']) {
+      await act(async () => { fireEvent.click(await screen.findByRole('button', { name })) })
+    }
+    expect(screen.queryByRole('button', { name: /Xác nhận và lưu|Ghi lại/ })).toBeNull()
+    expect(screen.queryByLabelText('Nghe lại bản ghi')).toBeNull()
+    await waitFor(() => expect(inClassShiftService.submitStudentAnswer).toHaveBeenCalledWith(
+      SHIFT_ID, 'q-words', expect.any(String),
+      expect.objectContaining({ questionItemId: 'word-1', inputModality: 'VOICE', clozeAudio: expect.any(Blob) }),
+    ))
+    expect(screen.getByText('(2) p___')).toHaveAttribute('aria-current', 'step')
   })
 
   it('renders private audioPreviewUrl <audio> and records/submits per-item VOICE answers on Part 2.2 STIMULUS_MULTI_ORAL', async () => {
@@ -295,6 +363,7 @@ describe('InClassExamSessionPage CT-5 English Part 1-2-3 modalities & multi-item
     ])
 
     expect(await screen.findByText('Where does the meeting take place?')).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Trả lời' })).toContainElement(screen.getByText('Why was the speaker late?'))
     const audioEl = container.querySelector('audio')
     expect(audioEl).not.toBeNull()
     expect(audioEl?.getAttribute('src')).toBe(

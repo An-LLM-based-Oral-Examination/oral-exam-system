@@ -1,3 +1,4 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { useEffect, useState } from 'react'
 import { ArrowLeft, ShieldAlert } from 'lucide-react'
 import { formatViClock } from '@/lib/formatViDateTime'
@@ -57,18 +58,10 @@ export function IncidentReview({ row, close, complete, backToInterruption }: Rev
     return (
       <FormDialog title="Xử lý sự cố thi" variant="calm" onClose={close} contextName={caption}>
         {error ? (
-          <>
-            <p role="alert">{error}</p>
-            <Button
-              size="sm"
-              onClick={() => {
+          <ErrorState title={error} onRetry={() => {
                 setError('')
                 retry((n) => n + 1)
-              }}
-            >
-              Thử lại
-            </Button>
-          </>
+              }} />
         ) : (
           <p role="status">Đang tải hồ sơ sự cố…</p>
         )}

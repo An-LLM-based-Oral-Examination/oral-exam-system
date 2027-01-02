@@ -174,13 +174,11 @@ describe('ExaminationOfficerExamManagementPage M4-8 >24 seats (up to 40)', () =>
 
   it('allows single-room shift with maxSeats=35 (>24, <=40) for 35 imported candidates without clamping to 24', async () => {
     render(
-      <MemoryRouter>
+      <MemoryRouter initialEntries={['/?course=course-1']}>
         <ExaminationOfficerExamManagementPage />
       </MemoryRouter>,
     )
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Lọc theo môn học' }))
-    fireEvent.click(await screen.findByRole('option', { name: /PRN231/ }))
     const setupButtons = await screen.findAllByRole('button', { name: 'Thiết lập đợt thi đầu tiên' })
     fireEvent.click(setupButtons[setupButtons.length - 1])
     const dialog = await screen.findByRole('dialog', {

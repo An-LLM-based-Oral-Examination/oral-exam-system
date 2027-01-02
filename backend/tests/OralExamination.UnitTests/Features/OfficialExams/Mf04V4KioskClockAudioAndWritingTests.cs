@@ -3419,7 +3419,7 @@ public sealed partial class Mf04V4KioskClockAudioAndWritingTests
             SemesterId = sem.Id,
             ExamAttemptType = OfficialExamAttemptType.RetakeExam,
             Title = "RE Replace Diff",
-            ExamDate = new DateOnly(2026, 12, 20),
+            ExamDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(10)),
             Status = "scheduled",
             CreatedBy = officer.Id
         };

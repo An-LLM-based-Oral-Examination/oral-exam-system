@@ -1,3 +1,4 @@
+import { PageRefreshAction, PageRefreshProvider } from '@/components/common/PageRefresh'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -60,6 +61,15 @@ vi.mock('@/services/speech.service', () => ({
 
 describe('PracticePage — Dynamic Runtime Config Bounds (M1-3)', () => {
   beforeEach(() => {
+    vi.mocked(practiceService.getRuntimeConfig).mockResolvedValue({
+      minMixedPracticeQuestions: 4,
+      maxMixedPracticeQuestions: 15,
+      maxPracticeQuestionsPerSession: 20,
+      maxPracticeFollowUpQuestions: 2,
+      sessionInactivityTimeoutMinutes: 5,
+      transcriptBufferSeconds: 60,
+      courseId: '11111111-1111-4111-8111-111111111111',
+    })
     vi.mocked(courseService.getEnrolledCourses).mockResolvedValue([
       {
         id: '11111111-1111-4111-8111-111111111111',
@@ -82,16 +92,6 @@ describe('PracticePage — Dynamic Runtime Config Bounds (M1-3)', () => {
   })
 
   it('loads dynamic min/max mixed question bounds from getRuntimeConfig and updates UI controls', async () => {
-    vi.mocked(practiceService.getRuntimeConfig).mockResolvedValue({
-      minMixedPracticeQuestions: 4,
-      maxMixedPracticeQuestions: 15,
-      maxPracticeQuestionsPerSession: 20,
-      maxPracticeFollowUpQuestions: 2,
-      sessionInactivityTimeoutMinutes: 5,
-      transcriptBufferSeconds: 60,
-      courseId: '11111111-1111-4111-8111-111111111111',
-    })
-
     render(
       <MemoryRouter>
         <PracticePage />
@@ -195,22 +195,44 @@ describe('PracticePage — Dynamic Runtime Config Bounds (M1-3)', () => {
     expect(screen.getByText(/10 câu hỏi · khoảng/i)).toBeInTheDocument()
   })
 
+  it('refreshes both failed sections with a single action', async () => {
+    vi.mocked(courseService.getEnrolledCourses).mockRejectedValueOnce(new Error('offline'))
+    vi.mocked(practiceService.getStudentHistory).mockRejectedValueOnce(new Error('offline'))
+    render(
+      <MemoryRouter>
+        <PageRefreshProvider>
+          <PageRefreshAction />
+          <PracticePage />
+        </PageRefreshProvider>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('Chưa thể hiển thị môn học')).toBeVisible()
+    expect(screen.getByText('Chưa thể hiển thị lịch sử')).toBeVisible()
+    fireEvent.click(await screen.findByRole('button', { name: 'Làm mới' }))
+    expect(await screen.findByRole('button', { name: 'Chọn môn học' })).toBeVisible()
+    expect(screen.queryByText('Chưa thể hiển thị lịch sử')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Làm mới' })).toBeNull()
+  })
+
   it('retries failed courses without reloading practice history', async () => {
     vi.mocked(courseService.getEnrolledCourses).mockRejectedValueOnce(new Error('Network Error'))
 
     render(
       <MemoryRouter>
-        <PracticePage />
+        <PageRefreshProvider>
+          <PageRefreshAction />
+          <PracticePage />
+        </PageRefreshProvider>
       </MemoryRouter>,
     )
 
-    expect(await screen.findByText('Không tải được danh sách môn học')).toBeInTheDocument()
+    expect(await screen.findByText('Chưa thể hiển thị môn học')).toBeInTheDocument()
     expect(screen.queryByText('Chưa có môn để luyện tập.')).not.toBeInTheDocument()
     const historyCalls = vi.mocked(practiceService.getStudentHistory).mock.calls.length
-    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Làm mới' }))
     expect(await screen.findByRole('button', { name: 'Chọn môn học' })).toBeVisible()
     expect(practiceService.getStudentHistory).toHaveBeenCalledTimes(historyCalls)
-    expect(screen.queryByText('Không tải được danh sách môn học')).toBeNull()
+    expect(screen.queryByText('Chưa thể hiển thị môn học')).toBeNull()
   })
 
   it('allows clearing numeric count input via Backspace', async () => {

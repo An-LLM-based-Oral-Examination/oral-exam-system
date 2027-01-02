@@ -41,6 +41,7 @@ vi.mock('@/services/question.service', () => ({
     getQuestions: vi.fn(),
     getQuestionById: vi.fn(),
     generateFromClo: vi.fn(),
+    updateDraft: vi.fn(),
     uploadQuestionImage: vi.fn(),
   },
 }))
@@ -58,7 +59,7 @@ vi.mock('@/hooks/useAuth', () => ({
   useAuth: () => ({ user: { id: 'teacher', role: 'Instructor', fullName: 'Giảng viên' } }),
 }))
 vi.mock('@/hooks/useExamPreparationDetail', () => ({ useExamPreparationDetail: vi.fn() }))
-const answer = 'Đáp án mẫu đầy đủ, giải thích khái niệm và đưa ra ví dụ thực tế rõ ràng.'
+const answer = 'A'
 const clos: CourseClo[] = [
   {
     id: 'clo',
@@ -554,6 +555,42 @@ describe('Soạn bộ đề với các tab cố định', () => {
     expect(screen.getByRole('dialog', { name: 'Bỏ thay đổi chưa lưu?' })).toBeTruthy()
     expect(onClose).not.toHaveBeenCalled()
   })
+  it.each([true, false])('limits draft selection and blocks expired assignments (expired=%s)', async (expired) => {
+    const refresh = vi.fn()
+    vi.mocked(useExamPreparationDetail).mockReturnValue({
+      data: {
+        preparation: { ...preparation, assignments: [{ ...assignment, deadline: expired ? '2020-01-01' : assignment.deadline }] },
+        session: { id: 'session', status: 'scheduled' },
+        course: { id: 'course', name: 'Môn học' },
+        papers: [paper('one'), paper('two'), paper('three')],
+        clos,
+      } as NonNullable<ReturnType<typeof useExamPreparationDetail>['data']>,
+      loading: false,
+      error: undefined,
+      refresh,
+      updatePaper: vi.fn(),
+    })
+    vi.mocked(service.submitAssignment).mockResolvedValue({ submittedCount: 2 })
+    render(
+      <MemoryRouter initialEntries={['/session/assignment']}>
+        <Routes>
+          <Route path="/:sessionId/:assignmentId" element={<ExamAuthoringDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    fireEvent.click(screen.getByRole('tab', { name: /Bản nháp/ }))
+    if (expired) {
+      expect(screen.queryByRole('checkbox')).toBeNull()
+      expect(screen.getByRole('button', { name: /Gửi duyệt/ })).toBeDisabled()
+      return
+    }
+    expect(screen.getByText('+1 dự phòng')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Chọn bộ đề DE-one' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Chọn bộ đề DE-two' }))
+    expect(screen.getByRole('checkbox', { name: 'Chọn bộ đề DE-three' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Chọn tất cả' })).toBeNull()
+  })
+
   it('selects only complete drafts in the draft tab and submits the chosen batch', async () => {
     const refresh = vi.fn()
     vi.mocked(useExamPreparationDetail).mockReturnValue({
@@ -985,14 +1022,16 @@ describe('Soạn bộ đề với các tab cố định', () => {
     expect(screen.queryByRole('checkbox', { name: 'Chọn Ngân hàng outside' })).toBeNull()
   })
 
-  it('hides image controls for AI slots, blocks stale AI images until cleared, and sends null imageUrl with source=flm_api', async () => {
+  it('clears stale AI images on the source draft and never creates a duplicate on 404', async () => {
     const aiItem: PaperQuestion = {
       ...item('ai-stale', 'easy', false),
       source: 'flm_api',
       imageUrl: '/uploads/questions/202611/stale.png',
       imageDescription: 'Stale AI image',
     }
-    vi.mocked(service.createQuestion).mockResolvedValue({ questionId: 'saved-ai-clean' })
+    vi.mocked(questionService.updateDraft)
+      .mockRejectedValueOnce({ response: { status: 404, data: { detail: 'Không tìm thấy câu nguồn' } } })
+      .mockResolvedValueOnce({ questionId: 'source-ai-stale' })
 
     render(
       <ExamPaperAuthoringDialog
@@ -1024,16 +1063,17 @@ describe('Soạn bộ đề với các tab cố định', () => {
     expect(screen.queryByRole('button', { name: 'Bỏ ảnh' })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Lưu bản nháp' }))
-    await waitFor(() =>
-      expect(service.createQuestion).toHaveBeenCalledWith(
-        expect.objectContaining({
-          source: 'flm_api',
-          imageUrl: null,
-          imageDescription: null,
-          isPaperPrivate: true,
-        }),
-      ),
+    expect(await screen.findByText(/Không tìm thấy câu nguồn/)).toBeInTheDocument()
+    expect(service.createQuestion).not.toHaveBeenCalled()
+    expect(service.savePaper).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu bản nháp' }))
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
+    expect(questionService.updateDraft).toHaveBeenCalledWith(
+      'source-ai-stale',
+      expect.objectContaining({ imageUrl: null, imageDescription: null, clearImage: true }),
     )
+    expect(service.savePaper).toHaveBeenCalledWith('p-ai-img', ['source-ai-stale', 'source-two'])
+    expect(service.createQuestion).not.toHaveBeenCalled()
   })
 
   it('allows manual slots to upload and remove images and forwards manual imageUrl and isPaperPrivate=true on save', async () => {

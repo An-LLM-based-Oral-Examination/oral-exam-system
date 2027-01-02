@@ -38,6 +38,7 @@ export function ConfirmDialog({
   title,
   message,
   tone = 'warning',
+  compact = false,
   headerClassName,
   eyebrow,
   icon: Icon,
@@ -52,6 +53,7 @@ export function ConfirmDialog({
   title: string
   message?: string
   tone?: ConfirmTone
+  compact?: boolean
   /** Both legacy variants use the shared confirmation layout. */
   variant?: 'default' | 'calm'
   headerClassName?: string
@@ -154,9 +156,9 @@ export function ConfirmDialog({
               <Glyph className="size-5" strokeWidth={1.9} aria-hidden="true" />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="wrap-anywhere text-[11px] font-bold uppercase tracking-[0.06em] text-[#28558A]">
+              {!compact && <p className="wrap-anywhere text-[11px] font-bold uppercase tracking-[0.06em] text-[#28558A]">
                 {context ?? eyebrow ?? style.eyebrow}
-              </p>
+              </p>}
               <h2 id="confirm-dialog-title" className="mt-0.5 wrap-anywhere text-base font-bold leading-snug tracking-[-0.01em] text-[#0F2854] sm:text-lg">
                 {title}
               </h2>
@@ -169,7 +171,7 @@ export function ConfirmDialog({
           </div>
         </div>
         {(message || children) && (
-          <div className="dialog-fields min-h-0 space-y-2.5 overflow-y-auto p-4 font-medium">
+          <div className={cn('dialog-fields min-h-0 space-y-2.5 overflow-y-auto p-4 font-medium', compact && 'py-3')}>
             {message && (
               <p className="wrap-anywhere text-sm leading-relaxed text-[#1E3A5F]">
                 {message}
@@ -178,7 +180,7 @@ export function ConfirmDialog({
             {children && <div>{children}</div>}
           </div>
         )}
-        <DialogFooter variant="calm" className="bg-[#F5FAFE] px-4 py-3">
+        <DialogFooter variant="calm" className={cn('bg-[#F5FAFE] px-4 py-3', compact && 'flex-row flex-wrap justify-end [&>button]:px-3 [&>button]:shadow-sm max-sm:[&>button]:grow')}>
           {cancelLabel && onCancel && (
             <button
               type="button"

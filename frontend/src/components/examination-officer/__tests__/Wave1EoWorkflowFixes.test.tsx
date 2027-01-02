@@ -6,6 +6,7 @@ import { ExaminationOfficerExamDetailPage } from '@/pages/examination-officer/Ex
 import { officialExamService } from '@/services/officialExam.service'
 import { examPreparationService } from '@/services/examPreparation.service'
 import { courseService } from '@/services/course.service'
+import { classService } from '@/services/class.service'
 
 vi.mock('@/services/officialExam.service', () => ({
   officialExamService: {
@@ -34,6 +35,12 @@ vi.mock('@/services/course.service', () => ({
   courseService: {
     getCourseLecturers: vi.fn(),
     getShiftStaffCandidates: vi.fn(),
+  },
+}))
+
+vi.mock('@/services/class.service', () => ({
+  classService: {
+    listSemesters: vi.fn(),
   },
 }))
 
@@ -87,6 +94,16 @@ describe('Wave 1 EO workflow fixes', () => {
       examiners: [],
       departmentHeadIds: [],
     })
+    vi.mocked(classService.listSemesters).mockResolvedValue([
+      {
+        id: 'sem-1',
+        code: 'FA26',
+        name: 'Fall 2026',
+        startDate: '2099-09-01',
+        endDate: '2099-12-31',
+        isActive: true,
+      },
+    ])
   })
 
   it('blocks malformed MSSVs and submits each normalized code once without claiming verification', async () => {
@@ -262,6 +279,7 @@ describe('Wave 1 EO workflow fixes', () => {
     )
 
     expect(await screen.findByText(/Lab 101/)).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: /Thao tác khác tại/ }))
     const deleteButtons = screen.getAllByRole('button', { name: /Xóa phòng/i })
     // Only the scheduled unpublished shift has Xóa phòng (NOT the cancelled shift!)
     expect(deleteButtons).toHaveLength(1)
@@ -384,9 +402,10 @@ describe('Wave 1 EO workflow fixes', () => {
     )
 
     expect(await screen.findByText(/Phòng 101/)).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: /Thao tác khác tại/ }))
     expect(screen.getByRole('button', { name: /Xóa phòng/i })).toBeDisabled()
     const cancelBtn = screen.getByRole('button', { name: /Hủy phòng thi/i })
-    expect(cancelBtn).toBeEnabled()
+    await waitFor(() => expect(cancelBtn).toBeEnabled())
     fireEvent.click(cancelBtn)
     const cancelDialog = await screen.findByRole('dialog')
     const confirmCancelBtn = within(cancelDialog).getByRole('button', {

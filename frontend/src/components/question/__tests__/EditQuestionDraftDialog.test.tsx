@@ -744,4 +744,53 @@ describe('EditQuestionDraftDialog — MF-05 SELECTED_CLOS CLO guard', () => {
     )
     expect(onSaved).toHaveBeenCalledWith('question-1')
   })
+
+  it('saves an incomplete official Cloze question as a draft without sending empty placeholder items', async () => {
+    vi.mocked(courseCloService.list).mockResolvedValue(activeClos)
+    vi.mocked(courseQuestionTypeService.list).mockResolvedValue([
+      {
+        id: 'qt-cloze',
+        courseId: COURSE_UUID,
+        code: 'CLOZE',
+        name: 'Đọc từ khuyết',
+        archetypeCode: 'ORAL_CLOZE_READ_ALOUD',
+        description: null,
+        displayOrder: 1,
+        isActive: true,
+        usageCount: 0,
+        createdBy: 'head-1',
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+      },
+    ])
+    const onSaved = vi.fn()
+
+    render(
+      <EditQuestionDraftDialog
+        open
+        question={makeQuestion({
+          usageScope: 'exam',
+          questionTypeId: 'qt-cloze',
+          questionTypeName: 'Đọc từ khuyết',
+          content: 'A passage is still being drafted.',
+          items: [],
+        })}
+        onClose={vi.fn()}
+        onSaved={onSaved}
+      />,
+    )
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Lưu bản nháp' })).toBeEnabled(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu bản nháp' }))
+
+    await waitFor(() =>
+      expect(questionService.updateDraft).toHaveBeenCalledWith(
+        'question-1',
+        expect.objectContaining({ items: [] }),
+      ),
+    )
+    expect(onSaved).toHaveBeenCalledWith('question-1')
+  })
 })

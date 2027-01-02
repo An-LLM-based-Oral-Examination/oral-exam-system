@@ -144,7 +144,7 @@ internal static class MockExamTwoTierHelper
                 cancellationToken);
 
             var studentItems = question.Items is { Count: > 0 }
-                ? PracticeQuestionDtoHelper.BuildStudentItems(question.Items)
+                ? OralExamination.Application.Common.WebCloze.Mask(question.QuestionType?.ArchetypeCode, PracticeQuestionDtoHelper.BuildStudentItems(question.Items))
                 : null;
 
             result.Add(new MockExamQuestionDto(
@@ -209,7 +209,7 @@ internal static class MockExamTwoTierHelper
                     question.AudioObjectKey,
                     cancellationToken);
 
-                var studentItems = PracticeQuestionDtoHelper.BuildStudentItems(question.Items);
+                var studentItems = OralExamination.Application.Common.WebCloze.Mask(question.QuestionType?.ArchetypeCode, PracticeQuestionDtoHelper.BuildStudentItems(question.Items));
                 var itemsById = (question.Items ?? []).ToDictionary(i => i.Id);
                 var answerBriefs = slotAnswers
                     .OrderBy(a =>
@@ -342,7 +342,8 @@ internal static class MockExamTwoTierHelper
                             InputModality: r.Answer.InputModality,
                             Transcript: r.Answer.AnswerText,
                             Score: r.Score.Score,
-                            Feedback: r.Score.Feedback);
+                            Feedback: r.Score.Feedback,
+                            HasClozeAudio: r.Answer.ClozeAudio != null);
                     })
                     .ToList();
 

@@ -301,6 +301,8 @@ public sealed class Pr1SecurityAuthBolaAndLockTests
 
         // Assigned lecturer A creates draft set
         var templateAssignment = await db.ExamAuthoringAssignments.SingleAsync(a => a.Id == preparationTemplate.AssignmentId);
+        templateAssignment.SetCount = 1;
+        await db.SaveChangesAsync();
         var createdByLecA = await createHandler.Handle(
             new CreateExamSetCommand(structureA.Id, courseA.Id, templateAssignment.SessionId, "SET-LECA", [questionA.Id], lecA.Id, UserRole.Lecturer, preparationTemplate.AssignmentId),
             CancellationToken.None);
@@ -560,7 +562,7 @@ public sealed class Pr1SecurityAuthBolaAndLockTests
         var officer = CreateUser(UserRole.ExaminationOfficer, "cls-officer");
         var student = CreateUser(UserRole.Student, "cls-student");
 
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var courseA = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "SWD", SemesterId = semester.Id, DepartmentHeadUserId = headA.Id, IsActive = true };
         var courseB = new Course { Id = Guid.NewGuid(), Code = "ENT104", Name = "ENT", SemesterId = semester.Id, IsActive = true };
 

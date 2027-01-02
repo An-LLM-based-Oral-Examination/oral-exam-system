@@ -124,7 +124,8 @@ public sealed class GetMockExamSessionDetailQueryHandler
             session,
             cancellationToken);
         var isTwoTierSession = resolvedStructure is not null
-            && MockExamTwoTierHelper.IsTwoTierBlueprint(session.Course, resolvedStructure);
+            && (MockExamTwoTierHelper.IsTwoTierBlueprint(session.Course, resolvedStructure)
+                || MockSectionClock.DurationMinutes(session) > 0);
         var questionScores = new List<MockExamQuestionScoreDto>();
         var answerScorePairs = new List<(MockExamAnswer Answer, MockExamQuestionScoreDto Score)>();
         bool isOverdue = session.SubmittedAt.HasValue && session.SubmittedAt.Value > session.ExpiresAt.AddSeconds(10);
@@ -338,7 +339,7 @@ public sealed class GetMockExamSessionDetailQueryHandler
         decimal totalScore = session.TotalScore ?? (isTwoTierSession
             ? computedTwoTierScore
             : (mainScores.Count > 0
-                ? Math.Round(mainScores.Sum(x => x.Score) / mainScores.Count, 2, MidpointRounding.AwayFromZero)
+                ? MockExamPoints.Total(session.ResultSectionsJson, mainScores.Count, mainScores.Select(x => (x.OrderIndex, x.Score)))
                 : 0.0m));
 
         var sectionDtos = isTwoTierSession
@@ -413,7 +414,8 @@ public sealed class GetMockExamSessionDetailQueryHandler
             MaxFollowUps: maxFollowUps,
             ExamInputMode: CourseLearningPolicyHelper.NormalizeExamInputMode(session.Course?.ExamInputMode),
             SectionBreakdowns: sectionBreakdowns,
-            Sections: sectionDtos
+            Sections: sectionDtos,
+            AcademicProgramCode: session.Course?.AcademicProgram?.Code
         );
 
         return Result<MockExamScorecardDto>.Success(scorecard);

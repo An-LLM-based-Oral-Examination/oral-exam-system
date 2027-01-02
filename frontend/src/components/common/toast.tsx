@@ -112,13 +112,24 @@ export function ToastHost() {
 /** Đồng bộ notice/error local state → toast toàn cục, rồi xóa state. */
 export function StatusToast({
   notice,
+  noticeScope,
   error,
   onDismiss,
 }: {
   notice?: string | null
+  noticeScope?: string
   error?: string | null
   onDismiss: () => void
 }) {
+  const noticeIds = useRef<string[]>([])
+  useEffect(() => {
+    if (noticeScope === undefined) return
+    return () => {
+      noticeIds.current.forEach(dismissToast)
+      noticeIds.current = []
+    }
+  }, [noticeScope])
+
   const lastNotice = useRef('')
   const lastError = useRef('')
   const onDismissRef = useRef(onDismiss)
@@ -140,12 +151,17 @@ export function StatusToast({
     const nextNotice = notice?.trim() ?? ''
     if (nextNotice && nextNotice !== lastNotice.current) {
       lastNotice.current = nextNotice
-      toast.success(nextNotice)
+      const id = toast.success(nextNotice)
+      if (id && noticeScope !== undefined) {
+        noticeIds.current = getToasts()
+          .filter((item) => item.id === id || noticeIds.current.includes(item.id))
+          .map((item) => item.id)
+      }
       onDismissRef.current()
       return
     }
     if (!nextNotice) lastNotice.current = ''
-  }, [error, notice])
+  }, [error, notice, noticeScope])
 
   return null
 }

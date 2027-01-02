@@ -16,6 +16,7 @@ const incident = z.object({
   reportedAt: z.string(),
   consumedAt: z.string().nullish(),
   compensationSeconds: z.number().nonnegative().nullish(),
+  recoveryMode: z.string().nullish(),
   remainingAtInterruptionSeconds: z.number().int().nonnegative().nullish(),
   cause: z.enum(['SYSTEM', 'ROOM_INFRASTRUCTURE', 'PERSONAL', 'UNKNOWN']).nullish(),
   evidenceCode: z.string().nullish(),

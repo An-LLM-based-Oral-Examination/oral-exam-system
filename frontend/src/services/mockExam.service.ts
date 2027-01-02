@@ -182,6 +182,20 @@ function normalizeQuota(value: unknown): MockExamQuota {
   }
 }
 
+function readTree<T>(record: JsonRecord, key: 'sections' | 'sectionBreakdowns'): T[] | undefined {
+  const rows = field(record, key)
+  if (rows == null || (Array.isArray(rows) && !rows.length)) return undefined
+  if (!Array.isArray(rows) || !rows.every(row => isRecord(row) && Array.isArray(row.slots) &&
+    row.slots.length && row.slots.every((slot: unknown) => isRecord(slot) &&
+      typeof slot.slotId === 'string' && (key === 'sections'
+        ? Array.isArray(slot.answers) && slot.answers.length && Array.isArray(slot.items) &&
+          (slot.inputModality === 'VOICE' || slot.inputModality === 'TEXT')
+        : Array.isArray(slot.itemBreakdowns))))) {
+    return invalidApiResponse('Dữ liệu các phần thi thử không hợp lệ.')
+  }
+  return rows as T[]
+}
+
 function normalizeStart(value: unknown): StartMockExamResponse {
   const record = requireRecord(value, 'Phản hồi tạo ca thi thử không hợp lệ.')
   const questions = readArray(record, 'questions', 'Đề thi thử không có danh sách câu hỏi.')
@@ -196,9 +210,11 @@ function normalizeStart(value: unknown): StartMockExamResponse {
 
   return {
     sessionId: requireGuid(record, 'sessionId', 'Ca thi thử thiếu mã phiên.'),
+    ...(Array.isArray(record.oralParts) ? { oralParts: record.oralParts } : {}),
+    sections: readTree(record, 'sections'),
     courseId: requireGuid(record, 'courseId', 'Ca thi thử thiếu mã môn học.'),
     courseCode: requireString(record, 'courseCode', 'Ca thi thử thiếu mã môn.'),
-    englishStt: record.englishStt === true,
+    englishStt: (record.englishStt ?? record.EnglishStt) === true,
     courseName: requireString(record, 'courseName', 'Ca thi thử thiếu tên môn.'),
     hasFollowUp: requireBoolean(record, 'hasFollowUp', 'Ca thi thử thiếu tùy chọn câu hỏi phụ.'),
     durationMinutes: requireInteger(record, 'durationMinutes', 'Ca thi thử thiếu thời lượng.'),
@@ -305,6 +321,8 @@ function normalizeQuestionScore(value: unknown): MockExamQuestionScore {
   const record = requireRecord(value, 'Điểm một câu hỏi không hợp lệ.')
   return {
     ...readResultSection(record),
+    maxPoints: typeof record.maxPoints === 'number' ? record.maxPoints : undefined,
+    earnedPoints: typeof record.earnedPoints === 'number' ? record.earnedPoints : undefined,
     questionId: requireGuid(record, 'questionId', 'Điểm câu hỏi thiếu mã câu hỏi.'),
     orderIndex: requireInteger(record, 'orderIndex', 'Điểm câu hỏi thiếu thứ tự.'),
     title: requireString(record, 'title', 'Điểm câu hỏi thiếu tiêu đề.'),
@@ -341,8 +359,10 @@ function normalizeScorecard(value: unknown): MockExamScorecard {
 
   return {
     sessionId: requireGuid(record, 'sessionId', 'Bảng điểm thiếu mã ca thi.'),
+    sectionBreakdowns: readTree(record, 'sectionBreakdowns'),
     courseId: requireGuid(record, 'courseId', 'Bảng điểm thiếu mã môn học.'),
     courseCode: requireString(record, 'courseCode', 'Bảng điểm thiếu mã môn.'),
+    academicProgramCode: typeof record.academicProgramCode === 'string' ? record.academicProgramCode : undefined,
     courseName: requireString(record, 'courseName', 'Bảng điểm thiếu tên môn.'),
     cloCode: readOptionalString(record, 'cloCode'),
     transcriptBufferSeconds: readOptionalInteger(record, 'transcriptBufferSeconds') ?? undefined,
@@ -427,17 +447,6 @@ export const mockExamService = {
     return normalizeResume(unwrapPayload(response.data))
   },
 
-  async pauseSession(sessionId: string): Promise<number> {
-    const response = await apiClient.post<unknown>(`/mock-exams/sessions/${sessionId}/pause`)
-    const record = requireRecord(unwrapPayload(response.data), 'Phản hồi tạm dừng ca thi không hợp lệ.')
-    const remainingSeconds = requireInteger(
-      record,
-      'remainingSeconds',
-      'Phản hồi tạm dừng ca thi thiếu thời gian còn lại.',
-    )
-    return Math.max(0, remainingSeconds)
-  },
-
   async submitAnswer(
     sessionId: string,
     payload: SubmitMockExamAnswerRequest,
@@ -453,6 +462,9 @@ export const mockExamService = {
 
     const formData = new FormData()
     formData.append('QuestionId', payload.questionId)
+    if (payload.questionItemId) formData.append('QuestionItemId', payload.questionItemId)
+    if (payload.inputModality) formData.append('InputModality', payload.inputModality)
+    if (payload.sectionAutoSave) formData.append('SectionAutoSave', 'true')
     formData.append('TimeTakenSeconds', String(Math.max(0, Math.round(payload.timeTakenSeconds))))
     if (payload.answerId?.trim()) {
       formData.append('AnswerId', payload.answerId.trim())

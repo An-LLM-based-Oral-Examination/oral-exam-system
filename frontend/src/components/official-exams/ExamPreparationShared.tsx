@@ -1,3 +1,4 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
 import { PAPER_LABELS, PREPARATION_LABELS } from '@/lib/examPreparation'
@@ -24,17 +25,13 @@ export function ExamStatusBadge({
   )
 }
 export function ExamLoadError({ message, onRetry }: { message: string; onRetry?: () => void }) {
+  if (onRetry) return <ErrorState title={message} onRetry={onRetry} />
   return (
     <div
       role="alert"
       className="rounded-xl border border-[#f3c2c8] bg-[#fff7f8] p-4 text-sm text-[#a83249]"
     >
       <p className="wrap-anywhere">{message}</p>
-      {onRetry && (
-        <button type="button" onClick={onRetry} className={cn(ds.outlineButton, 'mt-3')}>
-          Thử lại
-        </button>
-      )}
     </div>
   )
 }

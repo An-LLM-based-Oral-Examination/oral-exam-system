@@ -58,7 +58,7 @@ public class DuplicateQuestionAndExamSetTests
         result.Value.Items.Should().Contain(x => x.QuestionId == sampleOnly.Id);
         var row = result.Value.Items.Single(x => x.QuestionId == s.Source.Id);
         row.UsedCount.Should().Be(1); row.CanSelect.Should().BeFalse();
-        (await ExamReuseRules.Counts(s.Db, s.Session.Id, default)).Should().BeEmpty();
+        (await ExamReuseRules.SessionOnlyCountsAsync(s.Db, s.Session.Id, default)).Should().BeEmpty();
         var withoutExclusion = await query.Handle(new(s.StructureId, s.Author.Id, s.Author.Role, SessionId: s.Session.Id), default);
         withoutExclusion.Value.Items.Single(x => x.QuestionId == s.Source.Id).UsedCount.Should().Be(2);
         (await s.Submit(own)).IsSuccess.Should().BeTrue();
@@ -99,18 +99,19 @@ public class DuplicateQuestionAndExamSetTests
     [Fact]
     public async Task ReuseQuota_CountsBatchAndReleasesWhenChangesRequested()
     {
-        await using var s = new Scenario(); await s.Initialize(2);
+        await using var s = new Scenario(); await s.Initialize(2, assignmentCount: 2);
         s.Source.IsActive = true; s.Source.ApprovalStatus = ApprovalStatus.Approved; s.Source.BankCurationStatus = BankCurationStatus.BankReady; await s.Db.SaveChangesAsync();
         var one = await s.Create(); var two = await s.Create("REUSE02");
         var batch = await new SubmitExamAssignmentCommandHandler(s.Db).Handle(new(s.AssignmentId, [one.Id, two.Id], s.Author.Id, s.Author.Role), default);
         batch.IsSuccess.Should().BeFalse(); batch.Error.Should().Contain("vượt giới hạn");
         batch.Error.Should().Contain(one.SetCode).And.Contain(two.SetCode);
         one.Status.Should().Be(ExamSetStatus.Draft); two.Status.Should().Be(ExamSetStatus.Draft);
-        (await s.Submit(one)).IsSuccess.Should().BeTrue();
-        (await s.Submit(two)).IsSuccess.Should().BeFalse();
+        var alternate = await s.Create("OTHER", [await s.NewSource()]);
+        await s.SubmitPair(one, alternate);
+        (await s.Submit(two)).Error.Should().Contain("đã nhận đủ");
         (await s.Workflow.Handle(new(one.Id, s.Head.Id, s.Head.Role, PreparationAction.RequestChanges, Review: new("Change answer")), default)).IsSuccess.Should().BeTrue();
         (await s.Submit(two)).IsSuccess.Should().BeTrue();
-        (await ExamReuseRules.Counts(s.Db, s.Session.Id, default))[s.Source.Id].Should().Be(1);
+        (await ExamReuseRules.SessionOnlyCountsAsync(s.Db, s.Session.Id, default))[s.Source.Id].Should().Be(1);
         var available = await new OralExamination.Application.Features.OfficialExams.Queries.GetAvailableExamSetQuestions.GetAvailableExamSetQuestionsQueryHandler(s.Db)
             .Handle(new(s.StructureId, s.Author.Id, s.Author.Role, SessionId: s.Session.Id), default);
         available.IsSuccess.Should().BeTrue(available.Error);
@@ -182,9 +183,9 @@ public class DuplicateQuestionAndExamSetTests
     [Fact]
     public async Task ReuseConfiguration_RejectsReductionBelowOccupiedUsage()
     {
-        await using var s = new Scenario(); await s.Initialize(10);
+        await using var s = new Scenario(); await s.Initialize(10, assignmentCount: 2);
         var first = await s.Create(); var second = await s.Create("SECOND");
-        (await s.Submit(first)).IsSuccess.Should().BeTrue(); (await s.Submit(second)).IsSuccess.Should().BeTrue();
+        await s.SubmitPair(first, second);
         var reduction = await s.Workflow.Handle(new(s.Session.Id, s.Head.Id, s.Head.Role, PreparationAction.Configure,
             Blueprint: new("New", 1, 30, 0, 1, 0, [s.Clo.Id], 10)), default);
         reduction.IsSuccess.Should().BeFalse();
@@ -210,10 +211,10 @@ public class DuplicateQuestionAndExamSetTests
         public Guid StructureId { get; private set; }
         public Guid AssignmentId { get; private set; }
         public ExamPreparationCommandHandler Workflow => new(Db);
-        public async Task Initialize(int quota = 1)
+        public async Task Initialize(int quota = 1, int assignmentCount = 1)
         {
             Db.Users.AddRange(Head, Author, Officer);
-            var semester = new Semester { Code = "FA26", Name = "Fall", StartDate = new(2026,9,1), EndDate = new(2026,12,31) };
+            var semester = new Semester { Code = "FA26", Name = "Fall", StartDate = new(2026,9,1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)) };
             Db.Semesters.Add(semester);
             Course = new Course { Code = "PRN231", Name = "Development", SemesterId = semester.Id, DepartmentHeadUserId = Head.Id };
             Db.Courses.Add(Course);
@@ -249,7 +250,7 @@ public class DuplicateQuestionAndExamSetTests
                 Blueprint: new("Blueprint", 1, 30, 0, 1, 0, [Clo.Id])), default)).IsSuccess.Should().BeTrue();
             StructureId = Session.ExamStructureId!.Value;
             (await Workflow.Handle(new(Session.Id, Head.Id, Head.Role, PreparationAction.Assign,
-                Assignment: new(StructureId, Author.Id, Math.Max(2, quota), DateTime.UtcNow.AddDays(5))), default)).IsSuccess.Should().BeTrue();
+                Assignment: new(StructureId, Author.Id, assignmentCount, DateTime.UtcNow.AddDays(5))), default)).IsSuccess.Should().BeTrue();
             AssignmentId = await Db.ExamAuthoringAssignments.Select(x => x.Id).SingleAsync();
         }
         public async Task<ExamSet> Create(string code = "SET01", List<Guid>? ids = null)
@@ -266,9 +267,18 @@ public class DuplicateQuestionAndExamSetTests
                 SubmittedBy = Author.Id, BankCurationStatus = BankCurationStatus.PendingCuration, IsActive = false };
             Db.ExamQuestions.Add(q); await Db.SaveChangesAsync(); return q.Id;
         }
+        public async Task SubmitPair(ExamSet first, ExamSet second)
+        {
+            var result = await new SubmitExamAssignmentCommandHandler(Db).Handle(
+                new(AssignmentId, [first.Id, second.Id], Author.Id, Author.Role), default);
+            result.IsSuccess.Should().BeTrue(result.Error);
+        }
+
         public async Task Approve(ExamSet s)
         {
-            (await Submit(s)).IsSuccess.Should().BeTrue();
+            if (s.Status == ExamSetStatus.Draft)
+                (await Submit(s)).IsSuccess.Should().BeTrue();
+            s.Status.Should().Be(ExamSetStatus.SubmittedForReview);
             var result = await new ApproveExamSetCommandHandler(Db).Handle(new(s.Id, "Approved", Head.Id, Head.Role), default);
             result.IsSuccess.Should().BeTrue(result.Error);
         }
@@ -302,16 +312,17 @@ public class DuplicateQuestionAndExamSetTests
     [Fact]
     public async Task FullWorkflow_PreservesDraftsRevisionsAndRequiresExactHandover()
     {
-        await using var s = new Scenario(); await s.Initialize(2);
+        await using var s = new Scenario(); await s.Initialize(2, assignmentCount: 2);
         var one = await s.Create(); var two = await s.Create("SET02", [await s.NewSource()]);
         one.AssignmentId.Should().Be(s.AssignmentId);
         (await s.Db.ExamAuthoringAssignments.AsNoTracking().SingleAsync(x => x.Id == one.AssignmentId)).SessionId.Should().Be(s.Session.Id);
         one.ExamSetQuestions.Single().ExamQuestionId.Should().NotBe(s.Source.Id);
-        (await s.Submit(one)).IsSuccess.Should().BeTrue();
+        await s.SubmitPair(one, two);
         (await s.Workflow.Handle(new(one.Id, s.Head.Id, s.Head.Role, PreparationAction.RequestChanges, Review: new("Clarify the answer")), default)).IsSuccess.Should().BeTrue();
         (await s.Submit(one)).IsSuccess.Should().BeFalse();
         (await s.Workflow.Handle(new(one.Id, s.Author.Id, s.Author.Role, PreparationAction.SaveDraft, Draft: new([s.Source.Id])), default)).IsSuccess.Should().BeTrue();
         one.Status.Should().Be(ExamSetStatus.Draft); one.ReviewNotes.Should().BeNull();
+        (await ExamPaperRules.ReturnedAssignmentsAsync(s.Db, [s.AssignmentId], default)).Should().Contain(s.AssignmentId);
         await s.Approve(one);
         var partial = await s.Workflow.Handle(new(s.Session.Id, s.Head.Id, s.Head.Role, PreparationAction.HandOver, Delivery: new([one.Id])), default);
         partial.IsSuccess.Should().BeFalse();
@@ -420,15 +431,17 @@ public class DuplicateQuestionAndExamSetTests
     }
 
     [Fact]
-    public async Task CannotApproveDraft_OrResubmitRejectedWithoutSaving()
+    public async Task CannotApproveDraft_OrEditOrResubmitRejected()
     {
-        await using var s = new Scenario(); await s.Initialize(); var set = await s.Create();
+        await using var s = new Scenario(); await s.Initialize();
+        var set = await s.Create();
         (await new ApproveExamSetCommandHandler(s.Db).Handle(new(set.Id, null, s.Head.Id, s.Head.Role), default)).IsSuccess.Should().BeFalse();
         (await s.Submit(set)).IsSuccess.Should().BeTrue();
         (await s.Workflow.Handle(new(set.Id, s.Head.Id, s.Head.Role, PreparationAction.Reject, Review: new("Wrong scope")), default)).IsSuccess.Should().BeTrue();
         (await s.Submit(set)).IsSuccess.Should().BeFalse();
-        (await s.Workflow.Handle(new(set.Id, s.Author.Id, s.Author.Role, PreparationAction.SaveDraft, Draft: new([s.Source.Id])), default)).IsSuccess.Should().BeTrue();
-        (await s.Submit(set)).IsSuccess.Should().BeTrue(); set.ReviewNotes.Should().BeNull();
+        (await s.Workflow.Handle(new(set.Id, s.Author.Id, s.Author.Role, PreparationAction.SaveDraft, Draft: new([s.Source.Id])), default)).IsSuccess.Should().BeFalse();
+        set.Status.Should().Be(ExamSetStatus.Rejected);
+        set.ReviewNotes.Should().Be("Wrong scope");
     }
 
     [Fact]
@@ -451,11 +464,12 @@ public class DuplicateQuestionAndExamSetTests
     [Fact]
     public async Task BatchSubmission_RequiresQuota_AndPublishesAllSelectedDraftsAtomically()
     {
-        await using var s = new Scenario(); await s.Initialize();
+        await using var s = new Scenario(); await s.Initialize(assignmentCount: 2);
         var one = await s.Create();
         var handler = new SubmitExamAssignmentCommandHandler(s.Db);
         var insufficient = await handler.Handle(new(s.AssignmentId, [one.Id], s.Author.Id, s.Author.Role), default);
         insufficient.IsSuccess.Should().BeFalse();
+        insufficient.Error.Should().Contain("còn thiếu 2 bộ đề");
         one.Status.Should().Be(ExamSetStatus.Draft);
         var incomplete = await s.Create("EMPTY", []);
         (await handler.Handle(new(s.AssignmentId, [one.Id, incomplete.Id], s.Author.Id, s.Author.Role), default)).IsSuccess.Should().BeFalse();
@@ -473,7 +487,7 @@ public class DuplicateQuestionAndExamSetTests
     public async Task BatchSubmission_ReassignsProactivePapersOnlyWhenTheyFillTheRequest()
     {
         await using var s = new Scenario();
-        await s.Initialize();
+        await s.Initialize(assignmentCount: 2);
         var creator = new CreateExamSetCommandHandler(s.Db);
         var first = await creator.Handle(new(s.StructureId, s.Course.Id, null, "FREE01", [s.Source.Id], s.Author.Id, s.Author.Role), default);
         var second = await creator.Handle(new(s.StructureId, s.Course.Id, null, "FREE02", [await s.NewSource()], s.Author.Id, s.Author.Role), default);
@@ -495,10 +509,13 @@ public class DuplicateQuestionAndExamSetTests
     [Fact]
     public async Task BatchSubmission_RejectsForeignActor_AndAllowsResubmissionWithAlreadyApprovedCredit()
     {
-        await using var s = new Scenario(); await s.Initialize(); var one=await s.Create(); var two=await s.Create("SET02", [await s.NewSource()]);
+        await using var s = new Scenario(); await s.Initialize(assignmentCount: 2); var one=await s.Create(); var two=await s.Create("SET02", [await s.NewSource()]);
         var handler = new SubmitExamAssignmentCommandHandler(s.Db);
         (await handler.Handle(new(s.AssignmentId, [one.Id,two.Id], s.Head.Id, s.Head.Role), default)).IsSuccess.Should().BeFalse();
+        await s.SubmitPair(one, two);
         await s.Approve(one);
+        (await s.Workflow.Handle(new(two.Id, s.Head.Id, s.Head.Role, PreparationAction.RequestChanges, Review: new("Clarify answer")), default)).IsSuccess.Should().BeTrue();
+        (await s.Workflow.Handle(new(two.Id, s.Author.Id, s.Author.Role, PreparationAction.SaveDraft, Draft: new([two.ExamSetQuestions.Single().SourceQuestionId!.Value])), default)).IsSuccess.Should().BeTrue();
         (await handler.Handle(new(s.AssignmentId,[two.Id],s.Author.Id,s.Author.Role),default)).IsSuccess.Should().BeTrue();
     }
 
@@ -613,11 +630,11 @@ public class DuplicateQuestionAndExamSetTests
         var seededSample = await s.Db.ExamSets.SingleAsync(x => x.CourseId == s.Course.Id && x.IsSampleSet);
         seededSample.IsActive = false;
         await s.Db.SaveChangesAsync();
-        // P1-7: CURRENT_FE + CURRENT_RE trong cùng (CourseId, SemesterId) đã dùng s.Source.Id 2 lần (> limit 1 với ReusePercent=30) -> bị chặn REUSE_PERCENT_EXCEEDED
-        var blockedBySemesterReuse = await s.Submit(set);
-        blockedBySemesterReuse.IsSuccess.Should().BeFalse();
-        blockedBySemesterReuse.Error.Should().Contain("REUSE_PERCENT_EXCEEDED");
-        s.Session.ReusePercent = 100;
+        var blocked = await s.Submit(set);
+        blocked.Error.Should().Contain("FE_RE_QUESTION_CONFLICT");
+        // Retracting the RE delivery releases the source. Other FE sessions have independent quotas.
+        var previousRe = await s.Db.OfficialExamSessionSets.SingleAsync(x => x.Session.Title == "CURRENT_RE");
+        previousRe.RevokedAt = DateTime.UtcNow;
         await s.Db.SaveChangesAsync();
         await s.Approve(set); set.Status.Should().Be(ExamSetStatus.Official);
     }
@@ -701,9 +718,10 @@ public class DuplicateQuestionAndExamSetTests
     [Fact]
     public async Task CompletedPreparationRejectsFurtherDecisionsOnExtraPapers()
     {
-        await using var s = new Scenario(); await s.Initialize();
+        await using var s = new Scenario(); await s.Initialize(assignmentCount: 2);
         var selected = await s.Create(); var extra = await s.Create("EXTRA", [await s.NewSource()]);
-        (await s.Submit(extra)).IsSuccess.Should().BeTrue(); await s.Approve(selected);
+        await s.SubmitPair(selected, extra);
+        await s.Approve(selected);
         (await s.Workflow.Handle(new(s.Session.Id, s.Head.Id, s.Head.Role, PreparationAction.HandOver, Delivery: new([selected.Id])), default)).IsSuccess.Should().BeTrue();
         (await s.Db.OfficialExamSessionSets.AsNoTracking().Where(x => x.SessionId == s.Session.Id).Select(x => x.ExamSetId).ToListAsync())
             .Should().ContainSingle().Which.Should().Be(selected.Id);

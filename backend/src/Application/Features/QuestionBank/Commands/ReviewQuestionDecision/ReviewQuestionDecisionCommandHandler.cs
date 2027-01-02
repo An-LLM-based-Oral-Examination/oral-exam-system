@@ -298,9 +298,9 @@ public sealed class ReviewQuestionDecisionCommandHandler
 
     internal static string? ValidateQuestionBeforeApprove(string? sampleAnswer, Rubric? rubric, string? imageUrl, string? source)
     {
-        if (string.IsNullOrWhiteSpace(sampleAnswer) || sampleAnswer.Trim().Length < 50)
+        if (string.IsNullOrWhiteSpace(sampleAnswer))
         {
-            return "Câu hỏi có Model Answer < 50 ký tự, không thể phê duyệt.";
+            return "Câu hỏi thiếu câu trả lời mẫu, không thể phê duyệt.";
         }
         if (rubric == null || rubric.Criteria.Count < 2)
         {

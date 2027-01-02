@@ -1,0 +1,130 @@
+.exam-session {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.exam-session > header > div:first-child {
+  padding-block: .625rem;
+}
+
+.exam-session-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.exam-workspace {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.exam-workspace > div {
+  min-width: 0;
+  padding: .875rem 1rem;
+  overflow-wrap: anywhere;
+}
+
+.exam-workspace > div + div > h2 + * {
+  margin-top: .75rem;
+}
+
+.exam-workspace > div + div {
+  background: #f3f8fe;
+  border-top: 1px solid #d3e3f4;
+}
+
+.exam-workspace img {
+  max-height: min(34dvh, 19rem);
+  object-fit: contain;
+}
+
+.exam-session-actions {
+  flex-shrink: 0;
+  padding: .625rem clamp(.75rem, 2vw, 1.75rem);
+  border-top: 1px solid #cbdff3;
+  background: white;
+}
+
+@media (min-width: 48rem) {
+  .exam-workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1.04fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    overflow: hidden;
+  }
+
+  .exam-workspace > div {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 1rem 1.25rem;
+  }
+
+  .exam-workspace > div + div > [role="group"] {
+    display: flex;
+    flex: 1 0 auto;
+    flex-direction: column;
+  }
+
+  .exam-workspace > div + div > [role="group"] > * {
+    flex-shrink: 0;
+  }
+
+  .exam-workspace > div + div {
+    display: flex;
+    flex-direction: column;
+    border-top: 0;
+    border-left: 1px solid #d3e3f4;
+  }
+}
+
+@media (max-height: 48rem), (max-width: 47.99rem) {
+  .exam-session > header > div {
+    padding-block: .375rem;
+  }
+
+  .exam-workspace > div,
+  .exam-session-actions {
+    padding: .5rem .75rem;
+  }
+
+  .exam-session-actions button {
+    padding-inline: .625rem;
+  }
+
+  .exam-workspace textarea:not(#in-class-text-answer) {
+    max-height: max(7rem, 26dvh);
+    overflow-y: auto !important;
+  }
+}
+
+/* Keep a usable reading area even when the keyboard or zoom reduces the viewport. */
+@media (max-height: 30rem) {
+  .exam-session {
+    overflow-y: auto;
+  }
+
+  .exam-session-body {
+  flex: 1;
+    min-height: 10rem;
+  }
+
+  .exam-session-actions {
+    padding-block: .25rem;
+  }
+}
+
+.exam-session[data-reader-scale="115"] { --reader-size: 1.15; }
+.exam-session[data-reader-scale="130"] { --reader-size: 1.3; }
+
+.exam-workspace [aria-label="Đề bài"] :is(h2, p.whitespace-pre-line, p.leading-snug) {
+  font-size: calc(1.125rem * var(--reader-size, 1));
+}
+
+.exam-workspace textarea {
+  font-size: calc(.9375rem * var(--reader-size, 1));
+}

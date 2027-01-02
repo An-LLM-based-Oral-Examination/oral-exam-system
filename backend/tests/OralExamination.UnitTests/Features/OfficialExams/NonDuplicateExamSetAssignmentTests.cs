@@ -41,7 +41,7 @@ public class NonDuplicateExamSetAssignmentTests
     {
         await using var context = CreateDbContext();
 
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "Cross-Platform", SemesterId = semester.Id, IsActive = true };
         var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, Name = "Structure 1", StructureKind = ExamStructureKind.Official, IsActive = true };
         var head = new User { Id = Guid.NewGuid(), Email = "officer@fe.edu.vn", FullName = "Khảo thí", Role = UserRole.ExaminationOfficer, IsActive = true };
@@ -124,7 +124,7 @@ public class NonDuplicateExamSetAssignmentTests
     {
         await using var context = CreateDbContext();
 
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "CSD201", Name = "Algorithms", SemesterId = semester.Id, IsActive = true };
         var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, Name = "Structure 1", StructureKind = ExamStructureKind.Official, IsActive = true };
         var head = new User { Id = Guid.NewGuid(), Email = "officer@fe.edu.vn", FullName = "Khảo thí", Role = UserRole.ExaminationOfficer, IsActive = true };

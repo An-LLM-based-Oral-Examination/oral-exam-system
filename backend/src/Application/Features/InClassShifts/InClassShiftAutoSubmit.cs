@@ -22,6 +22,7 @@ public static class InClassShiftAutoSubmit
         "GRADED",
         "FINALIZED",
         "COMPLETED",
+        "SUSPENDED",
         "ABSENT"
     ];
 
@@ -105,6 +106,7 @@ public static class InClassShiftAutoSubmit
                 participant.ShiftId,
                 participant.StudentId,
                 participant.Status,
+                participant.PartClockStart,
                 participant.JoinedAt,
                 participant.AssignedQuestionId,
                 participant.AssignedQuestionIdsJson
@@ -120,7 +122,7 @@ public static class InClassShiftAutoSubmit
                 }
 
                 var endsAt = InClassShiftLifecycle.GetPersonalExamEndsAt(
-                    participant.JoinedAt,
+                    participant.PartClockStart ?? participant.JoinedAt,
                     timing.ExamDurationMinutes,
                     timing.EndTime);
                 var cutoff = respectGrace ? endsAt.Add(InClassShiftLifecycle.ClosedAnswerGrace) : endsAt;
@@ -229,16 +231,16 @@ public static class InClassShiftAutoSubmit
             return created;
         }
 
-        var existingMainSlots = await context.InClassExamSubmissions
+        var submissions = await context.InClassExamSubmissions
             .AsNoTracking()
             .Where(submission =>
                 submission.ShiftId == participant.ShiftId &&
-                submission.StudentId == participant.StudentId &&
-                !submission.IsFollowUp)
-            .Select(submission => new InClassRequiredSlot(submission.QuestionId, submission.QuestionItemId))
+                submission.StudentId == participant.StudentId)
+            .Select(s => new { s.QuestionId, s.QuestionItemId, s.IsFollowUp, s.Status, s.FinalScore, s.AiScore })
             .ToListAsync(cancellationToken);
 
-        var answeredSlots = existingMainSlots.ToHashSet();
+        var answeredSlots = submissions.Where(s => !s.IsFollowUp)
+            .Select(s => new InClassRequiredSlot(s.QuestionId, s.QuestionItemId)).ToHashSet();
         var utcNow = DateTime.UtcNow;
 
         var assigned = EnterInClassShiftCommandHandler.ParseGuidList(participant.AssignedQuestionIdsJson);
@@ -263,7 +265,8 @@ public static class InClassShiftAutoSubmit
             var archetype = question?.QuestionType?.ArchetypeCode ?? QuestionArchetype.OralStandard;
 
             if (question is not null &&
-                string.Equals(archetype, QuestionArchetype.StimulusMultiOral, StringComparison.OrdinalIgnoreCase) &&
+                (string.Equals(archetype, QuestionArchetype.StimulusMultiOral, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(archetype, QuestionArchetype.OralClozeReadAloud, StringComparison.OrdinalIgnoreCase)) &&
                 question.Items is { Count: > 0 })
             {
                 foreach (var item in question.Items.OrderBy(i => i.OrderIndex))
@@ -313,7 +316,8 @@ public static class InClassShiftAutoSubmit
                 InputModality = defaultModality,
                 IsFollowUp = false,
                 FollowUpIndex = 0,
-                Transcript = string.Empty,
+                Transcript = defaultModality == "TEXT" && participant.ReadWritingDrafts().TryGetValue(questionId, out var draft)
+                    ? draft : string.Empty,
                 Status = "SUBMITTED",
                 SubmittedAt = utcNow
             };
@@ -321,7 +325,11 @@ public static class InClassShiftAutoSubmit
             created.Add(submission);
         }
 
-        participant.Status = "SUBMITTED";
+        // A skipped follow-up has no submission and will never trigger another grading job.
+        var allGraded = created.Count == 0 && answeredSlots.Count > 0 && submissions.All(s =>
+            InClassScoreAggregator.HasCompletedGrade(s.Status, s.FinalScore, s.AiScore));
+        participant.WritingDraftsJson = null;
+        participant.Status = allGraded ? "GRADED" : "SUBMITTED";
         participant.FinishedAt ??= utcNow;
 
         await context.SaveChangesAsync(cancellationToken);

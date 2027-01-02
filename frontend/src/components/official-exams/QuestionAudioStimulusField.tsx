@@ -56,6 +56,7 @@ export interface QuestionAudioStimulusFieldProps {
   required?: boolean
   maxAudioPlays?: number | null
   compact?: boolean
+  previewLabel?: string
   readOnly?: boolean
   disabled?: boolean
   error?: string
@@ -72,6 +73,7 @@ export function QuestionAudioStimulusField({
   required = false,
   maxAudioPlays = null,
   compact = false,
+  previewLabel = 'Nghe âm thanh',
   readOnly = false,
   disabled = false,
   error,
@@ -96,8 +98,9 @@ export function QuestionAudioStimulusField({
     }
   }, [])
 
+  const previewById = compact && readOnly && Boolean(questionId)
   const rawPreviewUrl =
-    audioObjectKey && previewState.objectKey === audioObjectKey && previewState.url
+    (audioObjectKey || previewById) && previewState.objectKey === audioObjectKey && previewState.url
       ? previewState.url
       : audioObjectKey && initialPreviewUrl
         ? initialPreviewUrl
@@ -110,7 +113,7 @@ export function QuestionAudioStimulusField({
   const hasValidCourseId = Boolean(courseId?.trim())
   const uploadDisabled = disabled || isUploading || !hasValidCourseId
   const canFetchPreview =
-    Boolean(audioObjectKey && questionId) &&
+    Boolean((audioObjectKey || previewById) && questionId) &&
     typeof questionService.getQuestionAudioPreviewUrl === 'function'
 
   const handleUpload = async (file?: File) => {
@@ -170,7 +173,7 @@ export function QuestionAudioStimulusField({
   }
 
   const handleLoadPreview = async () => {
-    if (!questionId || !audioObjectKey || !canFetchPreview || disabled || isLoadingPreview || isUploading) {
+    if (!questionId || !canFetchPreview || disabled || isLoadingPreview || isUploading) {
       return
     }
     previewAbortRef.current?.abort()
@@ -234,7 +237,7 @@ export function QuestionAudioStimulusField({
           <button type="button" className={cn(ds.outlineButton, ds.listRowAction)}
             disabled={isLoadingPreview || disabled} onClick={() => void handleLoadPreview()}>
             <Volume2 className="size-3.5" aria-hidden="true" />
-            {isLoadingPreview ? 'Đang tải…' : effectivePreviewUrl || displayError ? 'Tải lại' : 'Nghe âm thanh'}
+            {isLoadingPreview ? 'Đang tải…' : effectivePreviewUrl || displayError ? 'Tải lại' : previewLabel}
           </button>
         ) : !effectivePreviewUrl && <span className="text-sm">Chưa có âm thanh để nghe.</span>}
         <FieldError message={displayError} />

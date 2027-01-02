@@ -10,13 +10,8 @@ using OralExamination.Domain.Entities;
 
 namespace OralExamination.Application.Features.MockExams.Common;
 
-/// <summary>
-/// Chuẩn hóa cách tính thời lượng gốc và mốc trần cộng bù tối đa khi tạm dừng (Pause/Resume)
-/// cho ca thi thử MF-02, ngăn chặn khai thác kéo dài thời gian vô hạn qua paused_at.
-/// </summary>
 public static class MockExamClockHelper
 {
-    public const int MaxPauseExtensionMinutes = 15;
     public const int DefaultFallbackDurationMinutes = 30;
 
     public static int ResolveBaseDurationMinutes(MockExamSession session) =>
@@ -24,6 +19,8 @@ public static class MockExamClockHelper
 
     public static int ResolveBaseDurationMinutes(MockExamSession session, int? activeStructureDurationMinutes)
     {
+        var timedDuration = MockSectionClock.DurationMinutes(session);
+        if (timedDuration > 0) return timedDuration;
         var structureDuration = activeStructureDurationMinutes is > 0
             ? activeStructureDurationMinutes.Value
             : 0;
@@ -44,6 +41,8 @@ public static class MockExamClockHelper
         MockExamSession session,
         CancellationToken cancellationToken = default)
     {
+        var timedDuration = MockSectionClock.DurationMinutes(session);
+        if (timedDuration > 0) return timedDuration;
         var structureDuration = await context.ExamStructures
             .AsNoTracking()
             .Where(s => s.CourseId == session.CourseId && s.IsActive)
@@ -87,33 +86,13 @@ public static class MockExamClockHelper
         ResolveMaxAllowedExpiresAt(session, ResolveBaseDurationMinutes(session));
 
     public static DateTime ResolveMaxAllowedExpiresAt(MockExamSession session, int baseDurationMinutes) =>
-        session.StartedAt.AddMinutes(baseDurationMinutes + MaxPauseExtensionMinutes);
-
-    public static DateTime ComputeClampedResumeExpiresAt(MockExamSession session, DateTime pausedAt, DateTime nowUtc) =>
-        ComputeClampedResumeExpiresAt(session, pausedAt, nowUtc, ResolveBaseDurationMinutes(session));
-
-    public static DateTime ComputeClampedResumeExpiresAt(
-        MockExamSession session,
-        DateTime pausedAt,
-        DateTime nowUtc,
-        int baseDurationMinutes)
-    {
-        var pauseDelta = nowUtc > pausedAt ? nowUtc - pausedAt : TimeSpan.Zero;
-        var candidateExpiresAt = session.ExpiresAt + pauseDelta;
-        var maxAllowedExpiresAt = ResolveMaxAllowedExpiresAt(session, baseDurationMinutes);
-        return candidateExpiresAt > maxAllowedExpiresAt ? maxAllowedExpiresAt : candidateExpiresAt;
-    }
+        session.StartedAt.AddMinutes(baseDurationMinutes);
 
     public static DateTime ResolveEffectiveExpirationUtc(
         MockExamSession session,
         DateTime nowUtc,
         int baseDurationMinutes)
     {
-        if (session.PausedAt is DateTime pausedAt)
-        {
-            return ComputeClampedResumeExpiresAt(session, pausedAt, nowUtc, baseDurationMinutes);
-        }
-
         var maxAllowed = ResolveMaxAllowedExpiresAt(session, baseDurationMinutes);
         return session.ExpiresAt > maxAllowed ? maxAllowed : session.ExpiresAt;
     }

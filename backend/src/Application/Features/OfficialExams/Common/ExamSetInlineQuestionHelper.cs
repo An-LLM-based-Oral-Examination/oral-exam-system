@@ -259,10 +259,10 @@ internal static class ExamSetInlineQuestionHelper
                     item.Items?.Select(sub => !string.IsNullOrWhiteSpace(sub.ExpectedAnswer) ? sub.ExpectedAnswer : sub.PromptText))
                 : item.SampleAnswer;
 
-            if (string.IsNullOrWhiteSpace(effectiveSampleAnswer) || effectiveSampleAnswer.Trim().Length < 50)
+            if (string.IsNullOrWhiteSpace(effectiveSampleAnswer))
             {
                 return Result<BuiltInlineQuestions>.Failure(
-                    "UNPROCESSABLE: Câu trả lời mẫu (Model Answer) của câu hỏi tạo tay bắt buộc phải cung cấp và từ 50 ký tự trở lên.");
+                    "UNPROCESSABLE: Câu trả lời mẫu (Model Answer) của câu hỏi tạo tay không được để trống.");
             }
 
             var normalizedDifficulty = string.IsNullOrWhiteSpace(item.Difficulty)

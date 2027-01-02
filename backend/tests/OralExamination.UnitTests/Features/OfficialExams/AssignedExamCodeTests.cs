@@ -27,7 +27,7 @@ public sealed class AssignedExamCodeTests
         await using var context = CreateContext();
         var officer = new User { Email = "officer@code.test", FullName = "Officer", Role = UserRole.ExaminationOfficer, IsActive = true };
         var student = new User { Email = "student@code.test", FullName = "Student", StudentCode = "SE180001", Role = UserRole.Student, IsActive = true };
-        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31) };
+        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)) };
         var course = new Course { Code = "PRN231", Name = "Programming", Semester = semester };
         var structure = new ExamStructure { Course = course, Name = "Official", TotalQuestions = 1, CreatedBy = officer.Id };
         var session = new OfficialExamSession { Course = course, Semester = semester, ExamStructure = structure, Title = "Final", ExamAttemptType = OfficialExamAttemptType.FinalExam, ExamDate = new DateOnly(2026, 12, 12) };
@@ -103,7 +103,7 @@ public sealed class AssignedExamCodeTests
     {
         await using var context = CreateContext();
         var officer = new User { Email = "officer@auto-code.test", FullName = "Officer", Role = UserRole.ExaminationOfficer, IsActive = true };
-        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31) };
+        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)) };
         var course = new Course { Code = "PRN231", Name = "Programming", Semester = semester };
         var session = new OfficialExamSession { Course = course, Semester = semester, Title = "Final", ExamDate = new DateOnly(2026, 12, 12) };
         var shift = new RealExamSessionShift { Session = session, ShiftName = "Ca 1", RoomLab = "Lab 1", MaxSeats = 24, StartTime = DateTime.UtcNow.AddDays(1), EndTime = DateTime.UtcNow.AddDays(1).AddHours(2) };
@@ -143,7 +143,7 @@ public sealed class AssignedExamCodeTests
         await using var context = CreateContext();
         var officer = new User { Email = "officer@import-code.test", FullName = "Officer", Role = UserRole.ExaminationOfficer, IsActive = true };
         var student = new User { Email = "student@import-code.test", FullName = "Student", StudentCode = "SE180010", Role = UserRole.Student, IsActive = true };
-        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31) };
+        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)) };
         var course = new Course { Code = "PRN231", Name = "Programming", Semester = semester };
         var structure = new ExamStructure { Course = course, Name = "Official", TotalQuestions = 1, CreatedBy = officer.Id };
         var session = new OfficialExamSession { Course = course, Semester = semester, ExamStructure = structure, Title = "Final", ExamDate = new DateOnly(2026, 12, 12) };
@@ -174,7 +174,7 @@ public sealed class AssignedExamCodeTests
         await using var context = CreateContext();
         var officer = new User { Email = "officer@transfer-code.test", FullName = "Officer", Role = UserRole.ExaminationOfficer, IsActive = true };
         var student = new User { Email = "student@transfer-code.test", FullName = "Student", StudentCode = "SE180020", Role = UserRole.Student, IsActive = true };
-        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31) };
+        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)) };
         var course = new Course { Code = "PRN231", Name = "Programming", Semester = semester };
         var structure = new ExamStructure { Course = course, Name = "Official", TotalQuestions = 1, CreatedBy = officer.Id };
         var session = new OfficialExamSession { Course = course, Semester = semester, ExamStructure = structure, Title = "Final", ExamDate = new DateOnly(2026, 12, 12) };

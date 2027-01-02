@@ -121,7 +121,8 @@ public sealed class GetInClassShiftSubmissionsQueryHandler(
                     qInfo.QuestionTypeId,
                     qInfo.QuestionTypeCode,
                     qInfo.QuestionTypeName,
-                    qInfo.ArchetypeCode
+                    qInfo.ArchetypeCode,
+            s.ClozeAudio != null
                 );
             })
             .ToList();

@@ -28,7 +28,6 @@ vi.mock('@/services/mockExam.service', () => ({
     resumeSession: vi.fn(),
     submitAnswer: vi.fn(),
     submitSession: vi.fn(),
-    pauseSession: vi.fn(),
     getHistoryDetail: vi.fn(),
   },
   getMockExamErrorDetail: (error: unknown, fallback: string) =>
@@ -139,7 +138,6 @@ function renderMockExam() {
     answers: [],
     activeFollowUp: null,
   })
-  vi.mocked(mockExamService.pauseSession).mockResolvedValue(1700)
   vi.mocked(mockExamService.submitAnswer).mockImplementation(async (_sessionId, req) => ({
     answerId: 'ans-mock-1',
     questionId: req.questionId,
@@ -241,7 +239,7 @@ describe('MockExamSessionPage UX hardening (M3)', () => {
     editable.remove()
   })
 
-  it('surfaces chunk failure warning without poisoning answerError so leaveRoom still calls pauseSession', async () => {
+  it('keeps leave available after a chunk warning without stopping the clock', async () => {
     const warnSpy = vi.spyOn(toast, 'warning').mockImplementation(() => '')
     vi.mocked(transcribeSpeech)
       .mockRejectedValueOnce({ status: 502, detail: 'Bad Gateway' })
@@ -270,18 +268,17 @@ describe('MockExamSessionPage UX hardening (M3)', () => {
     ).toBeInTheDocument()
     expect(warnSpy).not.toHaveBeenCalled()
 
-    // Leaving room must still pauseSession (answerError was NOT polluted)
     fireEvent.click(screen.getByRole('button', { name: /Rời phòng thi/i }))
-    expect(await screen.findByText(/Thời gian làm bài sẽ được tạm dừng/i)).toBeInTheDocument()
-    const leaveDialog = screen.getByRole('alertdialog', { name: /Rời phòng thi\?/i })
+    expect(await screen.findByText(/Thời gian làm bài vẫn tiếp tục chạy/i)).toBeInTheDocument()
+    const leaveDialog = screen.getByRole('dialog', { name: /Rời phòng thi\?/i })
     expect(leaveDialog.parentElement?.parentElement).toBe(document.body)
-    expect(leaveDialog.parentElement).toHaveClass('z-[200]')
+    expect(leaveDialog).toHaveAttribute('aria-modal', 'true')
+    expect(leaveDialog.parentElement).toHaveClass('z-[60]')
     expect(screen.getByRole('button', { name: /^Tiếp tục thi$/i })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /^Tạm dừng & Rời phòng$/i }))
+    const confirmLeave = screen.getByRole('button', { name: /^Rời phòng$/i })
+    await waitFor(() => expect(confirmLeave).toBeEnabled())
+    fireEvent.click(confirmLeave)
 
-    await waitFor(() => {
-      expect(mockExamService.pauseSession).toHaveBeenCalledWith('mock-sess-1')
-    })
     expect(await screen.findByText(/Phòng chờ thi thử/i)).toBeInTheDocument()
   })
 
@@ -391,8 +388,8 @@ describe('MockExamSessionPage UX hardening (M3)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Dừng ghi âm/i }))
 
     expect(
-      await screen.findByText(/Thời gian hiệu đính: còn \d+s \(tối đa 90s\)/i),
-    ).toBeInTheDocument()
+      await screen.findByRole('progressbar', { name: 'Thời gian chỉnh sửa' }),
+    ).toHaveAttribute('aria-valuemax', '90')
 
     fireEvent.click(screen.getByRole('button', { name: /^Câu hỏi phụ$/i }))
     expect(await screen.findByText('Câu hỏi phụ 1/3')).toBeInTheDocument()
@@ -526,10 +523,8 @@ describe('MockExamSessionPage UX hardening (M3)', () => {
     await screen.findByText(/Giải thích kỹ thuật Boundary Value Analysis/i)
     expect(mockRecorderState.preserveFullTurnAudio).toBe(true)
 
-    // Trên câu 1 (chưa ở câu cuối): nút Nộp bài phải mang kiểu phụ (nền trắng, không tô màu chính)
     const submitBeforeAnswer = screen.getByRole('button', { name: /^Nộp bài$/i })
-    expect(submitBeforeAnswer).toHaveClass('bg-white')
-    expect(submitBeforeAnswer).not.toHaveClass('bg-[#1C4D8D]')
+    expect(submitBeforeAnswer).toHaveClass('bg-[#1C4D8D]')
 
     fireEvent.click(screen.getByRole('button', { name: /Bắt đầu ghi âm/i }))
     await waitFor(() => expect(mockRecorderState.startRecording).toHaveBeenCalledTimes(1))
@@ -556,7 +551,7 @@ describe('MockExamSessionPage UX hardening (M3)', () => {
     )) as HTMLTextAreaElement
     expect(textarea.value).toBe('Boundary Value kiểm tra giá trị tại cận trên, cận dưới.')
     expect(textarea).toHaveAttribute('rows', '4')
-    expect(textarea).toHaveClass('min-h-[112px]', 'resize-y', 'text-[15px]', 'leading-7')
+    expect(textarea).toHaveClass('min-h-[112px]', 'resize-y', 'text-base', 'leading-7')
 
     // Segment tail đi qua transcribeSpeech, còn toàn bộ fullTurnBlob gửi lên submitAnswer
     expect(vi.mocked(transcribeSpeech).mock.calls[1]?.[0]).toBe(tailBlob)
@@ -574,12 +569,10 @@ describe('MockExamSessionPage UX hardening (M3)', () => {
     const labelEl = screen.getByText(/^Câu trả lời chính$/i)
     expect(reRecordBtn.parentElement).toBe(labelEl.parentElement)
 
-    // Trên câu 1 đã trả lời: "Câu tiếp" là nút chính nổi bật, "Nộp bài" vẫn là nút phụ
     const nextBtn = screen.getByRole('button', { name: /^Câu tiếp$/i })
-    expect(nextBtn).toHaveClass('bg-[#1C4D8D]')
-    expect(screen.getByRole('button', { name: /^Nộp bài$/i })).toHaveClass('bg-white')
+    expect(nextBtn).toHaveClass('bg-white')
+    expect(screen.getByRole('button', { name: /^Nộp bài$/i })).toHaveClass('bg-[#1C4D8D]')
 
-    // Chuyển sang câu cuối (Câu 2 — Bloom "Apply" -> "Vận dụng"): "Nộp bài" chuyển thành nút chính nổi bật
     fireEvent.click(nextBtn)
     expect(await screen.findByText(/Vận dụng · Trung bình/i)).toBeInTheDocument()
     const submitOnLastQuestion = screen.getByRole('button', { name: /^Nộp bài$/i })
@@ -587,22 +580,14 @@ describe('MockExamSessionPage UX hardening (M3)', () => {
     expect(submitOnLastQuestion).toHaveClass('text-white')
   })
 
-  it('exits cleanly to /mock-exam and clears local storage when pauseSession returns 409 or 410', async () => {
-    const warnSpy = vi.spyOn(toast, 'warning').mockImplementation(() => '')
+  it('warns that leaving does not stop the clock and allows cancellation', async () => {
     renderMockExam()
     await screen.findByText(/Giải thích kỹ thuật Boundary Value Analysis/i)
 
-    vi.mocked(mockExamService.pauseSession).mockRejectedValueOnce({
-      status: 410,
-      detail: 'Phiên thi thử đã hết hạn trên máy chủ.',
-    })
-
     fireEvent.click(screen.getByRole('button', { name: /Rời phòng thi/i }))
-    expect(await screen.findByText(/Thời gian làm bài sẽ được tạm dừng/i)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /^Tạm dừng & Rời phòng$/i }))
-
-    expect(await screen.findByText(/Phòng chờ thi thử/i)).toBeInTheDocument()
-    expect(warnSpy).toHaveBeenCalledTimes(1)
+    expect(await screen.findByText(/Thời gian làm bài vẫn tiếp tục chạy/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^Tiếp tục thi$/i }))
+    expect(screen.queryByRole('dialog', { name: /Rời phòng thi/ })).toBeNull()
   })
 
   it('preserves queuedFollowUp and answerError when skipping follow-up fails transcript revision check', async () => {
@@ -671,8 +656,7 @@ describe('MockExamSessionPage UX hardening (M3)', () => {
     expect(screen.getByText(/Giải thích kỹ thuật Boundary Value Analysis/i)).toBeInTheDocument()
   })
 
-  it('[P1-30 & P1-32 FE] keeps student in active exam on 409 pause quota exhaustion and preserves previous transcript when re-recording STT fails', async () => {
-    const warnSpy = vi.spyOn(toast, 'warning').mockImplementation(() => '')
+  it('preserves previous transcript when re-recording STT fails', async () => {
     const base = buildSession()
     const activeSession: StoredMockExamSession = {
       ...base,
@@ -693,10 +677,6 @@ describe('MockExamSessionPage UX hardening (M3)', () => {
       ...activeSession,
       activeFollowUp: null,
     })
-    vi.mocked(mockExamService.pauseSession).mockRejectedValueOnce({
-      status: 409,
-      detail: 'Bạn đã dùng hết giới hạn tạm dừng 15 phút cho ca thi này.',
-    })
 
     const router = createMemoryRouter(
       [
@@ -712,14 +692,6 @@ describe('MockExamSessionPage UX hardening (M3)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Câu 1/i }))
     await screen.findByDisplayValue('Transcript gốc cần được giữ nguyên nếu ghi âm lại lỗi.')
 
-    // Trigger leaveRoom -> 409 pause quota exhausted -> stay in active exam with toast
-    fireEvent.click(screen.getByRole('button', { name: /Rời phòng thi/i }))
-    const confirmLeave = screen.queryByRole('button', { name: /^Tạm dừng & Rời phòng$/i })
-    if (confirmLeave) fireEvent.click(confirmLeave)
-
-    await waitFor(() => {
-      expect(warnSpy).toHaveBeenCalledWith(expect.stringMatching(/15 phút/i))
-    })
     expect(screen.queryByText('Phòng chờ thi thử')).not.toBeInTheDocument()
     expect(
       screen.getByDisplayValue('Transcript gốc cần được giữ nguyên nếu ghi âm lại lỗi.'),
@@ -738,10 +710,9 @@ describe('MockExamSessionPage UX hardening (M3)', () => {
     expect(
       screen.getByDisplayValue('Transcript gốc cần được giữ nguyên nếu ghi âm lại lỗi.'),
     ).toBeInTheDocument()
-    warnSpy.mockRestore()
   })
 
-  it('[P1-32 FE] opens Scorecard via getHistoryDetail when /submit returns 409 already submitted', async () => {
+  it('[P1-32 FE] returns to the lobby after verifying via getHistoryDetail when /submit returns 409 already submitted', async () => {
     const base = buildSession()
     saveMockExamSession(base)
     vi.mocked(mockExamService.resumeSession).mockResolvedValue({
@@ -785,7 +756,8 @@ describe('MockExamSessionPage UX hardening (M3)', () => {
     await waitFor(() => {
       expect(mockExamService.getHistoryDetail).toHaveBeenCalledWith(base.sessionId)
     })
-    expect(await screen.findByText(/8\.5/)).toBeInTheDocument()
+    expect(await screen.findByText('Phòng chờ thi thử')).toBeInTheDocument()
+    expect(screen.queryByText(/8\.5/)).toBeNull()
   })
 
   it('[P0-14 & P1-32 FE] auto-submits after inHoldChain releases when timeout occurs mid-STT and resyncs countdown via wall-clock Date.now on visibilitychange', async () => {
@@ -872,7 +844,7 @@ describe('MockExamSessionPage UX hardening (M3)', () => {
     await waitFor(() => {
       expect(mockExamService.submitSession).toHaveBeenCalledWith(shortSession.sessionId)
     })
-    expect(await screen.findByText(/9\.0/)).toBeInTheDocument()
+    expect(await screen.findByText('Phòng chờ thi thử')).toBeInTheDocument()
     dateNowSpy.mockRestore()
   })
 })

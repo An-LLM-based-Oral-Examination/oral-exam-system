@@ -50,6 +50,7 @@ internal static class InClassQuestionDtoLoader
 
         var rawQuestions = await context.PracticeQuestions
             .AsNoTracking()
+            .Include(q => q.Course)
             .Include(q => q.QuestionType)
             .Include(q => q.Items)
             .AsSplitQuery()
@@ -66,7 +67,7 @@ internal static class InClassQuestionDtoLoader
                 cancellationToken);
 
             var studentItems = q.Items is { Count: > 0 }
-                ? PracticeQuestionDtoHelper.BuildStudentItems(q.Items)
+                ? OralExamination.Application.Common.WebCloze.Mask(q.QuestionType?.ArchetypeCode, PracticeQuestionDtoHelper.BuildStudentItems(q.Items))
                 : null;
 
             map[q.Id] = new InClassAssignedQuestionDto(
@@ -83,7 +84,9 @@ internal static class InClassQuestionDtoLoader
                 q.QuestionType?.ArchetypeCode ?? (q.QuestionTypeId.HasValue ? QuestionArchetype.OralStandard : null),
                 audioPreviewUrl,
                 q.AuthoringConfigJson,
-                studentItems);
+                studentItems,
+                ExamInputMode: q.Course?.ExamInputMode,
+                TranscriptBufferSeconds: q.Course?.TranscriptBufferSeconds);
         }
 
         return map;

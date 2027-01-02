@@ -153,7 +153,7 @@ public class GeminiQuestionGenerationContractTests
     [InlineData("wrong-count")]
     [InlineData("wrong-distribution")]
     [InlineData("missing-keypoints")]
-    [InlineData("short-answer")]
+    [InlineData("blank-answer")]
     [InlineData("missing-title")]
     [InlineData("missing-criterion-description")]
     [InlineData("unsupported-score-precision")]
@@ -174,7 +174,7 @@ public class GeminiQuestionGenerationContractTests
             case "wrong-count": batch.Add(q.DeepClone()); break;
             case "wrong-distribution": q["difficulty"] = "hard"; break;
             case "missing-keypoints": q.Remove("keyPoints"); break;
-            case "short-answer": q["modelAnswer"] = "Too short"; break;
+            case "blank-answer": q["modelAnswer"] = "  "; break;
             case "missing-title": q.Remove("title"); break;
             case "missing-criterion-description": q["rubric"]!["criteria"]![0]!.AsObject().Remove("description"); break;
             case "unsupported-score-precision":

@@ -1,3 +1,4 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { RecoveryCause } from './RecoveryCause'
 import { recoveryCauseLabel, signals } from './recoveryCauseLabels'
 import { formatViClock, formatViDateTime } from '@/lib/formatViDateTime'
@@ -96,16 +97,16 @@ function RecordingHistory({ shiftId, ticketId }: { shiftId: string; ticketId: st
         >
           <ChevronRight aria-hidden="true" className={open ? 'mr-1 inline size-4 rotate-90' : 'mr-1 inline size-4'} />Lịch sử ghi âm
         </button>
-        {open && (failed || history) && (
+        {open && !failed && history && (
           <button type="button" className="cursor-pointer text-blue-800 underline" onClick={load}>
-            {failed ? 'Thử lại' : 'Cập nhật lịch sử'}
+            Cập nhật lịch sử
           </button>
         )}
       </div>
       {open && (
         <div className="exam-enter mt-1 rounded-md bg-slate-50 px-2 py-1">
           {failed ? (
-            <p role="alert">Không tải được lịch sử ghi âm.</p>
+            <ErrorState compact title="Không tải được lịch sử ghi âm." onRetry={load} />
           ) : !history ? (
             <p role="status">Đang tải lịch sử…</p>
           ) : !history.length ? (
@@ -432,7 +433,10 @@ function Incident({
         />
       )}
       {item.status === 'DENIED' && <p>Vé đã khóa. Sinh viên không thể vào lại.</p>}
-      {interrupted && item.status === 'RESUMED' && item.compensationSeconds != null && (
+      {interrupted && item.status === 'RESUMED' && item.recoveryMode === 'FREEZE' && (
+        <p className="text-xs text-slate-600">Đã đóng băng giờ từ {formatTime(item.detectedAt)} trong giới hạn ca thi.</p>
+      )}
+      {interrupted && item.status === 'RESUMED' && !item.recoveryMode && item.compensationSeconds != null && (
         <p>
           Đã khôi phục {Math.floor(item.compensationSeconds / 60)} phút{' '}
           {item.compensationSeconds % 60} giây

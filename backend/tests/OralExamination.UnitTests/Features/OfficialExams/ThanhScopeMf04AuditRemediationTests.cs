@@ -414,7 +414,7 @@ public sealed class ThanhScopeMf04AuditRemediationTests
         var examiner = new User { Id = Guid.NewGuid(), Email = "ex.p11@fpt.edu.vn", FullName = "Examiner", Role = UserRole.Lecturer, IsActive = true };
         var student1 = new User { Id = Guid.NewGuid(), Email = "sv1.p11@fpt.edu.vn", FullName = "SV1", StudentCode = "SE190111", Role = UserRole.Student, IsActive = true };
         var student2 = new User { Id = Guid.NewGuid(), Email = "sv2.p11@fpt.edu.vn", FullName = "SV2", StudentCode = "SE190112", Role = UserRole.Student, IsActive = true };
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "FA26", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "FA26", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), SemesterId = semester.Id, Code = "ENT303", Name = "ENT303", Credits = 3, IsActive = true };
         var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = officer.Id, Name = "BP", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 30 };
         var set1 = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "ENT-01", Status = ExamSetStatus.Official, IsActive = true };

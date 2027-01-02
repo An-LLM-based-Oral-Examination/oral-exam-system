@@ -15,6 +15,8 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
     const lecturer = makeUser('Instructor')
     const proctor = makeUser('Proctor')
 
+    // Keep the browser, shift and preparation deadline inside the shared FA26 semester.
+    await page.clock.setFixedTime(new Date('2026-10-15T03:00:00Z'))
     await authSession.seedSession('ExaminationOfficer')
     await apiMocks.mockJson('GET', '/api/v1/official-exams/sessions', 200, [
       {
@@ -26,7 +28,7 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
         examAttemptType: 'FE',
         examStructureId: E2E_IDS.examStructure,
         title: 'PRN231 · Fall 2026 · FE',
-        examDate: '2099-11-20',
+        examDate: '2026-11-20',
         hasFollowUp: false,
         maxFollowUpQuestions: 2,
         examInputMode: 'VoiceWithTranscriptEdit',
@@ -40,8 +42,8 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
         sessionId,
         shiftName: 'Ca 1 · P101',
         roomLab: 'P101',
-        startTime: '2099-11-20T01:00:00.000Z',
-        endTime: '2099-11-20T03:00:00.000Z',
+        startTime: '2026-11-20T01:00:00.000Z',
+        endTime: '2026-11-20T03:00:00.000Z',
         maxSeats: 24,
         assignedTicketsCount: 0,
         status: 'scheduled',
@@ -147,7 +149,7 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
         id: makeUuid('0f04', 99),
         sessionId,
         requiredSetCount: 4,
-        deadline: '2099-11-18T10:00:00.000Z',
+        deadline: '2026-11-18T10:00:00.000Z',
       },
     )
 
@@ -155,7 +157,9 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
     await expect(page.getByText(/PRN231 · Fall 2026 · FE/)).toBeVisible()
 
     await page.getByRole('tab', { name: /Yêu cầu & Nhận đề/ }).click()
-    await page.getByRole('button', { name: /Yêu cầu chuẩn bị đề/ }).click()
+    const requestPreparation = page.getByRole('button', { name: /Yêu cầu chuẩn bị đề/ })
+    await expect(requestPreparation).toBeEnabled()
+    await requestPreparation.click()
     const prepDialog = page.getByRole('dialog')
     await expect(prepDialog).toBeVisible()
 
@@ -163,7 +167,7 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
     await expect(setCountInput).toHaveValue('24')
 
     await setCountInput.fill('4')
-    await prepDialog.getByLabel(/Hạn bàn giao bộ đề/).fill('2099-11-18T17:00')
+    await prepDialog.getByLabel(/Hạn bàn giao bộ đề/).fill('2026-11-18T17:00')
     await prepDialog.getByLabel(/Ghi chú cho Trưởng Bộ môn/).fill('Chuẩn bị 4 bộ đề thi FE.')
     await prepDialog.getByRole('button', { name: /Gửi yêu cầu cho Trưởng BM/ }).click()
 

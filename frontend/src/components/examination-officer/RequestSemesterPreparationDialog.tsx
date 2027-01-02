@@ -23,6 +23,7 @@ import { userMessage } from '@/lib/userMessage'
 import {
   computeDefaultRequiredExamSets,
   formatPreparationStatusLabel,
+  isSemesterOpenForSetup,
   resolveDefaultExamDate,
   STANDARD_STUDENTS_PER_ROOM,
 } from './eoFormatters'
@@ -59,15 +60,45 @@ function defaultDeadlineLocal(): string {
 
 export function RequestSemesterPreparationDialog(props: RequestSemesterPreparationDialogProps) {
   const sortedSemesters = useMemo(
-    () => sortSemestersNewestFirst(props.semesters),
+    () =>
+      sortSemestersNewestFirst(
+        props.semesters.filter((semester) => isSemesterOpenForSetup(semester)),
+      ),
     [props.semesters],
   )
   if (!props.open) return null
+  if (sortedSemesters.length === 0) {
+    return (
+      <FormDialog
+        open
+        align="center"
+        size="md"
+        variant="calm"
+        icon={FileCheck2}
+        eyebrow="CHUẨN BỊ ĐỀ THI"
+        title="Không có học kỳ đang mở"
+        onClose={props.onClose}
+        footer={
+          <DialogFooter variant="calm">
+            <button type="button" className={eoUi.btnOutline} onClick={props.onClose}>
+              Đóng
+            </button>
+          </DialogFooter>
+        }
+      >
+        <EmptyState
+          compact
+          icon={FileCheck2}
+          title="Chưa thể gửi yêu cầu chuẩn bị đề"
+          description="Chỉ có thể gửi yêu cầu cho học kỳ đang hoạt động và chưa qua ngày kết thúc."
+        />
+      </FormDialog>
+    )
+  }
   const initialSemesterId =
-    props.defaultSemesterId ||
+    sortedSemesters.find((semester) => semester.id === props.defaultSemesterId)?.id ||
     pickCurrentSemester(sortedSemesters)?.id ||
-    sortedSemesters[0]?.id ||
-    ''
+    sortedSemesters[0].id
   return (
     <RequestSemesterPreparationContent
       key={initialSemesterId}

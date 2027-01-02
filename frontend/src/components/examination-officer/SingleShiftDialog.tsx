@@ -1,9 +1,11 @@
+import { toast } from '@/components/common/toastStore'
 import {
   computeDefaultRequiredExamSets,
   buildShiftRoomRecommendation,
   formatAttemptTypeLabel,
   formatEoDate,
   formatPreparationStatusLabel,
+  isSemesterOpenForSetup,
   MAX_MANUAL_CANDIDATES,
   MIN_REQUIRED_EXAM_SETS,
   parseManualStudentCodes,
@@ -67,6 +69,7 @@ import {
   DEFAULT_SUGGESTED_SHIFT_GAP_MINUTES,
   findShiftGapConflicts,
   formatShiftTimeSummaryVi,
+  getBlueprintDurationError,
   getDefaultShiftWindow,
   isShiftWindowInsideSemester,
   mergeBusyScheduleSources,
@@ -464,7 +467,10 @@ function CreateShiftWizardContent({
     manuallyEditedRoomStaffRef.current.clear()
   }, [candidateContextKey])
 
-  const sortedSemesters = useMemo(() => sortSemestersNewestFirst(semesters), [semesters])
+  const openSemesters = useMemo(
+    () => sortSemestersNewestFirst(semesters.filter((semester) => isSemesterOpenForSetup(semester))),
+    [semesters],
+  )
   const mergedBusyShifts = useMemo(
     () => mergeBusyScheduleSources(existingShifts, busySchedules),
     [busySchedules, existingShifts],
@@ -900,9 +906,11 @@ function CreateShiftWizardContent({
           : `Còn ${remainingEmptySlots} vị trí chưa đủ nhân sự khả dụng không trùng nhau — bạn có thể chọn thủ công.`,
       )
     } else if (filledSlots > 0) {
-      setAutoFillNotice('Đã tự điền đầy đủ Giám thị và Giám khảo không trùng nhau cho ca hiện tại.')
+      setAutoFillNotice('')
+      toast.success('Đã tự điền đầy đủ Giám thị và Giám khảo không trùng nhau cho ca hiện tại.')
     } else {
-      setAutoFillNotice('Tất cả các phòng trong ca hiện tại đã có Giám thị và Giám khảo.')
+      setAutoFillNotice('')
+      toast.info('Tất cả các phòng trong ca hiện tại đã có Giám thị và Giám khảo.')
     }
   }
 
@@ -1345,6 +1353,10 @@ function CreateShiftWizardContent({
     selectedEligibleCourse?.activeExamStructureDurationMinutes,
     shiftForm.examAttemptType,
   ])
+  const requiredBlueprintDurationMinutes =
+    existingPreparation?.examStructureId || matchingAttemptSession?.examStructureId || handedOverSetCount > 0
+      ? activeBlueprintDurationMinutes
+      : null
 
   const goFromStep2ToStep3 = () => {
     setStepError('')
@@ -1371,6 +1383,16 @@ function CreateShiftWizardContent({
         setStepError(
           `${prefix}Độ dài ca thi (${shiftDurationMinutes} phút) phải tối thiểu 45 phút.`,
         )
+        return
+      }
+      const blueprintDurationError = getBlueprintDurationError(
+        group.startTime,
+        group.endTime,
+        requiredBlueprintDurationMinutes,
+      )
+      if (blueprintDurationError) {
+        onChangeField('activeShiftId', group.id)
+        setStepError(`${prefix}${blueprintDurationError}`)
         return
       }
       if (selectedSemester) {
@@ -1912,8 +1934,11 @@ function CreateShiftWizardContent({
                   label="Học kỳ *"
                   value={shiftForm.semesterId}
                   options={[
-                    { value: '', label: 'Chọn học kỳ đang học' },
-                    ...sortedSemesters.map((semester) => ({
+                    {
+                      value: '',
+                      label: openSemesters.length > 0 ? 'Chọn học kỳ đang mở' : 'Không có học kỳ đang mở',
+                    },
+                    ...openSemesters.map((semester) => ({
                       value: semester.id,
                       label: `${semester.name || semester.code} · ${semester.code}`,
                     })),
@@ -1924,7 +1949,7 @@ function CreateShiftWizardContent({
                   matchTriggerWidth
                   followTrigger
                   wrapOptions
-                  disabled={isLoading}
+                  disabled={isLoading || openSemesters.length === 0}
                 />
               </label>
 
@@ -2610,6 +2635,7 @@ function CreateShiftWizardContent({
                 mode="create"
                 minDurationMinutes={45}
                 recommendedDurationMinutes={activeBlueprintDurationMinutes}
+                requiredDurationMinutes={requiredBlueprintDurationMinutes}
                 semesterBounds={
                   selectedSemester
                     ? {

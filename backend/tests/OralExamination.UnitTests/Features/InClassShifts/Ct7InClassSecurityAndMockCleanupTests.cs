@@ -34,7 +34,6 @@ using OralExamination.Application.Features.InClassShifts.Queries.GetInClassShift
 using OralExamination.Application.Features.InClassShifts.Queries.GetInClassShiftCurrentPassword;
 using OralExamination.Application.Features.InClassShifts.Queries.GetInClassShiftSecurityAlerts;
 using OralExamination.Application.Features.InClassShifts.Queries.GetNextInClassFollowUp;
-using OralExamination.Application.Features.MockExams.Commands;
 using OralExamination.Application.Features.MockExams.Commands.StartMockExam;
 using OralExamination.Application.Features.MockExams.Commands.SubmitMockExamAnswer;
 using OralExamination.Application.Features.MockExams.Commands.SubmitMockExamSession;
@@ -812,8 +811,8 @@ public sealed class Ct7InClassSecurityAndMockCleanupTests
         }
     }
 
-    [Fact(DisplayName = "CT-7.6B: MockExamsController ánh xạ QUOTA_EXCEEDED sang 429 kèm errorCode=QUOTA_EXCEEDED và chặn SubmitMockExamAnswer (SESSION_EXPIRED) khi ExpiresAt vượt trần StartedAt + BaseDuration + 15p")]
-    public async Task MockExams_Quota429AndPauseCeiling15Minutes_BlocksInflatedExpiresAtEvenWhenUnpaused()
+    [Fact]
+    public async Task MockExams_Quota429AndDeadline_BlockInflatedExpiresAt()
     {
         var studentId = Guid.NewGuid();
         var courseId = Guid.NewGuid();
@@ -832,8 +831,6 @@ public sealed class Ct7InClassSecurityAndMockCleanupTests
         quotaObj.StatusCode.Should().Be(StatusCodes.Status429TooManyRequests);
         quotaObj.Value.Should().BeAssignableTo<ProblemDetails>().Which.Extensions["errorCode"].Should().Be("QUOTA_EXCEEDED");
 
-        // 2. Kiểm chứng kẹp trần tổng thời gian pause 15 phút (StartedAt + BaseDuration 30p + 15p = StartedAt + 45p)
-        // ngay cả khi PausedAt == null nhưng ExpiresAt đã bị phình quá trần (StartedAt + 70p > now, trong khi StartedAt + 45p + 10s grace < now)
         using var context = CreateDbContext();
         var now = DateTime.UtcNow;
         var startedAt = now.AddMinutes(-46); // Đã trôi qua 46 phút > (30 + 15) phút + 10s grace
@@ -881,7 +878,7 @@ public sealed class Ct7InClassSecurityAndMockCleanupTests
         await context.SaveChangesAsync();
 
         var clampedExpiry = MockExamClockHelper.ResolveEffectiveExpirationUtc(session, now, baseDurationMinutes: 30);
-        clampedExpiry.Should().Be(startedAt.AddMinutes(30 + MockExamClockHelper.MaxPauseExtensionMinutes));
+        clampedExpiry.Should().Be(startedAt.AddMinutes(30));
 
         var sttMock = new Mock<ISpeechToTextService>();
         var answerHandler = new SubmitMockExamAnswerCommandHandler(context, sttMock.Object);
@@ -919,68 +916,9 @@ public sealed class Ct7InClassSecurityAndMockCleanupTests
         goneObj.Value.Should().BeAssignableTo<ProblemDetails>().Which.Extensions["errorCode"].Should().Be("SESSION_EXPIRED");
     }
 
-    [Fact(DisplayName = "CT-7.7 (M3 T3): PauseSession vượt trần 15p trả 409 PAUSE_CAP_EXCEEDED, EnterShift sai OTP trả 401 INVALID_OTP tiếng Việt sạch, và body deviceId hoạt động khi thiếu header X-Device-Id")]
-    public async Task PauseCap409_InvalidOtp401_AndBodyDeviceIdWithoutHeader_WorkCleanly()
+    [Fact]
+    public async Task InvalidOtp401_AndBodyDeviceIdWithoutHeader_WorkCleanly()
     {
-        // 1. MockExamsController.PauseSession khi đã dùng hết trần cộng bù tạm dừng -> HTTP 409 + Extensions["errorCode"] == "PAUSE_CAP_EXCEEDED"
-        using var mockDb = CreateDbContext();
-        var studentId = Guid.NewGuid();
-        var courseId = Guid.NewGuid();
-        var now = DateTime.UtcNow;
-        var startedAt = now.AddMinutes(-20);
-        var maxAllowedExpiresAt = startedAt.AddMinutes(30 + MockExamClockHelper.MaxPauseExtensionMinutes);
-
-        mockDb.Courses.Add(new Course
-        {
-            Id = courseId,
-            Code = "PRN231",
-            Name = ".NET 8",
-            MockExamDurationMinutes = 30,
-            IsActive = true
-        });
-        mockDb.ExamStructures.Add(new ExamStructure
-        {
-            Id = Guid.NewGuid(),
-            CourseId = courseId,
-            CreatedBy = studentId,
-            Name = "Mock 30m",
-            TotalQuestions = 1,
-            DurationMinutes = 30,
-            IsActive = true
-        });
-        var mockSession = new MockExamSession
-        {
-            Id = Guid.NewGuid(),
-            StudentId = studentId,
-            CourseId = courseId,
-            HasFollowUp = false,
-            StartedAt = startedAt,
-            ExpiresAt = maxAllowedExpiresAt,
-            PausedAt = null,
-            Status = "in_progress"
-        };
-        mockDb.MockExamSessions.Add(mockSession);
-        await mockDb.SaveChangesAsync();
-
-        var pauseHandler = new PauseMockExamSessionCommandHandler(mockDb);
-        var pauseSenderMock = new Mock<ISender>();
-        pauseSenderMock.Setup(s => s.Send(It.IsAny<PauseMockExamSessionCommand>(), It.IsAny<CancellationToken>()))
-            .Returns<PauseMockExamSessionCommand, CancellationToken>((cmd, ct) => pauseHandler.Handle(cmd, ct));
-
-        var mockController = new MockExamsController(pauseSenderMock.Object)
-        {
-            ControllerContext = CreateHttpContext(studentId, "student")
-        };
-
-        var pauseRes = await mockController.PauseSession(mockSession.Id, CancellationToken.None);
-        var pauseConflict = pauseRes.Should().BeOfType<ConflictObjectResult>().Subject;
-        pauseConflict.StatusCode.Should().Be(StatusCodes.Status409Conflict);
-        var pauseProblem = pauseConflict.Value.Should().BeAssignableTo<ProblemDetails>().Subject;
-        pauseProblem.Extensions.Should().ContainKey("errorCode");
-        pauseProblem.Extensions["errorCode"].Should().Be("PAUSE_CAP_EXCEEDED");
-        pauseProblem.Detail.Should().NotContain("CONFLICT:");
-        pauseProblem.Detail.Should().NotContain("PAUSE_CAP_EXCEEDED:");
-
         // 2. InClassShiftsController.EnterShift sai OTP -> 401 + Extensions["errorCode"] == "INVALID_OTP" + Detail tiếng Việt sạch
         using var shiftDb = CreateDbContext();
         var (_, _, _, _, student1, _, _, _, _, shift) = await SeedActiveInClassShiftAsync(shiftDb);

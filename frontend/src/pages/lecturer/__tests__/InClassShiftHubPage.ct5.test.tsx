@@ -151,16 +151,10 @@ describe('InClassShiftHubPage CT-5 QUESTION_TYPES & Question Basket', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: /Tiếp tục/i }))
 
-    const typeRadio = await screen.findByRole('radio', { name: /Theo Loại câu hỏi \(Part 1–2–3\)/i })
-    expect(typeRadio).toBeChecked()
-
-    // Phân bổ 1 câu Part 1 + 1 câu Part 3
-    fireEvent.change(screen.getByLabelText('Số câu Part 1: Reading & Cloze'), {
-      target: { value: '1' },
-    })
-    fireEvent.change(screen.getByLabelText('Số câu Part 3: Writing'), {
-      target: { value: '1' },
-    })
+    expect(await screen.findByLabelText('Loại bài 1 phần 1')).toHaveValue('qt-cloze')
+    fireEvent.change(screen.getByLabelText('Số phút phần 1'), { target: { value: '15' } })
+    fireEvent.click(screen.getByRole('button', { name: /Thêm phần/i }))
+    fireEvent.change(screen.getByLabelText('Loại bài 1 phần 2'), { target: { value: 'qt-writing' } })
 
     // Câu hỏi phụ tự động tắt & vô hiệu hóa vì Part 1 / Part 3 không hỗ trợ
     const followUpSwitch = screen.getByRole('switch', { name: 'Câu hỏi phụ' })
@@ -191,6 +185,10 @@ describe('InClassShiftHubPage CT-5 QUESTION_TYPES & Question Basket', () => {
     expect(sentPayload.typeAllocations).toEqual([
       { questionTypeId: 'qt-cloze', questionCount: 1 },
       { questionTypeId: 'qt-writing', questionCount: 1 },
+    ])
+    expect(sentPayload.blueprint).toEqual([
+      { title: 'Phần 1', minutes: 15, questionTypeIds: ['qt-cloze'] },
+      { title: 'Phần 2', minutes: 5, questionTypeIds: ['qt-writing'] },
     ])
     expect(sentPayload.selectedQuestionIds).toEqual(['q-cloze-1', 'q-writing-1'])
     expect(sentPayload.hasFollowUp).toBe(false)

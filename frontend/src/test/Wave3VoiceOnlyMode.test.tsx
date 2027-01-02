@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { getToasts } from '@/components/common/toastStore'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RouterProvider, createMemoryRouter } from 'react-router-dom'
 import apiClient from '@/services/api.client'
@@ -659,7 +660,7 @@ describe('Wave 3 B3 — VoiceOnly UI Enforcement & Contract Normalization', () =
   })
 
   describe('3. MF-02 MockExamSessionPage VoiceOnly Enforcement', () => {
-    it('locks main and follow-up textareas as readOnly, blocks text-revision requests, and keeps recording, re-recording, follow-up, pause & submit functional when VoiceOnly', async () => {
+    it('locks main and follow-up textareas as readOnly, blocks text-revision requests, and keeps recording, re-recording, follow-up & submit functional when VoiceOnly', async () => {
       const voiceOnlySession = buildMockExamSession({ examInputMode: 'VoiceOnly' })
       saveMockExamSession(voiceOnlySession)
 
@@ -744,7 +745,7 @@ describe('Wave 3 B3 — VoiceOnly UI Enforcement & Contract Normalization', () =
 
       expect(
         await screen.findByText(
-          /Môn học áp dụng chế độ chỉ thu giọng nói — không cho phép chỉnh sửa văn bản bóc băng/i,
+          /Chỉ trả lời bằng giọng nói\. Bạn có thể ghi âm lại nếu cần/i,
         ),
       ).toBeInTheDocument()
 
@@ -812,14 +813,23 @@ describe('Wave 3 B3 — VoiceOnly UI Enforcement & Contract Normalization', () =
 
       // 4. Final submission works seamlessly without sending any text-only revision
       fireEvent.click(screen.getByRole('button', { name: /^Nộp bài$/i }))
-      const confirmSubmitBtn = screen.queryByRole('button', { name: /Vẫn nộp bài/i })
-      if (confirmSubmitBtn) fireEvent.click(confirmSubmitBtn)
+      const dialog = await screen.findByRole('dialog')
+      const confirmSubmitBtn = within(dialog).getByRole('button', { name: /^(Vẫn nộp bài|Nộp bài)$/i })
+      await waitFor(() => expect(confirmSubmitBtn).toBeEnabled())
+      fireEvent.click(confirmSubmitBtn)
 
       await waitFor(() => {
         expect(submitSessionSpy).toHaveBeenCalledWith(MOCK_SESSION_ID)
       })
       expect(submitAnswerSpy).toHaveBeenCalledTimes(3)
-      expect(await screen.findByText(/8\.8/)).toBeInTheDocument()
+      expect(await screen.findByText(/Phòng chờ thi thử/i)).toBeInTheDocument()
+      expect(readMockExamSessionById(MOCK_SESSION_ID)).toBeNull()
+      expect(getToasts()).toContainEqual(
+        expect.objectContaining({
+          tone: 'success',
+          message: 'Đã nộp bài thi thử. Bạn có thể xem kết quả trong lịch sử.',
+        }),
+      )
     })
 
     it('preserves editable transcript and minor term revision when examInputMode is VoiceWithTranscriptEdit, and locks UI cleanly if server responds 422 VOICE_ONLY_MODE', async () => {

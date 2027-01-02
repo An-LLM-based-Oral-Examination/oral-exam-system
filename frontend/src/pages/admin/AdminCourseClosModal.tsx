@@ -1,3 +1,4 @@
+import { toast } from '@/components/common/toastStore'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { DialogScope } from '@/design/DialogContext'
 import { BookOpenCheck, LoaderCircle, Pencil, Plus, ShieldAlert, Trash2 } from 'lucide-react'
@@ -51,7 +52,6 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<NormalizedProblem | null>(null)
-  const [statusMessage, setStatusMessage] = useState('')
   const [editing, setEditing] = useState<CourseClo | 'new' | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<CourseClo | null>(null)
   const [conflictedClo, setConflictedClo] = useState<CourseClo | null>(null)
@@ -107,7 +107,6 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
 
   const openEditor = (clo?: CourseClo) => {
     setProblem(null)
-    setStatusMessage('')
     setConflictedClo(null)
     setConfirmDelete(null)
     setFieldErrors({})
@@ -167,7 +166,6 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
     setBusy(true)
     setProblem(null)
     setFieldErrors({})
-    setStatusMessage('')
     setConflictedClo(null)
     try {
       const saved =
@@ -195,7 +193,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
         editing === 'new'
           ? `Đã tạo chuẩn đầu ra [${saved.cloCode}] cho môn ${course.code}.`
           : `Đã cập nhật chuẩn đầu ra [${saved.cloCode}].`
-      setStatusMessage(msg)
+      toast.success(msg)
       setEditing(null)
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Không lưu được chuẩn đầu ra (CLO).')
@@ -219,13 +217,12 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
     actionPendingRef.current = true
     setBusy(true)
     setProblem(null)
-    setStatusMessage('')
     setConflictedClo(null)
     try {
       await courseCloService.remove(course.id, target.id)
       setClos((prev) => prev.filter((item) => item.id !== target.id))
       const msg = `Đã xóa chuẩn đầu ra [${target.cloCode}].`
-      setStatusMessage(msg)
+      toast.success(msg)
       setConfirmDelete(null)
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Không xóa được chuẩn đầu ra.')
@@ -258,7 +255,6 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
     actionPendingRef.current = true
     setBusy(true)
     setProblem(null)
-    setStatusMessage('')
     try {
       const updated = await courseCloService.update(course.id, target.id, {
         cloCode: target.cloCode,
@@ -272,7 +268,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
       )
       setConflictedClo(null)
       const msg = `Đã chuyển chuẩn đầu ra [${updated.cloCode}] sang trạng thái Ngừng hoạt động.`
-      setStatusMessage(msg)
+      toast.success(msg)
     } catch (err: unknown) {
       const parsed = extractProblemDetails(
         err,
@@ -320,11 +316,9 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
 
           <AdminStateBanner
             problem={problem}
-            statusMessage={statusMessage}
             onRetry={problem && !problem.isConflict ? () => void loadClos() : undefined}
             onDismiss={() => {
               setProblem(null)
-              setStatusMessage('')
               setConflictedClo(null)
             }}
           />

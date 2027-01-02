@@ -206,9 +206,9 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
             }
         }
 
-        // Kiểm tra SampleAnswer >= 50 nếu có
-        if (!string.IsNullOrEmpty(effectiveSampleAnswer) && effectiveSampleAnswer.Trim().Length < 50)
-            return Result<Guid>.Failure("Câu trả lời mẫu (Model Answer) khi cung cấp bắt buộc phải từ 50 ký tự trở lên.");
+        // Kiểm tra SampleAnswer không rỗng
+        if (string.IsNullOrWhiteSpace(effectiveSampleAnswer))
+            return Result<Guid>.Failure("Câu trả lời mẫu (Model Answer) không được để trống.");
 
         Rubric rubric;
 

@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
@@ -100,33 +101,48 @@ public sealed class MarkInClassParticipantAbsentCommandHandler(
                         p => p.ShiftId == shift.Id && p.StudentId == request.StudentId,
                         ct);
 
-                if (participant is not null)
+                if (request.Suspend)
                 {
-                    if (string.Equals(participant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase))
+                    var reason = request.Reason?.Trim();
+                    if (string.IsNullOrWhiteSpace(reason) || reason.Length > 500)
+                        return Result<InClassShiftParticipantResponse>.Failure("Lý do đình chỉ phải có từ 1 đến 500 ký tự.");
+                    if (participant is null || participant.Status is "ABSENT" or "FINALIZED" or "SUSPENDED")
+                        return Result<InClassShiftParticipantResponse>.Failure("CONFLICT: Không thể đình chỉ sinh viên này.");
+
+                    context.AuditLogs.Add(new AuditLog
                     {
-                        securityMonitor?.ClearParticipantHold(shift.Id, request.StudentId);
-                        return Result<InClassShiftParticipantResponse>.Success(MapDto(participant, enrollment.Student));
-                    }
-
-                    var hasSubmissions = await context.InClassExamSubmissions
-                        .AsNoTracking()
-                        .AnyAsync(s => s.ShiftId == shift.Id && s.StudentId == request.StudentId, ct);
-
-                    if (EnterInClassShiftCommandHandler.IsCompletedParticipation(participant.Status) || hasSubmissions)
-                    {
-                        return Result<InClassShiftParticipantResponse>.Failure(
-                            "CONFLICT: Sinh viên đã tham gia hoặc nộp bài trong ca thi này, không thể đánh dấu vắng mặt.");
-                    }
-
-                    participant.Status = "ABSENT";
+                        UserId = actor.Id,
+                        Action = "IN_CLASS_PARTICIPANT_SUSPENDED",
+                        EntityName = "in_class_shift_participants",
+                        EntityId = participant.Id,
+                        OldValues = JsonSerializer.Serialize(new { status = participant.Status }),
+                        NewValues = JsonSerializer.Serialize(new
+                        {
+                            shiftId = shift.Id, studentId = request.StudentId,
+                            status = "SUSPENDED", isOnHold = false, reason
+                        }),
+                        CreatedAt = utcNow
+                    });
+                    participant.Status = "SUSPENDED";
                     participant.FinishedAt ??= utcNow;
-                    participant.TotalAiScore = null;
-                    participant.TotalFinalScore = null;
+                    participant.SuspendedAt = utcNow;
+                    participant.SuspendedBy = actor.Id;
+                    participant.SuspensionReason = reason;
+                    participant.TotalFinalScore = 0m;
                     await context.SaveChangesAsync(ct);
                     securityMonitor?.ClearParticipantHold(shift.Id, request.StudentId);
 
                     return Result<InClassShiftParticipantResponse>.Success(MapDto(participant, enrollment.Student));
                 }
+
+                if (participant is not null)
+                {
+                    if (participant.Status == "ABSENT")
+                        return Result<InClassShiftParticipantResponse>.Success(MapDto(participant, enrollment.Student));
+                    return Result<InClassShiftParticipantResponse>.Failure("CONFLICT: Sinh viên đã vào ca, không thể đánh dấu vắng mặt.");
+                }
+                if (await context.InClassExamSubmissions.AnyAsync(s => s.ShiftId == shift.Id && s.StudentId == request.StudentId, ct))
+                    return Result<InClassShiftParticipantResponse>.Failure("CONFLICT: Sinh viên đã có bài làm.");
 
                 participant = new InClassShiftParticipant
                 {
@@ -165,5 +181,6 @@ public sealed class MarkInClassParticipantAbsentCommandHandler(
             Array.Empty<InClassAssignedQuestionDto>(),
             participant.TotalAiScore,
             participant.TotalFinalScore,
-            student.StudentCode);
+            student.StudentCode,
+            participant.SuspensionReason);
 }

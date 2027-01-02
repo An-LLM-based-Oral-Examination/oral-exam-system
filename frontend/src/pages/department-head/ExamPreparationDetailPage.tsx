@@ -1,3 +1,4 @@
+import { notifyLoadFailure } from '@/components/common/usePageRefresh'
 import { BlueprintRequestSummary } from '@/components/official-exams/BlueprintRequestSummary'
 import { BlueprintSections } from '@/components/official-exams/BlueprintSections'
 import { BlueprintSlotMetadata } from './BlueprintSlotMetadata'
@@ -11,16 +12,17 @@ import {
   BookOpen,
   BookOpenCheck,
   CalendarDays,
-  ChevronDown,
   CircleCheck,
   Clock3,
   ExternalLink,
   FileCheck2,
   Layers,
-  Library,
   Plus,
   Send,
   Settings2,
+  Check,
+  X,
+  Undo2,
   UsersRound,
 } from 'lucide-react'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
@@ -28,6 +30,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { useSearchInput } from '@/hooks/useSearchInput'
 import { useExamPreparationDetail } from '@/hooks/useExamPreparationDetail'
 import { ds } from '@/design/system'
+import { drawerButtons } from '@/design/drawerButtons'
 import { SectionHeader } from '@/design/ui'
 import { cn } from '@/lib/utils'
 import { BackLink } from '@/components/common/BackLink'
@@ -40,10 +43,7 @@ import { ProgressBar } from '@/components/common/ProgressBar'
 import { RowListPagination } from '@/components/common/ListPagination'
 import { toast } from '@/components/common/toastStore'
 import { ExamPaperReviewDrawer } from '@/components/official-exams/ExamPaperReviewDrawer'
-import {
-  ExamBankDeliverySelector,
-  RevokeHandedOverSetDialog,
-} from '@/components/official-exams/ExamBankDeliverySelector'
+import { RevokeHandedOverSetDialog } from '@/components/official-exams/ExamBankDeliverySelector'
 import {
   ExamAssignmentDialog,
   ExamAssignmentEditDialog,
@@ -59,6 +59,7 @@ import { examPreparationService } from '@/services/examPreparation.service'
 import { officialBlueprintService } from '@/services/officialBlueprint.service'
 import {
   EXAM_PREPARATION_PATH,
+  departmentPreparationStatus,
   getHandedOverSetIds,
   isDeliverable,
   isPaperHandedOver,
@@ -105,11 +106,13 @@ export function ExamPreparationDetailPage() {
     | 'blueprint'
     | 'assignment'
     | 'delivery'
-    | 'bank-delivery'
   >()
-  const [revokeTarget, setRevokeTarget] = useState<{ examSetId: string; setCode: string } | null>(
-    null,
-  )
+  const [revokeIds, setRevokeIds] = useState<string[]>([])
+  const [revokeTargets, setRevokeTargets] = useState<{ examSetId: string; setCode: string }[]>([])
+  const [capTarget, setCapTarget] = useState<{ assignment: ExamAuthoringAssignment; count: number }>()
+  const [capError, setCapError] = useState('')
+  const [capping, setCapping] = useState(false)
+  const capPending = useRef(false)
   const [editingAssignment, setEditingAssignment] = useState<ExamAuthoringAssignment>()
   const [deletingAssignment, setDeletingAssignment] = useState<ExamAuthoringAssignment>()
   const [deletingBusy, setDeletingBusy] = useState(false)
@@ -134,6 +137,7 @@ export function ExamPreparationDetailPage() {
   const search = useSearchInput((query) => change('q', query), params.get('q') ?? '')
 
   function change(key: string, value: string) {
+    setRevokeIds([])
     setSelectedId(undefined)
     const next = new URLSearchParams(params)
     if (value || key === 'paperStatus') next.set(key, value)
@@ -250,7 +254,7 @@ export function ExamPreparationDetailPage() {
       : v3Blueprint
 
   async function handleSwitchBlueprintVersion(targetStructureId: string) {
-    if (!preparation || !targetStructureId || switchBlueprintPendingRef.current) return
+    if (!preparation || hasActiveHandover || !targetStructureId || switchBlueprintPendingRef.current) return
     switchBlueprintPendingRef.current = true
     setSwitchingBlueprint(true)
     setSwitchBlueprintError('')
@@ -290,13 +294,6 @@ export function ExamPreparationDetailPage() {
   const handedOverIds = useMemo(() => getHandedOverSetIds(preparation), [preparation])
   const isSessionScheduled = (data?.session?.status ?? '').trim().toLowerCase() === 'scheduled'
   const sessionLocked = !isSessionScheduled
-  const locked = preparation?.status === 'HANDED_OVER' || sessionLocked
-  const hasActiveHandover = preparation
-    ? preparation.handedOverSets
-      ? preparation.handedOverSets.length > 0
-      : preparation.status === 'HANDED_OVER' || preparation.handedOverSetCount > 0
-    : false
-  const assignmentLocked = locked || hasActiveHandover
   const canSelectBlueprint = !blueprintStructureId && blueprintVersions.length > 0
   const hasBlueprint = Boolean(
     (v3Blueprint && v3Blueprint.totalQuestions > 0) ||
@@ -312,11 +309,15 @@ export function ExamPreparationDetailPage() {
     ? Math.max(preparation.handedOverSetCount, handedOverIds.size)
     : 0
   const remainingNeeded = preparation
-    ? Math.max(1, preparation.requiredSetCount - alreadyHandedOverCount)
-    : 1
+    ? Math.max(0, preparation.requiredSetCount - alreadyHandedOverCount)
+    : 0
+  // Older responses may only record the final handover status and timestamp.
+  const legacyHandover = preparation?.status === 'HANDED_OVER' &&
+    !preparation.handedOverSets && alreadyHandedOverCount === 0
+  const hasActiveHandover = alreadyHandedOverCount > 0 || legacyHandover
+  const locked = sessionLocked || legacyHandover || remainingNeeded === 0
   const readyViaBank = Boolean(
     preparation &&
-      isSessionScheduled &&
       !locked &&
       eligible.length < remainingNeeded &&
       (preparation.status === 'READY_FOR_HANDOVER' ||
@@ -378,6 +379,29 @@ export function ExamPreparationDetailPage() {
     refresh()
   }
 
+  async function confirmCapAssignment() {
+    if (!capTarget || capPending.current || locked) return
+    const { assignment, count } = capTarget
+    capPending.current = true
+    setCapping(true)
+    setCapError('')
+    try {
+      await examPreparationService.updateAssignment(assignment.id, {
+        setCount: count,
+        deadline: assignment.deadline,
+        notes: assignment.notes,
+      })
+      setCapTarget(undefined)
+      toast.success(`Đã chốt ${count} đề của ${assignment.lecturerName}.`)
+      refreshAll()
+    } catch (failure) {
+      setCapError(preparationError(failure))
+    } finally {
+      capPending.current = false
+      setCapping(false)
+    }
+  }
+
   async function confirmDeleteAssignment() {
     if (!deletingAssignment || deleteAssignmentPendingRef.current) return
     deleteAssignmentPendingRef.current = true
@@ -401,6 +425,9 @@ export function ExamPreparationDetailPage() {
     ? state.backTo
     : EXAM_PREPARATION_PATH
 
+  useEffect(() => {
+    if (error && data && !loading) notifyLoadFailure()
+  }, [error, data, loading])
   if (!allowed) return <ExamLoadError message="Bạn không có quyền quản lý chuẩn bị đề thi." />
   if (!data)
     return (
@@ -437,12 +464,28 @@ export function ExamPreparationDetailPage() {
       </div>
     )
 
-  const done = preparation.status === 'HANDED_OVER'
-  const revocableSets = isSessionScheduled
-    ? preparation.handedOverSets?.filter((item) => item.canRevoke) ?? []
-    : []
+  const done = legacyHandover || (hasActiveHandover && remainingNeeded === 0)
+  function revokeDisabledReason(paper: ExamPaper) {
+    const set = preparation?.handedOverSets?.find((item) => item.examSetId === paper.id)
+    let reason = ''
+    if (loading) reason = 'Đang cập nhật danh sách bộ đề.'
+    else if (!isSessionScheduled) reason = 'Kỳ thi không còn ở trạng thái sắp thi.'
+    else if (!set) reason = 'Chưa có thông tin thu hồi của bộ đề này.'
+    else if (set.ticketCount > 0) reason = 'Bộ đề đã được gán cho phiếu thi của sinh viên.'
+    else if (!set.canRevoke) reason = 'Đề thi đã được công bố cho ít nhất một ca thi.'
+
+    return reason
+  }
+  const drawerRevokeReason = selected ? revokeDisabledReason(selected) : ''
+  const showRevoke = filter === 'HANDED_OVER' && filtered.length > 0
+  const revocable = showRevoke ? filtered.filter((paper) => !revokeDisabledReason(paper)) : []
+  const checked = revocable.filter((paper) => revokeIds.includes(paper.id))
+  const allChecked = checked.length > 0 && checked.length === revocable.length
   const handoverTime = hasActiveHandover ? preparation.handedOverAt : null
-  const progress = done ? preparation.handedOverSetCount : preparation.approvedSetCount
+  const assignmentIds = new Set(authors.map((assignment) => assignment.id))
+  const progress = done
+    ? alreadyHandedOverCount
+    : eligible.filter((paper) => paper.assignmentId && assignmentIds.has(paper.assignmentId)).length
   const outdatedApprovedCount = papers.filter(
     (p) =>
       p.status === 'OFFICIAL' &&
@@ -452,11 +495,6 @@ export function ExamPreparationDetailPage() {
   const canApplyPreview = isSessionScheduled && !hasActiveHandover &&
     displayedModalBlueprint && displayedModalBlueprint.id !== preparation.examStructureId
   const courseBlueprintPath = `${ROUTE_PATHS.departmentHead.courses}/${encodeURIComponent(preparation.courseId)}?tab=blueprint&sessionId=${encodeURIComponent(sessionId)}`
-  const hasSuggestion = !done && (preparation.suggestedRequiredSetCount ?? 0) > 0
-  const suggestedMeta = [
-    preparation.activeShiftCount != null ? `${preparation.activeShiftCount} ca` : null,
-    preparation.maxShiftSeats != null ? `tối đa ${preparation.maxShiftSeats} ghế` : null,
-  ].filter((part): part is string => Boolean(part))
 
   return (
     <DialogScope name={preparation.title ?? data.session?.title}>
@@ -475,7 +513,7 @@ export function ExamPreparationDetailPage() {
                   <h1 id="preparation-title" className={cn(ds.sectionTitle, 'min-w-0 wrap-anywhere')}>
                     {preparation.title}
                   </h1>
-                  <ExamStatusBadge preparation status={preparation.status} />
+                  <ExamStatusBadge preparation status={departmentPreparationStatus(preparation)} />
                 </div>
                 <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-[#1E3A5F]">
                   <span className={cn('rounded-lg px-2 py-0.5 text-xs font-black', courseCodeTone(preparation.courseCode))}>
@@ -556,25 +594,13 @@ export function ExamPreparationDetailPage() {
                   max={Math.max(1, preparation.requiredSetCount)}
                 />
               </div>
-              {hasSuggestion && (
-                <details className="group col-span-full min-w-0">
-                  <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded text-sm font-semibold text-[#1C4D8D] hover:underline focus-visible:outline-2 [&::-webkit-details-marker]:hidden">
-                    Gợi ý số bộ đề
-                    <ChevronDown className="size-4 transition-transform group-open:rotate-180" aria-hidden="true" />
-                  </summary>
-                  <p className="mt-1 font-medium">
-                    {preparation.isSetCountEstimate ? 'Dự kiến' : 'Gợi ý'}: {preparation.suggestedRequiredSetCount} bộ đề
-                    {suggestedMeta.length > 0 ? ` · ${suggestedMeta.join(' · ')}` : ''}
-                  </p>
-                </details>
-              )}
             </div>
 
             {(preparation.notes ||
               preparation.hasShiftDurationMismatch ||
-              (preparation.isUsingOutdatedBlueprint && preparation.activeCourseBlueprintId)) && (
+              (!hasActiveHandover && preparation.isUsingOutdatedBlueprint && preparation.activeCourseBlueprintId)) && (
               <div className="space-y-2">
-                {preparation.isUsingOutdatedBlueprint && preparation.activeCourseBlueprintId && (
+                {!hasActiveHandover && preparation.isUsingOutdatedBlueprint && preparation.activeCourseBlueprintId && (
                   <div
                     role="status"
                     className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#9EB7D2] bg-[#EBF5FF] px-3.5 py-2.5 text-xs font-medium text-[#0F2854]"
@@ -609,9 +635,7 @@ export function ExamPreparationDetailPage() {
                       </button>
                     ) : (
                       <span className="text-[11px] font-semibold text-[#1E3A5F]">
-                        {hasActiveHandover
-                          ? 'Thu hồi các bộ đề đã bàn giao để đổi phiên bản khung đề.'
-                          : 'Đợt thi đã khóa, không thể đổi phiên bản Khung đề.'}
+                        Đợt thi đã khóa, không thể đổi phiên bản Khung đề.
                       </span>
                     )}
                   </div>
@@ -682,8 +706,6 @@ export function ExamPreparationDetailPage() {
           </header>
         </div>
 
-        {error && <ExamLoadError message={error} onRetry={refresh} />}
-
         <div id="preparation-panel" role="tabpanel" aria-labelledby={`preparation-tab-${tab}`}>
           {tab === 'papers' ? (
             <section className={ds.section}>
@@ -723,40 +745,11 @@ export function ExamPreparationDetailPage() {
                       />
                     </div>
                     <ExamRefreshButton onClick={refreshAll} busy={loading} />
-                    {revocableSets.length > 0 && (
-                      <FilterDropMenu
-                        label="Thu hồi đề"
-                        value=""
-                        className="w-36"
-                        buttonClassName={ds.dangerOutlineButton}
-                        disabled={loading}
-                        wrapOptions
-                        options={revocableSets.map(({ examSetId, setCode }) => ({
-                          value: examSetId,
-                          label: setCode,
-                        }))}
-                        onChange={(id) => {
-                          const target = revocableSets.find((item) => item.examSetId === id)
-                          if (target) setRevokeTarget(target)
-                        }}
-                      />
-                    )}
-                    {isSessionScheduled && (
-                      <button
-                        type="button"
-                        className={ds.outlineButton}
-                        disabled={loading}
-                        onClick={() => setDialog('bank-delivery')}
-                      >
-                        <Library className="size-4" aria-hidden="true" />
-                        {done ? 'Bàn giao bổ sung từ kho' : 'Chọn từ kho đề'}
-                      </button>
-                    )}
                     {!locked && (
                       <button
                         type="button"
                         className={ds.primaryButton}
-                        disabled={loading || (!readyViaBank && eligible.length < remainingNeeded)}
+                        disabled={loading}
                         title={
                           readyViaBank
                             ? 'Đã có bộ đề chính thức hợp lệ trong Ngân hàng môn — mở chọn từ kho để bàn giao'
@@ -764,7 +757,7 @@ export function ExamPreparationDetailPage() {
                               ? `Cần ${remainingNeeded} đề đã duyệt theo cấu trúc hiện tại`
                               : undefined
                         }
-                        onClick={() => setDialog(readyViaBank ? 'bank-delivery' : 'delivery')}
+                        onClick={() => setDialog('delivery')}
                       >
                         <Send className="size-4" aria-hidden="true" />
                         Bàn giao ({deliveryReadyCount}/{remainingNeeded})
@@ -794,6 +787,30 @@ export function ExamPreparationDetailPage() {
                   onChange={(v) => change('paperStatus', v)}
                 />
               </div>
+              {showRevoke && (
+                <div className="flex flex-wrap items-center gap-2 border-b border-[#9EB7D2] bg-[#F4FBFD] px-4 py-2 sm:px-5">
+                  <button
+                    type="button"
+                    className={cn(ds.outlineButton, ds.listRowAction)}
+                    disabled={!revocable.length}
+                    onClick={() => setRevokeIds(allChecked ? [] : revocable.map((paper) => paper.id))}
+                  >
+                    {allChecked ? <X className="size-4" /> : <Check className="size-4" />}
+                    {allChecked ? 'Bỏ chọn' : 'Chọn tất cả'}
+                  </button>
+                  <span title={!revocable.length ? revokeDisabledReason(filtered[0]) : undefined}>
+                    <button
+                      type="button"
+                      className={cn(ds.dangerOutlineButton, ds.listRowAction, 'whitespace-nowrap disabled:pointer-events-none disabled:opacity-50')}
+                      disabled={!checked.length}
+                      onClick={() => setRevokeTargets(checked.map(({ id, setCode }) => ({ examSetId: id, setCode })))}
+                    >
+                      <Undo2 className="size-4" aria-hidden="true" />
+                      Thu hồi{checked.length > 0 && ` ${checked.length} bộ đề`}
+                    </button>
+                  </span>
+                </div>
+              )}
               {!done && outdatedApprovedCount > 0 && (
                 <div className="px-4 pt-3 sm:px-5">
                   <p className="rounded-xl border border-[#f3d19a] bg-[#fff8eb] px-3.5 py-2 text-xs font-medium text-[#855209]">
@@ -836,6 +853,13 @@ export function ExamPreparationDetailPage() {
                 <>
                   <ExamPaperRows
                     papers={visiblePapers}
+                    selection={showRevoke ? {
+                      ids: checked.map((paper) => paper.id),
+                      eligibleIds: revocable.map((paper) => paper.id),
+                      disabledReason: revokeDisabledReason,
+                      onToggle: (id) => setRevokeIds((ids) =>
+                        ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id]),
+                    } : undefined}
                     structureId={preparation.examStructureId}
                     selectedId={selectedId}
                     authorName={authorName}
@@ -866,7 +890,7 @@ export function ExamPreparationDetailPage() {
                 action={
                   <div className="flex flex-wrap items-center gap-2">
                     <ExamRefreshButton onClick={refreshAll} busy={loading} />
-                    {isSessionScheduled && (authors.length > 0 || done) && (
+                    {!locked && (authors.length > 0 || hasActiveHandover) && (
                       <button
                         type="button"
                         className={ds.primaryButton}
@@ -874,7 +898,7 @@ export function ExamPreparationDetailPage() {
                         onClick={() => setDialog('assignment')}
                       >
                         <Plus className="size-4" aria-hidden="true" />
-                        {done ? 'Giao thêm giảng viên' : 'Phân công soạn đề'}
+                        {hasActiveHandover ? 'Giao thêm giảng viên' : 'Phân công soạn đề'}
                       </button>
                     )}
                   </div>
@@ -922,7 +946,11 @@ export function ExamPreparationDetailPage() {
                 <ExamAssignmentRows
                   assignments={authors}
                   structureId={preparation.examStructureId}
-                  locked={assignmentLocked}
+                  locked={locked}
+                  onCap={(assignment, count) => {
+                    setCapError('')
+                    setCapTarget({ assignment, count })
+                  }}
                   onEdit={(assignment) => setEditingAssignment(assignment)}
                   onDelete={(assignment) => {
                     setDeleteAssignmentError('')
@@ -947,7 +975,7 @@ export function ExamPreparationDetailPage() {
               setInspectedBlueprintState(undefined)
               setSwitchBlueprintError('')
             }}
-            footer={
+            footer={!hasActiveHandover && (
               <DialogFooter className="sm:flex-wrap">
                 <Link
                   to={courseBlueprintPath}
@@ -970,10 +998,10 @@ export function ExamPreparationDetailPage() {
                   </button>
                 )}
               </DialogFooter>
-            }
+            )}
           >
             <div className="space-y-3">
-              {blueprintVersions.length > 0 && (
+              {!hasActiveHandover && blueprintVersions.length > 0 && (
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-sm font-bold text-[#0F2854]">
                     <span className="inline-flex items-center gap-2">
@@ -1008,12 +1036,6 @@ export function ExamPreparationDetailPage() {
                     wrapOptions
                     className="w-full min-w-0"
                   />
-                  {hasActiveHandover && (
-                    <p className="flex items-start gap-2 rounded-xl border border-[#efdbaf] bg-[#fff8e8] px-3 py-2 text-xs font-medium text-[#855209]">
-                      <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
-                      Cần thu hồi đề trước khi chuyển phiên bản.
-                    </p>
-                  )}
                 </div>
               )}
               {switchBlueprintError && <ExamLoadError message={switchBlueprintError} />}
@@ -1039,7 +1061,10 @@ export function ExamPreparationDetailPage() {
                   >
                     <p className="text-xs text-[#1E3A5F]">
                       {displayedModalBlueprint.sections.length} phần
-                      {!isEnglishCourseCode(displayedModalBlueprint.courseCode || preparation.courseCode) && (
+                      {!isEnglishCourseCode(
+                        displayedModalBlueprint.courseCode || preparation.courseCode,
+                        displayedModalBlueprint.academicProgramCode ?? preparation.academicProgramCode,
+                      ) && (
                         <> · Dễ {displayedModalBlueprint.easyCount} · Trung bình {displayedModalBlueprint.mediumCount} · Khó {displayedModalBlueprint.hardCount}</>
                       )}
                     </p>
@@ -1076,7 +1101,7 @@ export function ExamPreparationDetailPage() {
                       setCount={preparation.requiredSetCount}
                       notes={preparation.notes}
                     >
-                      {!isEnglishCourseCode(preparation.courseCode) && (
+                      {!isEnglishCourseCode(preparation.courseCode, preparation.academicProgramCode) && (
                         <p className="text-xs text-[#1E3A5F]">
                           Dễ {blueprint.easyCount} · Trung bình {blueprint.mediumCount} · Khó {blueprint.hardCount} ·{' '}
                           {blueprint.cloIds.length > 0 ? `${blueprint.cloIds.length} CLO` : 'Bất kỳ CLO hoạt động'}
@@ -1090,7 +1115,7 @@ export function ExamPreparationDetailPage() {
           </FormDialog>
         )}
 
-        {dialog === 'assignment' && (
+        {dialog === 'assignment' && !locked && (
           <ExamAssignmentDialog
             preparation={preparation}
             blueprint={blueprint}
@@ -1103,7 +1128,21 @@ export function ExamPreparationDetailPage() {
           />
         )}
 
-        {editingAssignment && !assignmentLocked && (
+        {capTarget && !locked && (
+          <ConfirmDialog
+            title="Chốt phân công khung đề cũ"
+            message={`Giảm phân công của ${capTarget.assignment.lecturerName} từ ${capTarget.assignment.setCount} xuống ${capTarget.count} đề đã nộp? Hạn nộp và ghi chú được giữ nguyên.`}
+            confirmLabel="Chốt phân công"
+            cancelLabel="Hủy"
+            pending={capping}
+            onConfirm={() => void confirmCapAssignment()}
+            onCancel={() => { if (!capping) setCapTarget(undefined) }}
+          >
+            {capError && <ExamLoadError message={capError} />}
+          </ConfirmDialog>
+        )}
+
+        {editingAssignment && !locked && (
           <ExamAssignmentEditDialog
             assignment={editingAssignment}
             preparation={preparation}
@@ -1115,7 +1154,7 @@ export function ExamPreparationDetailPage() {
           />
         )}
 
-        {deletingAssignment && !assignmentLocked && (
+        {deletingAssignment && !locked && (
           <ConfirmDialog
             title="Xác nhận gỡ phân công"
             tone="danger"
@@ -1135,7 +1174,7 @@ export function ExamPreparationDetailPage() {
           </ConfirmDialog>
         )}
 
-        {dialog === 'delivery' && (
+        {dialog === 'delivery' && !locked && (
           <ExamDeliveryDialog
             preparation={preparation}
             papers={papers}
@@ -1147,25 +1186,16 @@ export function ExamPreparationDetailPage() {
           />
         )}
 
-        {dialog === 'bank-delivery' && (
-          <ExamBankDeliverySelector
-            preparation={preparation}
-            onClose={() => setDialog(undefined)}
-            onDelivered={() => {
-              setSelectedId(undefined)
-              refreshAll()
-            }}
-          />
-        )}
-
-        {revokeTarget && (
+        {revokeTargets.length > 0 && (
           <RevokeHandedOverSetDialog
             sessionId={preparation.sessionId}
-            examSetId={revokeTarget.examSetId}
-            setCode={revokeTarget.setCode}
-            onClose={() => setRevokeTarget(null)}
+            targets={revokeTargets}
+            nested={Boolean(selected)}
+            onClose={() => setRevokeTargets([])}
             onRevoked={() => {
-              setRevokeTarget(null)
+              setRevokeTargets([])
+              setRevokeIds([])
+              setSelectedId(undefined)
               refreshAll()
             }}
           />
@@ -1178,7 +1208,22 @@ export function ExamPreparationDetailPage() {
             paper={selected}
             position={selectedIndex >= 0 ? (selectedIndex + 1) + "/" + filtered.length : undefined}
             sidePanel
+            sidePanelActions={effectivePaperStatus(selected) === 'HANDED_OVER' && (
+              <span className="inline-flex" title={drawerRevokeReason || undefined}>
+                <button
+                  type="button"
+                  className={cn(drawerButtons.danger, 'disabled:pointer-events-none disabled:opacity-50')}
+                  disabled={Boolean(drawerRevokeReason)}
+                  aria-description={drawerRevokeReason || undefined}
+                  onClick={() => setRevokeTargets([{ examSetId: selected.id, setCode: selected.setCode }])}
+                >
+                  <Undo2 className="size-3.5" aria-hidden="true" />
+                  Thu hồi đề
+                </button>
+              </span>
+            )}
             courseCode={preparation.courseCode}
+            academicProgramCode={v3Blueprint?.academicProgramCode ?? preparation.academicProgramCode}
             author={authorName(selected)}
             clos={data.clos}
             readOnly={sessionLocked}

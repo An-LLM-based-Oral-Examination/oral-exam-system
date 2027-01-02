@@ -105,6 +105,21 @@ public sealed class MockExamStructure2TierTests
         await using var db = CreateDb();
         var (head, course, clozeType, readingType, listeningType, writingType, _) = await SeedEnglishCourseAsync(db);
 
+        foreach (var (type, count) in new[] { (clozeType, 5), (readingType, 3), (listeningType, 5), (writingType, 0) })
+        {
+            var question = new PracticeQuestion
+            {
+                CourseId = course.Id, QuestionTypeId = type.Id, Title = type.Name, Content = type.Name,
+                IsActive = true, Difficulty = QuestionDifficulty.Easy,
+                AudioObjectKey = type == listeningType
+                    ? $"exam-media/questions/{course.Id:D}/0123456789abcdef0123456789abcdef.mp3" : null
+            };
+            for (var i = 1; i <= count; i++)
+                question.Items.Add(new PracticeQuestionItem { OrderIndex = i, PromptText = $"Item {i}", ExpectedAnswer = "Answer" });
+            db.PracticeQuestions.Add(question);
+        }
+        await db.SaveChangesAsync();
+
         var createRes = await new CreateExamStructureCommandHandler(db).Handle(new CreateExamStructureCommand(
             head.Id,
             course.Id,
@@ -286,5 +301,53 @@ public sealed class MockExamStructure2TierTests
         res.Value.TotalQuestions.Should().Be(5);
         res.Value.DurationMinutes.Should().Be(30);
         res.Value.Sections.Should().BeEmpty();
+    }
+    [Fact]
+    public async Task MockBank_RequiresDistinctApprovedQuestionsAndMatchesSeDifficultyOnCreateAndUpdate()
+    {
+        await using var db = CreateDb();
+        var (head, course, _, _, _, _, _) = await SeedEnglishCourseAsync(db);
+        course.Code = "SWT301";
+        course.AcademicProgram!.Code = "SE";
+        var type = new CourseQuestionType
+        {
+            CourseId = course.Id, Code = "MOCK_STD", Name = "Vấn đáp", IsActive = true,
+            ArchetypeCode = QuestionArchetype.OralStandard, CreatedBy = head.Id
+        };
+        db.CourseQuestionTypes.Add(type);
+        PracticeQuestion Question() => new() {
+            CourseId = course.Id, Title = "Testing", Content = "Explain a boundary test.",
+            Difficulty = QuestionDifficulty.Hard, IsActive = true, ApprovalStatus = ApprovalStatus.Approved
+        };
+        var wrongDifficulty = Question();
+        wrongDifficulty.Difficulty = QuestionDifficulty.Easy;
+        var deleted = Question();
+        deleted.IsDeleted = true;
+        var pending = Question();
+        pending.ApprovalStatus = "PENDING";
+        db.PracticeQuestions.AddRange(Question(), wrongDifficulty, deleted, pending);
+        await db.SaveChangesAsync();
+        List<SaveMockStructureSectionInput> parts = [
+            new(1, "SE", null, 20, [
+                new(1, type.Id, Difficulty: QuestionDifficulty.Hard, MaxPoints: 5),
+                new(2, type.Id, Difficulty: QuestionDifficulty.Hard, MaxPoints: 5)
+            ])
+        ];
+        var create = new CreateExamStructureCommand(head.Id, course.Id, "SE Mock", 2, 20, "{}", Sections: parts);
+        var handler = new CreateExamStructureCommandHandler(db);
+        var insufficient = await handler.Handle(create, CancellationToken.None);
+        insufficient.Error.Should().Contain("MOCK_BANK_INSUFFICIENT").And.Contain("1/2");
+        (await db.ExamStructures.CountAsync()).Should().Be(0);
+        wrongDifficulty.Difficulty = QuestionDifficulty.Hard;
+        await db.SaveChangesAsync();
+        var saved = await handler.Handle(create, CancellationToken.None);
+        saved.IsSuccess.Should().BeTrue(saved.Error);
+        wrongDifficulty.IsActive = false;
+        await db.SaveChangesAsync();
+        var update = await new UpdateExamStructureCommandHandler(db).Handle(
+            new UpdateExamStructureCommand(head.Id, saved.Value!.Id, "Changed", 2, 20, "{}", IsActive: true,
+                RequiredSetCount: 1, Sections: parts), CancellationToken.None);
+        update.Error.Should().Contain("MOCK_BANK_INSUFFICIENT");
+        (await db.ExamStructures.AsNoTracking().SingleAsync()).Name.Should().Be("SE Mock");
     }
 }

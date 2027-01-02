@@ -32,6 +32,10 @@ export interface ProctorSeatItem {
 }
 
 export interface ShiftAttendanceMonitor {
+  attendanceOpensAtUtc?: string | null
+  attendanceClosesAtUtc?: string | null
+  isAttendanceWindowOpen?: boolean
+  isAttendanceLocked?: boolean
   shiftId: string
   shiftName: string
   roomLab: string

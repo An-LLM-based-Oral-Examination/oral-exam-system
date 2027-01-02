@@ -549,8 +549,8 @@ public class StudentDashboardAndAcknowledgeTests
         result.Value.AverageMockExamScore.Should().BeNull();
     }
 
-    [Fact(DisplayName = "GetStudentDashboard: Không tự động đóng phiên thi thử đã hết ExpiresAt nếu đang tạm dừng (PausedAt != null)")]
-    public async Task GetStudentDashboard_WhenExpiredMockSessionIsPaused_KeepsInProgress()
+    [Fact(DisplayName = "GetStudentDashboard: Tự động đóng phiên thi thử hết giờ có mốc tạm dừng cũ quá 15 phút")]
+    public async Task GetStudentDashboard_WhenExpiredMockSessionHasLegacyPauseBeyondLimit_GradesAtExpiry()
     {
         using var context = CreateDbContext();
         var student = new User
@@ -592,8 +592,8 @@ public class StudentDashboardAndAcknowledgeTests
 
         result.IsSuccess.Should().BeTrue();
         var sessionInDb = await context.MockExamSessions.FindAsync(pausedSession.Id);
-        sessionInDb!.Status.Should().Be("in_progress");
-        sessionInDb.SubmittedAt.Should().BeNull();
+        sessionInDb!.Status.Should().Be("graded");
+        sessionInDb.SubmittedAt.Should().Be(pausedSession.ExpiresAt);
     }
 
     [Fact(DisplayName = "GetStudentDashboard: Sinh viên chỉ ghi danh môn bị ẩn mềm (PRF192) nhận CourseQuotas rỗng, không lộ các môn active khác")]

@@ -55,7 +55,8 @@ describe('MF-05 End-to-End Frontend Hardening (Follow-up Ordering, Score Compens
       classCode: 'SE1801',
       className: 'PRN231 - SE1801',
       courseCode: 'PRN231',
-      shiftName: 'Kiểm tra Vấn đáp Chương 2',
+      courseName: 'Cross-Platform .NET',
+      shiftName: 'Kiểm tra Vấn đáp PRN231 - Cross-Platform .NET',
       status: 'CLOSED',
       isLocked: false,
       startTime: '2026-11-16T07:00:00Z',
@@ -171,21 +172,28 @@ describe('MF-05 End-to-End Frontend Hardening (Follow-up Ordering, Score Compens
     )
 
     expect(await screen.findByText('Nguyễn Văn A')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Kiểm tra Vấn đáp PRN231' })).toBeVisible()
+    expect(screen.getByText('Cross-Platform .NET')).toBeVisible()
+    const filters = within(screen.getByRole('tablist', { name: 'Lọc trạng thái bài làm' }))
+    expect(filters.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+      'Đang làm0', 'Đang chấm0', 'Đã chấm AI1', 'Đã hậu kiểm0', 'Vắng / Đình chỉ0', 'Tất cả1',
+    ])
+    expect(filters.getByRole('tab', { selected: true })).toHaveTextContent('Tất cả')
 
     // Mở ngăn xem bài chi tiết của sinh viên
     fireEvent.click(screen.getByRole('button', { name: /^Xem bài$/i }))
 
-    // Kiểm tra thứ tự các tab: Câu 1 -> Câu 1 · Phụ #1 -> Câu 2 (bù điểm: (max(5,8)+9)/2 = 8.5)
     const tabMain1 = await screen.findByRole('tab', { name: 'Câu 1' })
-    const tabFollowUp1 = screen.getByRole('tab', { name: 'Câu 1 · Phụ #1' })
     const tabMain2 = screen.getByRole('tab', { name: 'Câu 2' })
-    expect(tabMain1.compareDocumentPosition(tabFollowUp1) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(tabFollowUp1.compareDocumentPosition(tabMain2) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-
-    // Bấm sang tab Câu 1 · Phụ #1 -> hiển thị đúng câu hỏi phụ AI đã hỏi từ bản ghi cha
-    expect(tabMain1).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByRole('button', { name: 'Phần thi' })).toBeNull()
     fireEvent.keyDown(tabMain1, { key: 'ArrowRight' })
-    expect(tabFollowUp1).toHaveAttribute('aria-selected', 'true')
+    expect(tabMain2).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByRole('tab', { name: 'Phụ #1' })).toBeNull()
+    fireEvent.keyDown(tabMain2, { key: 'ArrowLeft' })
+    const mainTurn = screen.getByRole('tab', { name: 'Câu chính' })
+    fireEvent.keyDown(mainTurn, { key: 'ArrowRight' })
+    expect(screen.getByRole('tab', { name: 'Phụ #1' })).toHaveAttribute('aria-selected', 'true')
+    expect(tabMain1).toHaveAttribute('aria-selected', 'true')
     expect(await screen.findByText('Câu hỏi phụ AI #1')).toBeInTheDocument()
     expect(
       screen.getByText('Hãy cho ví dụ cụ thể cách đăng ký interface ở tầng Infrastructure?'),
@@ -307,7 +315,7 @@ describe('MF-05 End-to-End Frontend Hardening (Follow-up Ordering, Score Compens
     expect(screen.queryByText('7.33')).not.toBeInTheDocument()
     expect(screen.queryByText('7.3')).not.toBeInTheDocument()
     expect(screen.queryByText(/Công bố thời gian thực/i)).not.toBeInTheDocument()
-    const result = within(screen.getByRole('dialog', { name: 'Bảng điểm' }))
+    const result = within(screen.getByRole('dialog', { name: 'Chi tiết kiểm tra trên lớp' }))
     const headingMain1 = result.getByText(/^Câu 1(?: · Câu hỏi 1)?$/, { selector: 'summary span' })
     const headingMain2 = result.getByText(/^Câu 2(?: · Câu hỏi 2)?$/, { selector: 'summary span' })
     const firstQuestion = headingMain1.closest('details')!

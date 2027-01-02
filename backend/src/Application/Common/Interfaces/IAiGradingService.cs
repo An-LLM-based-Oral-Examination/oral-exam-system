@@ -24,6 +24,7 @@ public class AiGradingRequest
     public string QuestionContent { get; set; } = string.Empty;
     public string SampleAnswer { get; set; } = string.Empty;
     public string? CourseCode { get; set; }
+    public string? AcademicProgramCode { get; set; }
     public string? QuestionImageUrl { get; set; }
     public string? QuestionImageDescription { get; set; }
     public string? QuestionImageBase64 { get; set; }
@@ -141,14 +142,17 @@ public static class FollowUpPromptBuilder
     public static bool IsEnglishCourse(
         string? courseCode,
         IEnumerable<string>? criterionNames = null,
-        string? questionContent = null)
+        string? questionContent = null,
+        string? academicProgramCode = null)
     {
+        if (OralExamination.Domain.Enums.ExamDistributionModes.IsEnglishDistributionCode(academicProgramCode))
+        {
+            return true;
+        }
+
         if (!string.IsNullOrWhiteSpace(courseCode))
         {
-            var code = courseCode.Trim().ToUpperInvariant();
-            return code.StartsWith("ENT", StringComparison.Ordinal)
-                || code.StartsWith("PEN", StringComparison.Ordinal)
-                || code.StartsWith("ENG", StringComparison.Ordinal);
+            return OralExamination.Domain.Enums.ExamDistributionModes.IsEnglishCourseCode(courseCode);
         }
 
         if (criterionNames != null)
@@ -198,10 +202,11 @@ public static class FollowUpPromptBuilder
         string? sampleAnswer = null,
         string? studentTranscript = null,
         string? originalAnswerTranscript = null,
-        IEnumerable<string>? previousFollowUpPrompts = null)
+        IEnumerable<string>? previousFollowUpPrompts = null,
+        string? academicProgramCode = null)
     {
         var cleanQuestionContent = string.IsNullOrWhiteSpace(questionContent) ? null : questionContent.Trim();
-        var isEnglish = IsEnglishCourse(courseCode, criterionNames, cleanQuestionContent);
+        var isEnglish = IsEnglishCourse(courseCode, criterionNames, cleanQuestionContent, academicProgramCode);
         var cleanAiPrompt = string.IsNullOrWhiteSpace(aiGeneratedFollowUpPrompt) ? null : aiGeneratedFollowUpPrompt.Trim();
 
         // Nếu sinh viên vừa báo "không biết" / "I don't know" ở lượt hiện tại, trả về rỗng ngay lập tức

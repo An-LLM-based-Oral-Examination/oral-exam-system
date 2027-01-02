@@ -44,22 +44,6 @@ public sealed class PromotePaperQuestionsCommandHandler(IApplicationDbContext db
             c.QuestionIds.Any(id => !paper.ExamSetQuestions.Any(q => q.ExamQuestionId == id && !q.IsBankQuestion && q.ExamQuestion.IsPaperCopy)))
             return Fail("VALIDATION: Chỉ chọn câu mới thuộc bộ đề đã duyệt này.");
 
-        var selectedSources = paper.ExamSetQuestions
-            .Where(q => c.QuestionIds.Contains(q.ExamQuestionId))
-            .Select(q => q.SourceQuestionId ?? q.ExamQuestion.OriginQuestionId ?? q.ExamQuestionId)
-            .Concat(c.QuestionIds)
-            .Distinct()
-            .ToList();
-        var retakeLockError = await ExamReuseRules.CheckRetakeExamLockForFeQuestionsAsync(
-            db,
-            paper.CourseId,
-            selectedSources,
-            paper.Id,
-            ct);
-        if (retakeLockError is not null)
-        {
-            return Fail(retakeLockError);
-        }
         var results = new List<object>();
         var promotedInBatchBySource = new Dictionary<Guid, Guid>();
         foreach (var item in paper.ExamSetQuestions.Where(q => c.QuestionIds.Contains(q.ExamQuestionId)))

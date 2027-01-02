@@ -160,7 +160,7 @@ public sealed class M2QuestionBankAndMockStructurePostgresTests(PostgresFixture 
                 QuestionMutationKind.Update,
                 new UpdateQuestionDraftDto(
                     "PG16 Listening Updated",
-                    "Listen carefully and answer 2 questions.",
+                    "Listen carefully and answer 5 questions.",
                     new string('L', 70),
                     ["Key 1", "Key 2"],
                     QuestionDifficulty.Medium,
@@ -173,7 +173,10 @@ public sealed class M2QuestionBankAndMockStructurePostgresTests(PostgresFixture 
                     Items:
                     [
                         new(1, "Q1?", "A1", "N1", 1.00m),
-                        new(2, "Q2?", "A2", "N2", 1.00m)
+                        new(2, "Q2?", "A2", "N2", 1.00m),
+                        new(3, "Q3?", "A3", "N3", 1.00m),
+                        new(4, "Q4?", "A4", "N4", 1.00m),
+                        new(5, "Q5?", "A5", "N5", 1.00m)
                     ])), CancellationToken.None);
             mutateRes.IsSuccess.Should().BeTrue(mutateRes.Error);
         }
@@ -206,7 +209,7 @@ public sealed class M2QuestionBankAndMockStructurePostgresTests(PostgresFixture 
             listRes.IsSuccess.Should().BeTrue(listRes.Error);
             var item = listRes.Value.Items.Should().ContainSingle().Subject;
             item.Id.Should().Be(listeningQuestionId);
-            item.ItemCount.Should().Be(2);
+            item.ItemCount.Should().Be(5);
             item.HasAudio.Should().BeTrue();
 
             var storageStub = new StubStorageService(listeningQuestionId);
@@ -216,7 +219,7 @@ public sealed class M2QuestionBankAndMockStructurePostgresTests(PostgresFixture 
                 CancellationToken.None);
             detailRes.IsSuccess.Should().BeTrue(detailRes.Error);
             detailRes.Value.AudioPreviewUrl.Should().Be($"https://r2.private/{listeningQuestionId}");
-            detailRes.Value.Items.Should().HaveCount(2);
+            detailRes.Value.Items.Should().HaveCount(5);
 
             var previewRes = await new GetQuestionAudioPreviewUrlQueryHandler(queryCtx, storageStub).Handle(
                 new GetQuestionAudioPreviewUrlQuery(listeningQuestionId, null, headId, UserRole.DepartmentHead),
@@ -248,7 +251,23 @@ public sealed class M2QuestionBankAndMockStructurePostgresTests(PostgresFixture 
                             new(3, "share", "share", null, 1.00m),
                             new(4, "stress", "stress", null, 1.00m),
                             new(5, "progress", "progress", null, 1.00m)
-                        ])
+                        ]),
+                    new ApprovedQuestionItemDto(
+                        "PG16 Reading", "Read the passage about study habits and answer the questions.",
+                        QuestionDifficulty.Medium, BloomLevel.Apply, UsageScope.Practice, QuestionSource.Manual,
+                        "Students plan their study time, work in pairs and review their progress weekly.",
+                        ["study"], false, null, ValidRubric(), QuestionTypeId: readingTypeId,
+                        Items:
+                        [
+                            new(1, "What do students plan?", "Study time", null, 1.00m),
+                            new(2, "How do they work?", "In pairs", null, 1.00m),
+                            new(3, "How often do they review?", "Weekly", null, 1.00m)
+                        ]),
+                    new ApprovedQuestionItemDto(
+                        "PG16 Writing", "Write a paragraph describing your weekly study plan.",
+                        QuestionDifficulty.Hard, BloomLevel.Apply, UsageScope.Practice, QuestionSource.Manual,
+                        "I review my notes every Monday and practise speaking with a partner on Fridays.",
+                        ["study"], false, null, ValidRubric(), QuestionTypeId: writingTypeId)
                 ]), CancellationToken.None);
             batchRes.IsSuccess.Should().BeTrue(batchRes.Error);
         }

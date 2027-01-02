@@ -252,11 +252,25 @@ public sealed class MockExamTwoTierPostgresTests(PostgresFixture fixture)
         {
             var answerHandler = new SubmitMockExamAnswerCommandHandler(submitAnswerCtx, sttStub);
 
-            await using var clozeAudio = new MemoryStream(Encoding.UTF8.GetBytes("cloze-audio"));
-            (await answerHandler.Handle(new SubmitMockExamAnswerCommand(
-                sessionId, studentId, clozeQId, clozeAudio, "cloze.webm", "audio/webm", 30, InputModality: "VOICE"), CancellationToken.None))
-                .IsSuccess.Should().BeTrue();
-
+            var blanks = await submitAnswerCtx.MockExamAnswers.AsNoTracking()
+                .Where(a => a.SessionId == sessionId && a.QuestionId == clozeQId)
+                .Select(a => a.QuestionItemId).ToListAsync();
+            blanks.Should().HaveCount(5);
+            foreach (var blank in blanks)
+            {
+                var item = await submitAnswerCtx.PracticeQuestionItems.AsNoTracking().SingleAsync(i => i.Id == blank);
+                var bytes = new byte[512];
+                "OggS"u8.CopyTo(bytes);
+                await using var clip = new MemoryStream(bytes);
+                var answer = await answerHandler.Handle(new SubmitMockExamAnswerCommand(
+                    sessionId, studentId, clozeQId, clip, $"cloze-{item.ExpectedAnswer}.ogg", "audio/ogg", 30,
+                    QuestionItemId: blank, InputModality: "VOICE"), CancellationToken.None);
+                answer.IsSuccess.Should().BeTrue(answer.Error);
+            }
+            var advance = new OralExamination.Application.Features.AdvanceExamPartHandler(
+                submitAnswerCtx, new OralExamination.Infrastructure.Services.InClassShiftSecurityMonitor());
+            var first = await advance.Handle(new(sessionId, studentId, 1, false), CancellationToken.None);
+            first.IsSuccess.Should().BeTrue(first.Error);
             foreach (var itemId in readingItemIds)
             {
                 await using var rAudio = new MemoryStream(Encoding.UTF8.GetBytes($"r-{itemId}"));
@@ -273,6 +287,8 @@ public sealed class MockExamTwoTierPostgresTests(PostgresFixture fixture)
                     .IsSuccess.Should().BeTrue();
             }
 
+            var second = await advance.Handle(new(sessionId, studentId, 2, false), CancellationToken.None);
+            second.IsSuccess.Should().BeTrue(second.Error);
             (await answerHandler.Handle(new SubmitMockExamAnswerCommand(
                 sessionId, studentId, writingQId, null, null, null, 120,
                 DirectTranscript: "Online learning tools provide great flexibility. However, excessive screen time can reduce live interaction.",
@@ -285,7 +301,7 @@ public sealed class MockExamTwoTierPostgresTests(PostgresFixture fixture)
             var resumeRes = await new ResumeMockExamSessionQueryHandler(resumeCtx, storageStub)
                 .Handle(new ResumeMockExamSessionQuery(sessionId, studentId), CancellationToken.None);
             resumeRes.IsSuccess.Should().BeTrue(resumeRes.Error);
-            resumeRes.Value!.Answers.Should().HaveCount(10);
+            resumeRes.Value!.Answers.Should().HaveCount(14);
             resumeRes.Value.Sections.Should().HaveCount(3);
         }
 
@@ -305,10 +321,10 @@ public sealed class MockExamTwoTierPostgresTests(PostgresFixture fixture)
                 .AsNoTracking()
                 .Where(a => a.SessionId == sessionId)
                 .ToListAsync();
-            dbAnswers.Should().HaveCount(10);
-            dbAnswers.Count(a => a.InputModality == "VOICE").Should().Be(9);
+            dbAnswers.Should().HaveCount(14);
+            dbAnswers.Count(a => a.InputModality == "VOICE").Should().Be(13);
             dbAnswers.Count(a => a.InputModality == "TEXT").Should().Be(1);
-            dbAnswers.Count(a => a.QuestionItemId.HasValue).Should().Be(8);
+            dbAnswers.Count(a => a.QuestionItemId.HasValue).Should().Be(13);
 
             var detailRes = await new GetMockExamSessionDetailQueryHandler(verifyCtx, aiStub, storageStub)
                 .Handle(new GetMockExamSessionDetailQuery(sessionId, studentId), CancellationToken.None);
@@ -473,7 +489,7 @@ public sealed class MockExamTwoTierPostgresTests(PostgresFixture fixture)
         public Task<SpeechTranscriptionResult> TranscribeDetailedAsync(Stream audioStream, string fileName, string? vocabularyHint = null, CancellationToken cancellationToken = default)
         {
             var text = fileName.Contains("cloze", StringComparison.OrdinalIgnoreCase)
-                ? "1 routine 2 focus 3 share 4 stress 5 progress"
+                ? Path.GetFileNameWithoutExtension(fileName)["cloze-".Length..]
                 : fileName.StartsWith("se_", StringComparison.OrdinalIgnoreCase)
                     ? "Atomicity guarantees all-or-nothing execution."
                     : $"Voice answer {fileName}";

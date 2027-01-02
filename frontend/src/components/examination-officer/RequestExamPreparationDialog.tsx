@@ -26,6 +26,7 @@ interface RequestExamPreparationDialogProps {
   activeShiftCount?: number
   onGoToCreateShifts?: () => void
   onClose: () => void
+  checkSetupAccess?: () => Promise<boolean>
   onRequested: () => Promise<void> | void
 }
 
@@ -69,6 +70,7 @@ export function RequestExamPreparationDialog(props: RequestExamPreparationDialog
       activeShiftCount={props.activeShiftCount}
       onGoToCreateShifts={props.onGoToCreateShifts}
       onClose={props.onClose}
+      checkSetupAccess={props.checkSetupAccess}
       onRequested={props.onRequested}
     />
   )
@@ -86,6 +88,7 @@ function RequestExamPreparationDialogContent({
   activeShiftCount,
   onGoToCreateShifts,
   onClose,
+  checkSetupAccess,
   onRequested,
 }: {
   sessionId: string
@@ -99,6 +102,7 @@ function RequestExamPreparationDialogContent({
   activeShiftCount?: number
   onGoToCreateShifts?: () => void
   onClose: () => void
+  checkSetupAccess?: () => Promise<boolean>
   onRequested: () => Promise<void> | void
 }) {
   const [requiredSetCountDraft, setRequiredSetCountDraft] = useState<string | null>(null)
@@ -181,6 +185,7 @@ function RequestExamPreparationDialogContent({
     setBusy(true)
     setApiError('')
     try {
+      if (checkSetupAccess && !(await checkSetupAccess())) return
       if (existing) {
         await examPreparationService.updateCount(existing, parsedCount)
         toast.success('Đã cập nhật số bộ đề yêu cầu.')

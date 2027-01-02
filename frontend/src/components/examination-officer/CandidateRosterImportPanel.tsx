@@ -18,6 +18,7 @@ import type {
   CandidateImportPreviewResponse,
   ExamAttemptType,
   OfficialExamStudentLookup,
+  RetakeCandidatesFromFeResponse,
   SessionCandidateItem,
   SessionCandidatesResponse,
 } from '@/types/officialExam.types'
@@ -80,6 +81,8 @@ function CodeExamples({ items }: { items: string[] }) {
 }
 
 interface CandidateRosterImportPanelProps {
+  readOnly?: boolean
+  checkSetupAccess?: () => Promise<boolean>
   sessionId: string
   examAttemptType: ExamAttemptType
   onRosterChanged: () => Promise<void> | void
@@ -112,6 +115,8 @@ function triggerDownload(blob: Blob, fileName: string) {
 
 export function CandidateRosterImportPanel({
   sessionId,
+  readOnly = false,
+  checkSetupAccess,
   examAttemptType,
   onRosterChanged,
   refreshTrigger = 0,
@@ -144,7 +149,6 @@ export function CandidateRosterImportPanel({
   const [removingBusy, setRemovingBusy] = useState(false)
   const [error, setError] = useState('')
   const [isReplaceConflictError, setIsReplaceConflictError] = useState(false)
-  const [notice, setNotice] = useState('')
   const [manualQuery, setManualQuery] = useState('')
   const [debouncedManualQuery, setDebouncedManualQuery] = useState('')
   const [lookupResults, setLookupResults] = useState<OfficialExamStudentLookup[]>([])
@@ -154,8 +158,11 @@ export function CandidateRosterImportPanel({
   const [manualCodesInput, setManualCodesInput] = useState('')
   const [manualAdding, setManualAdding] = useState(false)
   const [manualResult, setManualResult] = useState<AddSessionCandidatesResponse | null>(null)
+  const [retakeCandidates, setRetakeCandidates] = useState<RetakeCandidatesFromFeResponse | null>(null)
+  const [retakeSelectedStudentIds, setRetakeSelectedStudentIds] = useState<string[]>([])
+  const [retakeLoading, setRetakeLoading] = useState(false)
 
-  const canManualAdd = typeof officialExamService.addSessionCandidates === 'function'
+  const canManualAdd = !readOnly && typeof officialExamService.addSessionCandidates === 'function'
   const canSearchStudents = typeof officialExamService.searchStudents === 'function'
   const parsedManualCodes = useMemo(() => parseManualStudentCodes(manualCodesInput), [manualCodesInput])
   const hasCodeErrors = parsedManualCodes.invalid.length > 0 || parsedManualCodes.overLimit
@@ -286,19 +293,18 @@ export function CandidateRosterImportPanel({
     manualAddPendingRef.current = true
     setManualAdding(true)
     setError('')
-    setNotice('')
     setManualResult(null)
     try {
+      if (checkSetupAccess && !(await checkSetupAccess())) return
       const response = await officialExamService.addSessionCandidates(sessionId, payload)
+      if (retakeCandidates) excludeSavedRetakes(response)
       setManualResult(response)
       if (idCount > 0) setSelectedStudentIds([])
       if (codeCount > 0) setManualCodesInput('')
       if (response.addedCount > 0) {
-        const msg = `Đã thêm thủ công ${response.addedCount} thí sinh vào đợt ${formatAttemptTypeLabel(response.examAttemptType)} (tổng ${response.totalCandidateCount} SV · đề xuất ${response.recommendedTotalRooms} phòng).`
-        setNotice(msg)
-        toast.success(`Đã thêm ${response.addedCount} thí sinh vào đợt thi.`)
+        toast.success(`Đã thêm thủ công ${response.addedCount} thí sinh vào đợt ${formatAttemptTypeLabel(response.examAttemptType)} (tổng ${response.totalCandidateCount} SV · đề xuất ${response.recommendedTotalRooms} phòng).`)
       } else {
-        setNotice(
+        toast.info(
           `Không có thí sinh mới nào được thêm (tổng hiện tại ${response.totalCandidateCount} SV).`,
         )
       }
@@ -319,6 +325,132 @@ export function CandidateRosterImportPanel({
     }
   }
 
+  const excludeSavedRetakes = (result: AddSessionCandidatesResponse) => {
+    const savedCodes = new Set(
+      [...result.addedStudentCodes, ...result.alreadyExistsStudentCodes].map((code) => code.trim().toUpperCase()),
+    )
+    const savedIds = new Set(retakeCandidates?.candidates
+      .filter((candidate) => savedCodes.has(candidate.studentCode.trim().toUpperCase()))
+      .map((candidate) => candidate.studentId))
+    if (!savedIds.size) return
+    setRetakeCandidates((current) => current && ({
+      ...current,
+      candidates: current.candidates.filter((candidate) => !savedIds.has(candidate.studentId)),
+    }))
+    setRetakeSelectedStudentIds((current) => current.filter((id) => !savedIds.has(id)))
+  }
+
+  const loadRetakeCandidates = async () => {
+    if (
+      readOnly ||
+      examAttemptType !== 'RE' ||
+      retakeLoading ||
+      typeof officialExamService.getRetakeCandidatesFromFe !== 'function'
+    ) {
+      return
+    }
+    setRetakeLoading(true)
+    setError('')
+    setRetakeCandidates(null)
+    setRetakeSelectedStudentIds([])
+    try {
+      const response = await officialExamService.getRetakeCandidatesFromFe(sessionId)
+      const remaining = new Set(response.candidates.map((candidate) => candidate.studentId))
+      for (let page = 1; remaining.size > 0; page++) {
+        const roster = await officialExamService.getSessionCandidates(sessionId, {
+          pageNumber: page,
+          pageSize: 100,
+        })
+        for (const student of roster.items) remaining.delete(student.studentId)
+        if (!roster.items.length || page * roster.pageSize >= roster.totalCount) break
+      }
+      setRetakeCandidates({
+        ...response,
+        candidates: response.candidates.filter((candidate) => remaining.has(candidate.studentId)),
+      })
+      setRetakeSelectedStudentIds([...remaining])
+    } catch (retakeError) {
+      setError(userMessage(retakeError, 'Không tải được danh sách thí sinh vắng thi hoặc chưa đạt từ đợt FE.'))
+    } finally {
+      setRetakeLoading(false)
+    }
+  }
+
+  const addSelectedRetakeCandidates = async () => {
+    if (
+      readOnly ||
+      examAttemptType !== 'RE' ||
+      !canManualAdd ||
+      manualAddPendingRef.current ||
+      retakeSelectedStudentIds.length === 0
+    ) {
+      return
+    }
+    manualAddPendingRef.current = true
+    setManualAdding(true)
+    setError('')
+    setManualResult(null)
+    const candidateById = new Map(
+      (retakeCandidates?.candidates ?? []).map((candidate) => [candidate.studentId, candidate]),
+    )
+    const selectedCandidates = retakeSelectedStudentIds
+      .map((studentId) => candidateById.get(studentId))
+      .filter((candidate): candidate is NonNullable<typeof candidate> => candidate !== undefined)
+    let addedCount = 0
+    let latestResponse: AddSessionCandidatesResponse | null = null
+    const addedStudentCodes: string[] = []
+
+    try {
+      if (checkSetupAccess && !(await checkSetupAccess())) return
+      for (let offset = 0; offset < selectedCandidates.length; offset += MAX_MANUAL_BATCH_SIZE) {
+        const batch = selectedCandidates.slice(offset, offset + MAX_MANUAL_BATCH_SIZE)
+        const response = await officialExamService.addSessionCandidates(sessionId, {
+          studentIds: batch.map((candidate) => candidate.studentId),
+        })
+        latestResponse = response
+        excludeSavedRetakes(response)
+        addedCount += response.addedCount
+        addedStudentCodes.push(...response.addedStudentCodes)
+      }
+      if (latestResponse) {
+        setManualResult({
+          ...latestResponse,
+          addedCount,
+          addedStudentCodes,
+          alreadyExistsStudentCodes: [],
+          notFoundStudentCodes: [],
+          unenrolledWarningCodes: Array.from(
+            new Set(selectedCandidates.flatMap((candidate) =>
+              latestResponse?.unenrolledWarningCodes?.includes(candidate.studentCode)
+                ? [candidate.studentCode]
+                : [],
+            )),
+          ),
+        })
+      }
+      setRetakeSelectedStudentIds([])
+      const notify = addedCount > 0 ? toast.success : toast.info
+      notify(
+        addedCount > 0
+          ? `Đã thêm ${addedCount} thí sinh vắng thi/chưa đạt từ đợt FE vào danh sách RE.`
+          : 'Không có thí sinh mới được thêm; các mã đã chọn có thể đã nằm trong đợt RE.',
+      )
+      if (pageNumber !== 1) setPageNumber(1)
+      else await loadCandidates()
+      await Promise.resolve(onRosterChanged())
+    } catch (addError) {
+      setError(
+        addedCount > 0
+          ? `Đã thêm ${addedCount} thí sinh trước khi phần còn lại gặp lỗi: ${userMessage(addError, 'Không thể thêm danh sách thi lại.')}`
+          : userMessage(addError, 'Không thể thêm danh sách thí sinh thi lại.'),
+      )
+      if (addedCount > 0) await loadCandidates()
+    } finally {
+      manualAddPendingRef.current = false
+      setManualAdding(false)
+    }
+  }
+
   const runPreview = useCallback(
     async (file: File, targetMode: CandidateImportMode) => {
       if (commitPendingRef.current || committing) return
@@ -327,7 +459,6 @@ export function CandidateRosterImportPanel({
       setPreviewing(true)
       setError('')
       setIsReplaceConflictError(false)
-      setNotice('')
       try {
         const result = await officialExamService.previewCandidateImport(sessionId, file, targetMode)
         if (epoch !== previewEpochRef.current) return
@@ -388,7 +519,6 @@ export function CandidateRosterImportPanel({
     setPreviewFilter('all')
     setError('')
     setIsReplaceConflictError(false)
-    setNotice('')
     void runPreview(file, mode)
   }
 
@@ -453,6 +583,7 @@ export function CandidateRosterImportPanel({
   )
 
   const handleCommit = async () => {
+    if (readOnly) return
     if (
       !selectedFile ||
       !canCommitPreview ||
@@ -466,7 +597,12 @@ export function CandidateRosterImportPanel({
     setCommitting(true)
     setError('')
     try {
+      if (checkSetupAccess && !(await checkSetupAccess())) return
       const result = await officialExamService.commitCandidateImport(sessionId, selectedFile, mode)
+      if (retakeCandidates) {
+        setRetakeCandidates(null)
+        setRetakeSelectedStudentIds([])
+      }
       setShowCommitConfirm(false)
       setSelectedFile(null)
       setPreview(null)
@@ -480,12 +616,7 @@ export function CandidateRosterImportPanel({
         result.mode === 'APPEND'
           ? `Đã thêm ${result.importedCount} thí sinh mới vào đợt ${formatAttemptTypeLabel(result.examAttemptType)} (tổng ${result.totalCandidateCount} SV · đề xuất ${result.recommendedTotalRooms} phòng).`
           : `Đã cập nhật danh sách gồm ${result.importedCount} thí sinh cho đợt ${formatAttemptTypeLabel(result.examAttemptType)} (tổng ${result.totalCandidateCount} SV · đề xuất ${result.recommendedTotalRooms} phòng)${revokedSuffix}.`
-      setNotice(successMsg)
-      toast.success(
-        result.mode === 'APPEND'
-          ? `Đã thêm ${result.importedCount} thí sinh mới vào đợt thi.`
-          : `Đã thay thế danh sách thí sinh (${result.totalCandidateCount} SV).`,
-      )
+      toast.success(successMsg)
       if (pageNumber !== 1) {
         setPageNumber(1)
       } else {
@@ -504,11 +635,13 @@ export function CandidateRosterImportPanel({
   }
 
   const handleConfirmRemove = async () => {
+    if (readOnly) return
     if (!removingCandidate || removePendingRef.current || removingBusy) return
     removePendingRef.current = true
     setRemovingBusy(true)
     setError('')
     try {
+      if (checkSetupAccess && !(await checkSetupAccess())) return
       await officialExamService.removeSessionCandidate(sessionId, removingCandidate.studentId)
       toast.success(
         `Đã gỡ thí sinh ${removingCandidate.studentCode} khỏi đợt ${formatAttemptTypeLabel(examAttemptType)}.`,
@@ -538,6 +671,12 @@ export function CandidateRosterImportPanel({
   const attemptLabel = formatAttemptTypeLabel(examAttemptType)
   const modeLabel = mode === 'REPLACE' ? 'Thay thế danh sách cũ' : 'Thêm vào danh sách hiện có'
   const previewRows = preview?.rows ?? []
+  const outOfClassValidCount = previewRows.filter(
+    (row) => row.isValid && !row.isEnrolledInSemester,
+  ).length
+  const previewUnenrolledCodes = preview?.unenrolledWarningCodes?.length
+    ? preview.unenrolledWarningCodes
+    : previewRows.filter((row) => row.isValid && !row.isEnrolledInSemester).map((row) => row.studentCode)
   const filteredPreviewRows = previewRows.filter((row) => {
     if (previewFilter === 'invalid') return !row.isValid
     if (previewFilter === 'valid') return row.isValid
@@ -616,64 +755,70 @@ export function CandidateRosterImportPanel({
                 }}
               />
             </label>
-            <button
-              type="button"
-              className={cn(eoUi.btnOutline, 'h-9 px-3 text-xs')}
-              disabled={downloadingFormat !== null || committing}
-              onClick={() => void handleDownloadTemplate('xlsx')}
-            >
-              {downloadingFormat === 'xlsx' ? (
-                <LoaderCircle className="size-3.5 animate-spin" />
-              ) : (
-                <FileSpreadsheet className="size-3.5" />
-              )}
-              Tải mẫu Excel (.xlsx)
-            </button>
-            {canManualAdd ? (
-              <div
-                role="tablist"
-                aria-label="Phương thức thêm thí sinh"
-                className="inline-flex h-9 items-center rounded-xl border border-[#8AB4DC] bg-[#EDF5FD] p-0.5"
-              >
+            {!readOnly && (
+              <>
                 <button
                   type="button"
-                  role="tab"
-                  aria-selected={entryMode === 'file'}
-                  onClick={() => {
-                    setEntryMode('file')
-                    setError('')
-                  }}
-                  className={cn(
-                    'inline-flex h-full items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors',
-                    entryMode === 'file'
-                      ? 'bg-[#1C4D8D] text-white shadow-xs'
-                      : 'text-[#1C4D8D] hover:bg-white/70',
-                  )}
+                  className={cn(eoUi.btnOutline, 'h-9 px-3 text-xs')}
+                  disabled={downloadingFormat !== null || committing}
+                  onClick={() => void handleDownloadTemplate('xlsx')}
                 >
-                  <UploadCloud className="size-3.5" aria-hidden="true" /> Nhập tệp Excel/CSV
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={entryMode === 'manual'}
-                  onClick={() => {
-                    setEntryMode('manual')
-                    setError('')
-                  }}
-                  className={cn(
-                    'inline-flex h-full items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors',
-                    entryMode === 'manual'
-                      ? 'bg-[#1C4D8D] text-white shadow-xs'
-                      : 'text-[#1C4D8D] hover:bg-white/70',
+                  {downloadingFormat === 'xlsx' ? (
+                    <LoaderCircle className="size-3.5 animate-spin" />
+                  ) : (
+                    <FileSpreadsheet className="size-3.5" />
                   )}
-                >
-                  <UserPlus className="size-3.5" aria-hidden="true" /> Thêm thủ công
+                  Tải mẫu Excel (.xlsx)
                 </button>
-              </div>
-            ) : null}
+                {canManualAdd ? (
+                  <div
+                    role="tablist"
+                    aria-label="Phương thức thêm thí sinh"
+                    className="inline-flex h-9 items-center rounded-xl border border-[#8AB4DC] bg-[#EDF5FD] p-0.5"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={entryMode === 'file'}
+                      onClick={() => {
+                        setEntryMode('file')
+                        setError('')
+                      }}
+                      className={cn(
+                        'inline-flex h-full items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors',
+                        entryMode === 'file'
+                          ? 'bg-[#1C4D8D] text-white shadow-xs'
+                          : 'text-[#1C4D8D] hover:bg-white/70',
+                      )}
+                    >
+                      <UploadCloud className="size-3.5" aria-hidden="true" /> Nhập tệp Excel/CSV
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={entryMode === 'manual'}
+                      onClick={() => {
+                        setEntryMode('manual')
+                        setError('')
+                      }}
+                      className={cn(
+                        'inline-flex h-full items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors',
+                        entryMode === 'manual'
+                          ? 'bg-[#1C4D8D] text-white shadow-xs'
+                          : 'text-[#1C4D8D] hover:bg-white/70',
+                      )}
+                    >
+                      <UserPlus className="size-3.5" aria-hidden="true" /> Thêm thủ công
+                    </button>
+                  </div>
+                ) : null}
+              </>
+            )}
           </div>
         </div>
 
+        {readOnly && error ? <p role="alert" className="px-5 py-3 text-sm text-rose-700">{error}</p> : null}
+        {!readOnly && (
         <div className="space-y-3 border-b border-[#DCEBF7] bg-[#F7FBFF] px-5 py-3">
           {entryMode === 'file' ? (
             <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -763,15 +908,102 @@ export function CandidateRosterImportPanel({
             </div>
           ) : null}
 
-          {notice ? (
-            <div
-              role="status"
-              className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800"
-            >
-              <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
-              <span>{notice}</span>
+
+        {manualResult?.unenrolledWarningCodes?.length ? (
+          <div role="status" className="mx-5 mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900">
+            FE: {manualResult.unenrolledWarningCodes.length} thí sinh ngoài danh sách lớp học phần ({manualResult.unenrolledWarningCodes.join(', ')}). Việc nhập vẫn được phép; hãy xác nhận đây là trường hợp thi ghép/đặc cách.
+          </div>
+        ) : null}
+        {manualResult?.passedInFeCodes?.length ? (
+          <div role="alert" className="mx-5 mt-3 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-800">
+            RE: phát hiện {manualResult.passedInFeCodes.length} thí sinh đã đạt FE ({manualResult.passedInFeCodes.join(', ')}). Vui lòng kiểm tra danh sách trước khi tiếp tục.
+          </div>
+        ) : null}
+
+        {examAttemptType === 'RE' && !readOnly && typeof officialExamService.getRetakeCandidatesFromFe === 'function' ? (
+          <div className="mx-5 mt-3 rounded-xl border border-[#B8D1EA] bg-[#F5FAFE] p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-[#0F2854]">Đối chiếu với đợt FE cùng môn và học kỳ</p>
+                <p className="mt-0.5 text-xs text-[#526D8F]">Lấy sinh viên vắng thi hoặc chưa đạt từ dữ liệu kết quả FE đã công bố.</p>
+              </div>
+              <button
+                type="button"
+                disabled={retakeLoading || manualAdding}
+                onClick={() => void loadRetakeCandidates()}
+                className={cn(eoUi.btnOutline, 'h-8 px-3 text-xs')}
+              >
+                {retakeLoading ? <LoaderCircle className="size-3.5 animate-spin" /> : <UsersRound className="size-3.5" />}
+                {retakeLoading ? 'Đang lấy danh sách…' : 'Lấy tự động từ đợt FE'}
+              </button>
             </div>
-          ) : null}
+            {retakeCandidates &&
+            ((retakeCandidates.unpublishedFeTicketCount ?? 0) > 0 || retakeCandidates.warningMessage) ? (
+              <p role="alert" className="mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+                {retakeCandidates.warningMessage ||
+                  `Đợt FE còn ${retakeCandidates.unpublishedFeTicketCount} vé chưa công bố điểm. Hãy công bố nốt để danh sách thi lại đầy đủ.`}
+              </p>
+            ) : null}
+            {retakeCandidates ? (
+              retakeCandidates.candidates.length === 0 ? (
+                <p role="status" className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">
+                  Không còn thí sinh từ đợt FE để thêm vào danh sách thi lại.
+                </p>
+              ) : (
+                <div className="mt-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-medium text-[#314D70]">
+                      Nguồn: {retakeCandidates.feSessionTitle ?? 'Đợt FE cùng môn/học kỳ'} · {retakeCandidates.candidates.length} thí sinh
+                    </span>
+                    <button
+                      type="button"
+                      disabled={manualAdding || retakeSelectedStudentIds.length === 0}
+                      onClick={() => void addSelectedRetakeCandidates()}
+                      className={cn(eoUi.btnPrimary, 'h-8 px-3 text-xs')}
+                    >
+                      {manualAdding ? <LoaderCircle className="size-3.5 animate-spin" /> : <UserPlus className="size-3.5" />}
+                      Thêm {retakeSelectedStudentIds.length} SV đã chọn
+                    </button>
+                  </div>
+                  <div className="max-h-48 space-y-1 overflow-y-auto rounded-lg border border-[#D0E2F3] bg-white p-2">
+                    {retakeCandidates.candidates.map((candidate) => {
+                      const isSelected = retakeSelectedStudentIds.includes(candidate.studentId)
+                      const reasonLabel = candidate.retakeReason === 'ABSENT'
+                        ? 'Vắng thi'
+                        : candidate.retakeReason === 'FAILED_BELOW_5'
+                          ? 'Chưa đạt'
+                          : candidate.retakeReason === 'SUSPENDED'
+                            ? 'Đình chỉ'
+                            : 'Cần đối chiếu'
+                      return (
+                        <label key={candidate.studentId} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-[#F2F7FC]">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            disabled={manualAdding}
+                            onChange={() => setRetakeSelectedStudentIds((current) =>
+                              isSelected
+                                ? current.filter((id) => id !== candidate.studentId)
+                                : [...current, candidate.studentId],
+                            )}
+                            className="size-4 accent-[#1C4D8D]"
+                          />
+                          <span className="min-w-0 flex-1 truncate font-semibold text-[#0F2854]">
+                            {candidate.studentCode} · {candidate.fullName}
+                          </span>
+                          <span className={cn(eoUi.pillWarning, 'shrink-0')}>{reasonLabel}</span>
+                          <span className="shrink-0 text-[#526D8F]">
+                            {candidate.feScore === null ? '—' : `${candidate.feScore.toFixed(2)}đ`}
+                          </span>
+                        </label>
+                      )
+                    })}
+                  </div>
+                </div>
+              )
+            ) : null}
+          </div>
+        ) : null}
 
           {entryMode === 'manual' && canManualAdd ? (
             <div className="grid gap-4 lg:grid-cols-2">
@@ -1100,6 +1332,29 @@ export function CandidateRosterImportPanel({
                   </button>
                 </div>
               ) : null}
+              {outOfClassValidCount > 0 ? (
+                <div
+                  role="status"
+                  className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-3 text-xs text-amber-900"
+                >
+                  <p className="font-semibold">
+                    {outOfClassValidCount} thí sinh chưa được ghi nhận đăng ký trong học phần này.
+                  </p>
+                  <p className="mt-1 text-amber-800">
+                    Kiểm tra danh sách cảnh báo trước khi xác nhận lưu.
+                  </p>
+                  {previewUnenrolledCodes.length > 0 ? (
+                    <p className="mt-1 break-words font-mono text-[11px] text-amber-800">
+                      MSSV: {previewUnenrolledCodes.join(', ')}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+              {preview?.passedInFeCodes?.length && examAttemptType === 'RE' ? (
+                <div role="alert" className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-800">
+                  Cần kiểm tra trước khi nhập RE: {preview.passedInFeCodes.length} thí sinh đã đạt FE ({preview.passedInFeCodes.join(', ')}).
+                </div>
+              ) : null}
 
               {preview.mode === 'REPLACE' && (preview.willRevokeTicketCount ?? 0) > 0 ? (
                 <div
@@ -1272,6 +1527,7 @@ export function CandidateRosterImportPanel({
             </>
           )}
         </div>
+        )}
 
         <div aria-label="Danh sách thí sinh đã thêm">
 
@@ -1289,7 +1545,7 @@ export function CandidateRosterImportPanel({
               description={
                 isSearching
                   ? 'Thử đổi từ khóa MSSV hoặc họ tên để tìm lại trong danh sách.'
-                  : 'Kéo thả tệp Excel/CSV hoặc bấm "Thêm thủ công" ở thanh phía trên để thêm thí sinh vào đợt thi này.'
+                  : readOnly ? 'Đợt thi này chưa có thí sinh.' : 'Kéo thả tệp Excel/CSV hoặc bấm "Thêm thủ công" ở thanh phía trên để thêm thí sinh vào đợt thi này.'
               }
             />
           </div>
@@ -1302,7 +1558,9 @@ export function CandidateRosterImportPanel({
                     <th className="px-5 py-3">MSSV</th>
                     <th className="px-5 py-3">Họ tên</th>
                     <th className="px-5 py-3">Phân bổ phòng / ghế</th>
-                    <th className="px-5 py-3 text-right">Thao tác</th>
+                    {!readOnly && (
+                      <th className="px-5 py-3 text-right">Thao tác</th>
+                    )}
                   </tr>
                 </thead>
                 <tbody className={eoUi.tableBody}>
@@ -1326,16 +1584,18 @@ export function CandidateRosterImportPanel({
                           <span className={eoUi.pillBrand}>Chưa xếp phòng</span>
                         )}
                       </td>
-                      <td className="px-5 py-3 text-right">
-                        <button
-                          type="button"
-                          disabled={candidate.isAllocated || removingBusy}
-                          onClick={() => setRemovingCandidate(candidate)}
-                          className={cn(eoUi.btnDangerOutline, 'h-8 px-2.5 text-xs')}
-                        >
-                          <Trash2 className="size-3.5" /> Gỡ
-                        </button>
-                      </td>
+                      {!readOnly && (
+                        <td className="px-5 py-3 text-right">
+                          <button
+                            type="button"
+                            disabled={candidate.isAllocated || removingBusy}
+                            onClick={() => setRemovingCandidate(candidate)}
+                            className={cn(eoUi.btnDangerOutline, 'h-8 px-2.5 text-xs')}
+                          >
+                            <Trash2 className="size-3.5" /> Gỡ
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -1365,7 +1625,7 @@ export function CandidateRosterImportPanel({
         </div>
       </section>
 
-      {showCommitConfirm && preview ? (
+      {!readOnly && showCommitConfirm && preview ? (
         <ConfirmDialog
           variant="calm"
           tone={mode === 'REPLACE' ? 'warning' : 'info'}
@@ -1388,7 +1648,7 @@ export function CandidateRosterImportPanel({
         />
       ) : null}
 
-      {removingCandidate ? (
+      {!readOnly && removingCandidate ? (
         <ConfirmDialog
           variant="calm"
           tone="danger"

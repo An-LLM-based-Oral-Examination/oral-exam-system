@@ -1,3 +1,4 @@
+import { EmptyState } from '@/components/common/EmptyState'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ChartPie } from 'lucide-react'
@@ -8,9 +9,8 @@ import type { ExamPreparation } from '@/types/examPreparation.types'
 
 const stages = [
   { id: 'HANDED_OVER', label: 'Đã bàn giao', color: '#16836a' },
-  { id: 'READY_FOR_HANDOVER', label: 'Đủ đề bàn giao', color: '#387BC2' },
-  { id: 'PREPARING', label: 'Đang chuẩn bị', color: '#E79B32' },
-  { id: 'REQUESTED', label: 'Chưa cấu hình', color: '#879DB8' },
+  { id: 'PREPARING', label: 'Đang chuẩn bị', color: '#387BC2' },
+  { id: 'REQUESTED', label: 'Chưa phân công', color: '#E79B32' },
 ]
 
 export function HandoverChart({ rows, failed }: { rows?: ExamPreparation[]; failed: boolean }) {
@@ -99,13 +99,11 @@ export function HandoverChart({ rows, failed }: { rows?: ExamPreparation[]; fail
               </Link>
             ))}
           </div>
+        ) : failed ? (
+          <EmptyState compact title="Chưa thể hiển thị dữ liệu" />
         ) : (
           <p className="text-sm text-[#375778]">
-            {failed
-              ? 'Không tải được tiến độ.'
-              : rows
-                ? 'Chưa có đợt thi trong học kỳ này.'
-                : 'Đang tải tiến độ…'}
+            {rows ? 'Chưa có đợt thi trong học kỳ này.' : 'Đang tải tiến độ…'}
           </p>
         )}
       </div>

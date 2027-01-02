@@ -23,6 +23,9 @@ export interface Appeal {
   courseName?: string | null
   semesterId?: string | null
   semesterCode?: string | null
+  academicProgramId?: string | null
+  academicProgramCode?: string | null
+  academicProgramName?: string | null
   submissionId: string | null
   reason: string
   status: AppealStatus
@@ -40,6 +43,8 @@ export interface Appeal {
   createdAt: string
   updatedAt: string
   resolvedAt: string | null
+  pendingHours?: number | null
+  isOverdueSla?: boolean
 }
 
 export interface CreateAppealRequest {

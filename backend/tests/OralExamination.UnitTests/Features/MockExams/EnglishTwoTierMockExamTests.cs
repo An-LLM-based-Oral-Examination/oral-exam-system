@@ -13,10 +13,10 @@ using MediatR;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Features.MockExams.Common;
 using Moq;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
-using OralExamination.Application.Features.MockExams.Commands;
 using OralExamination.Application.Features.MockExams.Commands.StartMockExam;
 using OralExamination.Application.Features.MockExams.Commands.SubmitMockExamAnswer;
 using OralExamination.Application.Features.MockExams.Commands.SubmitMockExamSession;
@@ -313,17 +313,13 @@ public sealed class EnglishTwoTierMockExamTests
         serialized.ToLowerInvariant().Should().NotContain("scoringnotes");
         serialized.Should().NotContain("routine"); // hidden expected answer
 
-        // Verify DB pre-created rows: 1 Cloze + 3 Reading + 5 Listening + 1 Writing = 10
+        // Verify DB pre-created rows: 5 Cloze + 3 Reading + 5 Listening + 1 Writing = 14
         var dbSession = await db.MockExamSessions
             .Include(s => s.Answers)
             .SingleAsync(s => s.Id == started.SessionId);
-        dbSession.Answers.Should().HaveCount(10);
+        dbSession.Answers.Should().HaveCount(14);
         dbSession.ResultSectionsJson.Should().NotBeNullOrWhiteSpace();
 
-        // Pause -> Resume preserves Sections, deduplicates Questions[], preserves 5m Presigned Audio
-        var pauseRes = await new PauseMockExamSessionCommandHandler(db)
-            .Handle(new PauseMockExamSessionCommand(started.SessionId, env.Student.Id), CancellationToken.None);
-        pauseRes.IsSuccess.Should().BeTrue(pauseRes.Error);
 
         var resumeRes = await new ResumeMockExamSessionQueryHandler(db, storageMock.Object)
             .Handle(new ResumeMockExamSessionQuery(started.SessionId, env.Student.Id), CancellationToken.None);
@@ -408,6 +404,34 @@ public sealed class EnglishTwoTierMockExamTests
     }
 
     [Fact]
+    public async Task SectionClock_UsesSnapshot_AndAcceptsOneFinalUploadAtBoundary()
+    {
+        await using var db = CreateDb();
+        var env = await SeedEnglishMockAsync(db);
+        var result = await new StartMockExamCommandHandler(db, storageService: CreateStorageMock().Object)
+            .Handle(new StartMockExamCommand(env.Course.Id, env.Student.Id, false), default);
+        var started = result.Value!;
+        started.Sections!.Select(p => p.EndsAtRemainingSeconds).Should().Equal(840, 420, 0);
+        var session = await db.MockExamSessions.SingleAsync(s => s.Id == started.SessionId);
+        var first = new MockExamAnswer { OrderIndex = 1, Status = "pending" };
+        var end = session.StartedAt.AddMinutes(6);
+        MockSectionClock.Validate(session, first, end.AddSeconds(-1), false).Should().BeNull();
+        MockSectionClock.Validate(session, first, end, false).Should().NotBeNull();
+        MockSectionClock.Validate(session, first, end.AddSeconds(2), true).Should().BeNull();
+        MockSectionClock.Validate(session, first, end.AddSeconds(10), true).Should().NotBeNull();
+        first.Status = "answered";
+        first.AnsweredAt = end.AddMinutes(-1);
+        MockSectionClock.Validate(session, first, end, true).Should().BeNull();
+        first.AnsweredAt = end;
+        MockSectionClock.Validate(session, first, end, true).Should().NotBeNull();
+        MockExamClockHelper.ResolveBaseDurationMinutes(session, 50).Should().Be(20);
+        MockSectionClock.Validate(session, first, end.AddMinutes(2), false).Should().NotBeNull();
+        MockSectionClock.Validate(session, first, end.AddMinutes(3), false).Should().NotBeNull();
+        session.ResultSectionsJson = null;
+        MockSectionClock.Validate(session, first, end.AddMinutes(3), false).Should().BeNull();
+    }
+
+    [Fact]
     public async Task SubmitAnswerAndSession_2TierEnglishMock_EnforcesModalitiesAndNormalizesTo10()
     {
         await using var db = CreateDb();
@@ -425,7 +449,7 @@ public sealed class EnglishTwoTierMockExamTests
             .ReturnsAsync((Stream _, string fileName, string? _, CancellationToken _) =>
             {
                 var text = fileName.Contains("cloze", StringComparison.OrdinalIgnoreCase)
-                    ? "1 routine 2 focus 3 share 4 wrongword 5 progress" // 4/5 = 8.00
+                    ? fileName.Split('.')[0].Split('-')[1] // 4/5 = 8.00
                     : $"Spoken answer for {fileName}";
                 return new SpeechTranscriptionResult(text, text, "CloudflareWhisper", false, null, 0.95);
             });
@@ -440,13 +464,29 @@ public sealed class EnglishTwoTierMockExamTests
         clozeTextAttempt.Error.Should().StartWith("VOICE_ONLY_MODE:");
 
         // 2. Cloze accepts VOICE via RAM STT
-        await using (var clozeAudio = new MemoryStream(Encoding.UTF8.GetBytes("cloze-audio-bytes")))
+        foreach (var blank in env.ClozeQ.Items)
         {
+            var bytes = new byte[512];
+            "OggS"u8.CopyTo(bytes);
+            await using var clozeAudio = new MemoryStream(bytes);
+            var spoken = blank.OrderIndex == 4 ? "wrongword" : blank.ExpectedAnswer;
             var clozeVoice = await answerHandler.Handle(new SubmitMockExamAnswerCommand(
-                sessionId, env.Student.Id, env.ClozeQ.Id, clozeAudio, "cloze.webm", "audio/webm", 30, InputModality: "VOICE"), CancellationToken.None);
+                sessionId, env.Student.Id, env.ClozeQ.Id, clozeAudio, $"cloze-{spoken}.ogg", "audio/ogg", 30, QuestionItemId: blank.Id, InputModality: "VOICE"), CancellationToken.None);
             clozeVoice.IsSuccess.Should().BeTrue(clozeVoice.Error);
             clozeVoice.Value!.InputModality.Should().Be("VOICE");
         }
+
+        var early = await answerHandler.Handle(new SubmitMockExamAnswerCommand(
+            sessionId, env.Student.Id, env.WritingQ.Id, null, null, null, 10,
+            DirectTranscript: "Too early", InputModality: "TEXT"), default);
+        early.Error.Should().Contain("chưa bắt đầu");
+        var timedSession = await db.MockExamSessions.SingleAsync(s => s.Id == sessionId);
+        timedSession.StartedAt = timedSession.StartedAt.AddMinutes(-7);
+        timedSession.ExpiresAt = timedSession.ExpiresAt.AddMinutes(-7);
+        await db.SaveChangesAsync();
+        var late = await answerHandler.Handle(new SubmitMockExamAnswerCommand(
+            sessionId, env.Student.Id, env.ClozeQ.Id, null, null, null, 15, QuestionItemId: env.ClozeQ.Items.First().Id, InputModality: "VOICE"), default);
+        late.Error.Should().Contain("hết giờ");
 
         // 3. Part 2.1 Reading rejects missing QuestionItemId and rejects TEXT
         var missingItem = await answerHandler.Handle(new SubmitMockExamAnswerCommand(
@@ -484,6 +524,9 @@ public sealed class EnglishTwoTierMockExamTests
         }
 
         // 4. Part 3 Writing rejects VOICE and accepts TEXT essay without audio (bypassing Voice-First Gate)
+        timedSession.StartedAt = timedSession.StartedAt.AddMinutes(-7);
+        timedSession.ExpiresAt = timedSession.ExpiresAt.AddMinutes(-7);
+        await db.SaveChangesAsync();
         var writingVoiceAttempt = await answerHandler.Handle(new SubmitMockExamAnswerCommand(
             sessionId, env.Student.Id, env.WritingQ.Id, null, null, null, 60,
             DirectTranscript: "Online tools offer flexibility.", InputModality: "VOICE"), CancellationToken.None);
@@ -497,8 +540,8 @@ public sealed class EnglishTwoTierMockExamTests
         writingTextRes.IsSuccess.Should().BeTrue(writingTextRes.Error);
         writingTextRes.Value!.InputModality.Should().Be("TEXT");
 
-        // STT called 1 (Cloze) + 3 (Reading) + 5 (Listening) = 9 times; 0 times for Writing
-        sttMock.Verify(x => x.TranscribeDetailedAsync(It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Exactly(9));
+        // STT called 5 (Cloze) + 3 (Reading) + 5 (Listening) = 13 times; 0 times for Writing
+        sttMock.Verify(x => x.TranscribeDetailedAsync(It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Exactly(13));
 
         // 5. Submit Session:
         // Slot 1 (Cloze, MaxPoints=2.00): 4/5 = 8.00/10 -> Earned = 1.60
@@ -562,8 +605,8 @@ public sealed class EnglishTwoTierMockExamTests
         var scorecard = submitSessionRes.Value!;
         scorecard.TotalScore.Should().Be(8.18m);
         scorecard.Classification.Should().Be("Giỏi");
-        scorecard.TotalQuestions.Should().Be(10);
-        scorecard.AnsweredQuestions.Should().Be(10);
+        scorecard.TotalQuestions.Should().Be(14);
+        scorecard.AnsweredQuestions.Should().Be(14);
         scorecard.SectionBreakdowns.Should().NotBeNull().And.HaveCount(3);
 
         scorecard.SectionBreakdowns![0].EarnedPoints.Should().Be(1.60m);

@@ -3,16 +3,24 @@ import { ChevronDown } from 'lucide-react'
 import { StatusTabs } from '@/components/common/StatusTabs'
 import type { ResultSection } from '@/lib/resultSection'
 
+interface ResultPoints {
+  earnedPoints: number
+  maxPoints: number
+}
+
 interface ResultQuestionsProps<T> {
   items: readonly T[]
   getKey: (item: T) => string
   getSection: (item: T) => ResultSection
+  sectionTabsClassName?: string
   questionCount?: number
+  // Blueprint scores already include the assigned weights and rounding.
+  getPoints?: (item: T) => { question: ResultPoints; section?: ResultPoints } | null
   getScore?: (item: T) => number | null | undefined
   children: (item: T, index: number, first: boolean, points: ReactNode) => ReactNode
 }
 
-export function ResultQuestions<T>({ items, getKey, getSection, getScore, questionCount, children }: ResultQuestionsProps<T>) {
+export function ResultQuestions<T>({ items, getKey, getSection, getScore, getPoints, questionCount, sectionTabsClassName, children }: ResultQuestionsProps<T>) {
   const [selected, setSelected] = useState<string>()
   const start = useRef<HTMLDivElement>(null)
   const count = Math.max(questionCount ?? 0, items.length, 1)
@@ -20,7 +28,7 @@ export function ResultQuestions<T>({ items, getKey, getSection, getScore, questi
     key: string
     order: number | null
     title: string
-    rows: { item: T; index: number; score: number | null }[]
+    rows: { item: T; index: number; points: ResultPoints | null; sectionPoints?: ResultPoints }[]
   }>()
   items.forEach((item, index) => {
     const section = getSection(item)
@@ -28,22 +36,27 @@ export function ResultQuestions<T>({ items, getKey, getSection, getScore, questi
     const order = section.sectionOrderIndex ?? null
     const key = section.sectionId?.trim() || (order !== null ? 'order:' + order : title || 'unassigned')
     if (!groups.has(key)) groups.set(key, { key, order, title, rows: [] })
-    groups.get(key)?.rows.push({ item, index, score: getScore?.(item) ?? null })
+    const weighted = getPoints?.(item)
+    const score = getScore?.(item)
+    const points = weighted?.question ?? (score == null ? null : { earnedPoints: score / count, maxPoints: 10 / count })
+    groups.get(key)?.rows.push({ item, index, points, sectionPoints: weighted?.section })
   })
   const sections = Array.from(groups.values()).sort(
     (a, b) => (a.order ?? Infinity) - (b.order ?? Infinity),
   )
   function sectionPoints({ rows }: typeof sections[number], compact: boolean) {
-    if (rows.some(row => row.score == null)) return null
-    const earned = rows.reduce((sum, row) => sum + (row.score ?? 0), 0) / count
+    if (rows.some(row => row.points == null)) return null
+    const section = rows[0]?.sectionPoints
+    const earned = section?.earnedPoints ?? rows.reduce((sum, row) => sum + (row.points?.earnedPoints ?? 0), 0)
+    const max = section?.maxPoints ?? rows.reduce((sum, row) => sum + (row.points?.maxPoints ?? 0), 0)
     const format = (value: number) => compact
       ? value.toLocaleString('vi-VN', { maximumFractionDigits: 2 })
       : value.toFixed(2)
-    return `${format(earned)}/${format(10 * rows.length / count)} đ`
+    return `${format(earned)}/${format(max)} đ`
   }
   const active = sections.find((section) => section.key === selected) ?? sections[0]
   if (!active) return null
-  const description = active.title.replace(/^(?:phần|part)\s+\d+\s*(?:[:.\-–—]\s*|$)/i, '').trim()
+  const description = active.title.replace(/^(?:phần|part)\s+\d+\s*(?:[:.·\-–—]\s*|$)/i, '').trim()
   const singlePoints = sections.length === 1 ? sectionPoints(active, false) : null
 
   return (
@@ -51,7 +64,7 @@ export function ResultQuestions<T>({ items, getKey, getSection, getScore, questi
       {sections.length > 1 && (
         <>
           <div ref={start} />
-          <div className="sticky top-0 z-20 bg-white py-2">
+          <div className={sectionTabsClassName ?? 'sticky top-0 z-20 bg-white py-2'}>
             <StatusTabs
               label="Các phần của bài thi"
               className="flex flex-nowrap gap-1 overflow-x-auto overflow-y-hidden border-b-0 shadow-[inset_0_-2px_0_#1C4D8D] [&>button]:shrink-0 [&>button]:whitespace-nowrap [&>button[aria-selected=true]]:mb-0 [&>button[aria-selected=true]]:border-b-white"
@@ -96,11 +109,11 @@ export function ResultQuestions<T>({ items, getKey, getSection, getScore, questi
         </div>
       )}
       <Fragment key={active.key}>
-        {active.rows.map(({ item, index, score }, position) => (
+        {active.rows.map(({ item, index, points }, position) => (
           <Fragment key={getKey(item)}>
-            {children(item, index, position === 0, score == null ? null : (
+            {children(item, index, position === 0, points == null ? null : (
               <span className="shrink-0 rounded-full border border-[#80C9AF] bg-[#E1F8EE] px-2.5 py-1 text-sm font-extrabold tabular-nums text-[#086047]">
-                {(score / count).toFixed(2)}/{(10 / count).toFixed(2)} đ
+                {points.earnedPoints.toFixed(2)}/{points.maxPoints.toFixed(2)} đ
               </span>
             ))}
           </Fragment>

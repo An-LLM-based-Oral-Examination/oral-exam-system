@@ -22,6 +22,10 @@ public sealed record InClassSubmissionScoreEntry(
 
 public static class InClassScoreAggregator
 {
+    public static bool HasCompletedGrade(string status, decimal? finalScore, decimal? aiScore) =>
+        !string.Equals(status, "SUBMITTED", StringComparison.OrdinalIgnoreCase) &&
+        (finalScore.HasValue || aiScore.HasValue);
+
     public static bool DoesArchetypeForbidFollowUp(string? archetypeCode) =>
         QuestionArchetype.ForbidsFollowUp(archetypeCode)
         || string.Equals(archetypeCode, QuestionArchetype.StimulusMultiOral, StringComparison.OrdinalIgnoreCase);
@@ -86,7 +90,8 @@ public static class InClassScoreAggregator
         var map = new Dictionary<Guid, List<Guid>>(questions.Count);
         foreach (var q in questions)
         {
-            if (string.Equals(q.ArchetypeCode, QuestionArchetype.StimulusMultiOral, StringComparison.OrdinalIgnoreCase)
+            if ((string.Equals(q.ArchetypeCode, QuestionArchetype.StimulusMultiOral, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(q.ArchetypeCode, QuestionArchetype.OralClozeReadAloud, StringComparison.OrdinalIgnoreCase))
                 && q.ItemIds.Count > 0)
             {
                 map[q.Id] = q.ItemIds;

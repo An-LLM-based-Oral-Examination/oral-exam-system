@@ -27,11 +27,6 @@ public static class SpeechCourseLanguage
 
     public const string EnglishProgramCode = "ENT";
 
-    private static readonly Regex EnglishAcademicCourseCodeRegex = new(
-        @"^(?:ENT|PEN|ENG)(?:$|[_-]|\d{3}(?!\d))",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled,
-        TimeSpan.FromMilliseconds(500));
-
     /// <summary>
     /// Chương trình hoặc môn học tiếng Anh (ENT, ENT403, PEN, PEN401...) dùng STT tiếng Anh; khớp ExamDistributionModes.
     /// </summary>
@@ -47,38 +42,8 @@ public static class SpeechCourseLanguage
     /// <summary>
     /// Nhận diện môn Tiếng Anh cho luồng soạn đề/ngân hàng (khớp ExamDistributionModes.IsEnglishCourse và regex ranh giới từ FE isLanguageCourse: ENT/PEN/ENG + 3 chữ số hoặc hậu tố _/-, loại ENW492/ENTERPRISE101/ENT12).
     /// </summary>
-    public static bool IsEnglishAcademicCourse(string? academicProgramCode, string? courseCode)
-    {
-        if (!string.IsNullOrWhiteSpace(academicProgramCode))
-        {
-            var trimmedProgram = academicProgramCode.Trim();
-            if (ExamDistributionModes.IsEnglishDistributionCode(trimmedProgram)
-                || SafeMatchesEnglishAcademicCode(trimmedProgram))
-            {
-                return true;
-            }
-        }
-
-        return !string.IsNullOrWhiteSpace(courseCode)
-            && SafeMatchesEnglishAcademicCode(courseCode.Trim());
-    }
-
-    private static bool SafeMatchesEnglishAcademicCode(string code)
-    {
-        if (code.Length == 0 || code.Length > 64)
-        {
-            return false;
-        }
-
-        try
-        {
-            return EnglishAcademicCourseCodeRegex.IsMatch(code);
-        }
-        catch (RegexMatchTimeoutException)
-        {
-            return false;
-        }
-    }
+    public static bool IsEnglishAcademicCourse(string? academicProgramCode, string? courseCode) =>
+        ExamDistributionModes.IsEnglishCourse(academicProgramCode, courseCode);
 
     public static bool IsEnglishHint(string? vocabularyHint) =>
         string.Equals(vocabularyHint?.Trim(), EnglishHint, StringComparison.OrdinalIgnoreCase);

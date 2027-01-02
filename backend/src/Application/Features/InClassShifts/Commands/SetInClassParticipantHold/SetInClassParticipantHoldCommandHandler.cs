@@ -92,6 +92,12 @@ public sealed class SetInClassParticipantHoldCommandHandler(
                         $"NOT_FOUND: {InClassShiftErrors.ParticipantNotFound}");
                 }
 
+                if (participant.Status == "SUSPENDED")
+                {
+                    return Result<InClassParticipantHoldStateDto>.Failure(
+                        "CONFLICT: Không thể thay đổi trạng thái tạm khóa của sinh viên đã bị đình chỉ.");
+                }
+
                 if (request.IsOnHold &&
                     (participant.FinishedAt.HasValue ||
                      EnterInClassShiftCommandHandler.IsCompletedParticipation(participant.Status)))

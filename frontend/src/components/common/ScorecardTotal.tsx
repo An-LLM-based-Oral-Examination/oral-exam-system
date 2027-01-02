@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react'
+import { examResultStyles } from './examResultStyles'
 import { cn } from '@/lib/utils'
 
 const CLASSIFICATION_STYLES: Record<string, string> = {
@@ -25,10 +27,36 @@ interface ScorecardTotalProps {
   classification?: string
   label?: string
   pending?: boolean
+  variant?: 'exam' | 'default'
+  status?: ReactNode
+  action?: ReactNode
 }
 
-export function ScorecardTotal({ score, classification, label = 'Điểm', pending }: ScorecardTotalProps) {
+export function ScorecardTotal({ score, classification, label = 'Điểm', pending, variant, status, action }: ScorecardTotalProps) {
   const grade = classification ?? classifyScore(score)
+  const badge = (
+      <span className={cn(
+        'rounded-full border border-current/25 px-3 py-1 text-center text-xs font-bold',
+        CLASSIFICATION_STYLES[grade] ?? 'bg-[#eef5fd] text-[#0F2854]',
+      )}>
+        {grade}
+      </span>
+  )
+  if (variant === 'exam') {
+    return (
+      <div className={examResultStyles.score}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">{label}</p>
+          {status === undefined ? badge : status}
+        </div>
+        <p className={examResultStyles.total}>
+          {pending ? 'Chờ chấm' : score != null && Number.isFinite(score) ? score.toFixed(2) : '—'}
+          {!pending && score != null && <span className="ml-1 text-sm font-semibold">/10</span>}
+        </p>
+        {action}
+      </div>
+    )
+  }
   return (
     <div className="flex max-w-full shrink-0 items-center gap-3 self-start rounded-2xl bg-white/10 px-4 py-3">
       <div className="shrink-0">
@@ -42,12 +70,7 @@ export function ScorecardTotal({ score, classification, label = 'Điểm', pendi
           </p>
         )}
       </div>
-      <span className={cn(
-        'rounded-full border border-current/25 px-3 py-1 text-center text-xs font-bold',
-        CLASSIFICATION_STYLES[grade] ?? 'bg-[#eef5fd] text-[#0F2854]',
-      )}>
-        {grade}
-      </span>
+      {badge}
     </div>
   )
 }

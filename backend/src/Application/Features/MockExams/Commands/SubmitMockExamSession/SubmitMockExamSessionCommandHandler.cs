@@ -25,7 +25,8 @@ namespace OralExamination.Application.Features.MockExams.Commands.SubmitMockExam
 public sealed class SubmitMockExamSessionCommandHandler(
     IApplicationDbContext context,
     IAiGradingService aiGradingService,
-    IStorageService? storageService = null
+    IStorageService? storageService = null,
+    IPronunciationAssessmentService? pronunciation = null
 ) : IRequestHandler<SubmitMockExamSessionCommand, Result<MockExamScorecardDto>>
 {
     private static readonly TimeSpan StaleGradingClaimTimeout = TimeSpan.FromMinutes(2);
@@ -84,13 +85,15 @@ public sealed class SubmitMockExamSessionCommandHandler(
             var isInProgress = string.Equals(claimedSession.Status, "in_progress", StringComparison.OrdinalIgnoreCase);
             var isSubmitted = string.Equals(claimedSession.Status, "submitted", StringComparison.OrdinalIgnoreCase);
 
+            var parts = MockSectionClock.Minutes(claimedSession);
+            if (isInProgress && !ExamPartClock.CanFinish(parts,
+                parts.Sum() * 60 - (claimedSession.ExpiresAt - nowUtc).TotalSeconds))
+                return (Claimed: (ClaimedGradingSession?)null, Error: "CONFLICT: Chỉ được nộp bài ở phần cuối.");
+
             if (!isInProgress && !isSubmitted)
             {
                 return (Claimed: (ClaimedGradingSession?)null, Error: "CONFLICT: Ca thi đã được nộp và chấm điểm trước đó.");
             }
-
-            DateTime claimedSubmittedAt;
-            bool claimedIsOverdue;
 
             if (isSubmitted)
             {
@@ -102,6 +105,10 @@ public sealed class SubmitMockExamSessionCommandHandler(
                 {
                     return (Claimed: (ClaimedGradingSession?)null, Error: "CONFLICT: Ca thi đã được nộp và chấm điểm trước đó.");
                 }
+
+                // A pending retry can outlive its worker. Never reclaim a fresh grading attempt.
+                if (claimedSession.GradingClaimedAt is { } claimedAt && nowUtc - claimedAt < StaleGradingClaimTimeout)
+                    return (Claimed: (ClaimedGradingSession?)null, Error: "CONFLICT: Ca thi đã được nộp và đang được chấm điểm.");
 
                 var hasRetryableDlq = await _context.DeadLetterQueues
                     .AsNoTracking()
@@ -115,7 +122,8 @@ public sealed class SubmitMockExamSessionCommandHandler(
                     && claimedSession.SubmittedAt.Value == claimedSession.ExpiresAt
                     && nowUtc > claimedSession.ExpiresAt.AddSeconds(10);
 
-                var isStaleInFlightClaim = !claimedSession.SubmittedAt.HasValue
+                var isStaleInFlightClaim = claimedSession.GradingClaimedAt.HasValue
+                    || !claimedSession.SubmittedAt.HasValue
                     || (nowUtc - claimedSession.SubmittedAt.Value) >= StaleGradingClaimTimeout;
 
                 if (!hasRetryableDlq && !isAutoClosedExpiredWithoutClaim && !isStaleInFlightClaim)
@@ -123,58 +131,14 @@ public sealed class SubmitMockExamSessionCommandHandler(
                     // Đã có worker/request khác vừa claim và đang chấm bài cho phiên này.
                     return (Claimed: (ClaimedGradingSession?)null, Error: "CONFLICT: Ca thi đã được nộp và chấm điểm trước đó.");
                 }
+            }
 
-                var originalSubmittedAt = (isAutoClosedExpiredWithoutClaim || !claimedSession.SubmittedAt.HasValue)
-                    ? nowUtc
-                    : claimedSession.SubmittedAt.Value;
-                claimedSubmittedAt = (isAutoClosedExpiredWithoutClaim || isStaleInFlightClaim || !claimedSession.SubmittedAt.HasValue)
-                    ? nowUtc
-                    : claimedSession.SubmittedAt.Value;
-                if (claimedSession.PausedAt.HasValue)
-                {
-                    var baseDurationForExpiry = await MockExamClockHelper.ResolveBaseDurationMinutesAsync(
-                        _context,
-                        claimedSession,
-                        lockCt);
-                    var clampedExpiresAt = MockExamClockHelper.ResolveEffectiveExpirationUtc(
-                        claimedSession,
-                        originalSubmittedAt,
-                        baseDurationForExpiry);
-                    claimedSession.ExpiresAt = clampedExpiresAt;
-                    claimedIsOverdue = originalSubmittedAt > clampedExpiresAt.AddSeconds(10);
-                }
-                else
-                {
-                    claimedIsOverdue = originalSubmittedAt > claimedSession.ExpiresAt.AddSeconds(10);
-                }
-                claimedSession.PausedAt = null;
-                claimedSession.SubmittedAt = claimedSubmittedAt;
-            }
-            else
-            {
-                // Server Master Timer check (kèm 10s Network Grace Period & thực thi trần tạm dừng 15 phút khi đang PausedAt)
-                claimedSubmittedAt = claimedSession.SubmittedAt ?? nowUtc;
-                if (claimedSession.PausedAt.HasValue)
-                {
-                    var baseDurationForExpiry = await MockExamClockHelper.ResolveBaseDurationMinutesAsync(
-                        _context,
-                        claimedSession,
-                        lockCt);
-                    var clampedExpiresAt = MockExamClockHelper.ResolveEffectiveExpirationUtc(
-                        claimedSession,
-                        claimedSubmittedAt,
-                        baseDurationForExpiry);
-                    claimedSession.ExpiresAt = clampedExpiresAt;
-                    claimedIsOverdue = claimedSubmittedAt > clampedExpiresAt.AddSeconds(10);
-                }
-                else
-                {
-                    claimedIsOverdue = claimedSubmittedAt > claimedSession.ExpiresAt.AddSeconds(10);
-                }
-                claimedSession.PausedAt = null;
-                claimedSession.Status = "submitted";
-                claimedSession.SubmittedAt = claimedSubmittedAt;
-            }
+            // Keep the first submission time for the scorecard and deadline check, including retries.
+            var claimedSubmittedAt = claimedSession.SubmittedAt ?? nowUtc;
+            var claimedIsOverdue = claimedSubmittedAt > claimedSession.ExpiresAt.AddSeconds(10);
+            claimedSession.Status = "submitted";
+            claimedSession.SubmittedAt ??= claimedSubmittedAt;
+            claimedSession.GradingClaimedAt = nowUtc;
 
             // Dọn dẹp các slot câu hỏi phụ đang chờ (pending / chưa có câu trả lời) trước khi sắp xếp và chấm điểm
             var unansweredFollowUps = claimedSession.Answers
@@ -212,7 +176,8 @@ public sealed class SubmitMockExamSessionCommandHandler(
             session,
             cancellationToken);
         var isTwoTierSession = resolvedStructure is not null
-            && MockExamTwoTierHelper.IsTwoTierBlueprint(session.Course, resolvedStructure);
+            && (MockExamTwoTierHelper.IsTwoTierBlueprint(session.Course, resolvedStructure)
+                || MockSectionClock.DurationMinutes(session) > 0);
         var newEvaluationsByAnswerId = new Dictionary<Guid, AiEvaluation>();
         var syncLock = new object();
 
@@ -408,7 +373,8 @@ public sealed class SubmitMockExamSessionCommandHandler(
                         .ToList();
                 }
 
-                var isEnglishCourse = FollowUpPromptBuilder.IsEnglishCourse(
+                var isEnglishCourse = ExamDistributionModes.IsEnglishDistributionCode(session.Course?.AcademicProgram?.Code)
+                    || FollowUpPromptBuilder.IsEnglishCourse(
                     session.Course?.Code,
                     orderedCriteria.Select(c => c.CriterionName),
                     q.Content);
@@ -468,16 +434,16 @@ public sealed class SubmitMockExamSessionCommandHandler(
             AiGradingResult gradingResult;
             if (string.Equals(archetype, QuestionArchetype.OralClozeReadAloud, StringComparison.OrdinalIgnoreCase))
             {
-                var clozeOutcome = ClozeAnswerGradingHelper.Evaluate(
-                    q,
-                    questionItem,
-                    a.AnswerText,
-                    a.InputModality);
+                var groups = resolvedStructure?.Sections.SelectMany(section => section.Slots)
+                    .FirstOrDefault(slot => slot.GlobalOrderIndex == a.OrderIndex)?.ItemGroupsJson;
+                var clozeOutcome = await OralExamination.Application.Common.WebCloze.GradeAsync(
+                    q, questionItem, a.AnswerText, a.InputModality, a.ClozeAudio,
+                    session.Course?.Code, groups, pronunciation, cancellationToken);
                 gradingResult = new AiGradingResult
                 {
                     Score = clozeOutcome.Score,
-                    ConfidenceScore = 1.0m,
-                    IsSuspicious = false,
+                    ConfidenceScore = clozeOutcome.Review ? 0.5m : 1.0m,
+                    IsSuspicious = clozeOutcome.Review,
                     CotTrace = clozeOutcome.CotTrace,
                     Feedback = clozeOutcome.Feedback,
                     FollowUpPrompt = null,
@@ -527,6 +493,7 @@ public sealed class SubmitMockExamSessionCommandHandler(
                     QuestionContent = questionContentForAi,
                     SampleAnswer = sampleAnswerForAi,
                     CourseCode = session.Course?.Code,
+                    AcademicProgramCode = session.Course?.AcademicProgram?.Code,
                     QuestionImageUrl = q.ImageUrl,
                     QuestionImageDescription = q.ImageDescription,
                     IsFollowUp = a.IsFollowUp,
@@ -885,9 +852,8 @@ public sealed class SubmitMockExamSessionCommandHandler(
                     }
                 }
 
-                trackedSession.PausedAt = null;
                 trackedSession.Status = "submitted";
-                trackedSession.SubmittedAt = submittedAt;
+                trackedSession.GradingClaimedAt = null;
 
                 var now = DateTime.UtcNow;
                 var existingDlq = await _context.DeadLetterQueues
@@ -1069,7 +1035,7 @@ public sealed class SubmitMockExamSessionCommandHandler(
             );
         }
 
-        // 4. Điểm tổng: nếu là 2 tầng thì quy đổi từng Slot theo MaxPoints về thang 10.00, ngược lại trung bình cộng các câu chính
+        // 4. Điểm tổng: nếu là 2 tầng thì quy đổi từng Slot theo MaxPoints về thang 10.00, đề chuẩn dùng trọng số đã lưu khi bắt đầu phiên
         var mainResults = results.Where(r => !r.a.IsFollowUp).ToList();
         int totalQuestions = mainResults.Count;
         int answeredQuestions = mainResults.Count(r =>
@@ -1086,8 +1052,8 @@ public sealed class SubmitMockExamSessionCommandHandler(
         }
         else if (totalQuestions > 0)
         {
-            var sumScores = mainResults.Sum(r => r.score.Score);
-            totalScore = Math.Round(sumScores / totalQuestions, 2, MidpointRounding.AwayFromZero);
+            totalScore = MockExamPoints.Total(session.ResultSectionsJson, totalQuestions,
+                mainResults.Select(r => (r.a.OrderIndex, r.score.Score)));
         }
 
         string classification = totalScore switch
@@ -1115,6 +1081,7 @@ public sealed class SubmitMockExamSessionCommandHandler(
 
             var trackedSession = await _context.MockExamSessions
                 .Include(s => s.Course)
+                    .ThenInclude(c => c!.AcademicProgram)
                 .Include(s => s.Answers)
                     .ThenInclude(a => a.AiEvaluations)
                         .ThenInclude(e => e.Details)
@@ -1128,8 +1095,7 @@ public sealed class SubmitMockExamSessionCommandHandler(
 
             trackedSession.TotalScore = totalScore;
             trackedSession.Status = "graded";
-            trackedSession.SubmittedAt = submittedAt;
-            trackedSession.PausedAt = null;
+            trackedSession.GradingClaimedAt = null;
 
             var nowForDlq = DateTime.UtcNow;
             var pendingDlqEntries = await _context.DeadLetterQueues
@@ -1244,7 +1210,6 @@ public sealed class SubmitMockExamSessionCommandHandler(
 
             await _context.SaveChangesAsync(lockCt);
 
-            // 6. Xây dựng Bảng điểm Instant Scorecard hoàn chỉnh (bảo toàn DurationMinutes không bị phình do pause)
             int baseDuration = await MockExamClockHelper.ResolveBaseDurationMinutesAsync(_context, trackedSession, lockCt);
             int computedDuration = trackedSession.ExpiresAt > trackedSession.StartedAt
                 ? (int)Math.Round((trackedSession.ExpiresAt - trackedSession.StartedAt).TotalMinutes)
@@ -1307,7 +1272,8 @@ public sealed class SubmitMockExamSessionCommandHandler(
                 MaxFollowUps: maxFollowUps,
                 ExamInputMode: CourseLearningPolicyHelper.NormalizeExamInputMode(trackedSession.Course?.ExamInputMode),
                 SectionBreakdowns: sectionBreakdowns,
-                Sections: sectionDtos
+                Sections: sectionDtos,
+                AcademicProgramCode: trackedSession.Course?.AcademicProgram?.Code
             );
 
             return Result<MockExamScorecardDto>.Success(scorecard);

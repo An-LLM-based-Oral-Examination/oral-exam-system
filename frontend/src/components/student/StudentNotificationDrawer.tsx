@@ -1,3 +1,4 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { formatViDateTime } from '@/lib/formatViDateTime'
 import { drawerButtons } from '@/design/drawerButtons'
 import { StatusTabs } from '@/components/common/StatusTabs'
@@ -5,17 +6,7 @@ import { ds } from '@/design/system'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import {
-  Award,
-  Bell,
-  CheckCheck,
-  FileText,
-  LoaderCircle,
-  RefreshCw,
-  Scale,
-  X,
-  type LucideIcon,
-} from 'lucide-react'
+import { Award, Bell, CheckCheck, FileText, LoaderCircle, Scale, X, type LucideIcon } from 'lucide-react'
 import type { StudentNotification } from '@/types/notification.types'
 
 type NotificationTab = 'all' | 'unread'
@@ -371,21 +362,7 @@ function NotificationCenterContent({
     </div>
   ) : error ? (
     <div className="px-4 py-3">
-      <div
-        role="alert"
-        className="rounded-2xl border border-[#F3C2C8] bg-[#FDECEC] p-4 text-xs text-[#9F3045]"
-      >
-        <p className="font-bold">Không tải được danh sách thông báo</p>
-        <p className="mt-1 leading-relaxed">{error}</p>
-        <button
-          type="button"
-          onClick={onRetry}
-          className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-[#E7A6AF] bg-white px-3 py-1.5 text-xs font-bold text-[#9F3045] transition hover:bg-[#FFF5F6] focus-visible:outline-2 focus-visible:outline-[#9F3045]"
-        >
-          <RefreshCw className="size-3.5" aria-hidden="true" />
-          Thử lại
-        </button>
-      </div>
+      <ErrorState title="Không tải được danh sách thông báo" onRetry={onRetry} />
     </div>
   ) : visibleNotifications.length === 0 ? (
     <div className="flex min-h-[240px] flex-col items-center justify-center px-6 py-8 text-center">

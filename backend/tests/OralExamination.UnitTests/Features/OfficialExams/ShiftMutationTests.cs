@@ -353,7 +353,7 @@ public class ShiftMutationTests
         var lecturer = new User { Email = "lec-del@test.local", FullName = "Lec", Role = UserRole.Lecturer, IsActive = true };
         var s1 = new User { Email = "sv1-del@test.local", FullName = "SV1", StudentCode = "SE990001", Role = UserRole.Student, IsActive = true };
         var s2 = new User { Email = "sv2-del@test.local", FullName = "SV2", StudentCode = "SE990002", Role = UserRole.Student, IsActive = true };
-        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Code = "ENT001", Name = "English 1", SemesterId = semester.Id, DepartmentHeadUserId = head.Id, IsActive = true };
         var structure = new ExamStructure { CourseId = course.Id, Name = "BP", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 60, IsActive = true };
         var session = new OfficialExamSession
@@ -525,7 +525,7 @@ public class ShiftMutationTests
         var examiner2 = new User { Email = "e2-del-se@test.local", FullName = "E2", Role = UserRole.Lecturer, IsActive = true };
 
         var course = new Course { Code = "SWD392", Name = "Architecture", IsActive = true };
-        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var structure = new ExamStructure { CourseId = course.Id, Name = "BP", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 60, IsActive = true };
         var session = new OfficialExamSession
         {

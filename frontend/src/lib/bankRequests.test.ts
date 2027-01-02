@@ -50,13 +50,24 @@ describe('Bổ sung kho đề', () => {
     const rows = bankRequests([], [paper('1', 'OFFICIAL', group), paper('2', 'REJECTED', group)])
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({
-      state: 'done',
+      state: 'processed',
+      label: 'Đã xử lý',
       progress: 2,
       total: 2,
       approved: 1,
       rejected: 1,
     })
-    expect(bankRequests([], [paper('1', 'NEEDS_REVISION', group)])[0].state).toBe('revision')
+    expect(bankRequests([], [paper('1', 'NEEDS_REVISION', group)])[0].state).toBe('processed')
+    expect(bankRequests([assignment({ hasReturnedPapers: true })], [])[0].state).toBe('revision')
+    expect(bankRequests([assignment({ readyDraftCount: 4 })], [])[0]).toMatchObject({
+      progress: 3, spare: 1,
+    })
+  })
+  it.each(['OFFICIAL', 'REJECTED'])('marks fully reviewed independent batches as processed (%s)', status => {
+    const group = { submissionBatchId: 'batch' }
+    const [row] = bankRequests([], [paper('1', status, group), paper('2', status, group)])
+    expect(row).toMatchObject({ state: 'processed', progress: 2, total: 2 })
+    expect(row.sets.map(p => p.status)).toEqual([status, status])
   })
   it('does not merge legacy, unrelated authors, frameworks or separate batches', () => {
     const row = (id: string, extra: Partial<Paper>) =>

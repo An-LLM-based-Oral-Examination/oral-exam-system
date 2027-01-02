@@ -98,7 +98,6 @@ export function BulkTicketImportPanel({
   const [isCommitting, setIsCommitting] = useState(false)
   const [isRefreshingRoster, setIsRefreshingRoster] = useState(false)
   const [showConfirm, setShowConfirm] = useState(false)
-  const [successMessage, setSuccessMessage] = useState('')
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -111,7 +110,6 @@ export function BulkTicketImportPanel({
     setAttendance(null)
     setLastCommittedTickets([])
     setShowConfirm(false)
-    setSuccessMessage('')
     setError('')
     if (fileInputRef.current) fileInputRef.current.value = ''
   }, [shiftId])
@@ -130,7 +128,6 @@ export function BulkTicketImportPanel({
       setPreview(null)
       setAttendance(null)
       setShowConfirm(false)
-      setSuccessMessage('')
       setError('Chỉ hỗ trợ tệp .csv hoặc .xlsx.')
       return
     }
@@ -139,7 +136,6 @@ export function BulkTicketImportPanel({
       setPreview(null)
       setAttendance(null)
       setShowConfirm(false)
-      setSuccessMessage('')
       setError('Dung lượng file không được vượt quá 1 MB.')
       return
     }
@@ -147,7 +143,6 @@ export function BulkTicketImportPanel({
     setPreview(null)
     setAttendance(null)
     setShowConfirm(false)
-    setSuccessMessage('')
     setError('')
   }
 
@@ -226,6 +221,7 @@ export function BulkTicketImportPanel({
         ])
         if (previousShiftIdRef.current !== targetShiftId) return
         setAttendance(refreshedAttendance)
+        toast.success(`Đã phát ${result.createdTicketCount} vé thi và phân bộ đề thành công.`)
       } catch {
         if (previousShiftIdRef.current !== targetShiftId) return
         toast.warning('Đã phát vé thành công nhưng chưa tải lại được danh sách ghế của ca thi.')
@@ -240,7 +236,6 @@ export function BulkTicketImportPanel({
       setSelectedFile(null)
       setPreview(null)
       if (fileInputRef.current) fileInputRef.current.value = ''
-      setSuccessMessage(`Đã phát ${result.createdTicketCount} vé thi và phân bộ đề thành công.`)
     } catch (commitError) {
       if (previousShiftIdRef.current !== targetShiftId) return
       setShowConfirm(false)
@@ -362,15 +357,6 @@ export function BulkTicketImportPanel({
         </div>
       ) : null}
 
-      {successMessage ? (
-        <div
-          role="status"
-          className="flex items-start gap-3 rounded-xl border border-[#b7e4cf] bg-[#e8f8f1] px-4 py-3 text-sm font-semibold text-[#14765e]"
-        >
-          <CheckCircle2 className="mt-0.5 size-5 shrink-0" />
-          <span>{successMessage}</span>
-        </div>
-      ) : null}
 
       <section className={sectionClassName}>
         <SectionHeader

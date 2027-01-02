@@ -91,6 +91,8 @@ describe('Question review requests', () => {
   it('shows requests and links to the request instead of a standalone question', async () => {
     mount('/department-head/question-review')
     await screen.findByText('Nguyễn An')
+    expect(screen.getByText('Nhờ rà soát nội dung')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Ghi chú' })).toBeNull()
     expect(screen.getByRole('link', { name: 'Xem chi tiết' }).getAttribute('href')).toBe(
       '/department-head/question-review/request-1',
     )

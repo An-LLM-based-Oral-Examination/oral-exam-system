@@ -12,6 +12,7 @@ type Props = {
   authoringConfigJson?: string | null
   roleplayRules?: QuestionSlot['roleplayRules'] | null
   requiresAudio?: boolean
+  requireComplete?: boolean
   disabled: boolean
   error?: string
   onChange: (json: string) => void
@@ -24,6 +25,7 @@ export function PaperPresentationFields({
   authoringConfigJson,
   roleplayRules,
   requiresAudio,
+  requireComplete = true,
   disabled,
   error,
   onChange,
@@ -36,22 +38,27 @@ export function PaperPresentationFields({
   const archetype: QuestionArchetype = normalizeQuestionArchetype(
     archetypeCode ?? slot?.archetypeCode ?? slot?.question.archetypeCode,
   )
+  const isRoleplay = archetype === 'AI_ROLEPLAY'
+  const rolesRequired = requireComplete && (isRoleplay || Boolean(roles))
+  const minCues = roles?.minCues ?? 0
+  const maxCues = roles?.maxCues ?? 10
   const hasAudio = slot ? slotRequiresAudio(slot) : Boolean(requiresAudio)
   const studentRoleTooLong = (card.studentRole?.length ?? 0) > 150
   const examinerRoleTooLong = (card.examinerRole?.length ?? 0) > 150
   const studentRoleError = Boolean(
-    error && ((roles && !card.studentRole?.trim()) || studentRoleTooLong),
+    error && ((rolesRequired && !card.studentRole?.trim()) || studentRoleTooLong),
   )
   const examinerRoleError = Boolean(
-    error && ((roles && !card.examinerRole?.trim()) || examinerRoleTooLong),
+    error && ((rolesRequired && !card.examinerRole?.trim()) || examinerRoleTooLong),
   )
-  const cues = card.cues?.filter((cue) => cue.trim()) ?? []
+  const cues = card.cues ?? []
+  const cueCount = cues.filter((cue) => cue.trim()).length
   const cueCountError = Boolean(
     error &&
-      roles &&
-      (cues.length < roles.minCues ||
-        cues.length > roles.maxCues ||
-        cues.some((cue) => cue.length > 300)),
+      rolesRequired &&
+      (cueCount < minCues ||
+        cueCount > maxCues ||
+        cues.some((cue) => !cue.trim() || cue.length > 300)),
   )
   const hasFieldError = studentRoleError || examinerRoleError || cueCountError
   const fieldClass = (invalid: boolean) =>
@@ -60,9 +67,7 @@ export function PaperPresentationFields({
         ? 'border-rose-500 focus-visible:border-rose-600'
         : 'border-[#9EB7D2] hover:border-[#4988C4] focus-visible:border-[#1C4D8D]'
     }`
-  const cueCountLabel = roles
-    ? `${cues.length}/${roles.maxCues} ý`
-    : `${cues.length} ý đã nhập`
+  const cueCountLabel = rolesRequired ? `${cueCount}/${maxCues} ý` : `${cueCount} ý đã nhập`
   if (archetype === 'STIMULUS_MULTI_ORAL' && !hasAudio)
     return (
       <label className="block text-sm font-semibold">
@@ -109,14 +114,14 @@ export function PaperPresentationFields({
         <label htmlFor={`${id}-student-role`} className="block text-sm font-semibold">
           <span className="inline-flex items-center gap-1.5">
             <UserRound className="size-4 text-[#4C83B4]" aria-hidden="true" />
-            Vai sinh viên{roles && <RequiredMark />}
+            Vai sinh viên{rolesRequired && <RequiredMark />}
           </span>
           <input
             id={`${id}-student-role`}
             aria-label="Vai sinh viên"
             className={fieldClass(studentRoleError)}
             maxLength={150}
-            required={!!roles}
+            required={rolesRequired}
             aria-invalid={studentRoleError}
             aria-describedby={studentRoleError ? `${id}-student-error` : `${id}-student-hint`}
             placeholder="Ví dụ: Khách hàng đang tìm phòng nghỉ"
@@ -138,14 +143,14 @@ export function PaperPresentationFields({
         <label htmlFor={`${id}-examiner-role`} className="block text-sm font-semibold">
           <span className="inline-flex items-center gap-1.5">
             <Bot className="size-4 text-[#4C83B4]" aria-hidden="true" />
-            Vai giám khảo AI{roles && <RequiredMark />}
+            Vai giám khảo AI{rolesRequired && <RequiredMark />}
           </span>
           <input
             id={`${id}-examiner-role`}
             aria-label="Vai giám khảo AI"
             className={fieldClass(examinerRoleError)}
             maxLength={150}
-            required={!!roles}
+            required={rolesRequired}
             aria-invalid={examinerRoleError}
             aria-describedby={examinerRoleError ? `${id}-examiner-error` : `${id}-examiner-hint`}
             placeholder="Ví dụ: Nhân viên tư vấn thân thiện"
@@ -169,7 +174,7 @@ export function PaperPresentationFields({
         <span className="flex flex-wrap items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5">
             <MessageSquareText className="size-4 text-[#4C83B4]" aria-hidden="true" />
-            Gợi ý hội thoại{roles && roles.minCues > 0 && <RequiredMark />}
+            Gợi ý hội thoại{rolesRequired && minCues > 0 && <RequiredMark />}
           </span>
           <span
             aria-live="polite"
@@ -184,7 +189,8 @@ export function PaperPresentationFields({
         </span>
         <span className="mt-1 block text-xs font-normal leading-5 text-[#607A94]">
           Mỗi dòng là một gợi ý để dẫn dắt hội thoại. Dòng trống sẽ được bỏ qua.
-          {roles && ` Yêu cầu từ ${roles.minCues} đến ${roles.maxCues} ý.`}
+          {(isRoleplay || roles) &&
+            ` Yêu cầu từ ${minCues} đến ${maxCues} ý khi gửi duyệt; mỗi ý tối đa 300 ký tự.`}
         </span>
         <textarea
           id={`${id}-cues`}
@@ -193,6 +199,7 @@ export function PaperPresentationFields({
           aria-invalid={cueCountError}
           aria-describedby={`${id}-cues-hint${cueCountError ? ` ${id}-cues-error` : ''}`}
           placeholder={'Hỏi về nhu cầu của khách hàng\nGợi ý một phương án phù hợp\nXác nhận thông tin trước khi kết thúc'}
+          required={rolesRequired && minCues > 0}
           value={card.cues?.join('\n') ?? ''}
           onChange={(e) => update({ cues: e.target.value.split('\n') })}
         />

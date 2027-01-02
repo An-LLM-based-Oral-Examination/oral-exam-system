@@ -1,3 +1,5 @@
+import { isLanguageCourse } from '@/lib/courseLanguage'
+import { NotePopover } from '@/components/common/NotePopover'
 import { ErrorState } from '@/components/common/ErrorState'
 import { drawerButtons } from '@/design/drawerButtons'
 import { RefreshButton } from '@/components/common/RefreshButton'
@@ -19,7 +21,6 @@ import {
   BookOpenCheck,
   Clock3,
   Mail,
-  MessageSquareText,
   Check,
   CheckCheck,
   Eye,
@@ -127,13 +128,12 @@ export default function QuestionReviewRequestsPage() {
     (value) => changeFilter('keyword', value),
     params.get('keyword') ?? '',
   )
-  const [courses, setCourses] = useState<Array<{ value: string; label: string }>>([])
+  const [courses, setCourses] = useState<Array<{ value: string; label: string; academicProgramCode?: string | null }>>([])
   const [statusCounts, setStatusCounts] = useState<Record<string, number>>({})
   const [data, setData] = useState<ReviewRequestPage>()
   const [detail, setDetail] = useState<ReviewRequestDetail>()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [endpointUnavailable, setEndpointUnavailable] = useState(false)
   const [revision, setRevision] = useState(0)
   useEffect(() => {
     if (revision) refreshBadge?.((value) => value + 1)
@@ -155,7 +155,7 @@ export default function QuestionReviewRequestsPage() {
       .then((rows) => {
         if (!controller.signal.aborted)
           setCourses(
-            rows.map((course) => ({ value: course.id, label: `${course.code} – ${course.name}` })),
+            rows.map((course) => ({ value: course.id, academicProgramCode: course.academicProgramCode, label: `${course.code} – ${course.name}` })),
           )
       })
       .catch(() => {})
@@ -169,7 +169,6 @@ export default function QuestionReviewRequestsPage() {
     const load = async () => {
       setLoading(true)
       setError('')
-      setEndpointUnavailable(false)
       setSelected([])
       setViewing(undefined)
       let redirected = false
@@ -220,13 +219,6 @@ export default function QuestionReviewRequestsPage() {
         }
       } catch (failure) {
         if (!controller.signal.aborted) {
-          setEndpointUnavailable(
-            !requestId &&
-              typeof failure === 'object' &&
-              failure !== null &&
-              'status' in failure &&
-              failure.status === 404,
-          )
           setError(userMessage(failure, 'Không tải được yêu cầu gửi duyệt.'))
         }
       } finally {
@@ -294,6 +286,10 @@ export default function QuestionReviewRequestsPage() {
   const viewableItems = visibleQuestions.filter((item) => item.question)
   const viewingIndex = viewableItems.findIndex((item) => item.id === viewing?.id)
   const summary = !loading && !error ? detail?.summary : undefined
+  const english = isLanguageCourse(
+    summary?.courseCode,
+    courses.find((course) => course.value === summary?.courseId)?.academicProgramCode,
+  )
   const filterQuery = params.size ? `?${params.toString()}` : ''
 
   return (
@@ -356,6 +352,9 @@ export default function QuestionReviewRequestsPage() {
                         {summary.submittedAt && 'Gửi '}
                         {dateLabel(summary.submittedAt)}
                       </span>
+                      {summary.notes?.trim() && (
+                        <NotePopover key={requestId} label="Ghi chú của giảng viên" notes={summary.notes} />
+                      )}
                     </div>
                   )
                 ) : (
@@ -402,15 +401,6 @@ export default function QuestionReviewRequestsPage() {
           </div>
           {requestId && summary && (
             <div className="space-y-2 border-b border-[#B7CBE0] bg-[#F4F8FC] px-4 py-3 sm:px-5">
-              {summary.notes?.trim() && (
-                <div className="flex items-start gap-2 text-sm leading-relaxed text-[#1E3A5F]">
-                  <MessageSquareText aria-hidden className="mt-1 size-4 shrink-0 text-[#1C4D8D]" />
-                  <div className="min-w-0">
-                    <span className="font-bold">Ghi chú của giảng viên · </span>
-                    <span className="wrap-anywhere whitespace-pre-wrap">{summary.notes}</span>
-                  </div>
-                </div>
-              )}
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                 <p className="text-sm font-semibold text-[#0F2854]">
                   Đã xử lý{' '}
@@ -451,9 +441,8 @@ export default function QuestionReviewRequestsPage() {
             )}
           >
             {error ? (
-              <ErrorState
+              <ErrorState hasRefresh
                 title="Không tải được yêu cầu duyệt"
-                description={endpointUnavailable ? 'Dịch vụ yêu cầu duyệt chưa sẵn sàng. Vui lòng thử lại sau ít phút.' : error}
                 onRetry={() => setRevision((value) => value + 1)}
               />
             ) : loading ? (
@@ -695,7 +684,7 @@ export default function QuestionReviewRequestsPage() {
                               {item.question?.cloCode && (
                                 <span className={ds.infoChip}>{item.question.cloCode}</span>
                               )}
-                              {item.question?.difficulty && (
+                              {!english && item.question?.difficulty && (
                                 <span className={ds.mutedChip}>
                                   {difficultyLabels[item.question.difficulty] ??
                                     item.question.difficulty}
@@ -738,6 +727,7 @@ export default function QuestionReviewRequestsPage() {
                           </div>
                           <QuestionRowMetrics
                             className={showSelection ? 'col-start-2 lg:col-start-auto' : undefined}
+                            hideBloom={english}
                             bloom={item.question?.bloomLevel}
                             score={
                               item.question
@@ -792,6 +782,22 @@ export default function QuestionReviewRequestsPage() {
                 </span>
               </>
             }
+            meta={[
+              ...(english ? [] : [
+                difficultyLabels[viewing.question.difficulty] ?? viewing.question.difficulty,
+                viewing.question.bloomLevel,
+              ]),
+              viewing.question.source
+                ? viewing.question.source === 'flm_api'
+                  ? 'Nguồn AI'
+                  : 'Soạn thủ công'
+                : null,
+              viewing.question.cloCode,
+              summary && dateLabel(summary.submittedAt),
+              summary?.lecturerName,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
             onPrevious={
               viewingIndex > 0 ? () => setViewing(viewableItems[viewingIndex - 1]) : undefined
             }

@@ -24,7 +24,6 @@ using OralExamination.API.Configuration;
 using OralExamination.Application;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
-using OralExamination.Application.Features.MockExams.Commands;
 using OralExamination.Application.Features.MockExams.Commands.StartMockExam;
 using OralExamination.Application.Features.MockExams.Commands.SubmitMockExamAnswer;
 using OralExamination.Application.Features.MockExams.DTOs;
@@ -144,7 +143,6 @@ public sealed class MockExamHttpPipelineRbacTests : IDisposable
             ("POST", "/api/v1/mock-exams/sessions"),
             ("POST", $"/api/v1/mock-exams/sessions/{_sessionId}/answers"),
             ("POST", $"/api/v1/mock-exams/sessions/{_sessionId}/submit"),
-            ("POST", $"/api/v1/mock-exams/sessions/{_sessionId}/pause"),
             ("POST", $"/api/v1/mock-exams/sessions/{_sessionId}/resume"),
             ("GET", "/api/v1/mock-exams/history"),
             ("GET", $"/api/v1/mock-exams/history/{_sessionId}")
@@ -163,8 +161,6 @@ public sealed class MockExamHttpPipelineRbacTests : IDisposable
             .ReturnsAsync(Result<StartMockExamResponse>.Failure("QUOTA_EXCEEDED: Bạn đã dùng hết lượt thi thử trong ngày."));
         senderMock.Setup(s => s.Send(It.IsAny<SubmitMockExamAnswerCommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result<SubmitMockExamAnswerResponse>.Failure("VOICE_FIRST_GATE: Bắt buộc ghi âm qua microphone trước khi hiệu đính."));
-        senderMock.Setup(s => s.Send(It.IsAny<PauseMockExamSessionCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result<int>.Failure("SESSION_EXPIRED: Ca thi đã hết thời gian làm bài."));
         senderMock.Setup(s => s.Send(It.IsAny<ResumeMockExamSessionQuery>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result<ResumeMockExamResponse>.Failure("SESSION_EXPIRED: Ca thi đã hết thời gian làm bài."));
 
@@ -244,10 +240,7 @@ public sealed class MockExamHttpPipelineRbacTests : IDisposable
         using var pauseReq = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/mock-exams/sessions/{_sessionId}/pause");
         pauseReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", jwt);
         using var pauseRes = await client.SendAsync(pauseReq);
-        pauseRes.StatusCode.Should().Be(HttpStatusCode.Gone);
-        using var pauseJson = JsonDocument.Parse(await pauseRes.Content.ReadAsStringAsync());
-        pauseJson.RootElement.GetProperty("errorCode").GetString().Should().Be("SESSION_EXPIRED");
-        pauseJson.RootElement.GetProperty("detail").GetString().Should().NotStartWith("SESSION_EXPIRED:");
+        pauseRes.StatusCode.Should().Be(HttpStatusCode.NotFound);
 
         using var resumeReq = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/mock-exams/sessions/{_sessionId}/resume");
         resumeReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", jwt);

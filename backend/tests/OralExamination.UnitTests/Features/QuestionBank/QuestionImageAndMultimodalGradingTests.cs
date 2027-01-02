@@ -495,7 +495,7 @@ public sealed class QuestionImageAndMultimodalGradingTests
         var examQuestionId = Guid.NewGuid();
         var now = DateTime.UtcNow;
 
-        context.Semesters.Add(new Semester { Id = semesterId, Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true });
+        context.Semesters.Add(new Semester { Id = semesterId, Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true });
         context.Courses.Add(new Course { Id = courseId, Code = "SWD392", Name = "Software Architecture", Credits = 3, SemesterId = semesterId, IsActive = true });
         context.Users.AddRange(
             new User { Id = headId, Email = "officer@fpt.edu.vn", FullName = "Cán bộ Khảo thí", Role = UserRole.ExaminationOfficer, IsActive = true },
@@ -615,7 +615,7 @@ public sealed class QuestionImageAndMultimodalGradingTests
             1,
             "192.168.1.105"), CancellationToken.None);
 
-        assignResult.IsSuccess.Should().BeTrue();
+        assignResult.IsSuccess.Should().BeTrue(assignResult.Error);
         assignResult.Value.ExamSetId.Should().Be(examSetId);
 
         // Mở ca & chuyển vé sang IN_PROGRESS (đã check-in gắn thiết bị BYOD + phiên) để đủ điều kiện nhận đề thi

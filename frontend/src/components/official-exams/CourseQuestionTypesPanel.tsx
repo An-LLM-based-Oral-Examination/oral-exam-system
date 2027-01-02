@@ -1,9 +1,10 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { FilterSwitch } from '@/components/common/FilterSwitch'
 import { useCourseList } from '@/components/official-exams/useCourseList'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { AlertCircle, Pencil, Plus, Power, Tag, Trash2 } from 'lucide-react'
+import { Pencil, Plus, Power, Tag, Trash2 } from 'lucide-react'
 import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { EmptyState } from '@/components/common/EmptyState'
 import { FieldError } from '@/components/common/formField'
@@ -395,18 +396,7 @@ export function CourseQuestionTypesPanel({
       />
 
       {error && (
-        <div
-          role="alert"
-          className="m-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f3bdc9] bg-[#fff1f3] px-4 py-3 text-sm text-[#9f1239]"
-        >
-          <span className="inline-flex items-center gap-2">
-            <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
-            {error}
-          </span>
-          <button type="button" className={ds.outlineButton} onClick={() => void load()}>
-            Thử lại
-          </button>
-        </div>
+        <ErrorState title="Không tải được loại câu hỏi" onRetry={() => void load()} />
       )}
 
       {loading ? (

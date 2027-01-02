@@ -5,6 +5,8 @@ using System.Collections.Generic;
 
 namespace OralExamination.Application.Features.InClassShifts.DTOs;
 
+public sealed record ClassPart(string Title, int Minutes, IReadOnlyList<Guid> QuestionTypeIds, int? QuestionCount = null);
+
 public sealed record InClassShiftTypeAllocationInput(
     Guid QuestionTypeId,
     int QuestionCount
@@ -60,7 +62,7 @@ public sealed record InClassExamShiftResponse(
     string? CourseCode = null,
     string? CourseName = null,
     decimal? MyFinalScore = null,
-    IReadOnlyList<InClassShiftTypeAllocationDto>? TypeAllocations = null
+    IReadOnlyList<InClassShiftTypeAllocationDto>? TypeAllocations = null, IReadOnlyList<ClassPart>? Blueprint = null
 );
 
 public sealed record InClassShiftDetailResponse(
@@ -94,7 +96,7 @@ public sealed record InClassShiftDetailResponse(
     string? CourseName = null,
     bool EnglishStt = false,
     IReadOnlyList<InClassSecurityAlertDto>? SecurityAlerts = null,
-    IReadOnlyList<InClassShiftTypeAllocationDto>? TypeAllocations = null
+    IReadOnlyList<InClassShiftTypeAllocationDto>? TypeAllocations = null, IReadOnlyList<ClassPart>? Blueprint = null
 );
 
 public sealed record InClassDifficultyCountsDto(
@@ -139,7 +141,8 @@ public sealed record InClassAssignedQuestionDto(
     string? ArchetypeCode = null,
     string? AudioPreviewUrl = null,
     string? AuthoringConfigJson = null,
-    IReadOnlyList<PracticeStudentQuestionItemDto>? Items = null
+    IReadOnlyList<PracticeStudentQuestionItemDto>? Items = null, string? PartTitle = null, int? PartOrder = null, int? StartSeconds = null, int? EndSeconds = null,
+    string? ExamInputMode = null, int? TranscriptBufferSeconds = null
 );
 
 public sealed record InClassShiftParticipantResponse(
@@ -157,6 +160,7 @@ public sealed record InClassShiftParticipantResponse(
     decimal? TotalAiScore = null,
     decimal? TotalFinalScore = null,
     string? StudentCode = null,
+    string? SuspensionReason = null,
     bool IsOnHold = false,
     string? HoldReason = null
 );
@@ -199,7 +203,8 @@ public sealed record InClassExamSubmissionResponse(
     Guid? QuestionTypeId = null,
     string? QuestionTypeCode = null,
     string? QuestionTypeName = null,
-    string? ArchetypeCode = null
+    string? ArchetypeCode = null,
+    bool HasClozeAudio = false
 )
 {
     [System.Text.Json.Serialization.JsonIgnore]
@@ -236,7 +241,9 @@ public sealed record JoinInClassShiftResponse(
     int RemainingSeconds = 0,
     bool TimedOut = false,
     bool IsOnHold = false,
-    string? HoldReason = null
+    string? HoldReason = null,
+    DateTime? PartClockStart = null,
+    IReadOnlyDictionary<Guid, string>? WritingDrafts = null
 );
 
 public sealed record SubmitInClassAnswerResponse(
