@@ -349,7 +349,8 @@ public sealed class OfficialExamByodDeviceLockTests
         var unlock = await new UnlockExamTicketDeviceCommandHandler(context)
             .Handle(new(officer.Id, current.Id, "Khôi phục thiết bị sau khóa tạm."), default);
         unlock.IsSuccess.Should().BeTrue(unlock.Error);
-        current.DeviceId.Should().BeNull();
+        current.DeviceId.Should().Be(LaptopA);
+        current.DeviceSessionTokenHash.Should().BeNull();
 
         var rebound = await handler.Handle(new(student2.Id, current.Id, "10.0.0.2", InsideShift, LaptopA), default);
         rebound.IsSuccess.Should().BeTrue(rebound.Error);
@@ -582,6 +583,11 @@ public sealed class OfficialExamByodDeviceLockTests
             CancellationToken.None);
         rebind.IsSuccess.Should().BeTrue();
         var newToken = rebind.Value.ActiveSessionToken!;
+
+        ticket1.ResumeState.Should().Be("RESUME_READY");
+        var proceed = await new RecoveryHandler(context).Handle(new RecoveryRequest(student1.Id, ticket1.Id,
+            new SyncReport(0), DeviceId: LaptopB, SessionToken: newToken, ResumeId: unlockResult.Value.RecoveryIncidentId), default);
+        proceed.IsSuccess.Should().BeTrue(proceed.Error);
 
         // Both GetMyWorkstationTicket and GetOfficialExamTicketState now return Questions + sealed main turn (FollowUpIndex = 0) for F5 recovery!
         var wsAfterRebind = await new GetMyWorkstationTicketQueryHandler(context, new GetMyWorkstationTicketQueryValidator())

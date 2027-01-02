@@ -9,6 +9,7 @@ using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
+using OralExamination.Application.Features.Proctor.Commands.SuspendExamTicket;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
@@ -89,7 +90,7 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
                         "CONFLICT: Ca thi chưa mở khung giờ điểm danh hoặc đã kết thúc, không thể mở khóa thiết bị BYOD.");
                 }
 
-                if (ticket.IsLocked
+                if (ticket.IsLocked || ticket.Shift.GradingFinalizedAt.HasValue
                     || ticket.GradesPublishedAt.HasValue
                     || ticket.SubmittedAt.HasValue
                     || ticket.Status is ExamTicketStatus.Submitted
@@ -107,17 +108,36 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
                         "CONFLICT: Vé thi hiện chưa được gắn với thiết bị BYOD nào.");
                 }
 
+                var temporaryLock = ticket.Status == ExamTicketStatus.Locked && ticket.ResumeState != "BLOCKED";
+                // A legacy retry must not silently switch from same-device unlock to device replacement.
+                if (!request.ForceDeadDeviceReplacement && request.RequireDeviceChange is null
+                    && ticket.DeviceUnlockCount > 0 && ticket.DeviceSessionTokenHash is null)
+                    return Result<UnlockExamTicketDeviceResponse>.Failure(
+                        "CONFLICT: Vui lòng chọn lại thao tác trên thiết bị.");
+                var deviceChangeRequired = request.ForceDeadDeviceReplacement
+                    || (request.RequireDeviceChange ?? !temporaryLock);
+                if (!deviceChangeRequired && !temporaryLock)
+                    return Result<UnlockExamTicketDeviceResponse>.Failure(
+                        "CONFLICT: Chỉ mở khóa tại chỗ khi ứng dụng thi đã tự khóa máy.");
+
+                if (await DisciplineReview.Actionable(context, currentUtc).AnyAsync(l => l.TicketId == ticket.Id, ct))
+                    return Result<UnlockExamTicketDeviceResponse>.Failure(
+                        "CONFLICT: Cần xử lý đề nghị đình chỉ trước khi cho thi tiếp.");
+
                 if (!request.ForceDeadDeviceReplacement)
                 {
-                    var isInProgressHold = string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.OrdinalIgnoreCase)
-                        && string.Equals(ticket.ResumeState, "HOLD", StringComparison.Ordinal);
-                    if (ticket.PendingAnswerCount > 0 || isInProgressHold || await RecoveryGate.BlocksTransfer(context, ticket.Id, ct))
+                    if (ticket.ResumeState is "SEALED_SYNC" or "SYNC_ONLY")
+                        return Result<UnlockExamTicketDeviceResponse>.Failure(
+                            "CONFLICT: Bài thi đã khóa để đồng bộ.");
+
+                    if ((deviceChangeRequired && ticket.PendingAnswerCount > 0)
+                        || ticket.ResumeState == "HOLD" || await RecoveryGate.BlocksTransfer(context, ticket.Id, ct))
                     {
                         return Result<UnlockExamTicketDeviceResponse>.Failure(
-                            "CONFLICT: Cần đối soát dữ liệu chưa nhận hoặc sự cố trên máy cũ trước khi đổi thiết bị.");
+                            "CONFLICT: Cần đối soát dữ liệu chưa nhận hoặc xử lý sự cố trên máy hiện tại.");
                     }
 
-                    if (ticket.ExamStartedAt.HasValue && !request.ReconciliationConfirmed)
+                    if (deviceChangeRequired && ticket.ExamStartedAt.HasValue && !request.ReconciliationConfirmed)
                     {
                         return Result<UnlockExamTicketDeviceResponse>.Failure(
                             "UNPROCESSABLE: DATA_RECONCILIATION_CONFIRMATION_REQUIRED — Vé thi đã bắt đầu làm bài; Cán bộ Khảo thí bắt buộc xác nhận đã đối soát dữ liệu trên thiết bị cũ trước khi mở khóa đổi máy.");
@@ -128,10 +148,6 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
                 var previousStatus = ticket.Status;
                 var previousResumeState = ticket.ResumeState;
                 var lostPendingAnswerCount = ticket.PendingAnswerCount;
-                var defaultRequireDeviceChange = !string.Equals(previousStatus, ExamTicketStatus.Locked, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(previousResumeState, "BLOCKED", StringComparison.Ordinal);
-                var deviceChangeRequired = request.ForceDeadDeviceReplacement
-                    || (request.RequireDeviceChange ?? defaultRequireDeviceChange);
                 var latestAntiCheatOccurredAt = await context.ExamAntiCheatLogs
                     .AsNoTracking()
                     .Where(l => l.TicketId == ticket.Id)
@@ -155,8 +171,45 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
                     })
                     .ToListAsync(ct);
 
-                ticket.DeviceId = null;
-                ticket.DeviceLockedAt = null;
+                Guid? recoveryIncidentId = null;
+                // A previous DENY_RESUME still requires independent review after changing devices.
+                if (!request.ForceDeadDeviceReplacement && previousResumeState != "BLOCKED"
+                    && ticket.ExamStartedAt is DateTime started)
+                {
+                    var approval = await context.OperationalIncidents().SingleOrDefaultAsync(i =>
+                        i.TicketId == ticket.Id && i.Kind == "SESSION_INTERRUPTED" && i.Status == "APPROVED", ct);
+                    var detected = await ResolveInterruptionAsync(ticket, approval, started, currentUtc, temporaryLock, ct);
+                    if (TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, ticket.Shift) is not DateTime deadline
+                        || deadline <= detected)
+                        return Result<UnlockExamTicketDeviceResponse>.Failure("CONFLICT: Đã hết thời gian làm bài.");
+
+                    // Reserve the approval only. ResumeAsync consumes it and moves all clocks together.
+                    if (approval is null)
+                    {
+                        approval = new ExamRecoveryIncident
+                        {
+                            Id = Guid.NewGuid(), TicketId = ticket.Id, Kind = "SESSION_INTERRUPTED",
+                            Status = "APPROVED", ReportedAt = currentUtc, ResolvedAt = currentUtc,
+                            ResolvedBy = request.ActorUserId, Reason = trimmedReason
+                        };
+                        context.ExamRecoveryIncidents.Add(approval);
+                        context.AuditLogs.Add(new AuditLog
+                        {
+                            Id = Guid.NewGuid(), UserId = request.ActorUserId, EntityId = approval.Id,
+                            EntityName = "ExamRecoveryCause", Action = "UNKNOWN", CreatedAt = currentUtc
+                        });
+                    }
+                    approval.DetectedAt = detected;
+                    approval.ResolvedAt ??= currentUtc;
+                    recoveryIncidentId = approval.Id;
+                    ticket.ResumeState = "RESUME_READY";
+                }
+
+                if (deviceChangeRequired)
+                {
+                    ticket.DeviceId = null;
+                    ticket.DeviceLockedAt = null;
+                }
                 ticket.DeviceSessionTokenHash = null;
                 ticket.DeviceUnlockCount += 1;
                 ticket.LastDeviceUnlockedBy = request.ActorUserId;
@@ -179,9 +232,8 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
                 }
 
                 var deadDeviceReplaced = request.ForceDeadDeviceReplacement;
-                var freezeApplied = false;
+                var freezeApplied = recoveryIncidentId.HasValue;
                 var reconciliation05ARequired = false;
-                Guid? recoveryIncidentId = null;
 
                 if (request.ForceDeadDeviceReplacement)
                 {
@@ -364,7 +416,8 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
                         dataReconciliationConfirmed = request.ReconciliationConfirmed,
                         reconciliationConfirmed = request.ReconciliationConfirmed,
                         reconciliationNote = trimmedReconciliationNote,
-                        reconciliationResult = request.ReconciliationConfirmed ? "CONFIRMED" : "NOT_REQUIRED_PRE_START",
+                        reconciliationResult = !deviceChangeRequired ? "NOT_REQUIRED_SAME_DEVICE"
+                            : request.ReconciliationConfirmed ? "CONFIRMED" : "NOT_REQUIRED_PRE_START",
                         pendingAnswerCountAtUnlock = lostPendingAnswerCount,
                         lastSyncAtUtc = ticket.LastSyncAt,
                         relatedIncidentIds = relatedIncidents.Select(i => i.id).ToArray(),
@@ -391,5 +444,21 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
                     RecoveryIncidentId: recoveryIncidentId));
             },
             cancellationToken);
+    }
+
+    private async Task<DateTime> ResolveInterruptionAsync(StudentExamTicket ticket, ExamRecoveryIncident? approval,
+        DateTime started, DateTime now, bool temporaryLock, CancellationToken ct)
+    {
+        // An existing approval follows the student across a device change. Never reuse an old lock.
+        if (approval is { ConsumedAt: null } && approval.DetectedAt >= started && approval.DetectedAt <= now)
+            return TicketSectionClockHelper.AsUtc(approval.DetectedAt);
+        if (!temporaryLock) return now;
+
+        var lastUnlock = ticket.LastDeviceUnlockedAt;
+        return await context.AuditLogs.AsNoTracking()
+            .Where(a => a.EntityName == "student_exam_tickets" && a.EntityId == ticket.Id
+                && (a.Action == "TICKET_AUTO_LOCKED_BLUR_VIOLATION" || a.Action == "TICKET_AUTO_LOCKED_CRITICAL_ENVIRONMENT")
+                && a.CreatedAt >= started && a.CreatedAt <= now && (lastUnlock == null || a.CreatedAt > lastUnlock))
+            .MaxAsync(a => (DateTime?)a.CreatedAt, ct) ?? now;
     }
 }
