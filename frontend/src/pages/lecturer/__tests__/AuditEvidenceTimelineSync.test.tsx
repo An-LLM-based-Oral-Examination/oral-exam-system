@@ -21,6 +21,7 @@ vi.mock('@/services/officialExam.service', async (importOriginal) => {
       ...actual.officialExamService,
       getShifts: vi.fn(),
       getAuditEvidence: vi.fn(),
+      getShiftOverview: vi.fn().mockResolvedValue(null),
       overrideScore: vi.fn(),
       lockTicket: vi.fn(),
       finalizeShiftGrading: vi.fn(),

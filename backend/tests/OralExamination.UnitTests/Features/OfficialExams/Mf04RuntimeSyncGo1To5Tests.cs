@@ -623,7 +623,7 @@ public sealed class Mf04RuntimeSyncGo1To5Tests
 
         var resolveMethod = typeof(OfficialExamsController)
             .GetMethod(nameof(OfficialExamsController.ResolveTicketReconciliation))!;
-        resolveMethod.GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("department_head,examination_officer");
+        resolveMethod.GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("lecturer,department_head,examination_officer");
 
         var start = new DateTime(2026, 12, 30, 8, 0, 0, DateTimeKind.Utc);
         var end = start.AddMinutes(30);
@@ -966,6 +966,16 @@ public sealed class Mf04RuntimeSyncGo1To5Tests
             default);
         nonOwnerHead.IsSuccess.Should().BeFalse();
         nonOwnerHead.Error.Should().StartWith("FORBIDDEN:");
+
+        // 403 RBAC: Unassigned Lecturer (not shift.ExaminerUserId) is blocked
+        var unassignedLecturer = new User { Id = Guid.NewGuid(), Email = "unassigned-lec@fpt.edu.vn", FullName = "Unassigned GV", Role = UserRole.Lecturer, IsActive = true };
+        fx.Db.Users.Add(unassignedLecturer);
+        await fx.Db.SaveChangesAsync();
+        var nonExaminer = await handler.Handle(
+            new(fx.Ticket.Id, unassignedLecturer.Id, UserRole.Lecturer, "FORCE_ZERO", "Giảng viên không được phân công chấm ca này không được duyệt."),
+            default);
+        nonExaminer.IsSuccess.Should().BeFalse();
+        nonExaminer.Error.Should().StartWith("FORBIDDEN:");
 
         // 403 OneWayLock: ticket.IsLocked == true
         fx.Ticket.IsLocked = true;

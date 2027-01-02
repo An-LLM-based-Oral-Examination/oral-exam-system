@@ -61,12 +61,12 @@ public sealed class ResolveTicketReconciliationCommandHandler(
             .FirstOrDefaultAsync(cancellationToken);
 
         if (actor is null
-            || actor.Role is not (UserRole.DepartmentHead or UserRole.ExaminationOfficer)
+            || actor.Role is not (UserRole.Lecturer or UserRole.DepartmentHead or UserRole.ExaminationOfficer)
             || (!string.IsNullOrWhiteSpace(request.ActorRole)
                 && !string.Equals(actor.Role, request.ActorRole.Trim(), StringComparison.OrdinalIgnoreCase)))
         {
             return Result<ResolveTicketReconciliationResponse>.Failure(
-                "FORBIDDEN: Chỉ Trưởng Bộ Môn hoặc Cán bộ Khảo thí mới có quyền xử lý đối soát bất thường 05-A.");
+                "FORBIDDEN: Chỉ Giám khảo được phân công ca thi, Trưởng Bộ Môn hoặc Cán bộ Khảo thí mới có quyền xử lý đối soát bất thường 05-A.");
         }
 
         var shiftId = await context.StudentExamTickets
@@ -110,7 +110,17 @@ public sealed class ResolveTicketReconciliationCommandHandler(
                         $"NOT_FOUND: {OfficialExamErrors.TicketNotFound}");
                 }
 
-                if (string.Equals(actor.Role, UserRole.DepartmentHead, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(actor.Role, UserRole.Lecturer, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (ticket.Shift is null
+                        || !ticket.Shift.ExaminerUserId.HasValue
+                        || ticket.Shift.ExaminerUserId.Value != actor.Id)
+                    {
+                        return Result<ResolveTicketReconciliationResponse>.Failure(
+                            "FORBIDDEN: Chỉ Giám khảo được phân công chấm ca thi này mới có quyền xử lý đối soát 05-A.");
+                    }
+                }
+                else if (string.Equals(actor.Role, UserRole.DepartmentHead, StringComparison.OrdinalIgnoreCase))
                 {
                     if (ticket.Shift is null
                         || !await OfficialExamAuthorization.OwnsShiftCourseAsync(context, ticket.Shift, actor.Id, ct))
@@ -123,10 +133,11 @@ public sealed class ResolveTicketReconciliationCommandHandler(
                 if (ticket.IsLocked
                     || ticket.LecturerAudit?.IsLocked == true
                     || ticket.GradesPublishedAt.HasValue
+                    || ticket.Shift?.GradingFinalizedAt.HasValue == true
                     || string.Equals(ticket.Status, ExamTicketStatus.Published, StringComparison.Ordinal))
                 {
                     return Result<ResolveTicketReconciliationResponse>.Failure(
-                        "LOCKED: TICKET_LOCKED — Vé thi đã khóa điểm một chiều hoặc đã công bố điểm, không thể đối soát 05-A.");
+                        "LOCKED: TICKET_LOCKED — Vé thi hoặc ca thi đã khóa sổ điểm một chiều / công bố điểm, không thể đối soát 05-A.");
                 }
 
                 var officer = actor.Role == UserRole.ExaminationOfficer;
@@ -134,6 +145,14 @@ public sealed class ResolveTicketReconciliationCommandHandler(
                     return Result<ResolveTicketReconciliationResponse>.Failure("FORBIDDEN: Không có quyền thực hiện quyết định này.");
                 if (noData && !request.RecoveryChecked)
                     return Result<ResolveTicketReconciliationResponse>.Failure("UNPROCESSABLE: Cần xác nhận đã kiểm tra khả năng khôi phục.");
+
+                var isSuspendedTicket = OfficialExamTicketScoreHelper.IsSuspended(ticket);
+                var isAbsentTicket = OfficialExamTicketScoreHelper.IsAbsent(ticket);
+                if ((isSuspendedTicket || isAbsentTicket) && normalizedDecision == "GRADE_AS_IS")
+                {
+                    return Result<ResolveTicketReconciliationResponse>.Failure(
+                        "CONFLICT: DISCIPLINED_OR_ABSENT_TICKET_REQUIRES_ZERO — Vé thi đã bị đình chỉ hoặc ghi nhận vắng thi, chỉ được chốt đối soát 05-A ở mức 0.00 điểm (FORCE_ZERO).");
+                }
 
                 var pendingRequiredIds = await OfficialExamReconciliation05AHelper
                     .GetPendingRequiredAuditIdsForTicketAsync(context, ticket.Id, ct);
@@ -152,8 +171,11 @@ public sealed class ResolveTicketReconciliationCommandHandler(
                         || (string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
                             && ticket.Shift.EndTime != default
                             && nowUtc > TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime).Add(ExamShiftWindow.SubmissionGracePeriod));
-                    if (!isShiftEndedOrPastGrace
-                        && string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
+                    var isUnfinishedMidShiftTicket =
+                        string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal)
+                        || string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.Ordinal)
+                        || (string.Equals(ticket.Status, ExamTicketStatus.Locked, StringComparison.Ordinal) && !ticket.IsLocked);
+                    if (!isShiftEndedOrPastGrace && isUnfinishedMidShiftTicket)
                     {
                         return Result<ResolveTicketReconciliationResponse>.Failure(
                             "CONFLICT: SHIFT_STILL_ACTIVE_FOR_RECONCILIATION — Vé thi vẫn đang trong tiến trình làm bài hoặc đồng bộ của ca thi đang mở; chỉ được xử lý đối soát 05-A sau khi thí sinh đã nộp bài hoặc ca thi đã kết thúc thời gian ân hạn.");
@@ -270,7 +292,7 @@ public sealed class ResolveTicketReconciliationCommandHandler(
                             || !string.IsNullOrWhiteSpace(sub.InitialVoiceTranscript);
                         var hasValidScore = OfficialExamTicketScoreHelper.IsValidScore(sub.FinalScore ?? sub.AiScore);
 
-                        if (officer && !hasValidScore && (hasVerifiedAudio || hasTextOrTranscript)
+                        if (!hasValidScore && (hasVerifiedAudio || hasTextOrTranscript)
                             && string.Equals(sub.GradingStatus, "failed", StringComparison.OrdinalIgnoreCase))
                         {
                             sub.GradingStatus = "pending";
@@ -426,7 +448,13 @@ public sealed class ResolveTicketReconciliationCommandHandler(
                     ticket.Status = ExamTicketStatus.Audited;
                     ticket.SubmittedAt ??= nowUtc;
 
-                    var overrideReason = $"[05A_{normalizedDecision}] {trimmedReason}";
+                    var baseTagReason = $"[05A_{normalizedDecision}] {trimmedReason}";
+                    var existingAuditReason = ticket.LecturerAudit?.OverrideReason?.Trim();
+                    var preserveDisciplinaryOrAbsentPrefix =
+                        (isSuspendedTicket || isAbsentTicket) && !string.IsNullOrWhiteSpace(existingAuditReason);
+                    var overrideReason = preserveDisciplinaryOrAbsentPrefix
+                        ? $"{existingAuditReason} | {baseTagReason}"
+                        : baseTagReason;
                     if (ticket.LecturerAudit is null)
                     {
                         var audit = new LecturerAudit

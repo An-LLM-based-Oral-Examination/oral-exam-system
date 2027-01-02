@@ -8,7 +8,7 @@ import { DepartmentHeadReconciliationPanel } from '../DepartmentHeadReconciliati
 
 vi.mock('@/hooks/useAuth', () => ({
   useAuth: () => ({
-    user: { id: 'dh-1', role: 'department_head', fullName: 'Trưởng Bộ Môn' },
+    user: { id: 'examiner-1', role: 'lecturer', fullName: 'Giám Khảo Ca Thi' },
   }),
 }))
 
@@ -82,7 +82,7 @@ describe('DepartmentHeadReconciliationPanel', () => {
     )
 
     expect(
-      screen.getByText(/Đối soát hồ sơ bất thường 05-A · 1 vé cần Trưởng bộ môn quyết định/),
+      screen.getByText(/Đối soát hồ sơ bất thường 05-A · 1 vé cần Giám khảo xử lý/),
     ).toBeInTheDocument()
     expect(screen.getByText(/Đổi máy khi chưa đồng bộ/)).toBeInTheDocument()
 
@@ -191,6 +191,58 @@ describe('DepartmentHeadReconciliationPanel', () => {
       />,
     )
     expect(publishedContainer).toBeEmptyDOMElement()
+
+    const { container: finalizedContainer } = render(
+      <DepartmentHeadReconciliationPanel
+        students={[pendingStudent]}
+        alreadyPublished={false}
+        gradingFinalized={true}
+        onResolved={vi.fn()}
+      />,
+    )
+    expect(finalizedContainer).toBeEmptyDOMElement()
+  })
+
+  it('disables 05-A resolution during active shift grace period or pending post-shift delivery and locks suspended tickets to FORCE_ZERO', () => {
+    const { rerender } = render(
+      <DepartmentHeadReconciliationPanel
+        students={[pendingStudent]}
+        alreadyPublished={false}
+        shiftBlocksAudit={true}
+        onResolved={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole('button', { name: /Đối soát 05-A/ })).toBeDisabled()
+
+    rerender(
+      <DepartmentHeadReconciliationPanel
+        students={[
+          {
+            ...pendingStudent,
+            reconciliation: {
+              ...pendingStudent.reconciliation!,
+              deliveryStatus: 'PENDING',
+            },
+          },
+        ]}
+        alreadyPublished={false}
+        shiftBlocksAudit={false}
+        onResolved={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole('button', { name: /Đối soát 05-A/ })).toBeDisabled()
+
+    rerender(
+      <DepartmentHeadReconciliationPanel
+        students={[{ ...pendingStudent, isSuspended: true }]}
+        alreadyPublished={false}
+        shiftBlocksAudit={false}
+        onResolved={vi.fn()}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /Đối soát 05-A/ }))
+    expect(screen.getByRole('radio', { name: /Chấm theo bằng chứng hiện có/ })).toBeDisabled()
+    expect(screen.getByRole('radio', { name: /Ghi nhận 0\.00 điểm/ })).toBeChecked()
   })
 
   it('switches AuditEvidencePage filter to all and opens the exact 05-A student instead of falling back to another student in attention tab', async () => {
@@ -311,15 +363,15 @@ describe('DepartmentHeadReconciliationPanel', () => {
     })
 
     render(
-      <MemoryRouter initialEntries={['/department-head/audit?shiftId=shift-05a']}>
+      <MemoryRouter initialEntries={['/lecturer/audit?shiftId=shift-05a']}>
         <Routes>
-          <Route path="/department-head/audit" element={<AuditEvidencePage />} />
+          <Route path="/lecturer/audit" element={<AuditEvidencePage />} />
         </Routes>
       </MemoryRouter>,
     )
 
     expect(
-      await screen.findByText(/Đối soát hồ sơ bất thường 05-A · 1 vé cần Trưởng bộ môn quyết định/),
+      await screen.findByText(/Đối soát hồ sơ bất thường 05-A · 1 vé cần Giám khảo xử lý/),
     ).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /Xem bài làm/ }))

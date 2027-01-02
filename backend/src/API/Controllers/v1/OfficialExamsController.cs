@@ -1888,10 +1888,10 @@ public class OfficialExamsController : ControllerBase
     }
 
     /// <summary>
-    /// Trưởng Bộ Môn hoặc Cán bộ Khảo thí xử lý đối soát hồ sơ bất thường 05-A (GRADE_AS_IS hoặc FORCE_ZERO).
+    /// Giám khảo được phân công chấm ca thi, Trưởng Bộ Môn hoặc Cán bộ Khảo thí xử lý đối soát hồ sơ bất thường 05-A.
     /// </summary>
     [HttpPost("tickets/{ticketId:guid}/resolve-reconciliation")]
-    [Authorize(Roles = "department_head,examination_officer")]
+    [Authorize(Roles = "lecturer,department_head,examination_officer")]
     [ProducesResponseType(typeof(ResolveTicketReconciliationResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]

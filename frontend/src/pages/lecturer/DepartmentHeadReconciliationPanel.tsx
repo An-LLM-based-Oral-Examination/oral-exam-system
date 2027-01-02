@@ -13,6 +13,8 @@ import type {
 interface DepartmentHeadReconciliationPanelProps {
   students: ShiftOverviewStudent[]
   alreadyPublished: boolean
+  gradingFinalized?: boolean
+  shiftBlocksAudit?: boolean
   canInspectTicket?: (ticketId: string) => boolean
   onInspectTicket?: (ticketId: string) => void
   onResolved: (noticeMessage: string) => void
@@ -21,6 +23,8 @@ interface DepartmentHeadReconciliationPanelProps {
 export function DepartmentHeadReconciliationPanel({
   students,
   alreadyPublished,
+  gradingFinalized = false,
+  shiftBlocksAudit = false,
   canInspectTicket,
   onInspectTicket,
   onResolved,
@@ -39,7 +43,7 @@ export function DepartmentHeadReconciliationPanel({
       !student.gradesPublishedAt,
   )
 
-  if (alreadyPublished || pendingStudents.length === 0) {
+  if (alreadyPublished || gradingFinalized || pendingStudents.length === 0) {
     return null
   }
 
@@ -51,11 +55,14 @@ export function DepartmentHeadReconciliationPanel({
     setErrorMessage('')
   }
 
+  const targetRequiresZeroOnly = Boolean(target?.isSuspended || target?.isAbsent)
   const trimmedLength = reason.trim().length
   const isReasonValid = trimmedLength >= 15 && trimmedLength <= 500
   const canSubmit =
     Boolean(target) &&
     Boolean(decision) &&
+    (!targetRequiresZeroOnly || decision === 'FORCE_ZERO') &&
+    !shiftBlocksAudit &&
     isReasonValid &&
     !busy &&
     typeof officialExamService.resolveTicketReconciliation === 'function'
@@ -96,10 +103,12 @@ export function DepartmentHeadReconciliationPanel({
       >
         <div className="space-y-1">
           <h2 id="dh-05a-reconciliation-heading" className="font-bold text-[#0F2854]">
-            Đối soát hồ sơ bất thường 05-A · {pendingStudents.length} vé cần Trưởng bộ môn quyết định
+            Đối soát hồ sơ bất thường 05-A · {pendingStudents.length} vé cần Giám khảo xử lý
           </h2>
           <p className="text-xs leading-relaxed text-[#526D8F]">
-            Kiểm tra bằng chứng bài làm trước khi quyết định chấm theo dữ liệu đã nhận hoặc ghi nhận 0.00 điểm. Ca thi chỉ có thể khóa sổ và công bố điểm sau khi xử lý hết các vé dưới đây.
+            {shiftBlocksAudit
+              ? 'Ca thi đang diễn ra hoặc còn trong 2 phút ân hạn nộp bài cuối ca. Chỉ được chốt đối soát 05-A sau khi hết thời gian ân hạn.'
+              : 'Kiểm tra bằng chứng bài làm trước khi quyết định chấm theo dữ liệu đã nhận hoặc ghi nhận 0.00 điểm. Ca thi chỉ có thể khóa sổ và công bố điểm sau khi xử lý hết các vé dưới đây.'}
           </p>
         </div>
 
@@ -110,6 +119,8 @@ export function DepartmentHeadReconciliationPanel({
               student.reconciliation?.received != null || student.reconciliation?.missing != null
                 ? `Đã nhận ${student.reconciliation?.received ?? 0} · Thiếu ${student.reconciliation?.missing ?? 0}`
                 : null
+            const awaitingPostShiftDelivery = Boolean(student.reconciliation?.deliveryStatus)
+            const disableResolveAction = shiftBlocksAudit || awaitingPostShiftDelivery
             return (
               <li
                 key={student.ticketId}
@@ -123,6 +134,7 @@ export function DepartmentHeadReconciliationPanel({
                   <p className="text-xs text-[#526D8F]">
                     {causeText}
                     {countsText ? ` (${countsText})` : ''}
+                    {awaitingPostShiftDelivery ? ' · Đang chờ đồng bộ gói khóa sau ca' : ''}
                   </p>
                 </div>
                 <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -143,10 +155,18 @@ export function DepartmentHeadReconciliationPanel({
                   ) : null}
                   <button
                     type="button"
+                    disabled={disableResolveAction}
+                    title={
+                      shiftBlocksAudit
+                        ? 'Chờ kết thúc ca thi và 2 phút ân hạn đồng bộ'
+                        : awaitingPostShiftDelivery
+                          ? 'Đang chờ đồng bộ gói bài đã khóa sau ca thi'
+                          : undefined
+                    }
                     className={cn(ds.primaryButton, 'h-8 px-3 text-xs')}
                     onClick={() => {
                       setTarget(student)
-                      setDecision('')
+                      setDecision(student.isSuspended || student.isAbsent ? 'FORCE_ZERO' : '')
                       setReason('')
                       setErrorMessage('')
                     }}
@@ -212,13 +232,19 @@ export function DepartmentHeadReconciliationPanel({
 
             <fieldset className="space-y-2" disabled={busy}>
               <legend className="mb-2 text-sm font-semibold text-[#0F2854]">
-                Quyết định học thuật của Trưởng bộ môn *
+                Quyết định đối soát bài thi *
               </legend>
-              <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[#BBD3EC] bg-white p-3 text-sm text-[#1E3A5F]">
+              <label
+                className={cn(
+                  'flex items-start gap-2.5 rounded-xl border border-[#BBD3EC] bg-white p-3 text-sm text-[#1E3A5F]',
+                  targetRequiresZeroOnly ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
+                )}
+              >
                 <input
                   type="radio"
                   name="dh-ticket-reconciliation-decision"
                   value="GRADE_AS_IS"
+                  disabled={targetRequiresZeroOnly}
                   checked={decision === 'GRADE_AS_IS'}
                   onChange={() => {
                     setDecision('GRADE_AS_IS')
@@ -229,7 +255,9 @@ export function DepartmentHeadReconciliationPanel({
                 <span>
                   <strong>Chấm theo bằng chứng hiện có</strong>
                   <span className="mt-0.5 block text-xs text-[#526D8F]">
-                    Giải tỏa cờ đối soát để giữ nguyên kết quả chấm các câu đã nhận hợp lệ.
+                    {targetRequiresZeroOnly
+                      ? 'Vé đã bị đình chỉ hoặc vắng thi chỉ được chốt ở mức 0.00 điểm.'
+                      : 'Giải tỏa cờ đối soát để giữ nguyên kết quả chấm các câu đã nhận hợp lệ.'}
                   </span>
                 </span>
               </label>
