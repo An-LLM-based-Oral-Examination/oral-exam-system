@@ -7,6 +7,7 @@ export function isArchivedRecording(kind: string) {
 
 const incident = z.object({
   id: z.string(),
+  pendingDisciplineId: z.string().nullish(),
   kind: z.string(),
   questionId: z.string().nullish(),
   questionItemId: z.string().nullish(),
@@ -16,7 +17,8 @@ const incident = z.object({
   consumedAt: z.string().nullish(),
   compensationSeconds: z.number().nonnegative().nullish(),
   recoveryMode: z.string().nullish(),
-  cause: z.enum(['SYSTEM', 'PERSONAL', 'UNKNOWN', 'ROOM_INFRASTRUCTURE']).nullish(),
+  remainingAtInterruptionSeconds: z.number().int().nonnegative().nullish(),
+  cause: z.enum(['SYSTEM', 'ROOM_INFRASTRUCTURE', 'PERSONAL', 'UNKNOWN']).nullish(),
   evidenceCode: z.string().nullish(),
   affectedCount: z.number().int().nonnegative().nullish(),
   status: z.enum([
@@ -43,6 +45,9 @@ const incident = z.object({
 const ticket = z.object({
   ticketId: z.string(),
   hasUnverifiedIncidents: z.boolean().optional(),
+  serverNow: z.string().optional(),
+  shiftEndUtc: z.string().optional(),
+  hasUnresolvedRisk: z.boolean().optional(),
   examDeadlineUtc: z.string().nullish(),
   compensatedSeconds: z.number().int().nonnegative().optional(),
   resumeState: z
@@ -86,7 +91,7 @@ export async function readRecordingHistory(shiftId: string, ticketId: string, si
   return recordingHistory.parse(response.data)
 }
 
-export type RecoveryTicket = z.infer<typeof ticket>
+export type RecoveryTicket = z.infer<typeof ticket> & { receivedAt?: number }
 export type Decision =
   'FORWARD' | 'APPROVE_RESUME' | 'DENY_RESUME' | 'ALLOW_LATE' | 'RESOLVE' | 'REJECT'
 

@@ -2958,6 +2958,10 @@ export const officialExamService = {
     }
   },
 
+  async resolveOfficerReconciliation(ticketId: string, resolutionDecision: 'CONFIRM_NO_DATA' | 'GRADE_AS_IS', reason: string, recoveryChecked: boolean) {
+    await apiClient.post(`/official-exams/tickets/${encodeURIComponent(ticketId)}/resolve-reconciliation`, { resolutionDecision, reason, recoveryChecked })
+  },
+
   async getShiftOverview(shiftId: string, signal?: AbortSignal): Promise<ShiftOverview> {
     const response = await apiClient.get<unknown>(
       `/official-exams/shifts/${encodeURIComponent(shiftId)}/overview`,
@@ -3003,6 +3007,23 @@ export const officialExamService = {
             seatNumber: readNumber(item, 'seatNumber') ?? 0,
             status: normalizeStatus(field(item, 'status')),
             isLocked: readBoolean(item, 'isLocked') ?? false,
+            reconciliation: (() => {
+              const data = field(item, 'reconciliation')
+              if (!isRecord(data)) return undefined
+              const delivery = readString(data, 'deliveryStatus')
+              const decision = readString(data, 'decision')
+              const times = field(data, 'reportedAt')
+              return {
+                deliveryStatus: delivery === 'PENDING' || delivery === 'APPROVED' ? delivery : null,
+                deliveryIncidentId: readNullableString(data, 'deliveryIncidentId'),
+                decision: decision === 'GRADE_AS_IS' || decision === 'CONFIRM_NO_DATA' ? decision : null,
+                received: readNullableNumber(data, 'received'),
+                missing: readNullableNumber(data, 'missing'),
+                cause: readString(data, 'cause') ?? 'Chưa xác định nguyên nhân',
+                verification: readNullableString(data, 'verification'),
+                reportedAt: Array.isArray(times) ? times.filter((v): v is string => typeof v === 'string') : [],
+              } satisfies ShiftOverviewStudent['reconciliation']
+            })(),
             isViolationLocked: readBoolean(item, 'isViolationLocked') ?? false,
             isSuspended: readBoolean(item, 'isSuspended') ?? false,
             isAbsent: readBoolean(item, 'isAbsent') ?? false,

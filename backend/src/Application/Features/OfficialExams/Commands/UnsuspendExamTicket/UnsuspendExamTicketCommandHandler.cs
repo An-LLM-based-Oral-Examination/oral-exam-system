@@ -11,6 +11,7 @@ using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
+using OralExamination.Application.Features.Proctor.Commands.SuspendExamTicket;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
@@ -90,7 +91,7 @@ public sealed class UnsuspendExamTicketCommandHandler(
             return Result<UnsuspendExamTicketResponseDto>.Failure($"NOT_FOUND: {OfficialExamErrors.TicketNotFound}");
         }
 
-        if (ticket.IsLocked
+        if (ticket.IsLocked || ticket.Shift?.GradingFinalizedAt != null
             || (ticket.LecturerAudit?.IsLocked ?? false)
             || ticket.GradesPublishedAt.HasValue
             || ticket.Status == ExamTicketStatus.Published)
@@ -113,22 +114,46 @@ public sealed class UnsuspendExamTicketCommandHandler(
         }
 
         var now = _clock.GetUtcNow().UtcDateTime;
+        ExamRecoveryIncident? interruption = null;
+        var clockReference = now;
 
         if (request.ReopenForExam)
         {
             var effectiveEndUtc = ExamShiftWindow.EndFor(ticket, ticket.Shift);
             var isActivelyOpened = string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
                 && ticket.Shift.IsExamPublished;
-            var inReopenWindow = ExamShiftWindow.IsOpenStatus(ticket.Shift.Status)
-                && (isActivelyOpened || ticket.Shift.StartTime == default || now >= OfficialExamSchedulingHelper.NormalizeUtc(ticket.Shift.StartTime))
-                && (effectiveEndUtc == default || now < OfficialExamSchedulingHelper.NormalizeUtc(effectiveEndUtc));
+            var inReopenWindow = isActivelyOpened
+                && now >= OfficialExamSchedulingHelper.NormalizeUtc(ticket.Shift.StartTime)
+                && now < OfficialExamSchedulingHelper.NormalizeUtc(effectiveEndUtc);
             if (!inReopenWindow)
             {
                 return Result<UnsuspendExamTicketResponseDto>.Failure(
                     "CONFLICT: Ca thi đã hết khung giờ làm bài, không thể mở lại phòng thi. Hãy chọn chế độ khôi phục để chấm lại.");
             }
 
-            var reopenValidationError = ValidateReopenClocks(ticket, now);
+            if (ticket.ResumeState is "BLOCKED" or "SYNC_ONLY" or "SEALED_SYNC" ||
+                await DisciplineReview.Pending(context).AnyAsync(l => l.TicketId == ticket.Id, cancellationToken))
+                return Result<UnsuspendExamTicketResponseDto>.Failure(
+                    "CONFLICT: Vé thi còn bị khóa hoặc đã chốt bài, không thể cho thi tiếp.");
+
+            if (ticket.ExamStartedAt.HasValue)
+            {
+                // Suspend closes the current interruption in the same transaction. Never reuse
+                // a previous, consumed approval or infer a freeze from an unrelated report.
+                var suspendedAt = ticket.LecturerAudit.AuditedAt;
+                interruption = await context.OperationalIncidents().Where(i =>
+                    i.TicketId == ticket.Id && i.Kind == "SESSION_INTERRUPTED" &&
+                    i.Status == "RESOLVED" && i.ResolvedAt == suspendedAt && i.ConsumedAt == null)
+                    .OrderByDescending(i => i.ReportedAt).ThenBy(i => i.Id)
+                    .FirstOrDefaultAsync(cancellationToken);
+                var detectedAt = interruption?.DetectedAt ?? suspendedAt;
+                clockReference = TicketSectionClockHelper.MaxUtc(ticket.ExamStartedAt.Value,
+                    TicketSectionClockHelper.MinUtc(detectedAt, now));
+                if (TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, ticket.Shift) <= clockReference)
+                    return Result<UnsuspendExamTicketResponseDto>.Failure(
+                        "CONFLICT: Thời gian làm bài của thí sinh đã hết, hãy chọn chế độ khôi phục để chấm lại.");
+            }
+            var reopenValidationError = ValidateReopenClocks(ticket, clockReference);
             if (reopenValidationError is not null)
             {
                 return Result<UnsuspendExamTicketResponseDto>.Failure(reopenValidationError);
@@ -163,7 +188,30 @@ public sealed class UnsuspendExamTicketCommandHandler(
 
         if (request.ReopenForExam)
         {
-            ReopenLockedClocks(ticket, now);
+            ReopenLockedClocks(ticket, clockReference);
+            if (ticket.ExamStartedAt.HasValue)
+            {
+                if (interruption is null)
+                {
+                    interruption = new ExamRecoveryIncident
+                    {
+                        Id = Guid.NewGuid(), TicketId = ticket.Id, Kind = "SESSION_INTERRUPTED",
+                        DetectedAt = clockReference, ReportedAt = now
+                    };
+                    context.ExamRecoveryIncidents.Add(interruption);
+                }
+                interruption.Status = "APPROVED";
+                interruption.ResolvedAt = now;
+                interruption.ResolvedBy = request.ActorUserId;
+                interruption.Reason = trimmedReason;
+                ticket.ResumeState = "RESUME_READY";
+                context.AuditLogs.Add(new AuditLog
+                {
+                    EntityName = "exam_recovery_incidents", EntityId = interruption.Id,
+                    UserId = request.ActorUserId, Action = "APPROVE_RESUME", CreatedAt = now,
+                    NewValues = JsonSerializer.Serialize(new RecoveryDecision("APPROVE_RESUME", trimmedReason), AuditJsonOptions)
+                });
+            }
 
             var latestAntiCheatOccurredAt = await context.ExamAntiCheatLogs
                 .AsNoTracking()
@@ -173,12 +221,18 @@ public sealed class UnsuspendExamTicketCommandHandler(
 
             ticket.Status = ExamTicketStatus.InProgress;
             ticket.SubmittedAt = null;
-            ticket.DeviceId = null;
-            ticket.DeviceLockedAt = null;
+            // A resume decision must not move unsent V3 answers to a different machine.
+            var keepDevice = !string.IsNullOrWhiteSpace(ticket.DeviceId) &&
+                (ticket.PendingAnswerCount > 0 || await RecoveryGate.BlocksTransfer(context, ticket.Id, cancellationToken));
             ticket.DeviceSessionTokenHash = null;
-            ticket.DeviceUnlockCount += 1;
-            ticket.LastDeviceUnlockedBy = request.ActorUserId;
-            ticket.LastDeviceUnlockedAt = OfficialExamAntiCheatHelper.ResolveUnlockTimestampUtc(now, latestAntiCheatOccurredAt);
+            if (!keepDevice)
+            {
+                ticket.DeviceId = null;
+                ticket.DeviceLockedAt = null;
+                ticket.DeviceUnlockCount += 1;
+                ticket.LastDeviceUnlockedBy = request.ActorUserId;
+                ticket.LastDeviceUnlockedAt = OfficialExamAntiCheatHelper.ResolveUnlockTimestampUtc(now, latestAntiCheatOccurredAt);
+            }
 
             // Đưa lại vào hàng đợi chấm AI mọi câu đã nộp trước khi đình chỉ nhưng chưa có AiScore
             // (tránh kẹt pending vĩnh viễn khi GradingJob cũ đã bị đóng lúc Suspend).
@@ -260,7 +314,7 @@ public sealed class UnsuspendExamTicketCommandHandler(
         await context.SaveChangesAsync(cancellationToken);
 
         var message = request.ReopenForExam
-            ? "Đã gỡ đình chỉ và mở lại phiên làm bài cho thí sinh. Thí sinh có thể check-in tiếp tục làm bài trên Kiosk."
+            ? "Đã gỡ đình chỉ. Thí sinh có thể quay lại ứng dụng để tiếp tục thi."
             : requeuedGradingJobs > 0
                 ? $"Đã gỡ đình chỉ và đưa {requeuedGradingJobs} câu trả lời vào hàng đợi chấm điểm AI."
                 : "Đã gỡ đình chỉ và khôi phục trạng thái vé thi thành công.";

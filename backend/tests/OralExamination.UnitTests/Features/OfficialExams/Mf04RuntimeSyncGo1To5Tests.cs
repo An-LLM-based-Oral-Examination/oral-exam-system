@@ -955,7 +955,7 @@ public sealed class Mf04RuntimeSyncGo1To5Tests
 
         // 422 Validation: reason < 15 characters
         var shortReason = await handler.Handle(
-            new(fx.Ticket.Id, fx.Officer.Id, UserRole.ExaminationOfficer, "GRADE_AS_IS", "Quá ngắn"),
+            new(fx.Ticket.Id, fx.Officer.Id, UserRole.ExaminationOfficer, "CONFIRM_NO_DATA", "Quá ngắn", true),
             default);
         shortReason.IsSuccess.Should().BeFalse();
         shortReason.Error.Should().StartWith("UNPROCESSABLE:");
@@ -1123,7 +1123,7 @@ public sealed class Mf04RuntimeSyncGo1To5Tests
 
             clock3.Set(end.AddMinutes(5));
             var resolveLocked = await new ResolveTicketReconciliationCommandHandler(fx3.Db, clock3)
-                .Handle(new(fx3.Ticket.Id, fx3.Officer.Id, UserRole.ExaminationOfficer, "GRADE_AS_IS", "Chốt 0đ câu thiếu file trên vé đang khóa Kiosk chờ hậu kiểm."), default);
+                .Handle(new(fx3.Ticket.Id, fx3.Officer.Id, UserRole.ExaminationOfficer, "CONFIRM_NO_DATA", "Đã kiểm tra, không còn bản ghi có thể khôi phục.", true), default);
             resolveLocked.IsSuccess.Should().BeTrue(resolveLocked.Error);
 
             var settledLockedTicket = await fx3.Db.StudentExamTickets.AsNoTracking().SingleAsync(t => t.Id == fx3.Ticket.Id);

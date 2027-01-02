@@ -1,5 +1,0 @@
-BEGIN;
-DELETE FROM exam_sets WHERE id IN ('00000000-0000-0000-0000-00000000d202','00000000-0000-0000-0000-00000000d203');
-DELETE FROM exam_authoring_assignments WHERE id='00000000-0000-0000-0000-00000000d201';
-UPDATE official_exam_sessions SET required_set_count = 1 WHERE id='be2999ed-eb18-77ef-8bdc-c42c75ea0c19';
-COMMIT;

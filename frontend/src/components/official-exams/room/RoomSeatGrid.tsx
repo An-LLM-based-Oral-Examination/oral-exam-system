@@ -1,10 +1,18 @@
+import { LayoutGrid } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 import { SearchField } from '@/components/common/SearchField'
 import type { ProctorSeatItem } from '@/types/proctor.types'
 import type { RecoveryBlock } from '../ExamRecoveryPanel'
 import { isAssignedSeat, resolveSeatStatus, searchable } from './roomStatus'
-type Indicator = { level?: number; pending?: boolean; title?: string; icons?: ReactNode }
+type Indicator = {
+  level?: number
+  pending?: boolean
+  title?: string
+  icons?: ReactNode
+  status?: Pick<ReturnType<typeof resolveSeatStatus>, 'label' | 'chip'>
+  cardClass?: string
+}
 type Props = {
   seats: ProctorSeatItem[]
   recovery?: RecoveryBlock
@@ -31,8 +39,15 @@ export function RoomSeatGrid({
 }: Props) {
   const total = seats.filter(isAssignedSeat).length
   return (
-    <section className="@container/seats min-w-0 space-y-1.5" aria-label="Sơ đồ phòng thi">
-      <div className="flex min-h-9 items-center justify-between gap-2">
+    <section
+      className="@container/seats min-w-0 overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-sm"
+      aria-label="Sơ đồ phòng thi"
+    >
+      <div className="flex min-h-9 flex-wrap items-center justify-between gap-2 border-b border-[#CBD8E6] bg-[#F4FBFD] px-3 py-2.5">
+        <h2 className="inline-flex items-center gap-2 text-sm font-bold text-[#0F2854]">
+          <LayoutGrid className="size-4 text-[#1C4D8D]" aria-hidden="true" />
+          Sơ đồ ghế
+        </h2>
         <div className="relative min-w-36 flex-1 sm:max-w-xs">
           <SearchField
             aria-label="Tìm ghế hoặc thí sinh"
@@ -43,7 +58,7 @@ export function RoomSeatGrid({
           />
         </div>
         {(searchable(query) || filtered) && (
-          <div role="status" className="text-xs font-medium text-blue-950">
+          <div role="status" className="basis-full text-xs font-medium text-blue-950">
             {matches.size
               ? matches.size + '/' + total + ' ghế phù hợp'
               : 'Không tìm thấy ghế phù hợp'}{' '}
@@ -60,7 +75,7 @@ export function RoomSeatGrid({
       <div
         role="group"
         aria-label="Sơ đồ ghế"
-        className="grid grid-cols-2 gap-1.5 @min-[24rem]/seats:grid-cols-3 @min-[28rem]/seats:grid-cols-4"
+        className="exam-seats grid grid-cols-2 gap-2 p-2 @min-[26rem]/seats:grid-cols-3 @min-[36rem]/seats:grid-cols-4 @min-[42rem]/seats:p-3"
       >
         {seats.map((seat) => (
           <StudentSeatCard
@@ -104,7 +119,7 @@ function StudentSeatCard({
       </div>
     )
   }
-  const meta = resolveSeatStatus(seat, recovery)
+  const meta = indicator.status ?? resolveSeatStatus(seat, recovery)
   const { level = 0, pending, title, icons } = indicator
   return (
     <button
@@ -115,15 +130,17 @@ function StudentSeatCard({
       data-pending={!!pending}
       onClick={() => onSelect(seat)}
       className={cn(
-        'relative flex min-h-16 min-w-0 flex-col justify-between rounded-xl border bg-white px-1.5 py-1 text-left text-blue-950 transition-colors hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-700 lg:h-[clamp(4rem,calc((100dvh-20.5rem)/6),5.25rem)] @min-[36rem]/seats:px-2',
+        'exam-seat relative flex min-h-[4.65rem] min-w-0 flex-col justify-between gap-0.5 rounded-xl border bg-white px-2 py-1.5 text-left text-blue-950 transition-colors hover:bg-blue-50 hover:shadow-sm focus-visible:outline-2 focus-visible:outline-blue-700 @min-[42rem]/seats:px-2.5',
         level >= 2 ? 'border-rose-500' : level === 1 ? 'border-amber-500' : 'border-slate-300',
-        selected && 'bg-sky-100 ring-2 ring-blue-800',
+        indicator.cardClass,
+        selected && 'ring-2 ring-[#1C4D8D] ring-offset-1',
+        selected && !indicator.cardClass && 'bg-sky-100',
         !matched && 'opacity-35 hover:opacity-100 focus:opacity-100',
-        pending && 'eo-pending-seat border-rose-600 ring-0',
+        pending && !indicator.status && 'eo-pending-seat border-rose-600',
       )}
     >
-      <span className="flex w-full items-center justify-between gap-0.5 font-mono text-[10px] font-semibold @min-[38rem]/seats:gap-1 @min-[38rem]/seats:text-xs">
-        <span className="shrink-0">{seatLabel}</span>
+      <span className="flex w-full items-center justify-between gap-0.5 font-mono text-[11px] font-semibold @min-[38rem]/seats:gap-1 @min-[38rem]/seats:text-xs">
+        <span className="mr-1 shrink-0 font-bold text-[#1C4D8D]">{seatLabel}</span>
         <span className="mr-auto truncate text-slate-600">{seat.studentCode}</span>
         {icons}
       </span>
@@ -132,7 +149,7 @@ function StudentSeatCard({
       </span>
       <span
         className={cn(
-          'max-w-full truncate rounded-full border px-1.5 text-[11px] leading-4 font-semibold',
+          'w-fit max-w-full self-start truncate rounded-full border px-1.5 text-[11px] leading-4 font-semibold',
           meta.chip,
         )}
       >

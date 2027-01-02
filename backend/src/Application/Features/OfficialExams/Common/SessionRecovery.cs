@@ -455,13 +455,15 @@ public sealed partial class RecoveryHandler
                 return Fail($"VALIDATION: Khi xác nhận sự cố hạ tầng phòng thi / hệ thống, bắt buộc nhập lý do kiểm toán tối thiểu {OfficialExamRules.MinRoomInfrastructureReasonLength} ký tự.");
             }
         }
+        if (officer && action.Action is "APPROVE_RESUME" or "DENY_RESUME" &&
+            await DisciplineReview.Actionable(db, now).AnyAsync(l => l.TicketId == ticket.Id, ct))
+            return Fail("REVIEW_REQUIRED");
         if (action.BatchId.HasValue && officer)
         {
             if (action.Action != "APPROVE_RESUME" ||
                 !await db.AuditLogs.AnyAsync(a => a.EntityName == ReviewEntity && a.EntityId == item.Id && a.Action == GroupReport, ct))
                 return Fail("INDIVIDUAL_ONLY");
-            if (await DisciplineReview.Pending(db).AnyAsync(l => l.TicketId == ticket.Id, ct)
-                || await RiskTickets().ContainsAsync(ticket.Id, ct))
+            if (await RiskTickets().ContainsAsync(ticket.Id, ct))
                 return Fail("REVIEW_REQUIRED");
         }
         switch (action.Action)
@@ -578,6 +580,9 @@ public sealed partial class RecoveryHandler
         if (item.Status == "RESUMED" && ticket.ResumeState is "ACTIVE" or "SEALED_SYNC" or "SYNC_ONLY") return null;
         if (ticket.ResumeState != "RESUME_READY" || item.Status != "APPROVED" || item.ResolvedAt == null)
             return "RESUME_NOT_APPROVED";
+        // A formal request may arrive after approval but before the student clicks Continue.
+        if (await DisciplineReview.Actionable(db, now).AnyAsync(l => l.TicketId == ticket.Id, ct))
+            return "REVIEW_REQUIRED";
         var cause = await DetermineCause(ticket, item, now, ct);
         var detectedAt = TicketSectionClockHelper.AsUtc(item.DetectedAt);
         var deadline = TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, ticket.Shift);

@@ -521,7 +521,7 @@ public sealed class OfficialExamShiftOperationsWorkflowTests
         await context.SaveChangesAsync();
 
         // Suspend ticket first
-        var suspendRes = await new SuspendExamTicketCommandHandler(context).Handle(
+        var suspendRes = await new SuspendExamTicketCommandHandler(context, new FixedTimeProvider(now)).Handle(
             new SuspendExamTicketCommand(fixture.Officer.Id, ticket.Id, "Tạm đình chỉ nhầm do lỗi popup cập nhật Windows.", 4),
             CancellationToken.None);
         suspendRes.IsSuccess.Should().BeTrue(suspendRes.Error);
@@ -570,15 +570,17 @@ public sealed class OfficialExamShiftOperationsWorkflowTests
         reloadedTicket.SlotStates.Single(s => s.SlotOrderInSection == 1).Status.Should().Be(TicketSlotStatus.InProgress);
         reloadedTicket.SlotStates.Single(s => s.SlotOrderInSection == 2).Status.Should().Be(TicketSlotStatus.NotStarted);
 
-        // Suspend again, then advance clock past ticket ExamDeadlineUtc (now + 30m) -> ReopenForExam MUST fail with CONFLICT
-        await new SuspendExamTicketCommandHandler(context).Handle(
+        // The student's remaining clock is frozen, but the shift end is absolute.
+        reloadedTicket.ResumeState.Should().Be("RESUME_READY");
+        var suspendAgain = await new SuspendExamTicketCommandHandler(context, new FixedTimeProvider(now.AddMinutes(1))).Handle(
             new SuspendExamTicketCommand(fixture.Officer.Id, ticket.Id, "Đình chỉ lần 2 để kiểm tra hết giờ mở lại.", 4),
             CancellationToken.None);
+        suspendAgain.IsSuccess.Should().BeTrue(suspendAgain.Error);
 
-        var expiredReopen = await new UnsuspendExamTicketCommandHandler(context, new FixedTimeProvider(now.AddMinutes(35)))
+        var expiredReopen = await new UnsuspendExamTicketCommandHandler(context, new FixedTimeProvider(now.AddMinutes(40)))
             .Handle(new UnsuspendExamTicketCommand(fixture.Officer.Id, ticket.Id, "Thử mở lại sau khi hết thời gian làm bài.", ReopenForExam: true), CancellationToken.None);
         expiredReopen.IsSuccess.Should().BeFalse();
-        expiredReopen.Error.Should().Contain("Thời gian làm bài của thí sinh đã hết");
+        expiredReopen.Error.Should().Contain("Ca thi đã hết khung giờ");
     }
 
     [Fact]
@@ -666,13 +668,17 @@ public sealed class OfficialExamShiftOperationsWorkflowTests
         secondTry.IsSuccess.Should().BeFalse();
         secondTry.Error.Should().StartWith("CONFLICT:");
 
-        // Complete the requeued grading job, then suspend and One-Way Lock -> Unsuspend MUST be blocked with LOCKED:
+        // Completed shifts reject new suspensions. Finalization still blocks further changes.
         failedJob.Status = "completed";
+        subUnscored.AiScore = subUnscored.FinalScore = 7m;
+        subUnscored.GradingStatus = "ai_graded";
+        ticket.Status = ExamTicketStatus.AiGraded;
         await context.SaveChangesAsync();
 
-        await new SuspendExamTicketCommandHandler(context).Handle(
+        var lateSuspension = await new SuspendExamTicketCommandHandler(context, new FixedTimeProvider(now)).Handle(
             new SuspendExamTicketCommand(fixture.Officer.Id, ticket.Id, "Đình chỉ chính thức sau xác minh biên bản."),
             CancellationToken.None);
+        lateSuspension.IsSuccess.Should().BeFalse();
         var finalizeRes = await new FinalizeShiftGradingCommandHandler(context, new FixedTimeProvider(now))
             .Handle(new FinalizeShiftGradingCommand(fixture.Examiner.Id, fixture.Shift.Id), CancellationToken.None);
         finalizeRes.IsSuccess.Should().BeTrue(finalizeRes.Error);

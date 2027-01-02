@@ -68,7 +68,7 @@ public sealed class Option1NonFeReadinessRegressionTests
             Code = $"FA{Guid.NewGuid():N}"[..8],
             Name = "Fall 2026",
             StartDate = new DateOnly(2026, 9, 1),
-            EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)),
+            EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(1)),
             IsActive = true
         };
         var course = new Course
@@ -125,11 +125,11 @@ public sealed class Option1NonFeReadinessRegressionTests
             ShiftName = "Kip 1",
             RoomLab = "Lab 301",
             StartTime = DateTime.UtcNow.AddHours(-2),
-            EndTime = DateTime.UtcNow.AddHours(-1),
+            EndTime = DateTime.UtcNow.AddMinutes(30),
             ProctorUserId = proctor.Id,
             ExaminerUserId = examiner.Id,
             IsExamPublished = true,
-            Status = "completed",
+            Status = "in_progress",
             MaxSeats = 24
         };
         var q1 = new ExamQuestion
@@ -221,15 +221,18 @@ public sealed class Option1NonFeReadinessRegressionTests
         manualLockSuspend.IsSuccess.Should().BeFalse();
         manualLockSuspend.Error.Should().StartWith("LOCKED:");
 
-        // Trước khi xử lý: PublishGrades bị chặn vì ticket1 chưa có điểm
-        var prePublish = await new PublishGradesCommandHandler(context)
-            .Handle(new PublishGradesCommand(shift.Id, officer.Id), CancellationToken.None);
-        prePublish.IsSuccess.Should().BeFalse();
-
-        // Lối thoát 1: Khảo thí SuspendExamTicket gán 0đ cho ticket1 bị auto-lock
+        // EO-02: quyết định đình chỉ chỉ được lập trong ca đang diễn ra.
         var suspendRes = await new SuspendExamTicketCommandHandler(context)
             .Handle(new SuspendExamTicketCommand(officer.Id, ticket1.Id, "Xác nhận vi phạm chuyển cửa sổ hơn 3 lần trong phòng thi.", 4), CancellationToken.None);
         suspendRes.IsSuccess.Should().BeTrue(suspendRes.Error);
+        shift.Status = "completed";
+        shift.EndTime = DateTime.UtcNow.AddMinutes(-10);
+        await context.SaveChangesAsync();
+
+        // Ca đã kết thúc nhưng chưa thể công bố khi ticket2 vẫn bị khóa tạm.
+        var prePublish = await new PublishGradesCommandHandler(context)
+            .Handle(new PublishGradesCommand(shift.Id, officer.Id), CancellationToken.None);
+        prePublish.IsSuccess.Should().BeFalse();
 
         // Lối thoát 2: Giám khảo OverrideExamScore cho ticket2 bị auto-lock (chưa công bố, chưa One-Way Lock)
         var overrideRes = await new OverrideExamScoreCommandHandler(context)

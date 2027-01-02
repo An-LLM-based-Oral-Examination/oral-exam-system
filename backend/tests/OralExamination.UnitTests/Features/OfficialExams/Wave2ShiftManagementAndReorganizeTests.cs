@@ -681,7 +681,7 @@ public sealed class Wave2ShiftManagementAndReorganizeTests
         var e2 = MakeUser(UserRole.Lecturer, "E2");
         var sv = MakeUser(UserRole.Student, "193001");
 
-        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
+        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(1)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "Architecture", SemesterId = sem.Id, IsActive = true };
         var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = sem.Id, Title = "Guard Session", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(3)), Status = "scheduled" };
 
@@ -756,7 +756,7 @@ public sealed class Wave2ShiftManagementAndReorganizeTests
         var p2 = MakeUser(UserRole.Proctor, "P2");
         var e1 = MakeUser(UserRole.Lecturer, "E1");
         var e2 = MakeUser(UserRole.Lecturer, "E2");
-        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
+        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(1)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "ENT104", Name = "English 1", SemesterId = sem.Id, IsActive = true };
         var start1 = DateTime.UtcNow.AddDays(4);
         var start2 = start1.AddHours(2);
@@ -906,7 +906,7 @@ public sealed class Wave2ShiftManagementAndReorganizeTests
         var head = MakeUser(UserRole.DepartmentHead, "DH");
         var lecturer = MakeUser(UserRole.Lecturer, "LEC");
         var student = MakeUser(UserRole.Student, "194001");
-        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
+        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(1)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "Architecture", SemesterId = sem.Id, DepartmentHeadUserId = head.Id, IsActive = true };
         var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "BP", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 45, IsActive = true };
 

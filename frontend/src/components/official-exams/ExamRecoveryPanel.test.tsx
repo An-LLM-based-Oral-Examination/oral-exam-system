@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import apiClient from '@/services/api.client'
+import { MemoryRouter } from 'react-router-dom'
 import { ExamRecoveryPanel } from './ExamRecoveryPanel'
 
 vi.mock('@/services/api.client', () => ({ default: { get: vi.fn(), post: vi.fn() } }))
@@ -51,6 +52,48 @@ describe('Đối soát bài nộp', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-20T10:31:15Z'))
+  })
+  it.each([
+    ['ROOM_INFRASTRUCTURE', 'Sự cố hạ tầng phòng thi'],
+    ['SYSTEM', 'Lỗi hệ thống'],
+    ['PERSONAL', 'Thoát ứng dụng đã xác nhận'],
+  ])('shows the frozen clock policy for %s without guessing missing time', async (cause, label) => {
+    vi.mocked(apiClient.get).mockResolvedValue({
+      data: [
+        { ...row, resumeState: 'HOLD', incidents: [{ ...incident, status: 'FORWARDED', cause }] },
+      ],
+    })
+    show(true)
+    expect(await screen.findByText(label)).toBeVisible()
+    expect(screen.getByText(/tối đa đến giờ kết thúc ca/)).toBeVisible()
+    expect(screen.queryByText(/Còn lại khi gián đoạn|5 phút cộng dồn|Không bù giờ/)).toBeNull()
+  })
+  it.each(['FORWARDED', 'APPROVED'])('links to the formal proposal instead of deciding %s', async (status) => {
+    vi.mocked(apiClient.get).mockResolvedValue({
+      data: [{
+        ...row,
+        resumeState: status === 'APPROVED' ? 'RESUME_READY' : 'HOLD',
+        incidents: [{ ...incident, status, pendingDisciplineId: 'request-id' }],
+      }],
+    })
+    render(
+      <MemoryRouter>
+        <ExamRecoveryPanel
+          shiftId="shift"
+          seats={[]}
+          officer live issueMode
+          focusIncident={incident.id}
+          focusTicket={row.ticketId}
+          onCloseIssue={() => {}}
+        />
+      </MemoryRouter>,
+    )
+    const link = await screen.findByRole('link', { name: 'Xem đề nghị đình chỉ' })
+    expect(link).toHaveAttribute('href', '/examination-officer/monitor?tab=incidents&incident=request-id')
+    expect(screen.queryByText('Chờ xem xét đình chỉ')).toBeNull()
+    expect(screen.queryByText('Cho thi tiếp')).toBeNull()
+    expect(screen.queryByText('Từ chối và giữ khóa')).toBeNull()
+    expect(screen.queryByText('Thu hồi quyền thi tiếp')).toBeNull()
   })
   it('keeps a 24-seat incident decision attached to the selected ticket only', async () => {
     const data = Array.from({ length: 24 }, (_, i) => ({
@@ -223,6 +266,7 @@ describe('Đối soát bài nộp', () => {
               {
                 ...incident,
                 status: 'FORWARDED',
+                remainingAtInterruptionSeconds: 1505,
                 history: [
                   {
                     actorId: 'p',
@@ -242,6 +286,9 @@ describe('Đối soát bài nộp', () => {
     expect(screen.queryByText('Đánh dấu đã xử lý')).toBeNull()
     fireEvent.click(screen.getByLabelText('Tải lại tình trạng nhận bài'))
     await screen.findByText('Xác minh của Giám thị')
+    expect(screen.getByText(/Còn lại khi gián đoạn · 25 phút 5 giây/)).toBeVisible()
+    expect(screen.getByText(/tối đa đến giờ kết thúc ca/)).toBeVisible()
+    expect(screen.queryByText(/5 phút cộng dồn|Không bù giờ/)).toBeNull()
     expect(screen.getByText(/^Thiết bị tắt/)).toBeInTheDocument()
     fireEvent.click(screen.getByText(label))
     expect(screen.getByText('Chưa xác định nguyên nhân')).toBeInTheDocument()
@@ -290,7 +337,7 @@ describe('Đối soát bài nộp', () => {
       ],
     })
     show(true)
-    await screen.findByText('Đã bù 3 phút 30 giây')
+    await screen.findByText('Đã khôi phục 3 phút 30 giây')
     expect(screen.getByText(/Sinh viên vào lại/)).toBeInTheDocument()
     expect(screen.queryByText('Cho thi tiếp')).toBeNull()
   })
@@ -316,6 +363,25 @@ describe('Đối soát bài nộp', () => {
       receivedCount: 1,
       delivery: new Map([['ticket', 'Đã nộp bài']]),
     })
+  })
+  it('shows a single rejection note and readable history for sealed submissions', async () => {
+    const reason = 'Đã xác minh tại phòng thi.'
+    const history = [
+      { actorId: 'system', reason: '', action: 'POST_SHIFT_SEAL_VERIFIED', at: incident.detectedAt },
+      { actorId: 'system', reason: '', action: 'NEW_EVENT_CODE', at: incident.reportedAt },
+      { actorId: 'officer', action: 'REJECT', at: incident.reportedAt, reason },
+    ]
+    vi.mocked(apiClient.get).mockResolvedValue({
+      data: [{ ...row, incidents: [{ ...incident, kind: 'SYNC_TIMEOUT', status: 'REJECTED', questionId: 'q', history }] }],
+    })
+    render(
+      <ExamRecoveryPanel officer live issueMode focusTicket="ticket" focusIncident="incident"
+        shiftId="shift" seats={[]} onCloseIssue={vi.fn()} />,
+    )
+    fireEvent.click(await screen.findByText('Lịch sử xử lý'))
+    expect(screen.getByText('Đã xác minh bài được khóa trước hạn')).toBeVisible()
+    expect(screen.getAllByText(reason)).toHaveLength(1)
+    expect(screen.queryByText(/POST_SHIFT|NEW_EVENT_CODE|Liên quan đến câu hỏi|Máy chủ ghi nhận/)).toBeNull()
   })
   it.each([true, false])('limits late approval to officers (officer=%s)', async (officer) => {
     vi.mocked(apiClient.get).mockResolvedValue({
@@ -447,6 +513,89 @@ describe('Đối soát bài nộp', () => {
       delivery: new Map([['ticket', 'Đã từ chối vào lại']]),
     })
   })
+  it.each([true, false])(
+    'shows the shift ceiling and current risk in the focused dialog (%s)',
+    async (risk) => {
+      vi.mocked(apiClient.get).mockResolvedValue({
+        data: [
+          {
+            ...row,
+            resumeState: 'HOLD',
+            hasUnresolvedRisk: risk,
+            serverNow: '2026-12-20T10:48:00Z',
+            shiftEndUtc: risk ? '2026-12-20T11:00:00Z' : '2026-12-20T11:30:00Z',
+            incidents: [{ ...incident, status: 'FORWARDED', evidenceCode: 'UNKNOWN_SIGNAL_TOKEN', remainingAtInterruptionSeconds: 1500 }],
+          },
+        ],
+      })
+      render(
+        <ExamRecoveryPanel
+          officer
+          live
+          issueMode
+          focusTicket="ticket"
+          focusIncident="incident"
+          shiftId="shift"
+          seats={[]}
+          onCloseIssue={vi.fn()}
+        />,
+      )
+      const summary = await screen.findByText('Nhật ký hệ thống')
+      const log = within(summary.closest('details')!)
+      expect(log.getByText('25:00')).not.toBeVisible()
+      if (risk) expect(log.getByText('12:00')).not.toBeVisible()
+      expect(Boolean(screen.queryByText(/vi phạm nghiêm trọng/))).toBe(risk)
+      expect(screen.getByText('Lịch sử xử lý').closest('details')).not.toHaveAttribute('open')
+      fireEvent.click(summary)
+      expect(log.getByText('25:00')).toBeVisible()
+      expect(log.queryByText('UNKNOWN_SIGNAL_TOKEN')).toBeNull()
+      if (risk) expect(log.getByText('12:00')).toBeVisible()
+      else expect(log.queryByText('12:00')).toBeNull()
+      fireEvent.click(summary)
+      expect(log.getByText('25:00')).not.toBeVisible()
+      fireEvent.click(screen.getByText('Cho thi tiếp'))
+      expect(screen.getByText('Xác nhận')).toBeEnabled()
+    },
+  )
+  it('keeps the proctor report and server receipt in one place when both panels are open', async () => {
+    const report = 'Khi tôi đến ghế 04, máy đã trở về màn hình đăng nhập.'
+    const decision = 'Đã đối chiếu với biên bản phòng thi.'
+    const history = [
+      { action: 'FORWARD', actorId: 'p', at: '2026-12-20T10:32:00Z', reason: report },
+      { action: 'DENY_RESUME', actorId: 'eo', at: '2026-12-20T10:34:00Z', reason: decision },
+    ]
+    vi.mocked(apiClient.get).mockResolvedValue({
+      data: [
+        { ...row, resumeState: 'BLOCKED', incidents: [{ ...incident, status: 'DENIED', history }] },
+      ],
+    })
+    render(
+      <ExamRecoveryPanel
+        officer
+        live
+        issueMode
+        shiftId="shift"
+        seats={[]}
+        focusTicket="ticket"
+        focusIncident="incident"
+        onCloseIssue={vi.fn()}
+      />,
+    )
+    const timeline = await screen.findByText('Lịch sử xử lý')
+    const system = screen.getByText('Nhật ký hệ thống')
+    fireEvent.click(timeline)
+    fireEvent.click(system)
+    expect(screen.getByText(report)).toBeVisible()
+    const events = within(timeline.closest('details')!)
+    expect(screen.getByText('Thời điểm gián đoạn').nextElementSibling).toHaveTextContent(/^\d{2}:\d{2}:\d{2}$/)
+    expect(events.getByText(/^\d{2}:32:00$/)).toBeVisible()
+    expect(within(system.closest('details')!).getByText(/Máy chủ ghi nhận/)).toHaveTextContent(/· \d{2}:31:00$/)
+    expect(events.queryByText(/Khi tôi đến ghế 04/)).toBeNull()
+    expect(events.getByText('Giám thị chuyển yêu cầu đến Khảo thí')).toBeVisible()
+    expect(events.getByText(decision)).toBeVisible()
+    expect(events.queryByText(/Máy chủ ghi nhận/)).toBeNull()
+    expect(within(system.closest('details')!).getByText(/Máy chủ ghi nhận/)).toBeVisible()
+  })
   it('removes the confirmation when the student resumes during review', async () => {
     vi.mocked(apiClient.get)
       .mockResolvedValueOnce({
@@ -481,7 +630,7 @@ describe('Đối soát bài nộp', () => {
     expect(screen.getByText('Xác nhận thu hồi')).toBeEnabled()
     fireEvent.click(screen.getByText('Làm mới'))
     await screen.findByText('Đã vào lại')
-    expect(screen.getByText(/Đã bù 1 phút 15 giây/)).toBeInTheDocument()
+    expect(screen.getByText(/Đã khôi phục 1 phút 15 giây/)).toBeInTheDocument()
     expect(screen.queryByText('Xác nhận thu hồi')).toBeNull()
     expect(screen.queryByText('Thao tác khác')).toBeNull()
     expect(apiClient.post).not.toHaveBeenCalled()

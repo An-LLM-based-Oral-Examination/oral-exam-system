@@ -12,7 +12,7 @@ namespace OralExamination.Application.Features.OfficialExams.Common;
 // This is software evidence from the bound kiosk, not hardware attestation.
 internal static class OfflineDelivery
 {
-    internal sealed record Permit(ExamRecoveryIncident? Manual);
+    internal sealed record Permit(ExamRecoveryIncident? Manual, bool PostShift = false);
     private const string FinalAction = "KIOSK_FINAL_HANDOFF";
 
     internal static void RecordFinalHandoff(IApplicationDbContext db, StudentExamTicket ticket, DateTime now)
@@ -69,7 +69,7 @@ internal static class OfflineDelivery
     }
 
     internal static async Task<Permit?> Check(IApplicationDbContext db, StudentExamTicket ticket, Guid question,
-        Guid? item, string? hash, OfflineSeal? seal, DateTime now, CancellationToken ct, int turn = 0)
+        Guid? item, string? hash, OfflineSeal? seal, DateTime now, CancellationToken ct, int turn = 0, bool reporting = false)
     {
         var shift = ticket.Shift;
         if (shift is null && ticket.ShiftId != Guid.Empty)
@@ -79,7 +79,9 @@ internal static class OfflineDelivery
                 .FirstOrDefaultAsync(s => s.Id == ticket.ShiftId, ct);
         }
 
-        if (shift is null || !ExamShiftWindow.IsOpenStatus(shift.Status))
+        var closed = shift?.Status == ExamShiftWindow.Completed;
+        if (closed && (!PostShiftDelivery.Eligible(ticket) || shift!.GradingFinalizedAt.HasValue)) return null;
+        if (shift is null || (!closed && !ExamShiftWindow.IsOpenStatus(shift.Status)))
         {
             return null;
         }
@@ -89,13 +91,14 @@ internal static class OfflineDelivery
             ? TicketSectionClockHelper.AsUtc(shift.EndTime)
             : (DateTime?)null;
         var retryCutoffUtc = shiftEndUtc?.AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
-        if (retryCutoffUtc.HasValue && nowUtc > retryCutoffUtc.Value)
+        if (!closed && retryCutoffUtc.HasValue && nowUtc > retryCutoffUtc.Value)
         {
             return null;
         }
 
         var manual = await RecoveryGate.Approval(db, ticket.Id, question, item, hash, ct, turn);
-        if (manual != null) return new Permit(manual);
+        if (!closed && manual != null) return new Permit(manual);
+        if (closed && !reporting && (manual == null || !await PostShiftDelivery.Verified(db, manual.Id, ct))) return null;
         if (seal == null || seal.FollowUpIndex != turn || hash is not { Length: 64 } || ticket.ExamStartedAt == null ||
             ticket.ResumeState is not ("ACTIVE" or "SEALED_SYNC" or "SYNC_ONLY") || !Verify(seal, ticket.Id, question, item, hash))
             return null;
@@ -105,11 +108,11 @@ internal static class OfflineDelivery
         if (slot == null) return null;
         var section = await db.TicketSectionStates.AsNoTracking().SingleOrDefaultAsync(s =>
             s.TicketId == ticket.Id && s.SectionId == slot.SectionId, ct);
-        if (section?.StartedAt == null || section.Status is not (TicketSectionStatus.InProgress or TicketSectionStatus.TimedOut)) return null;
+        if (section?.StartedAt == null || (!closed || section.Status != TicketSectionStatus.Completed) && section.Status is not (TicketSectionStatus.InProgress or TicketSectionStatus.TimedOut)) return null;
         var task = await db.TicketSlotStates.AsNoTracking().SingleOrDefaultAsync(s =>
             s.TicketId == ticket.Id && s.SlotId == slot.StructureSlotId, ct);
         if (task?.AllocatedSeconds != null && (task.StartedAt == null || task.DeadlineUtc == null)) return null;
-        if (task != null && task.Status is not (TicketSlotStatus.InProgress or TicketSlotStatus.TimedOut)) return null;
+        if (task != null && (!closed || task.Status != TicketSlotStatus.Completed) && task.Status is not (TicketSlotStatus.InProgress or TicketSlotStatus.TimedOut)) return null;
         var deadlineCandidates = new DateTime?[] { shiftEndUtc, ticket.ExamDeadlineUtc, section.DeadlineUtc, task?.DeadlineUtc }
             .Where(x => x.HasValue)
             .Select(x => TicketSectionClockHelper.AsUtc(x!.Value))
@@ -117,7 +120,13 @@ internal static class OfflineDelivery
         if (deadlineCandidates.Count == 0) return null;
         var deadline = deadlineCandidates.Min();
         var effectiveCutoff = retryCutoffUtc ?? deadline.AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
-        if (nowUtc > effectiveCutoff) return null;
+        if (closed)
+        {
+            foreach (var end in new[] { section.CompletedAt, task?.CompletedAt, ticket.SubmittedAt })
+                if (end.HasValue && TicketSectionClockHelper.AsUtc(end.Value) < deadline)
+                    deadline = TicketSectionClockHelper.AsUtc(end.Value);
+        }
+        if (!closed && nowUtc > effectiveCutoff) return null;
         // An early final handoff can only shorten the existing capture window.
         if (ticket.ResumeState == "SEALED_SYNC")
         {
@@ -143,6 +152,6 @@ internal static class OfflineDelivery
             p.QuestionItemId == item && p.FollowUpIndex == turn - 1 && p.RoleplayResponseMode != null &&
             p.GeneratedFollowUpPrompt != null && p.GeneratedFollowUpPrompt.Trim() != "" &&
             p.AudioVerifiedAt != null && p.SubmittedAt <= captured, ct)) return null;
-        return new Permit(null);
+        return closed ? new Permit(manual, true) : new Permit(null);
     }
 }

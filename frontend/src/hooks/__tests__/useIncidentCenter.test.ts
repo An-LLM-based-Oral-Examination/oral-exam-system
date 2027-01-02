@@ -17,7 +17,7 @@ it('recovers a missed request via polling without a hub and cleans up', async ()
   vi.mocked(createAntiCheatHubConnection).mockImplementation(() => {
     throw new Error('offline')
   })
-  const item = { id: 'one', roomLab: 'LAB 1', seatNumber: 2, kind: 'SESSION_INTERRUPTED' }
+  const item = { id: 'one', shiftId: 'morning', roomLab: 'LAB 1', seatNumber: 2, kind: 'SESSION_INTERRUPTED', queuedAt: '2027-01-01T01:00:00Z' }
   vi.mocked(incidentSummary)
     .mockResolvedValueOnce([])
     .mockResolvedValueOnce([item])
@@ -33,6 +33,7 @@ it('recovers a missed request via polling without a hub and cleans up', async ()
   expect(result.current.notice?.to).toContain('incident=one')
   await tick(15000)
   expect(result.current.count).toBe(1)
+  expect(result.current.items).toEqual([item])
   await tick(15000)
   expect(result.current.count).toBe(0)
   unmount()

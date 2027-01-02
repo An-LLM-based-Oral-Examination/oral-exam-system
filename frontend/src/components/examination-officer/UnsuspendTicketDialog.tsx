@@ -185,8 +185,7 @@ function UnsuspendTicketDialogContent({
                   Mở lại phòng thi cho thí sinh làm tiếp
                 </strong>
                 <span className="mt-0.5 block text-[11px] text-[#64748B]">
-                  Ca thi vẫn đang mở trong khung giờ — khôi phục vé sang trạng thái đang thi để thí
-                  sinh tiếp tục làm bài.
+                  Sinh viên bấm “Tiếp tục thi” trên máy thi.
                 </span>
               </span>
             </label>
@@ -211,7 +210,7 @@ function UnsuspendTicketDialogContent({
                   Khôi phục bài nộp để chấm lại
                 </strong>
                 <span className="mt-0.5 block text-[11px] text-[#64748B]">
-                  Không mở lại phòng thi; đưa bài đã nộp vào hàng đợi chấm AI / Giám khảo hậu kiểm.
+                  Giữ bài đã khóa và chuyển sang chấm lại.
                 </span>
               </span>
             </label>
@@ -220,8 +219,7 @@ function UnsuspendTicketDialogContent({
           <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-medium text-emerald-800">
             <ShieldCheck className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
             <span>
-              Chế độ mặc định (ca thi đã kết thúc):{' '}
-              <strong>Khôi phục điểm AI / đẩy chấm lại để Giám khảo hậu kiểm</strong>.
+              <strong>Khôi phục bài nộp để chấm lại</strong>
             </span>
           </div>
         )}
@@ -244,7 +242,7 @@ function UnsuspendTicketDialogContent({
           <textarea
             id="unsuspend-ticket-reason"
             rows={4}
-            maxLength={550}
+            maxLength={MAX_UNSUSPEND_REASON_LENGTH}
             disabled={busy}
             className={cn(
               eoUi.textareaField,

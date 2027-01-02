@@ -85,6 +85,163 @@ $reconcile_post$;
         await VerifyPracticeLiveVoiceSchemaInvariantsAsync(context, cancellationToken);
         await VerifyOfficialExamSchemaInvariantsAsync(context, cancellationToken);
         await VerifyEnglishPracticeBankSchemaInvariantsAsync(context, cancellationToken);
+        await VerifyWave4AndRoleplaySchemaInvariantsAsync(context, cancellationToken);
+    }
+
+    public static async Task VerifyWave4AndRoleplaySchemaInvariantsAsync(
+        OralExamDbContext context,
+        CancellationToken cancellationToken = default)
+    {
+        if (!context.Database.IsRelational())
+        {
+            return;
+        }
+
+        var conn = context.Database.GetDbConnection();
+        var wasClosed = conn.State != ConnectionState.Open;
+        if (wasClosed)
+        {
+            await conn.OpenAsync(cancellationToken);
+        }
+
+        try
+        {
+            using var cmd = conn.CreateCommand();
+            var requiredColumns = new (string Table, string Column)[]
+            {
+                ("in_class_shift_participants", "suspension_reason"),
+                ("in_class_shift_participants", "suspended_by"),
+                ("in_class_shift_participants", "suspended_at"),
+                ("in_class_shift_participants", "closed_part_count"),
+                ("in_class_shift_participants", "part_clock_start"),
+                ("in_class_shift_participants", "writing_drafts"),
+                ("in_class_exam_submissions", "cloze_audio"),
+                ("mock_exam_sessions", "grading_claimed_at"),
+                ("mock_exam_sessions", "closed_part_count"),
+                ("mock_exam_answers", "cloze_audio"),
+                ("student_exam_tickets", "finished_roleplay_question_ids"),
+                ("exam_question_submissions", "roleplay_response_mode"),
+                ("exam_question_submissions", "generated_follow_up_audio_object_key"),
+                ("exam_question_submissions", "roleplay_speak_slowly"),
+                ("exam_question_submissions", "roleplay_playback_state"),
+                ("exam_question_submissions", "roleplay_audio_attempted_at"),
+                ("exam_question_submissions", "roleplay_retry_attempts"),
+                ("exam_question_submissions", "pending_roleplay_prompt")
+            };
+            var columnNamesSql = string.Join(", ", requiredColumns.Select(c => $"'{c.Table}.{c.Column}'"));
+            cmd.CommandText = $"""
+                SELECT table_name || '.' || column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name || '.' || column_name IN ({columnNamesSql});
+                """;
+            var foundColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    foundColumns.Add(reader.GetString(0));
+                }
+            }
+
+            foreach (var (table, column) in requiredColumns)
+            {
+                if (!foundColumns.Contains($"{table}.{column}"))
+                {
+                    throw new InvalidOperationException(
+                        $"[FAIL CLOSED] Startup Verification Probe: Thiếu cột bắt buộc '{column}' trên bảng '{table}' (Migrations #35-#41)!");
+                }
+            }
+
+            var requiredChecks = new[]
+            {
+                "ck_in_class_suspension",
+                "ck_in_class_shift_participants_status",
+                "ck_exam_question_submissions_roleplay",
+                "ck_exam_question_submissions_follow_up_index",
+                "ck_exam_question_submissions_follow_up_compensated_seconds",
+                "ck_exam_question_submissions_follow_up_consistency"
+            };
+            var checkNamesSql = string.Join(", ", requiredChecks.Select(c => $"'{c}'"));
+            cmd.CommandText = $"""
+                SELECT conname, pg_get_constraintdef(oid)
+                FROM pg_constraint
+                WHERE contype = 'c'
+                  AND connamespace = 'public'::regnamespace
+                  AND conrelid IN (
+                      'public.in_class_shift_participants'::regclass,
+                      'public.exam_question_submissions'::regclass)
+                  AND convalidated = true
+                  AND conname IN ({checkNamesSql});
+                """;
+            var foundChecks = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    foundChecks[reader.GetString(0)] = reader.GetString(1);
+                }
+            }
+
+            foreach (var check in requiredChecks)
+            {
+                if (!foundChecks.ContainsKey(check))
+                {
+                    throw new InvalidOperationException(
+                        $"[FAIL CLOSED] Startup Verification Probe: Thiếu CHECK constraint '{check}' (Migrations #35-#37)!");
+                }
+            }
+
+            if (!foundChecks["ck_in_class_shift_participants_status"].Contains("SUSPENDED", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    "[FAIL CLOSED] Startup Verification Probe: CHECK constraint 'ck_in_class_shift_participants_status' chưa cho phép trạng thái 'SUSPENDED'!");
+            }
+
+            if (!foundChecks["ck_exam_question_submissions_follow_up_index"].Contains("roleplay_response_mode", StringComparison.OrdinalIgnoreCase)
+                || !foundChecks["ck_exam_question_submissions_follow_up_compensated_seconds"].Contains("roleplay_response_mode", StringComparison.OrdinalIgnoreCase)
+                || foundChecks["ck_exam_question_submissions_follow_up_consistency"].Contains("<= 5", StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    "[FAIL CLOSED] Startup Verification Probe: Các CHECK constraint hội thoại theo thời gian trên 'exam_question_submissions' chưa được nâng cấp theo Migration TimeBasedRoleplay (#36)!");
+            }
+
+            cmd.CommandText = """
+                SELECT pg_get_constraintdef(oid)
+                FROM pg_constraint
+                WHERE contype = 'c'
+                  AND conrelid = 'public.exam_question_submissions'::regclass
+                  AND convalidated = true;
+                """;
+            var hasRoleplayRetryRangeCheck = false;
+            using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    var def = reader.GetString(0);
+                    if (def.Contains("roleplay_retry_attempts", StringComparison.OrdinalIgnoreCase)
+                        && def.Contains("0", StringComparison.Ordinal)
+                        && def.Contains("2", StringComparison.Ordinal))
+                    {
+                        hasRoleplayRetryRangeCheck = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!hasRoleplayRetryRangeCheck)
+            {
+                throw new InvalidOperationException(
+                    "[FAIL CLOSED] Startup Verification Probe: Thiếu CHECK constraint giới hạn 'roleplay_retry_attempts' (0..2) trên bảng 'exam_question_submissions'!");
+            }
+        }
+        finally
+        {
+            if (wasClosed && conn.State == ConnectionState.Open)
+            {
+                await conn.CloseAsync();
+            }
+        }
     }
 
     public static async Task ValidateOfficialExamSessionsUniquePreflightAsync(

@@ -23,6 +23,52 @@ internal static class OfficialExamReconciliation05AHelper
     public const string StateUnanswered = "UNANSWERED";
     public const string StateMissingEvidence = "MISSING_EVIDENCE";
 
+    // Never treat recoverable evidence, a score or an unsealed alternative as an empty attempt.
+    internal static string? OfficerDecision(StudentExamTicket ticket)
+    {
+        if (ticket.IsLocked || ticket.GradesPublishedAt.HasValue || ticket.LecturerAudit?.IsLocked == true)
+            return null;
+        if (ticket.Submissions.Any(s => !string.IsNullOrWhiteSpace(s.WrittenAnswerText)
+            || (s.GradingStatus != "draft" && (HasVerifiedAudio(s)
+                || !string.IsNullOrWhiteSpace(s.TranscriptWhisper)
+                || !string.IsNullOrWhiteSpace(s.InitialVoiceTranscript)
+                || (s.FinalScore ?? s.AiScore) > 0))))
+            return "GRADE_AS_IS";
+        if (ticket.LecturerAudit != null || ticket.AudioVerifiedAt.HasValue
+            || !string.IsNullOrWhiteSpace(ticket.AudioObjectKey) || !string.IsNullOrWhiteSpace(ticket.AudioR2Url)
+            || ticket.Submissions.Any(s => s.RecordingTakes.Count > 0 || s.AudioVerifiedAt.HasValue
+                || (s.FinalScore ?? s.AiScore) > 0 || !string.IsNullOrWhiteSpace(s.TranscriptWhisper)
+                || !string.IsNullOrWhiteSpace(s.InitialVoiceTranscript)
+                || (s.GradingStatus != "failed" && s.HasAnswerEvidence())))
+            return null;
+        return "CONFIRM_NO_DATA";
+    }
+
+    internal static string CauseLabel(string? payload)
+    {
+        if (payload != null)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(payload);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                    doc.RootElement.TryGetProperty("trigger", out var trigger))
+                    return trigger.ToString() switch
+                    {
+                        "UNSTARTED_WITH_FAULT" => "Gián đoạn trước khi bắt đầu",
+                        "STUCK_HOLD_OR_RESUME_READY" => "Phiên thi chưa khôi phục",
+                        "TIME_TRUNCATED_BY_SHIFT_END" => "Hết ca khi đang khôi phục",
+                        "MISSING_EVIDENCE" => "Thiếu dữ liệu bài làm",
+                        "UNRESOLVED_INCIDENT" => "Sự cố chưa xử lý",
+                        "DEAD_DEVICE_SWITCH" => "Đổi máy khi chưa đồng bộ",
+                        _ => "Chưa xác định"
+                    };
+            }
+            catch (JsonException) { }
+        }
+        return "Chưa xác định";
+    }
+
     internal static bool HasVerifiedAudio(ExamQuestionSubmission answer) =>
         answer.AudioVerifiedAt.HasValue && answer.AudioHashSha256 is { Length: 64 } hash && hash.All(Uri.IsHexDigit);
 

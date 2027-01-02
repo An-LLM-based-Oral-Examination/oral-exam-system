@@ -909,7 +909,7 @@ public sealed partial class Mf04V4KioskClockAudioAndWritingTests
         var lecturer = new User { Id = Guid.NewGuid(), Email = "lec@v4k.test", FullName = "Giảng viên", Role = UserRole.Lecturer, IsActive = true };
         var student = new User { Id = Guid.NewGuid(), Email = "sv@v4k.test", FullName = "Sinh viên V4", StudentCode = "SE181001", Role = UserRole.Student, IsActive = true };
 
-        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
+        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(1)), IsActive = true };
         var program = new AcademicProgram { Id = Guid.NewGuid(), Code = "SE", Name = "Software Engineering", DepartmentHeadUserId = head.Id };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "Cross-Platform", SemesterId = sem.Id, AcademicProgram = program, DepartmentHeadUserId = head.Id, IsActive = true };
         var clo1 = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "Design", BloomLevel = BloomLevel.Apply, OrderIndex = 1, IsActive = true };
@@ -1518,14 +1518,40 @@ public sealed partial class Mf04V4KioskClockAudioAndWritingTests
         lockedSlot1A.Status.Should().Be(TicketSlotStatus.InProgress);
         lockedSlot1A.AudioPlayCount.Should().Be(1);
 
-        // 3. Khảo thí mở khóa thiết bị BYOD & thí sinh đổi sang Device B sau khi Slot 1A quá hạn 66s -> Fast-Forward sang Slot 1B!
+        // 3. Khảo thí mở khóa đổi máy chết nguồn BYOD & thí sinh đổi sang Device B sau khi Slot 1A quá hạn (+70s > +60s + 5s grace) -> Fast-Forward sang Slot 1B!
+        var rebindTime = fx.StartUtc.AddSeconds(70); // Slot 1A hết hạn tại +60s (> +65s grace) -> tua sang Slot 1B!
+        clock.Set(new DateTimeOffset(rebindTime, TimeSpan.Zero));
         var unlockRes = await new UnlockExamTicketDeviceCommandHandler(fx.Db, clock)
-            .Handle(new UnlockExamTicketDeviceCommand(fx.Officer.Id, fx.Ticket.Id, "Máy laptop sinh viên bị sập nguồn cần chuyển sang máy dự phòng.", ReconciliationConfirmed: true), default);
+            .Handle(
+                new UnlockExamTicketDeviceCommand(
+                    fx.Officer.Id,
+                    fx.Ticket.Id,
+                    "Máy laptop sinh viên bị sập nguồn cần chuyển sang máy dự phòng.",
+                    ReconciliationConfirmed: true,
+                    ForceDeadDeviceReplacement: true),
+                default);
         unlockRes.IsSuccess.Should().BeTrue(unlockRes.Error);
 
-        var rebindTime = fx.StartUtc.AddSeconds(70); // Slot 1A hết hạn tại +60s (> +65s grace) -> tua sang Slot 1B!
-        var checkInB = await checkInHandler.Handle(
+        var bindCheckInB = await checkInHandler.Handle(
             new CheckInExamTicketCommand(fx.Student.Id, fx.Ticket.Id, "127.0.0.1", rebindTime, deviceB, "4.1.0"),
+            default);
+        bindCheckInB.IsSuccess.Should().BeTrue(bindCheckInB.Error);
+        var tokenB = bindCheckInB.Value.ActiveSessionToken!;
+
+        var resumeB = await new OralExamination.Application.Features.OfficialExams.Common.RecoveryHandler(fx.Db, clock)
+            .Handle(
+                new OralExamination.Application.Features.OfficialExams.Common.RecoveryRequest(
+                    fx.Student.Id,
+                    fx.Ticket.Id,
+                    new OralExamination.Application.Features.OfficialExams.Common.SyncReport(0),
+                    DeviceId: deviceB,
+                    SessionToken: tokenB,
+                    ResumeId: unlockRes.Value.RecoveryIncidentId),
+                default);
+        resumeB.IsSuccess.Should().BeTrue(resumeB.Error);
+
+        var checkInB = await new KioskHeartbeatCommandHandler(fx.Db, clock).Handle(
+            new KioskHeartbeatCommand(fx.Student.Id, fx.Ticket.Id, deviceB, tokenB, "4.1.0", "127.0.0.1", 65, true, 1),
             default);
         checkInB.IsSuccess.Should().BeTrue(checkInB.Error);
         checkInB.Value.ActiveSectionId.Should().Be(fx.Section1.Id);
@@ -1534,7 +1560,6 @@ public sealed partial class Mf04V4KioskClockAudioAndWritingTests
         slot1AAfterRebind.Status.Should().Be(TicketSlotStatus.TimedOut);
         slot1AAfterRebind.CompletionReason.Should().Be(SlotCompletionReason.SlotTimeout);
         slot1AAfterRebind.AudioPlayCount.Should().Be(1); // Bảo toàn nguyên vẹn AudioPlayCount!
-        var tokenB = checkInB.Value.ActiveSessionToken!;
 
         // 4. Lưu nháp bài viết v2 trên Slot 1B
         clock.Set(new DateTimeOffset(fx.StartUtc.AddSeconds(90), TimeSpan.Zero));
@@ -2947,7 +2972,7 @@ public sealed partial class Mf04V4KioskClockAudioAndWritingTests
             .Handle(new CheckInExamTicketCommand(fx.Student.Id, fx.Ticket.Id, "127.0.0.1", fx.StartUtc, "BYOD-V4-SUSPEND-017", "4.1.0"), default);
         checkIn.IsSuccess.Should().BeTrue(checkIn.Error);
 
-        var suspendRes = await new SuspendExamTicketCommandHandler(fx.Db)
+        var suspendRes = await new SuspendExamTicketCommandHandler(fx.Db, new MutableTimeProvider(fx.StartUtc.AddMinutes(1)))
             .Handle(new SuspendExamTicketCommand(
                 fx.Officer.Id,
                 fx.Ticket.Id,
@@ -3410,7 +3435,7 @@ public sealed partial class Mf04V4KioskClockAudioAndWritingTests
         var sv1 = new User { Id = Guid.NewGuid(), Email = "sv1.rep@fpt.edu.vn", FullName = "SV 1", StudentCode = "SE187001", Role = UserRole.Student, IsActive = true };
         var sv2 = new User { Id = Guid.NewGuid(), Email = "sv2.rep@fpt.edu.vn", FullName = "SV 2", StudentCode = "SE187002", Role = UserRole.Student, IsActive = true };
         var sv3 = new User { Id = Guid.NewGuid(), Email = "sv3.rep@fpt.edu.vn", FullName = "SV 3", StudentCode = "SE187003", Role = UserRole.Student, IsActive = true };
-        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
+        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(1)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN231", SemesterId = sem.Id, IsActive = true };
         var reSession = new OfficialExamSession
         {
@@ -3841,7 +3866,7 @@ public sealed partial class Mf04V4KioskClockAudioAndWritingTests
         // 3. CreateOfficialExamSession & BatchCreateOfficialExamSessions trả ExamInputMode & TranscriptBufferSeconds từ Course
         await using var db = CreateDb();
         var officer = new User { Id = Guid.NewGuid(), Email = "eo.coursecfg@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
-        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
+        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(1)), IsActive = true };
         var course1 = new Course
         {
             Id = Guid.NewGuid(),

@@ -24,6 +24,19 @@ export function isDeliveryIncident(kind: string) {
   return Object.hasOwn(deliveryLabels, kind)
 }
 
+type QueuedIssue = { kind: string; queuedAt: string }
+
+function impactRank(kind: string) {
+  if (kind === 'STORAGE_ERROR' || kind === 'VERSION_CONFLICT' || isDeliveryIncident(kind)) return 0
+  if (kind === 'SESSION_INTERRUPTED') return 1
+  if (kind === 'DISCIPLINE') return 2
+  return 3
+}
+
+export function compareQueuedIssues(a: QueuedIssue, b: QueuedIssue) {
+  return impactRank(a.kind) - impactRank(b.kind) || Date.parse(a.queuedAt) - Date.parse(b.queuedAt)
+}
+
 export function requiresOfficerReview(status: string) {
   return status === 'FORWARDED' || status === 'UPLOAD_REJECTED'
 }
@@ -57,8 +70,11 @@ export function hasOutstandingRecoveryIncident(row: RecoveryCloseCheckTicket): b
 }
 
 export function isRecoveryDeviceTransferBlocked(row: RecoveryCloseCheckTicket): boolean {
-  if (row.hasUnverifiedIncidents || row.pendingCount > 0) return true
-  if (row.status === 'IN_PROGRESS' && row.resumeState === 'HOLD') return true
+  return row.pendingCount > 0 || hasDeviceBlockingIncident(row)
+}
+
+export function hasDeviceBlockingIncident(row: RecoveryCloseCheckTicket): boolean {
+  if (row.hasUnverifiedIncidents || row.resumeState === 'HOLD') return true
   return row.incidents.some((i) => {
     const kind = (i.kind ?? '').trim().toUpperCase()
     if (kind === 'SESSION_INTERRUPTED') {

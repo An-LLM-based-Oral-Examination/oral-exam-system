@@ -7,7 +7,6 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
-using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.Proctor.DTOs;
 using OralExamination.Domain.Entities;
@@ -26,10 +25,12 @@ public sealed class SuspendExamTicketCommandHandler
     : IRequestHandler<SuspendExamTicketCommand, Result<TicketProctorActionResponseDto>>
 {
     private readonly IApplicationDbContext _context;
+    private readonly TimeProvider _clock;
 
-    public SuspendExamTicketCommandHandler(IApplicationDbContext context)
+    public SuspendExamTicketCommandHandler(IApplicationDbContext context, TimeProvider? clock = null)
     {
         _context = context;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public async Task<Result<TicketProctorActionResponseDto>> Handle(
@@ -39,10 +40,14 @@ public sealed class SuspendExamTicketCommandHandler
         if (!await ProctorAuthorization.CanSuspendAsync(_context, request.ActorUserId, cancellationToken))
             return Result<TicketProctorActionResponseDto>.Failure(ProctorAuthorization.Forbidden);
 
-        if (string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Trim().Length < 10)
+        var length = request.Reason?.Trim().Length ?? 0;
+        if (request.ReviewLogId.HasValue && length > 500)
+            return Result<TicketProctorActionResponseDto>.Failure(
+                "VALIDATION: Ghi chú bổ sung không được vượt quá 500 ký tự.");
+        if (!request.ReviewLogId.HasValue && (length is < 10 or > 500))
         {
             return Result<TicketProctorActionResponseDto>.Failure(
-                "VALIDATION: Lý do đình chỉ thi Kiosk phải có tối thiểu 10 ký tự.");
+                "VALIDATION: Lý do đình chỉ phải từ 10 đến 500 ký tự.");
         }
 
         var shiftId = await _context.StudentExamTickets
@@ -84,30 +89,6 @@ public sealed class SuspendExamTicketCommandHandler
                 "NOT_FOUND: Không tìm thấy vé thi trong hệ thống.");
         }
 
-        var shift = await _context.RealExamSessionShifts
-            .AsNoTracking()
-            .Where(s => s.Id == ticket.ShiftId)
-            .Select(s => new { s.Status, s.IsExamPublished })
-            .FirstOrDefaultAsync(cancellationToken);
-
-        if (shift is not null)
-        {
-            if (string.Equals(shift.Status, ExamShiftWindow.Cancelled, StringComparison.OrdinalIgnoreCase))
-            {
-                return Result<TicketProctorActionResponseDto>.Failure(
-                    "CONFLICT: Ca thi đã bị hủy, không thể đình chỉ vé thi này.");
-            }
-
-            if (!shift.IsExamPublished
-                || string.Equals(shift.Status, ExamShiftWindow.Scheduled, StringComparison.OrdinalIgnoreCase))
-            {
-                return Result<TicketProctorActionResponseDto>.Failure(
-                    "CONFLICT: Ca thi chưa mở hoặc chưa xuất bản đề thi, không thể đình chỉ vé thi này.");
-            }
-        }
-
-        // Cho phép Khảo thí đình chỉ & gán 0đ cả vé bị Kiosk auto-lock do vi phạm (Status == LOCKED, IsLocked == false, chưa công bố)
-        // để mở lối thoát cho PublishGrades cả ca thi; chỉ chặn khi đã One-Way Lock hoặc công bố điểm.
         if (ticket.IsLocked
             || (ticket.LecturerAudit?.IsLocked ?? false)
             || ticket.GradesPublishedAt.HasValue
@@ -117,16 +98,17 @@ public sealed class SuspendExamTicketCommandHandler
                 "LOCKED: Điểm thi đã được công bố và khóa một chiều, không thể đình chỉ vé thi này.");
         }
 
-        if (OfficialExamTicketScoreHelper.IsAbsent(ticket))
+        if (OfficialExamTicketScoreHelper.IsSuspended(ticket))
         {
             return Result<TicketProctorActionResponseDto>.Failure(
-                "CONFLICT: Vé thi đã được chốt vắng thi ([ABSENT]), không thể ghi đè sang trạng thái đình chỉ vi phạm.");
+                "CONFLICT: Vé thi đã bị đình chỉ.");
         }
 
-        if (string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase))
+        var now = _clock.GetUtcNow().UtcDateTime;
+        if (!await DisciplineReview.EligibleTickets(_context, now).AnyAsync(t => t.Id == ticket.Id, cancellationToken))
         {
             return Result<TicketProctorActionResponseDto>.Failure(
-                "CONFLICT: Thí sinh chưa điểm danh vào thi (SCHEDULED), không thể đình chỉ vi phạm; hãy chốt vắng thi sau khi đóng ca.");
+                "CONFLICT: Chỉ có thể đình chỉ trong ca thi đang mở khi thí sinh đã điểm danh và chưa nộp bài.");
         }
 
         // Read under the shift/ticket locks so a dismissed request cannot suspend a ticket.
@@ -135,8 +117,9 @@ public sealed class SuspendExamTicketCommandHandler
         if (request.ReviewLogId is Guid reviewId && !pending.Contains(reviewId))
             return Result<TicketProctorActionResponseDto>.Failure("INCIDENT_NOT_OPEN");
 
-        var now = DateTime.UtcNow;
-        var trimmedReason = request.Reason.Trim();
+        // The grant audit references the original proctor report. Never copy its text as an officer note.
+        var note = request.Reason?.Trim();
+        var trimmedReason = string.IsNullOrEmpty(note) ? "Theo biên bản của Giám thị" : note;
         var formattedReason = request.BlurViolationCount.HasValue
             ? $"[SUSPENDED - Blur={request.BlurViolationCount.Value}] {trimmedReason}"
             : $"[SUSPENDED] {trimmedReason}";
@@ -144,6 +127,8 @@ public sealed class SuspendExamTicketCommandHandler
         var oldStatus = ticket.Status;
         ticket.Status = ExamTicketStatus.Audited;
         ticket.SubmittedAt ??= now;
+        if (ticket.ResumeState is "HOLD" or "RESUME_READY")
+            ticket.ResumeState = "ACTIVE";
 
         foreach (var submission in ticket.Submissions.Where(s =>
             !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase)))
@@ -220,11 +205,13 @@ public sealed class SuspendExamTicketCommandHandler
         });
 
         foreach (var logId in pending)
-            DisciplineReview.Record(_context, logId, request.ActorUserId, DisciplineReview.Granted, trimmedReason, now);
+            DisciplineReview.Record(_context, logId, request.ActorUserId, DisciplineReview.Granted,
+                string.IsNullOrEmpty(note) ? null : note, now);
 
+        // Suspension supersedes the resume decision, not independent recording or delivery incidents.
         var openRecoveryIncidents = await _context.ExamRecoveryIncidents
-            .Where(i => i.TicketId == ticket.Id
-                && (i.Status == "OPEN" || i.Status == "FORWARDED" || i.Status == "APPROVED" || i.Status == "LATE_ALLOWED"))
+            .Where(i => i.TicketId == ticket.Id && i.Kind == "SESSION_INTERRUPTED"
+                && (i.Status == "OPEN" || i.Status == "FORWARDED" || i.Status == "APPROVED"))
             .ToListAsync(cancellationToken);
 
         if (openRecoveryIncidents.Count > 0)

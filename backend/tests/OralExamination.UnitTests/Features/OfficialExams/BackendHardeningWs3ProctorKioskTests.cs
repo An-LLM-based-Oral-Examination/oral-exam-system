@@ -369,8 +369,8 @@ public sealed class BackendHardeningWs3ProctorKioskTests
     // 4. SuspendExamTicket: Scheduled Shift / SCHEDULED Ticket / [ABSENT] Ticket
     // =========================================================================
 
-    [Fact(DisplayName = "WS3-04: SuspendExamTicket chặn ca scheduled/chưa xuất bản, vé SCHEDULED và vé [ABSENT], nhưng vẫn cho phép đình chỉ trên ca completed với vé đã dự thi")]
-    public async Task SuspendExamTicket_BlocksScheduledShiftScheduledTicketAndAbsentTicket_AllowsCompletedShiftSubmittedTicket()
+    [Fact(DisplayName = "WS3-04: Chặn đình chỉ trước khi mở ca, khi chưa điểm danh, vắng, đã nộp hoặc đã hết ca")]
+    public async Task SuspendExamTicket_BlocksUnopenedAbsentScheduledSubmittedAndClosed()
     {
         await using var db = CreateDbContext();
         var officer = MakeUser(UserRole.ExaminationOfficer, "eo-susp");
@@ -382,7 +382,7 @@ public sealed class BackendHardeningWs3ProctorKioskTests
             ShiftName = "Ca Suspend Guard",
             RoomLab = "AL-304",
             StartTime = DateTime.UtcNow.AddHours(-2),
-            EndTime = DateTime.UtcNow.AddHours(-1),
+            EndTime = DateTime.UtcNow.AddMinutes(30),
             Status = ExamShiftWindow.Scheduled,
             IsExamPublished = true
         };
@@ -450,7 +450,7 @@ public sealed class BackendHardeningWs3ProctorKioskTests
         absentTicketRes.IsSuccess.Should().BeFalse();
         absentTicketRes.Error.Should().StartWith("CONFLICT:");
 
-        // 5. Ca đã completed + vé SUBMITTED (hậu kiểm phát hiện gian lận) -> ĐƯỢC PHÉP
+        // 5. Không được đình chỉ sau khi thi xong.
         shift.Status = ExamShiftWindow.Completed;
         var submittedTicket = new StudentExamTicket
         {
@@ -469,8 +469,8 @@ public sealed class BackendHardeningWs3ProctorKioskTests
         var postAuditSuspendRes = await handler.Handle(
             new SuspendExamTicketCommand(officer.Id, submittedTicket.Id, "Phát hiện gian lận khi hậu kiểm bản ghi âm sau ca thi."),
             CancellationToken.None);
-        postAuditSuspendRes.IsSuccess.Should().BeTrue(postAuditSuspendRes.Error);
-        postAuditSuspendRes.Value.IsSuspended.Should().BeTrue();
+        postAuditSuspendRes.IsSuccess.Should().BeFalse();
+        submittedTicket.Status.Should().Be(ExamTicketStatus.Submitted);
     }
 
     // =========================================================================
@@ -989,6 +989,9 @@ public sealed class BackendHardeningWs3ProctorKioskTests
             }
         };
 
+        // Both scenarios below test time already used BEFORE suspension.
+        ticketReopen.LecturerAudit.AuditedAt = baseUtc.AddMinutes(25);
+        sec1.CompletedAt = sec2.CompletedAt = ticketReopen.LecturerAudit.AuditedAt;
         db.AddRange(officer, student1, student2, shift, ticketReopen, sec1, sec2, ticketEnteredZeroSub);
         await db.SaveChangesAsync();
 
@@ -1001,6 +1004,9 @@ public sealed class BackendHardeningWs3ProctorKioskTests
         reopenTooLate.Error.Should().StartWith("CONFLICT:");
 
         // 1b. Tại baseUtc+15m: Sec1 TIMED_OUT và Sec2 PHẢI được fast-forward sang IN_PROGRESS (DeadlineUtc = baseUtc+20m)
+        ticketReopen.LecturerAudit.AuditedAt = baseUtc.AddMinutes(15);
+        sec1.CompletedAt = sec2.CompletedAt = ticketReopen.LecturerAudit.AuditedAt;
+        await db.SaveChangesAsync();
         var sec2AliveClock = new FixedTimeProvider(new DateTimeOffset(baseUtc.AddMinutes(15), TimeSpan.Zero));
         var reopenSec2 = await new UnsuspendExamTicketCommandHandler(db, sec2AliveClock).Handle(
             new UnsuspendExamTicketCommand(officer.Id, ticketReopen.Id, "Gỡ đình chỉ để thí sinh làm tiếp Phần 2.", ReopenForExam: true),

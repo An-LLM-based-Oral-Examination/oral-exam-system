@@ -40,17 +40,18 @@ public sealed class ResolveTicketReconciliationCommandHandler(
         var normalizedDecision = string.IsNullOrWhiteSpace(request.ResolutionDecision)
             ? string.Empty
             : request.ResolutionDecision.Trim().ToUpperInvariant();
-        if (normalizedDecision is not ("GRADE_AS_IS" or "FORCE_ZERO"))
+        var noData = normalizedDecision == "CONFIRM_NO_DATA";
+        if (!noData && normalizedDecision is not ("GRADE_AS_IS" or "FORCE_ZERO"))
         {
             return Result<ResolveTicketReconciliationResponse>.Failure(
-                "UNPROCESSABLE: INVALID_RESOLUTION_DECISION — Quyết định đối soát 05-A chỉ chấp nhận GRADE_AS_IS hoặc FORCE_ZERO.");
+                "UNPROCESSABLE: INVALID_RESOLUTION_DECISION — Quyết định đối soát không hợp lệ.");
         }
 
         var trimmedReason = request.Reason?.Trim() ?? string.Empty;
-        if (trimmedReason.Length is < 15 or > 500)
+        if (trimmedReason.Length > 500 || (normalizedDecision != "GRADE_AS_IS" && trimmedReason.Length < 15))
         {
             return Result<ResolveTicketReconciliationResponse>.Failure(
-                "UNPROCESSABLE: INVALID_RECONCILIATION_REASON — Lý do đối soát 05-A bắt buộc dài từ 15 đến 500 ký tự.");
+                "UNPROCESSABLE: INVALID_RECONCILIATION_REASON — Ghi chú tối đa 500 ký tự. Quyết định 0 điểm cần lý do ít nhất 15 ký tự.");
         }
 
         var actor = await context.Users
@@ -119,11 +120,20 @@ public sealed class ResolveTicketReconciliationCommandHandler(
                     }
                 }
 
-                if (ticket.IsLocked || string.Equals(ticket.Status, ExamTicketStatus.Published, StringComparison.Ordinal))
+                if (ticket.IsLocked
+                    || ticket.LecturerAudit?.IsLocked == true
+                    || ticket.GradesPublishedAt.HasValue
+                    || string.Equals(ticket.Status, ExamTicketStatus.Published, StringComparison.Ordinal))
                 {
                     return Result<ResolveTicketReconciliationResponse>.Failure(
                         "LOCKED: TICKET_LOCKED — Vé thi đã khóa điểm một chiều hoặc đã công bố điểm, không thể đối soát 05-A.");
                 }
+
+                var officer = actor.Role == UserRole.ExaminationOfficer;
+                if ((officer && normalizedDecision == "FORCE_ZERO") || (!officer && noData))
+                    return Result<ResolveTicketReconciliationResponse>.Failure("FORBIDDEN: Không có quyền thực hiện quyết định này.");
+                if (noData && !request.RecoveryChecked)
+                    return Result<ResolveTicketReconciliationResponse>.Failure("UNPROCESSABLE: Cần xác nhận đã kiểm tra khả năng khôi phục.");
 
                 var pendingRequiredIds = await OfficialExamReconciliation05AHelper
                     .GetPendingRequiredAuditIdsForTicketAsync(context, ticket.Id, ct);
@@ -150,6 +160,18 @@ public sealed class ResolveTicketReconciliationCommandHandler(
                     }
                 }
 
+                if (officer)
+                {
+                    var decision = OfficialExamReconciliation05AHelper.OfficerDecision(ticket);
+                    if (decision != normalizedDecision || ticket.Shift?.GradingFinalizedAt != null)
+                        return Result<ResolveTicketReconciliationResponse>.Failure(
+                            "CONFLICT: Dữ liệu bài thi không phù hợp với quyết định. Vui lòng kiểm tra lại hồ sơ.");
+                }
+
+                var pendingDelivery = await context.OperationalIncidents().Where(i => i.TicketId == ticket.Id).ToListAsync(ct);
+                if ((await PostShiftDelivery.VerifiedIds(context, pendingDelivery.Where(PostShiftDelivery.Waiting), ct)).Count != 0)
+                    return Result<ResolveTicketReconciliationResponse>.Failure("CONFLICT: POST_SHIFT_DELIVERY_PENDING");
+
                 var danglingIncidents = await context.OperationalIncidents()
                     .Where(i => i.TicketId == ticket.Id
                         && (i.Status == "OPEN"
@@ -174,7 +196,7 @@ public sealed class ResolveTicketReconciliationCommandHandler(
 
                 ticket.PendingAnswerCount = 0;
 
-                if (string.Equals(normalizedDecision, "GRADE_AS_IS", StringComparison.Ordinal))
+                if (normalizedDecision == "GRADE_AS_IS" || (noData && ticket.Status == ExamTicketStatus.Locked))
                 {
                     if (string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
                     {
@@ -248,6 +270,24 @@ public sealed class ResolveTicketReconciliationCommandHandler(
                             || !string.IsNullOrWhiteSpace(sub.InitialVoiceTranscript);
                         var hasValidScore = OfficialExamTicketScoreHelper.IsValidScore(sub.FinalScore ?? sub.AiScore);
 
+                        if (officer && !hasValidScore && (hasVerifiedAudio || hasTextOrTranscript)
+                            && string.Equals(sub.GradingStatus, "failed", StringComparison.OrdinalIgnoreCase))
+                        {
+                            sub.GradingStatus = "pending";
+                            var job = sub.GradingJob ?? context.GradingJobs.Local.FirstOrDefault(j => j.SubmissionId == sub.Id);
+                            if (job is null)
+                            {
+                                job = new GradingJob { SubmissionId = sub.Id, CreatedAt = nowUtc };
+                                context.GradingJobs.Add(job);
+                            }
+                            job.Status = "pending";
+                            job.AttemptCount = 0;
+                            job.NextAttemptAt = nowUtc;
+                            job.UpdatedAt = nowUtc;
+                            job.LockedUntil = job.CompletedAt = null;
+                            job.LastError = null;
+                            continue;
+                        }
                         var isUngradableMissingOrFailed =
                             (string.Equals(sub.GradingStatus, "failed", StringComparison.OrdinalIgnoreCase) && !hasValidScore)
                             || (string.Equals(sub.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase) && !hasTextOrTranscript)
@@ -283,6 +323,9 @@ public sealed class ResolveTicketReconciliationCommandHandler(
                         var nonDraftAfterSettle = trackedSubmissions
                             .Where(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
                             .ToList();
+                        var scoreTargetsAfterSettle = nonDraftAfterSettle
+                            .Where(OfficialExamTicketScoreHelper.IsScoreTarget)
+                            .ToList();
 
                         if (nonDraftAfterSettle.Count == 0 && ticket.LecturerAudit is null)
                         {
@@ -302,8 +345,8 @@ public sealed class ResolveTicketReconciliationCommandHandler(
                             ticket.Status = ExamTicketStatus.Audited;
                         }
                         else if (string.Equals(ticket.Status, ExamTicketStatus.Submitted, StringComparison.Ordinal)
-                            && nonDraftAfterSettle.Count > 0
-                            && nonDraftAfterSettle.Where(OfficialExamTicketScoreHelper.IsScoreTarget).All(s =>
+                            && scoreTargetsAfterSettle.Count > 0
+                            && scoreTargetsAfterSettle.All(s =>
                                 (string.Equals(s.GradingStatus, "ai_graded", StringComparison.OrdinalIgnoreCase)
                                     || string.Equals(s.GradingStatus, "audited", StringComparison.OrdinalIgnoreCase))
                                 && (s.GradingJob is null || string.Equals(s.GradingJob.Status, "completed", StringComparison.OrdinalIgnoreCase))
@@ -375,7 +418,7 @@ public sealed class ResolveTicketReconciliationCommandHandler(
                             submission.GradingJob.Status = "completed";
                             submission.GradingJob.LockedUntil = null;
                             submission.GradingJob.CompletedAt ??= nowUtc;
-                            submission.GradingJob.LastError = "RECONCILIATION_05A_FORCE_ZERO";
+                            submission.GradingJob.LastError = $"RECONCILIATION_05A_{normalizedDecision}";
                             submission.GradingJob.UpdatedAt = nowUtc;
                         }
                     }
@@ -383,7 +426,7 @@ public sealed class ResolveTicketReconciliationCommandHandler(
                     ticket.Status = ExamTicketStatus.Audited;
                     ticket.SubmittedAt ??= nowUtc;
 
-                    var overrideReason = $"[05A_FORCE_ZERO] {trimmedReason}";
+                    var overrideReason = $"[05A_{normalizedDecision}] {trimmedReason}";
                     if (ticket.LecturerAudit is null)
                     {
                         var audit = new LecturerAudit
@@ -423,6 +466,7 @@ public sealed class ResolveTicketReconciliationCommandHandler(
                         ticketId = ticket.Id,
                         shiftId = ticket.ShiftId,
                         resolutionDecision = normalizedDecision,
+                        recoveryChecked = noData && request.RecoveryChecked,
                         reason = trimmedReason,
                         resolvedRequiredAuditIds = pendingRequiredIds,
                         resolvedByUserId = actor.Id

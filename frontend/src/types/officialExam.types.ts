@@ -1416,6 +1416,16 @@ export interface ShiftOverviewSummary {
 }
 
 export interface ShiftOverviewStudent {
+  reconciliation?: {
+    deliveryStatus?: 'PENDING' | 'APPROVED' | null
+    deliveryIncidentId?: string | null
+    decision: 'CONFIRM_NO_DATA' | 'GRADE_AS_IS' | null
+    cause: string
+    verification: string | null
+    received: number | null
+    missing: number | null
+    reportedAt: string[]
+  }
   ticketId: string
   studentId: string
   studentCode: string

@@ -39,4 +39,5 @@ public sealed record KioskHeartbeatResponse(
     int ActiveSlotRemainingSeconds = 0,
     IReadOnlyList<KioskSlotStateDto>? SlotStates = null,
     bool AllowMultipleDisplays = false,
-    bool EnableFocusMonitoring = true);
+    bool EnableFocusMonitoring = true,
+    bool IsSuspended = false);

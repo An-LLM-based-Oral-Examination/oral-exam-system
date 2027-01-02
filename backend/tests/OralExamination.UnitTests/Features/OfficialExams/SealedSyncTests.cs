@@ -22,6 +22,68 @@ namespace OralExamination.UnitTests.Features.OfficialExams;
 
 public partial class ResumeAndClozeTests
 {
+    [Fact]
+    public async Task ClosedShift_RequiresVerifiedSealAndApproval_EvenAfterThirtyDays()
+    {
+        const int captureSeconds = 30;
+        await using var db = CreateDb();
+        var start = DateTime.UtcNow.AddMinutes(-5);
+        var seed = await SeedSessionTicketAsync(db, start, start.AddHours(1), start.AddHours(1));
+        var deadline = start.AddSeconds(60);
+        db.TicketSectionStates.Add(new TicketSectionState { TicketId = seed.Ticket.Id,
+            SectionId = (await db.ExamStructureSections.SingleAsync()).Id,
+            Status = TicketSectionStatus.TimedOut, StartedAt = start, DeadlineUtc = deadline });
+        await db.SaveChangesAsync();
+        using var signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var key = Convert.ToBase64String(signer.ExportSubjectPublicKeyInfo());
+        var recovery = new RecoveryHandler(db, new MutableTimeProvider(start));
+        var registered = await recovery.Handle(new RecoveryRequest(seed.Student.Id, seed.Ticket.Id,
+            new SyncReport(0, SealKey: key), DeviceId: seed.DeviceId, SessionToken: seed.Token), CancellationToken.None);
+        registered.IsSuccess.Should().BeTrue();
+        var data = $"{seed.Ticket.Id}|{seed.Question.Id}|{seed.Item.Id}|{new string('0', 64)}|{captureSeconds * 1000}";
+        var signature = signer.SignData(Encoding.UTF8.GetBytes(data), HashAlgorithmName.SHA256);
+
+        var token = seed.Token;
+        var now = start.AddDays(30);
+        var hash = new byte[32];
+        var shift = await db.RealExamSessionShifts.SingleAsync();
+        shift.Status = ExamShiftWindow.Completed;
+        seed.Ticket.Status = ExamTicketStatus.Submitted;
+        seed.Ticket.ResumeState = "SEALED_SYNC";
+        seed.Ticket.SubmittedAt = deadline;
+        var officer = new User { Id = Guid.NewGuid(), Role = UserRole.ExaminationOfficer, IsActive = true,
+            FullName = "Officer", Email = "eo@example.invalid" };
+        db.Users.Add(officer);
+        await db.SaveChangesAsync();
+        var req = new CreateQuestionAudioUploadAuthorizationCommand(seed.Student.Id, seed.Ticket.Id, seed.Question.Id,
+            0, Convert.ToBase64String(hash), seed.DeviceId, token, now, seed.Item.Id,
+            Seal: new OfflineSeal(key, captureSeconds * 1000, Convert.ToBase64String(signature)));
+        var storage = new Mock<IStorageService>();
+        storage.Setup(s => s.CreatePresignedUploadUrlAsync(It.IsAny<string>(), "audio/webm", It.IsAny<TimeSpan>(),
+            It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new StoragePresignedUploadResult(
+                "https://r2.test/put", "test", now.AddMinutes(5), new System.Collections.Generic.Dictionary<string, string>()));
+        var handler = new CreateQuestionAudioUploadAuthorizationCommandHandler(db, storage.Object, clock: new MutableTimeProvider(now));
+
+        recovery = new RecoveryHandler(db, new MutableTimeProvider(now));
+        var proof = new IncidentReport(Guid.NewGuid(), "SYNC_TIMEOUT", now, seed.Question.Id, seed.Item.Id,
+            new string('0', 64), Seal: new OfflineSeal(key, captureSeconds * 1000, Convert.ToBase64String(signature)));
+        var report = new RecoveryRequest(seed.Student.Id, seed.Ticket.Id, new SyncReport(1, proof),
+            DeviceId: seed.DeviceId, SessionToken: token);
+        (await recovery.Handle(report with { DeviceId = "different-device-123" }, default)).IsSuccess.Should().BeFalse();
+        var registeredLate = await recovery.Handle(report, default);
+        registeredLate.IsSuccess.Should().BeTrue(registeredLate.Error);
+        (await handler.Handle(req, default)).IsSuccess.Should().BeFalse();
+        var incident = await db.ExamRecoveryIncidents.SingleAsync();
+        var decision = new RecoveryRequest(officer.Id, incident.Id, Decision: new RecoveryDecision("ALLOW_LATE"));
+        var approved = await recovery.Handle(decision, default);
+        approved.IsSuccess.Should().BeTrue(approved.Error);
+        var result = await handler.Handle(req, default);
+        result.IsSuccess.Should().BeTrue(result.Error);
+        (await recovery.Handle(decision with { Decision = new RecoveryDecision("REJECT", "Stop delivery") }, default))
+            .IsSuccess.Should().BeTrue();
+        (await handler.Handle(req, default)).IsSuccess.Should().BeFalse();
+    }
+
     [Theory]
     [InlineData(30, 119, true)]
     [InlineData(60, 120, true)]

@@ -48,7 +48,12 @@ vi.mock('@/services/officialExam.service', () => ({
   },
 }))
 
-vi.mock('@/services/examRecovery.service', () => ({ readRecovery: async () => [] }))
+vi.mock('@/services/examRecovery.service', () => ({
+  readRecovery: async (shiftId: string) => [{
+    ticketId: 'ticket-' + shiftId + '-1', studentId: 'stu-1', seatNumber: 1,
+    status: 'IN_PROGRESS', pendingCount: 0, lastSyncAt: null, incidents: [],
+  }],
+}))
 vi.mock('@/services/incidentCenter.service', () => ({
   listIncidents: vi.fn(async () => []),
   roomReviews: vi.fn(async () => []),
@@ -604,9 +609,12 @@ describe('ProductionHardeningEoProctor (#76)', () => {
     it('skips getAuditEvidence on in_progress shift, resets state on :shiftId change, and reloads attendance on lock-triggering SignalR alert', async () => {
       mockGetAntiCheatLogs.mockResolvedValue([])
       mockGetAuditEvidence.mockResolvedValue([baseEvidenceItem])
+      const active = buildAttendance('shift-1', 'Ca 1 Đang Thi', 'in_progress', 2)
+      active.startTime = new Date(Date.now() - 600_000).toISOString()
+      active.seats[0].examStartedAt = new Date(Date.now() - 300_000).toISOString()
       mockGetShiftAttendance.mockImplementation(async (shiftId) =>
         shiftId === 'shift-1'
-          ? buildAttendance('shift-1', 'Ca 1 Đang Thi', 'in_progress', 2)
+          ? active
           : buildAttendance('shift-2', 'Ca 2 Đã Xong', 'completed', 1),
       )
 
@@ -666,18 +674,20 @@ describe('ProductionHardeningEoProctor (#76)', () => {
       })
 
       // Apply seat filter & open Unlock dialog, then switch route to shift-2
-      fireEvent.click(screen.getByRole('button', { name: /^Đang thi/ }))
-      const unlock = screen.getByRole('button', { name: 'Mở khóa máy' })
+      fireEvent.click(screen.getByRole('button', { name: /^Đang thi 1/ }))
+      fireEvent.click(screen.getByText('Thiết bị'))
+      expect(screen.queryByRole('button', { name: 'Mở khóa máy' })).not.toBeInTheDocument()
+      const unlock = screen.getByRole('button', { name: 'Đổi máy thi' })
       await waitFor(() => expect(unlock).toBeEnabled())
       fireEvent.click(unlock)
       expect(
-        await screen.findByRole('button', { name: 'Xác nhận mở khóa thiết bị' }),
+        await screen.findByRole('dialog', { name: 'Đổi máy thi' }),
       ).toBeInTheDocument()
 
       fireEvent.click(screen.getByRole('button', { name: 'Chuyển sang ca 2' }))
       expect(await screen.findByText('Ca 2 Đã Xong')).toBeInTheDocument()
       expect(
-        screen.queryByRole('button', { name: 'Xác nhận mở khóa thiết bị' }),
+        screen.queryByRole('dialog', { name: 'Đổi máy thi' }),
       ).not.toBeInTheDocument()
       expect(mockGetAuditEvidence).not.toHaveBeenCalled()
       expect(screen.queryByText('Ca 1 Đang Thi')).not.toBeInTheDocument()

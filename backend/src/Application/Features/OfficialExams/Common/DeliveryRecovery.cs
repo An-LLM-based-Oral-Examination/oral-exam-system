@@ -43,6 +43,8 @@ public sealed partial class RecoveryHandler
     private async Task<Result<object>> DecideDelivery(StudentExamTicket ticket, ExamRecoveryIncident incident,
         Guid actor, RecoveryDecision decision, bool officer, DateTime now, CancellationToken ct)
     {
+        if (officer && PostShiftDelivery.Candidate(ticket))
+            return await DecideAfterClose(ticket, incident, actor, decision, now, ct);
         if (ticket.IsLocked || ticket.Status != ExamTicketStatus.InProgress || !ExamShiftWindow.IsOpenStatus(ticket.Shift.Status))
             return Fail("INCIDENT_NOT_OPEN");
         if (!officer && decision.Action == "FORWARD" && incident.Status == "FORWARDED")

@@ -156,8 +156,12 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                             && (!string.IsNullOrWhiteSpace(ticket.DeviceId)
                                 || ticket.DeviceUnlockCount > 0
                                 || ticket.ExamStartedAt.HasValue);
+                        // A replacement cannot acquire a new binding via the old machine's offline retry window.
+                        var awaitingReplacement = ticket.DeviceUnlockCount > 0 && string.IsNullOrWhiteSpace(ticket.DeviceId);
                         var inWindow = ExamShiftWindow.ContainsPreShiftCheckInWindow(ticket.Shift, request.AtUtc)
-                            || (isRecoveryCheckIn && ExamShiftWindow.CanReconnect(ticket, request.AtUtc));
+                            || (isRecoveryCheckIn && (awaitingReplacement
+                                ? ExamShiftWindow.ContainsWithSubmissionGrace(ticket.Shift, request.AtUtc, ExamShiftWindow.EndFor(ticket))
+                                : ExamShiftWindow.CanReconnect(ticket, request.AtUtc)));
                         if (!inWindow)
                         {
                             if (ticket.Shift.StartTime != default && nowAtUtc < ExamShiftWindow.AttendanceOpensAtUtc(ticket.Shift))

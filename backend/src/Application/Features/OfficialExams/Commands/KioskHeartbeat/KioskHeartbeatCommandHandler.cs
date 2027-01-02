@@ -279,7 +279,10 @@ public sealed class KioskHeartbeatCommandHandler(
 
         var allowMultipleDisplays = ticket.Shift.AllowMultipleDisplays;
 
-        var notice = BuildNotice(
+        var isSuspended = currentStatus == ExamTicketStatus.Audited &&
+            OfficialExamTicketScoreHelper.IsSuspended(await context.StudentExamTickets.AsNoTracking()
+                .Include(t => t.LecturerAudit).SingleAsync(t => t.Id == ticket.Id, cancellationToken));
+        var notice = isSuspended ? "Phiên thi đã bị đình chỉ. Vui lòng liên hệ Giám thị." : BuildNotice(
             isLocked,
             shouldTerminateExam,
             request.DisplayCount,
@@ -308,7 +311,8 @@ public sealed class KioskHeartbeatCommandHandler(
             ActiveSlotDeadlineUtc: activeSlot?.DeadlineUtc,
             ActiveSlotRemainingSeconds: activeSlotRemainingSeconds,
             SlotStates: slotStateDtos,
-            AllowMultipleDisplays: allowMultipleDisplays, EnableFocusMonitoring: ticket.Shift.EnableFocusMonitoring));
+            AllowMultipleDisplays: allowMultipleDisplays, EnableFocusMonitoring: ticket.Shift.EnableFocusMonitoring,
+            IsSuspended: isSuspended));
     }
 
     private static string? BuildNotice(

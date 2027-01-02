@@ -1912,7 +1912,7 @@ public class OfficialExamsController : ControllerBase
         if (request is null)
         {
             return OfficialExamWorkflowProblem(
-                "UNPROCESSABLE: INVALID_RESOLUTION_DECISION — Vui lòng chọn quyết định đối soát 05-A (GRADE_AS_IS hoặc FORCE_ZERO) và nhập lý do (15–500 ký tự).");
+                "UNPROCESSABLE: INVALID_RESOLUTION_DECISION — Vui lòng chọn quyết định đối soát.");
         }
 
         var result = await _sender.Send(
@@ -1921,7 +1921,8 @@ public class OfficialExamsController : ControllerBase
                 actorId.Value,
                 GetActorRole(),
                 request.ResolutionDecision ?? string.Empty,
-                request.Reason ?? string.Empty),
+                request.Reason ?? string.Empty,
+                request.RecoveryChecked),
             cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);

@@ -124,6 +124,8 @@ public sealed class GetShiftOverviewQueryHandler(
             .Include(t => t.Submissions)
                 .ThenInclude(s => s.GradingJob)
             .Include(t => t.Submissions)
+                .ThenInclude(s => s.RecordingTakes)
+            .Include(t => t.Submissions)
                 .ThenInclude(s => s.AiEvaluations)
             .Where(t => t.ShiftId == shift.Id)
             .OrderBy(t => t.SeatNumber)
@@ -164,6 +166,21 @@ public sealed class GetShiftOverviewQueryHandler(
         var pending05AByTicket = await OfficialExamReconciliation05AHelper
             .GetPendingRequiredAuditIdsAsync(context, ticketIds, cancellationToken);
 
+        var canViewReconciliationDetails = actor.Role is UserRole.ExaminationOfficer or UserRole.DepartmentHead;
+        var pendingIds = canViewReconciliationDetails
+            ? pending05AByTicket.Keys.ToArray() : Array.Empty<Guid>();
+        var auditIds = pendingIds.SelectMany(id => pending05AByTicket[id]).ToArray();
+        var pendingIncidents = pendingIds.Length == 0 ? [] : await context.OperationalIncidents()
+            .AsNoTracking().Where(i => pendingIds.Contains(i.TicketId)).ToListAsync(cancellationToken);
+        var verifiedIds = await PostShiftDelivery.VerifiedIds(context, pendingIncidents, cancellationToken);
+        var forwardedIds = pendingIncidents.Select(i => i.Id).ToArray();
+        var evidence = pendingIds.Length == 0 ? [] : await context.AuditLogs.AsNoTracking()
+            .Where(l => auditIds.Contains(l.Id) || (l.EntityName == "exam_recovery_incidents"
+                && l.Action == "FORWARD" && l.EntityId.HasValue && forwardedIds.Contains(l.EntityId.Value)))
+            .OrderByDescending(l => l.CreatedAt)
+            .Select(l => new { l.Id, l.EntityId, l.CreatedAt, l.NewValues }).ToListAsync(cancellationToken);
+        var losses = pendingIds.Length == 0 ? [] : await OfficialExamReconciliation05AHelper
+            .GetTicketsWithDeadDevicePendingLossAsync(context, pendingIds, cancellationToken);
         var recentAuditLogsRaw = await context.AuditLogs
             .AsNoTracking()
             .Include(a => a.User)
@@ -256,6 +273,29 @@ public sealed class GetShiftOverviewQueryHandler(
             var hasNoAnswers = !isProctor && OfficialExamTicketScoreHelper.HasNoAnswers(ticket);
             var answeredSubmissionCount = isProctor ? 0 : OfficialExamTicketScoreHelper.CountSubstantiveAnswers(ticket);
 
+            OfficerReconciliationDto? reconciliation = null;
+            if (canViewReconciliationDetails && pending05AByTicket.TryGetValue(ticket.Id, out var ids))
+            {
+                var reasons = evidence.Where(l => ids.Contains(l.Id)).ToList();
+                var incidents = pendingIncidents.Where(i => i.TicketId == ticket.Id).ToList();
+                var verification = evidence.FirstOrDefault(l => incidents.Any(i => i.Id == l.EntityId))?.NewValues;
+                var roots = examSetQuestions?.SelectMany(q => q.ExamQuestion.Items.OrderBy(i => i.OrderIndex)
+                    .Select(i => (Guid?)i.Id).DefaultIfEmpty().Select(item => (q.ExamQuestionId, item)));
+                var receipts = roots == null ? null : OfficialExamReconciliation05AHelper.BuildManifest(
+                    roots, ticket.Submissions, incidents, losses.Contains(ticket.Id), ticket.PendingAnswerCount);
+                var delivery = incidents.Where(i => verifiedIds.Contains(i.Id) && PostShiftDelivery.Waiting(i))
+                    .OrderBy(i => i.Status == "LATE_ALLOWED").FirstOrDefault();
+                var suggestedDecision = delivery == null && actor.Role == UserRole.ExaminationOfficer
+                    ? OfficialExamReconciliation05AHelper.OfficerDecision(ticket)
+                    : null;
+                reconciliation = new OfficerReconciliationDto(
+                    suggestedDecision,
+                    receipts?.Count(r => r.State == OfficialExamReconciliation05AHelper.StateReceived),
+                    receipts?.Count(r => r.State == OfficialExamReconciliation05AHelper.StateMissingEvidence),
+                    OfficialExamReconciliation05AHelper.CauseLabel(reasons.FirstOrDefault()?.NewValues),
+                    RecoveryHandler.SafeReadReason(verification), reasons.Select(l => l.CreatedAt).ToArray(),
+                    delivery == null ? null : delivery.Status == "LATE_ALLOWED" ? "APPROVED" : "PENDING", delivery?.Id);
+            }
             studentDtos.Add(new ShiftOverviewStudentDto(
                 TicketId: ticket.Id,
                 StudentId: ticket.StudentId,
@@ -290,7 +330,8 @@ public sealed class GetShiftOverviewQueryHandler(
                 CheckInPhotoCapturedAtUtc: ticket.CheckInPhotoCapturedAt,
                 HasNoAnswers: hasNoAnswers,
                 AnsweredSubmissionCount: answeredSubmissionCount,
-                HasPending05AReconciliation: pending05AByTicket.ContainsKey(ticket.Id)));
+                HasPending05AReconciliation: pending05AByTicket.ContainsKey(ticket.Id),
+                Reconciliation: reconciliation));
         }
 
         var now = _clock.GetUtcNow().UtcDateTime;

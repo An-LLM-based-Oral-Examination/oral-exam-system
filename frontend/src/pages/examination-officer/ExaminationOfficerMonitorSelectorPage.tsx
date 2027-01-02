@@ -1,9 +1,12 @@
+import '@/components/official-exams/room/examMotion.css'
+import { useIncidentCount, usePendingIncidents } from '@/hooks/useIncidentCenter'
+import type { PendingIncident } from '@/services/incidentCenter.service'
+import { compareQueuedIssues } from '@/lib/examRecoveryRules'
 import { toast } from '@/components/common/toastStore'
 import { ErrorState } from '@/components/common/ErrorState'
-import { useIncidentCount } from '@/hooks/useIncidentCenter'
 import { IncidentCenter } from '@/components/examination-officer/IncidentCenter'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, RefreshCw, ScanSearch, Users } from 'lucide-react'
+import { ArrowRight, DoorOpen, CircleAlert, Clock3, RefreshCw, ScanSearch } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { classService } from '@/services/class.service'
 import { officialExamService } from '@/services/officialExam.service'
@@ -13,7 +16,6 @@ import { eoUi } from '@/components/examination-officer/eoUi'
 import { cn } from '@/lib/utils'
 import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { pickCurrentSemester, sortSemestersNewestFirst } from '@/lib/semester'
-import { courseCodeTone } from '@/lib/courseCodeTone'
 import { EmptyState } from '@/components/common/EmptyState'
 import { FilterDropMenu, type FilterDropMenuOption } from '@/components/common/FilterDropMenu'
 import { ListPagination } from '@/components/common/ListPagination'
@@ -76,13 +78,14 @@ export function ExaminationOfficerMonitorSelectorPage() {
     setParams((previous) => {
       const next = new URLSearchParams(previous)
       next.delete('incident')
+      next.delete('shiftId')
       if (tab === 'incidents') next.set('tab', tab)
       else next.delete('tab')
       return next
     })
   }
   return (
-    <div className={eoUi.page}>
+    <div className={cn(eoUi.page, 'exam-motion')}>
       <StatusTabs
         variant="tabs"
         label="Giám sát phòng thi"
@@ -93,13 +96,29 @@ export function ExaminationOfficerMonitorSelectorPage() {
           { value: 'incidents', label: 'Xử lý sự cố', count: pending, dotClass: 'bg-amber-500' },
         ]}
       />
-      {activeTab === 'incidents' ? <IncidentCenter /> : <RoomSelector />}
+      <div key={activeTab} className="exam-enter min-w-0">
+        {activeTab === 'incidents' ? <IncidentCenter /> : <RoomSelector />}
+      </div>
     </div>
   )
 }
 
 function RoomSelector() {
   const navigate = useNavigate()
+  const pending = usePendingIncidents()
+  const queues = useMemo(() => {
+    if (!pending || pending.some((item) => !item.shiftId)) return null
+    const rooms = new Map<string, { count: number; first: PendingIncident }>()
+    for (const item of pending) {
+      const queue = rooms.get(item.shiftId)
+      if (!queue) rooms.set(item.shiftId, { count: 1, first: item })
+      else {
+        queue.count++
+        if (compareQueuedIssues(item, queue.first) < 0) queue.first = item
+      }
+    }
+    return rooms
+  }, [pending])
   const [searchParams, setSearchParams] = useSearchParams()
   const [semesters, setSemesters] = useState<SemesterOption[]>([])
   const [semesterFilter, setSemesterFilter] = useState<string>('ALL')
@@ -124,9 +143,9 @@ function RoomSelector() {
     semesterFilterRef.current = semesterFilter
   }, [semesterFilter])
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (background = false) => {
     const epoch = ++loadEpochRef.current
-    setLoading(true)
+    if (!background) setLoading(true)
     setError('')
     setSessionsWarning('')
     const semestersPromise =
@@ -236,6 +255,40 @@ function RoomSelector() {
     }
   }, [load])
 
+  useEffect(() => {
+    const ends = shifts.filter(s => s.status.toLowerCase() === 'in_progress')
+      .map(s => Date.parse(s.endTime)).filter(Number.isFinite)
+    if (!ends.length) return
+    const next = Math.min(...ends)
+    const timer = window.setTimeout(() => {
+      setReferenceNowMs(Date.now())
+      if (Date.now() >= next && !document.hidden) void load(true)
+    }, next <= referenceNowMs ? 15_000 : Math.min(2_147_483_647, Math.max(1, next - Date.now())))
+    return () => window.clearTimeout(timer)
+  }, [shifts, referenceNowMs, load])
+
+  // A scheduled room may have opened while the officer was watching the live tab.
+  const previousQueues = useRef(queues)
+  useEffect(() => {
+    const previous = previousQueues.current
+    previousQueues.current = queues
+    if (!queues || !previous || loading) return
+    const live = new Set(
+      shifts.filter((shift) => shift.status.toLowerCase() === 'in_progress').map((shift) => shift.id),
+    )
+    const stale = [...queues.keys()].some((id) => !previous.has(id) && !live.has(id))
+    if (!stale) return
+    const epoch = ++loadEpochRef.current
+    void officialExamService
+      .getShifts()
+      .then((latest) => {
+        if (epoch === loadEpochRef.current) setShifts(latest)
+      })
+      .catch(() => {
+        // Keep the existing list available for manual refresh.
+      })
+  }, [queues, loading, shifts])
+
   const sessionsById = useMemo(() => new Map(sessions.map((item) => [item.id, item])), [sessions])
 
   const activeSemester = useMemo(
@@ -300,12 +353,12 @@ function RoomSelector() {
   const filteredShifts = useMemo(() => {
     const term = search.trim().toLowerCase()
     const matched = programScopedShifts.filter((shift) => {
-      const sessionTitle = sessionsById.get(shift.sessionId)?.title ?? ''
+      const session = sessionsById.get(shift.sessionId)
       const matchesStatus =
         statusFilter === 'ALL' || shift.status.trim().toLowerCase() === statusFilter
       const matchesSearch =
         !term ||
-        [shift.shiftName, shift.roomLab, shift.proctorName, sessionTitle]
+        [shift.shiftName, shift.roomLab, shift.proctorName, session?.title, session?.courseCode, session?.courseName]
           .filter(Boolean)
           .join(' ')
           .toLowerCase()
@@ -314,6 +367,14 @@ function RoomSelector() {
     })
 
     return [...matched].sort((a, b) => {
+      const firstA = queues?.get(a.id)?.first
+      const firstB = queues?.get(b.id)?.first
+      if (firstA && !firstB) return -1
+      if (firstB && !firstA) return 1
+      if (firstA && firstB) {
+        const priority = compareQueuedIssues(firstA, firstB)
+        if (priority) return priority
+      }
       const rankA = getMonitorPriorityRank(a)
       const rankB = getMonitorPriorityRank(b)
       if (rankA !== rankB) return rankA - rankB
@@ -332,7 +393,7 @@ function RoomSelector() {
       }
       return startB - startA
     })
-  }, [programScopedShifts, referenceNowMs, search, sessionsById, statusFilter])
+  }, [queues, referenceNowMs, search, programScopedShifts, sessionsById, statusFilter])
 
   const pageCount = Math.max(1, Math.ceil(filteredShifts.length / SELECTOR_PAGE_SIZE))
   const safePageNumber = Math.min(pageNumber, pageCount)
@@ -375,21 +436,20 @@ function RoomSelector() {
   return (
     <div className={eoUi.page}>
       <section className={eoUi.card}>
-        <div className={cn(eoUi.cardHeader, 'space-y-3')}>
+        <div className={cn(eoUi.cardHeader, 'flex flex-wrap items-center justify-between gap-3')}>
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2.5">
               <span className={eoUi.contentPageIconWrap}>
                 <ScanSearch className={eoUi.contentPageIcon} aria-hidden="true" />
               </span>
               <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-                <h2 className={eoUi.contentPageTitle}>Chọn ca thi để giám sát</h2>
-                <span className={eoUi.contentPagePill}>{filteredShifts.length} ca</span>
+                <h2 className={eoUi.contentPageTitle}>Danh sách phòng thi</h2>
+                <span className={eoUi.contentPagePill}>{filteredShifts.length} phòng</span>
               </div>
             </div>
-            <p className={eoUi.contentPageSubtitle}>Theo dõi điểm danh, thiết bị dự thi và cảnh báo quy chế theo ca.</p>
           </div>
-          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-            <div className="relative min-w-0 flex-1">
+          <div className="flex w-full flex-col gap-2 sm:flex-row sm:items-center xl:w-auto xl:flex-1 xl:justify-end">
+            <div className="relative min-w-0 flex-1 xl:max-w-sm">
               <SearchField
                 aria-label="Tìm kiếm ca thi"
                 className={eoUi.inputField}
@@ -398,7 +458,7 @@ function RoomSelector() {
                   setSearch(event.target.value)
                   setPageNumber(1)
                 }}
-                placeholder="Tìm theo tên ca, phòng thi hoặc kỳ thi…"
+                placeholder="Tìm phòng, môn thi, tên ca…"
               />
             </div>
             {semesters.length > 0 ? (
@@ -429,7 +489,10 @@ function RoomSelector() {
             ) : null}
             <button
               type="button"
-              onClick={() => void load()}
+              onClick={() => {
+                window.dispatchEvent(new Event('oes:refresh-incidents'))
+                void load()
+              }}
               disabled={loading}
               className={eoUi.contentPageActionOutline}
             >
@@ -498,7 +561,7 @@ function RoomSelector() {
 
         <div
           key={`${statusFilter}-${semesterFilter}-${academicProgramFilter}-${safePageNumber}`}
-          className={cn(eoUi.cardGridWell, 'grid gap-3.5 md:grid-cols-2 xl:grid-cols-3')}
+          className={cn(eoUi.cardGridWell, 'exam-enter grid gap-3.5 md:grid-cols-2 xl:grid-cols-3')}
         >
           {loading && shifts.length === 0 ? (
             <div className="col-span-full">
@@ -508,108 +571,73 @@ function RoomSelector() {
           {pagedShifts.map((shift) => {
             const statusMeta = getShiftStatusMeta(shift.status)
             const session = sessionsById.get(shift.sessionId)
-            const sessionTitle = session?.title
-            const courseCode = session?.courseCode?.trim()
-            const normalizedStatus = shift.status.trim().toLowerCase()
-            const isLive = normalizedStatus === 'in_progress'
-            const actionLabel =
-              normalizedStatus === 'in_progress'
-                ? 'Mở giám sát'
-                : normalizedStatus === 'scheduled'
-                  ? 'Xem phòng thi'
-                  : 'Xem chi tiết'
-            const assignedCount = shift.assignedTicketsCount ?? 0
-            const maxSeats = shift.maxSeats ?? 24
-            const fillRatio = Math.min(
-              100,
-              Math.round((assignedCount / Math.max(1, maxSeats)) * 100),
-            )
+            const course = session?.courseCode?.trim() || session?.courseName?.trim() || session?.title
+            const isLive = shift.status.toLowerCase() === 'in_progress'
+            const count = queues?.get(shift.id)?.count ?? 0
+            const incidentParams = new URLSearchParams(searchParams)
+            incidentParams.set('tab', 'incidents')
+            incidentParams.set('shiftId', shift.id)
+            const roomPath = `/examination-officer/monitor/${shift.id}`
             return (
               <article
                 key={shift.id}
                 onClick={(event) => {
-                  if (shouldIgnoreRowClick(event)) return
-                  navigate(`/examination-officer/monitor/${shift.id}`)
+                  if (!shouldIgnoreRowClick(event)) navigate(roomPath)
                 }}
                 className={cn(
                   eoUi.softCard,
                   eoUi.softCardShadow,
                   eoUi.softCardHover,
-                  'group min-w-0 cursor-pointer',
-                  isLive && eoUi.focusReady,
+                  'group min-w-0 cursor-pointer rounded-2xl focus-within:border-[#1C4D8D]',
+                  count > 0 && 'border-[#4988C4]',
                 )}
               >
-                <div className={eoUi.softCardAccentWrap} aria-hidden="true">
-                  <div className={eoUi.softCardAccentGlow} />
-                  <div className={eoUi.softCardAccentLine} />
-                </div>
-                <div className="relative z-10 flex min-w-0 flex-1 flex-col p-4">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      {courseCode ? (
-                        <span
-                          className={cn(
-                            'inline-flex max-w-full items-center truncate rounded-lg px-2.5 py-1 text-xs font-bold',
-                            courseCodeTone(courseCode),
-                          )}
-                        >
-                          {courseCode}
-                        </span>
-                      ) : null}
-                      <h3 className="mt-2 truncate text-[15px] font-bold text-[#0F2854]">
-                        {shift.shiftName || shift.id}
-                      </h3>
-                      {sessionTitle ? (
-                        <p className="mt-0.5 truncate text-xs font-semibold text-[#1C4D8D]">
-                          {sessionTitle}
-                        </p>
-                      ) : null}
-                    </div>
+                <div className="flex min-w-0 flex-1 flex-col p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <h3 className="flex min-w-0 flex-1 items-center gap-2 text-base font-bold [overflow-wrap:anywhere] text-[#0F2854]">
+                      <DoorOpen className="size-5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                      {formatRoomLabLabel(shift.roomLab)}
+                    </h3>
                     <span className={`${statusMeta.chipClass} shrink-0`}>
-                      {isLive ? (
-                        <span
-                          aria-hidden="true"
-                          className="eo-live-ring size-1.5 rounded-full bg-emerald-600 text-emerald-600"
-                        />
-                      ) : null}
-                      {statusMeta.label}
+                      {isLive && (
+                        <span aria-hidden="true" className="size-1.5 rounded-full bg-emerald-600" />
+                      )}
+                      {isLive && referenceNowMs >= Date.parse(shift.endTime) ? 'Đang kết thúc' : statusMeta.label}
                     </span>
                   </div>
-                  <p className="mt-3 text-xs text-[#416084] tabular-nums">
-                    <strong className="font-semibold text-[#0F2854]">
-                      {formatRoomLabLabel(shift.roomLab)}
-                    </strong>{' '}
-                    · {formatEoTimeRange(shift.startTime, shift.endTime)}
+                  <p className="mt-2 text-sm break-words text-[#1C4D8D]">
+                    {course && !shift.shiftName?.toLowerCase().includes(course.toLowerCase()) && (
+                      <><strong>{course}</strong>{shift.shiftName && ' · '}</>
+                    )}
+                    <span>{shift.shiftName}</span>
                   </p>
-                  <div className="mt-3 space-y-2">
-                    <div className="flex items-center gap-1.5 text-xs text-[#416084] tabular-nums">
-                      <Users className="size-3.5 text-[#0E6B84]" aria-hidden="true" />
-                      <span className="font-medium">
-                        {assignedCount}/{maxSeats} sinh viên
+                  <p className="mt-1.5 mb-4 flex items-center gap-1.5 text-xs text-[#416084] tabular-nums">
+                    <Clock3 className="size-3.5 shrink-0" aria-hidden="true" />
+                    {formatEoTimeRange(shift.startTime, shift.endTime)}
+                  </p>
+                  <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3">
+                    {count > 0 ? (
+                      <Link
+                        to={{ search: incidentParams.toString() }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100 hover:underline"
+                      >
+                        <CircleAlert className="size-4" aria-hidden="true" />
+                        {count} sự cố chờ xử lý
+                      </Link>
+                    ) : (
+                      <span className="text-xs text-slate-500">
+                        {queues ? '0 sự cố chờ xử lý' : 'Sự cố chờ xử lý · —'}
                       </span>
-                      {shift.isExamPublished ? (
-                        <span className={cn(eoUi.pillSuccess, 'ml-auto py-0 text-[11px]')}>
-                          Đề đã mở
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="h-1.5 overflow-hidden rounded-full progress-track">
-                      <div
-                        className="h-full rounded-full progress-fill transition-[width] duration-300"
-                        style={{ width: `${fillRatio}%` }}
-                      />
-                    </div>
-                  </div>
-                  <div className="mt-auto pt-3">
+                    )}
                     <Link
-                      to={`/examination-officer/monitor/${shift.id}`}
+                      to={roomPath}
                       className={cn(
                         isLive ? eoUi.btnPrimary : eoUi.btnOutline,
-                        'flex h-9 w-full items-center justify-between text-xs',
+                        'ml-auto inline-flex h-9 items-center gap-1.5 text-xs',
                       )}
                     >
-                      <span>{actionLabel}</span>
-                      <ArrowRight className={cn('size-4', eoUi.arrowGlide)} />
+                      {isLive ? 'Vào phòng' : 'Xem chi tiết'}
+                      <ArrowRight className={cn('size-4', eoUi.arrowGlide)} aria-hidden="true" />
                     </Link>
                   </div>
                 </div>

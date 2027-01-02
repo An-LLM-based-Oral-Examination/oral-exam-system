@@ -65,7 +65,7 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
             return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.TicketLocked);
         }
 
-        if (!string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
+        if (!PostShiftDelivery.Candidate(ticket) && !string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
         {
             return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.TicketNotInProgress);
         }
@@ -88,11 +88,11 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
             ? TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime)
             : (DateTime?)null;
         var preRetryCutoffUtc = preShiftEndUtc?.AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
-        if (!string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
+        if (late?.PostShift != true && (!string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
             || (ticket.Shift.StartTime != default
                 && requestAtUtc < TicketSectionClockHelper.AsUtc(ticket.Shift.StartTime)
                 && ticket.ExamStartedAt is null)
-            || (preShiftEndUtc.HasValue && (late == null ? requestAtUtc > preShiftEndUtc.Value : requestAtUtc > preRetryCutoffUtc!.Value)))
+            || (preShiftEndUtc.HasValue && (late == null ? requestAtUtc > preShiftEndUtc.Value : requestAtUtc > preRetryCutoffUtc!.Value))))
         {
             return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.ShiftNotOpen);
         }
@@ -254,7 +254,7 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
                     return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline, DateTime? ShiftEndTimeUtc, bool UsedLatePermit)>.Failure(OfficialExamErrors.TicketLocked);
                 }
 
-                if (!string.Equals(trackedTicket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
+                if (!PostShiftDelivery.Candidate(trackedTicket) && !string.Equals(trackedTicket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
                 {
                     return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline, DateTime? ShiftEndTimeUtc, bool UsedLatePermit)>.Failure(OfficialExamErrors.TicketNotInProgress);
                 }
@@ -267,12 +267,12 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
                     ? TicketSectionClockHelper.AsUtc(trackedTicket.Shift.EndTime)
                     : (DateTime?)null;
                 var lockedRetryCutoffUtc = lockedShiftEndUtc?.AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
-                if (trackedTicket.Shift is null
-                    || !string.Equals(trackedTicket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
+                if (trackedTicket.Shift is null || (lockedLate?.PostShift != true && (
+                    !string.Equals(trackedTicket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
                     || (trackedTicket.Shift.StartTime != default
                         && requestAtUtc < TicketSectionClockHelper.AsUtc(trackedTicket.Shift.StartTime)
                         && trackedTicket.ExamStartedAt is null)
-                    || (lockedShiftEndUtc.HasValue && (lockedLate == null ? requestAtUtc > lockedShiftEndUtc.Value : requestAtUtc > lockedRetryCutoffUtc!.Value)))
+                    || (lockedShiftEndUtc.HasValue && (lockedLate == null ? requestAtUtc > lockedShiftEndUtc.Value : requestAtUtc > lockedRetryCutoffUtc!.Value)))))
                 {
                     return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline, DateTime? ShiftEndTimeUtc, bool UsedLatePermit)>.Failure(OfficialExamErrors.ShiftNotOpen);
                 }
@@ -428,7 +428,7 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
         {
             var retryLease = TicketSectionClockHelper.AsUtc(_clock.GetUtcNow().UtcDateTime)
                 .AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
-            leaseExpiresAtUtc = retryCutoffUtc.HasValue
+            leaseExpiresAtUtc = late?.PostShift != true && retryCutoffUtc.HasValue
                 ? TicketSectionClockHelper.MinUtc(retryCutoffUtc.Value, retryLease)
                 : retryLease;
         }

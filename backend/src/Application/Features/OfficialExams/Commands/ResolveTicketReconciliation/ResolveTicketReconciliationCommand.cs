@@ -6,7 +6,8 @@ namespace OralExamination.Application.Features.OfficialExams.Commands.ResolveTic
 
 public sealed record ResolveTicketReconciliationRequest(
     string ResolutionDecision,
-    string Reason);
+    string? Reason = null,
+    bool RecoveryChecked = false);
 
 public sealed record ResolveTicketReconciliationResponse(
     Guid TicketId,
@@ -22,4 +23,5 @@ public sealed record ResolveTicketReconciliationCommand(
     Guid ActorUserId,
     string? ActorRole,
     string ResolutionDecision,
-    string Reason) : IRequest<Result<ResolveTicketReconciliationResponse>>;
+    string Reason,
+    bool RecoveryChecked = false) : IRequest<Result<ResolveTicketReconciliationResponse>>;
