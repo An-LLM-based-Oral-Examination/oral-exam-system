@@ -283,6 +283,30 @@ public sealed class UpdateExamShiftStatusCommandHandler(
                 }
 
                 var closedAtUtc = _clock.GetUtcNow().UtcDateTime;
+                if (oldStatus == ExamShiftWindow.InProgress)
+                {
+                    var end = TicketSectionClockHelper.AsUtc(shift.EndTime);
+                    if (closedAtUtc >= end && closedAtUtc <= end.Add(ExamShiftWindow.SubmissionGracePeriod))
+                        return Result<ExamShiftResponse>.Failure("CONFLICT: Hệ thống đang kết thúc ca thi.");
+
+                    if (closedAtUtc < end)
+                    {
+                        // Attendance is inclusive at +10:00. A checked-in ticket still owns its exam time.
+                        var pastAttendance = closedAtUtc > ExamShiftWindow.AttendanceClosesAtUtc(shift);
+                        var unfinished = await context.StudentExamTickets.AsNoTracking().AnyAsync(t =>
+                            t.ShiftId == shift.Id &&
+                            (t.PendingAnswerCount > 0 ||
+                             (t.Status != ExamTicketStatus.Submitted && t.Status != ExamTicketStatus.AiGraded
+                              && t.Status != ExamTicketStatus.Audited && t.Status != ExamTicketStatus.Published
+                              && !(pastAttendance && t.Status == ExamTicketStatus.Scheduled
+                                   && t.CheckedInAt == default && t.ExamStartedAt == null && !t.IsLocked
+                                   && t.SubmittedAt == null && t.LecturerAudit == null
+                                   && !t.Submissions.Any(s => s.GradingStatus != "draft")))), ct);
+                        if (unfinished)
+                            return Result<ExamShiftResponse>.Failure(
+                                "CONFLICT: Còn thí sinh có quyền làm bài hoặc bài chưa đồng bộ.");
+                    }
+                }
                 if (await RecoveryGate.BlocksClose(context, shift.Id, ct, closedAtUtc))
                     return Result<ExamShiftResponse>.Failure("CONFLICT: Còn vé đang đồng bộ, chưa nộp xong hoặc có sự cố chưa xử lý. Kiểm tra danh sách nhận bài trước khi đóng ca.");
                 closeFinalization = await OfficialExamShiftCloseHelper.FinalizeInProgressTicketsAsync(

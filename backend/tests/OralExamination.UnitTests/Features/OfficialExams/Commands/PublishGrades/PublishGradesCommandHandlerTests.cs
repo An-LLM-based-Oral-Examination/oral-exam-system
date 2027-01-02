@@ -18,6 +18,11 @@ namespace OralExamination.UnitTests.Features.OfficialExams.Commands.PublishGrade
 
 public class PublishGradesCommandHandlerTests
 {
+    private sealed class DuringShift(RealExamSessionShift shift) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => shift.StartTime.AddMinutes(5);
+    }
+
     private OralExamDbContext CreateDbContext()
     {
         var options = new DbContextOptionsBuilder<OralExamDbContext>()
@@ -443,7 +448,7 @@ public class PublishGradesCommandHandlerTests
         violatingTicket.Submissions.First().FinalScore = null;
         await context.SaveChangesAsync();
 
-        var suspendHandler = new SuspendExamTicketCommandHandler(context);
+        var suspendHandler = new SuspendExamTicketCommandHandler(context, new DuringShift(shift));
         var suspendResult = await suspendHandler.Handle(
             new SuspendExamTicketCommand(
                 officer.Id,
@@ -612,7 +617,7 @@ public class PublishGradesCommandHandlerTests
         reloaded.IsLocked.Should().BeFalse();
 
         // Phòng Khảo thí vẫn đình chỉ 0đ được bình thường
-        var suspendResult = await new SuspendExamTicketCommandHandler(context).Handle(
+        var suspendResult = await new SuspendExamTicketCommandHandler(context, new DuringShift(shift)).Handle(
             new SuspendExamTicketCommand(officer.Id, violatingTicket.Id, "Xác nhận vi phạm quy chế rời cửa sổ phòng thi.", 4),
             CancellationToken.None);
         suspendResult.IsSuccess.Should().BeTrue(because: suspendResult.Error);

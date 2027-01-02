@@ -94,7 +94,11 @@ public sealed record ShiftOverviewStudentDto(
     DateTime? CheckInPhotoCapturedAtUtc = null,
     bool HasNoAnswers = false,
     int AnsweredSubmissionCount = 0,
-    bool HasPending05AReconciliation = false);
+    bool HasPending05AReconciliation = false,
+    OfficerReconciliationDto? Reconciliation = null);
+
+public sealed record OfficerReconciliationDto(string? Decision, int? Received, int? Missing,
+    string Cause, string? Verification, IReadOnlyList<DateTime> ReportedAt, string? DeliveryStatus = null, Guid? DeliveryIncidentId = null);
 
 public sealed record ShiftAuditLogItemDto(
     Guid Id,

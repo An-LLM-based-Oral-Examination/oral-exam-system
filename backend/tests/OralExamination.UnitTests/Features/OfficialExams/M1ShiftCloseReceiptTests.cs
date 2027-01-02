@@ -19,6 +19,86 @@ public sealed class M1ShiftCloseReceiptTests
         public override DateTimeOffset GetUtcNow() => new(End.AddSeconds(seconds));
     }
 
+    [Theory]
+    [InlineData("FORCE_ZERO", true, true, false)]
+    [InlineData("CONFIRM_NO_DATA", true, true, false)]
+    [InlineData("CONFIRM_NO_DATA", false, false, false)]
+    [InlineData("CONFIRM_NO_DATA", true, false, true)]
+    [InlineData("GRADE_AS_IS", false, false, false)]
+    [InlineData("GRADE_AS_IS", false, true, true)]
+    public async Task Eo07_VerifiesDecisionAgainstEvidence(string decision, bool confirmed, bool writing, bool allowed)
+    {
+        await using var db = NewDb();
+        var (ticket, answer, officer) = Seed(db);
+        answer.WrittenAnswerText = writing ? "Valid essay" : null;
+        db.AuditLogs.Add(new AuditLog { Id = Guid.NewGuid(), EntityName = "student_exam_tickets", EntityId = ticket.Id,
+            Action = "RECONCILIATION_05A_REQUIRED", CreatedAt = End });
+        await db.SaveChangesAsync();
+        var handler = new ResolveTicketReconciliationCommandHandler(db, new Clock(123));
+        var command = new ResolveTicketReconciliationCommand(ticket.Id, officer.Id, officer.Role, decision,
+            decision == "GRADE_AS_IS" ? "" : "Đã kiểm tra khả năng khôi phục.", confirmed);
+        var result = await handler.Handle(command, default);
+        Assert.Equal(allowed, result.IsSuccess);
+        if (allowed) Assert.False((await handler.Handle(command, default)).IsSuccess);
+        else Assert.Null(ticket.LecturerAudit);
+        if (allowed && !writing) Assert.Equal(0m, ticket.LecturerAudit!.AuditedScore);
+    }
+
+    [Fact]
+    public async Task Eo07_RetriesFailedEssayWithoutZeroingOrDuplicatingJob()
+    {
+        await using var db = NewDb();
+        var (ticket, answer, officer) = Seed(db);
+        answer.WrittenAnswerText = "Valid essay";
+        answer.GradingStatus = "failed";
+        db.GradingJobs.Add(new GradingJob { SubmissionId = answer.Id, Status = "failed", AttemptCount = 3 });
+        db.AuditLogs.Add(new AuditLog { Id = Guid.NewGuid(), EntityName = "student_exam_tickets",
+            EntityId = ticket.Id, Action = "RECONCILIATION_05A_REQUIRED", CreatedAt = End });
+        await db.SaveChangesAsync();
+        var result = await new ResolveTicketReconciliationCommandHandler(db, new Clock(123))
+            .Handle(new(ticket.Id, officer.Id, officer.Role, "GRADE_AS_IS", ""), default);
+        Assert.True(result.IsSuccess, result.Error);
+        var job = await db.GradingJobs.AsNoTracking().SingleAsync();
+        Assert.Equal("pending", job.Status);
+        Assert.Equal(0, job.AttemptCount);
+        Assert.Null(answer.FinalScore);
+    }
+    [Theory]
+    [InlineData("complete", 0)]
+    [InlineData("pending", 1)]
+    [InlineData("different", 1)]
+    [InlineData("other", 1)]
+    [InlineData("fault", 1)]
+    public async Task Eo08_OnlyVerifiedCompleteDeliveryResolvesOnce(string scenario, int remaining)
+    {
+        await using var db = NewDb();
+        var (ticket, answer, officer) = Seed(db);
+        ticket.Shift.Status = ExamShiftWindow.Completed;
+        ticket.PendingAnswerCount = scenario == "pending" ? 1 : 0;
+        answer.WrittenAnswerText = "Final essay";
+        answer.GradingStatus = "pending";
+        var delivery = new ExamRecoveryIncident { Id = Guid.NewGuid(), TicketId = ticket.Id,
+            QuestionId = answer.ExamQuestionId, Kind = "SYNC_TIMEOUT", Status = "RESOLVED",
+            CaptureId = RecoveryGate.WritingHash(scenario == "different" ? "Old essay" : "Final essay"), ConsumedAt = End };
+        db.ExamRecoveryIncidents.Add(delivery);
+        if (scenario == "other")
+            db.ExamRecoveryIncidents.Add(new ExamRecoveryIncident { Id = Guid.NewGuid(), TicketId = ticket.Id,
+                Kind = "STORAGE_ERROR", Status = "OPEN" });
+        db.AuditLogs.Add(new AuditLog { EntityName = "exam_recovery_incidents", EntityId = delivery.Id,
+            Action = PostShiftDelivery.Proof, CreatedAt = End });
+        var requiredId = Guid.NewGuid();
+        db.AuditLogs.Add(new AuditLog { Id = requiredId, EntityName = "student_exam_tickets", EntityId = ticket.Id,
+            Action = "RECONCILIATION_05A_REQUIRED", CreatedAt = End, UserId = officer.Id,
+            NewValues = System.Text.Json.JsonSerializer.Serialize(new { trigger = scenario == "fault" ? "TIME_TRUNCATED_BY_SHIFT_END" : "MISSING_EVIDENCE" }) });
+        await db.SaveChangesAsync();
+        for (int i = 0; i < 2; i++)
+            await PostShiftDelivery.CompleteAsync(db, ticket, End.AddMinutes(5), default);
+        var resolved = await db.AuditLogs.Where(a => a.Action == "RECONCILIATION_05A_RESOLVED").ToListAsync();
+        Assert.Equal(1 - remaining, resolved.Count);
+        if (remaining == 0) Assert.Contains(requiredId.ToString(), resolved.Single().NewValues);
+        Assert.False(ticket.IsLocked);
+    }
+
     private static OralExamDbContext NewDb() => new(new DbContextOptionsBuilder<OralExamDbContext>()
         .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
 

@@ -329,8 +329,8 @@ public sealed class Wave1Mf04ProductionReadinessTests
     // -------------------------------------------------------------------------
     // [P0-1] Suspend × Recovery Deadlock
     // -------------------------------------------------------------------------
-    [Fact(DisplayName = "P0-1: Đình chỉ vé tự động đóng mọi ExamRecoveryIncident mở + ghi AuditLog và BlocksClose chỉ chặn vé InProgress")]
-    public async Task P0_1_SuspendExamTicket_ClosesOpenRecoveryIncidents_AndUnblocksShiftClose()
+    [Fact(DisplayName = "EO-02: Đình chỉ đóng yêu cầu thi tiếp, giữ sự cố đồng bộ độc lập và không chặn đóng ca")]
+    public async Task P0_1_SuspendExamTicket_ClosesResumeOnly_AndUnblocksShiftClose()
     {
         await using var db = CreateDb();
         var now = DateTime.UtcNow;
@@ -361,16 +361,20 @@ public sealed class Wave1Mf04ProductionReadinessTests
             .Where(i => i.TicketId == s.Ticket.Id)
             .ToListAsync();
         reloadedIncidents.Should().HaveCount(2);
-        reloadedIncidents.Should().OnlyContain(i =>
+        reloadedIncidents.Single(i => i.Id == incLate.Id).Status.Should().Be("LATE_ALLOWED");
+        reloadedIncidents.Should().ContainSingle(i =>
+            i.Id == incOpen.Id &&
             i.Status == "RESOLVED"
             && i.ResolvedBy == s.Officer.Id
             && i.ResolvedAt.HasValue
             && i.Reason == "Tự động đóng do đình chỉ vé thi");
+        s.Ticket.ResumeState.Should().Be("ACTIVE");
+        reloadedIncidents.Single(i => i.Id == incOpen.Id).DetectedAt.Should().Be(now.AddMinutes(-5));
 
         var incidentAudits = await db.AuditLogs.AsNoTracking()
             .Where(a => a.EntityName == "exam_recovery_incidents" && a.Action == "RESOLVE")
             .ToListAsync();
-        incidentAudits.Should().HaveCount(2);
+        incidentAudits.Should().ContainSingle(a => a.EntityId == incOpen.Id);
 
         // Sau khi đình chỉ -> BlocksClose = false
         (await RecoveryGate.BlocksClose(db, s.Shift.Id, default, now)).Should().BeFalse();
@@ -658,10 +662,46 @@ public sealed class Wave1Mf04ProductionReadinessTests
     }
 
     // -------------------------------------------------------------------------
-    // [P0-8 BE] Preserve Unresolved DISCIPLINE Requests After Shift completed
+    [Fact]
+    public async Task RoomSummary_MatchesForwardedAndUnforwardedQueueTimes()
+    {
+        await using var db = CreateDb();
+        var now = DateTime.UtcNow;
+        var s = await SeedRichScenarioAsync(db, now.AddMinutes(-30), now.AddMinutes(10));
+        var id = Guid.NewGuid();
+        db.ExamRecoveryIncidents.AddRange(
+            new ExamRecoveryIncident {
+                Id = id, TicketId = s.Ticket.Id, Kind = "SESSION_INTERRUPTED", Status = "FORWARDED",
+                DetectedAt = now.AddMinutes(-5), ReportedAt = now.AddMinutes(-4)
+            },
+            new ExamRecoveryIncident {
+                Id = Guid.NewGuid(), TicketId = s.Ticket.Id, Kind = "STORAGE_ERROR", Status = "OPEN",
+                DetectedAt = now.AddMinutes(-2), ReportedAt = now.AddMinutes(-2)
+            });
+        db.AuditLogs.Add(new AuditLog {
+            Id = Guid.NewGuid(), EntityName = "exam_recovery_incidents", EntityId = id,
+            Action = "FORWARD", UserId = s.Proctor.Id, CreatedAt = now.AddMinutes(-1)
+        });
+        await db.SaveChangesAsync();
+        var handler = new RecoveryHandler(db);
+        var result = await handler.Handle(new IncidentInbox(s.Officer.Id, Summary: true), default);
+        var items = JsonSerializer.SerializeToElement(result.Value).EnumerateArray().ToArray();
+        items.Should().HaveCount(2);
+        foreach (var item in items)
+        {
+            item.GetProperty("ShiftId").GetGuid().Should().Be(s.Shift.Id);
+            var queued = item.GetProperty("Id").GetGuid() == id ? now.AddMinutes(-1) : now.AddMinutes(-2);
+            item.GetProperty("queuedAt").GetDateTime().Should().Be(queued);
+        }
+    }
+
+    // EO-02: preserve evidence, expire the right to suspend.
     // -------------------------------------------------------------------------
-    [Fact(DisplayName = "P0-8: Yêu cầu kỷ luật DISCIPLINE chưa xử lý vẫn hiển thị ở Inbox/Summary/History khi ca đã completed và cho phép Khảo thí chốt trước công bố điểm")]
-    public async Task P0_8_UnresolvedDiscipline_PersistsAfterShiftCompleted_AndCanBeDecided()
+    [Theory]
+    [InlineData("submitted")]
+    [InlineData("completed")]
+    [InlineData("end-time")]
+    public async Task P0_8_UnresolvedDiscipline_ExpiresWithoutOverwritingEvidence(string cutoff)
     {
         await using var db = CreateDb();
         var now = DateTime.UtcNow;
@@ -677,35 +717,54 @@ public sealed class Wave1Mf04ProductionReadinessTests
         recRes.IsSuccess.Should().BeTrue(recRes.Error);
         var logId = (await DisciplineReview.Pending(db).SingleAsync()).Id;
 
-        // Shift transitions to completed, ticket becomes Submitted (grades NOT published yet)
-        s.Shift.Status = ExamShiftWindow.Completed;
-        s.Ticket.Status = ExamTicketStatus.Submitted;
-        s.Ticket.SubmittedAt = now;
+        var live = new RecoveryHandler(db);
+        var liveInbox = await live.Handle(new IncidentInbox(s.Officer.Id), default);
+        var liveRow = JsonSerializer.SerializeToElement(liveInbox.Value)[0];
+        liveRow.GetProperty("canSuspend").GetBoolean().Should().BeTrue();
+        liveRow.GetProperty("pendingDisciplineId").GetGuid().Should().Be(logId);
+        var summary = await live.Handle(new IncidentInbox(s.Officer.Id, Summary: true), default);
+        var proposal = JsonSerializer.SerializeToElement(summary.Value)[0];
+        proposal.GetProperty("ShiftId").GetGuid().Should().Be(s.Shift.Id);
+        proposal.GetProperty("queuedAt").GetDateTime().Should().Be(liveRow.GetProperty("queuedAt").GetDateTime());
+        if (cutoff == "completed") s.Shift.Status = ExamShiftWindow.Completed;
+        if (cutoff == "submitted")
+        {
+            s.Ticket.Status = ExamTicketStatus.Submitted;
+            s.Ticket.SubmittedAt = now;
+        }
         await db.SaveChangesAsync();
 
-        var inboxHandler = new RecoveryHandler(db);
+        var clock = new FixedTimeProvider(cutoff == "end-time" ? s.Shift.EndTime : now);
+        var inboxHandler = new RecoveryHandler(db, clock);
         var summaryRes = await inboxHandler.Handle(new IncidentInbox(s.Officer.Id, Summary: true), default);
         summaryRes.IsSuccess.Should().BeTrue(summaryRes.Error);
-        JsonSerializer.Serialize(summaryRes.Value).Should().Contain(logId.ToString());
-
-        var inboxRes = await inboxHandler.Handle(new IncidentInbox(s.Officer.Id, History: false), default);
-        inboxRes.IsSuccess.Should().BeTrue(inboxRes.Error);
-        JsonSerializer.Serialize(inboxRes.Value).Should().Contain(logId.ToString());
+        JsonSerializer.Serialize(summaryRes.Value).Should().NotContain(logId.ToString());
 
         var historyRes = await inboxHandler.Handle(new IncidentInbox(s.Officer.Id, History: true), default);
         historyRes.IsSuccess.Should().BeTrue(historyRes.Error);
-        JsonSerializer.Serialize(historyRes.Value).Should().Contain(logId.ToString());
+        var row = JsonSerializer.SerializeToElement(historyRes.Value)[0];
+        row.GetProperty("Id").GetGuid().Should().Be(logId);
+        row.GetProperty("Status").GetString().Should().Be("EXPIRED");
+        row.GetProperty("canSuspend").GetBoolean().Should().BeFalse();
+        row.GetProperty("pendingDisciplineId").ValueKind.Should().Be(JsonValueKind.Null);
 
-        // EO suspends via ReviewViolationCommand while shift is completed (before grade publish)
-        var suspendHandler = new SuspendExamTicketCommandHandler(db);
+        var suspendHandler = new SuspendExamTicketCommandHandler(db, clock);
         var sender = new Mock<ISender>();
         sender.Setup(m => m.Send(It.IsAny<SuspendExamTicketCommand>(), It.IsAny<CancellationToken>()))
             .Returns((SuspendExamTicketCommand cmd, CancellationToken ct) => suspendHandler.Handle(cmd, ct));
-        var decisionRes = await new ReviewViolationCommandHandler(db, sender.Object).Handle(
-            new ReviewViolationCommand(s.Officer.Id, logId, Suspend: true, "Xác minh biên bản vi phạm quy chế phòng thi"),
-            default);
-        decisionRes.IsSuccess.Should().BeTrue(decisionRes.Error);
-        (await db.StudentExamTickets.AsNoTracking().SingleAsync(t => t.Id == s.Ticket.Id)).Status.Should().Be(ExamTicketStatus.Audited);
+        var reviewer = new ReviewViolationCommandHandler(db, sender.Object, clock);
+        var decision = new ReviewViolationCommand(s.Officer.Id, logId, true, "Xác minh biên bản vi phạm quy chế phòng thi");
+        (await reviewer.Handle(decision, default)).IsSuccess.Should().BeFalse();
+        (await reviewer.Handle(decision with { Suspend = false }, default)).IsSuccess.Should().BeFalse();
+        (await suspendHandler.Handle(new(s.Officer.Id, s.Ticket.Id, decision.Reason), default)).IsSuccess.Should().BeFalse();
+        var lateProposal = await new RecordProctorViolationCommandHandler(db, clock: clock).Handle(
+            new(s.Proctor.Id, s.Shift.Id, s.Ticket.Id, null, AntiCheatEventType.ProctorReportedViolation,
+                AntiCheatSeverity.Critical, "Đề nghị sau hạn", "late", RequestSuspension: true), default);
+        lateProposal.IsSuccess.Should().BeFalse();
+        (await db.LecturerAudits.CountAsync()).Should().Be(0);
+        (await db.ExamAntiCheatLogs.CountAsync()).Should().Be(1);
+        (await db.StudentExamTickets.AsNoTracking().SingleAsync(t => t.Id == s.Ticket.Id)).Status
+            .Should().Be(cutoff == "submitted" ? ExamTicketStatus.Submitted : ExamTicketStatus.InProgress);
     }
 
     // -------------------------------------------------------------------------

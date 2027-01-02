@@ -43,7 +43,7 @@ public class UpdateExamShiftStatusTests
             Code = "FA26",
             Name = "Fall 2026",
             StartDate = new DateOnly(2026, 9, 1),
-            EndDate = new DateOnly(2026, 12, 31),
+            EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(3)),
             IsActive = true
         };
         context.Semesters.Add(semester);
@@ -205,6 +205,42 @@ public class UpdateExamShiftStatusTests
     }
 
     [Theory]
+    [InlineData(600, false, false)]
+    [InlineData(601, false, true)]
+    [InlineData(601, true, false)]
+    [InlineData(3600, false, false)]
+    [InlineData(3720, false, false)]
+    [InlineData(3721, false, true)]
+    public async Task Eo06_CloseChecksAttendanceAndSealedDeliveryWindow(int seconds, bool checkedIn, bool allowed)
+    {
+        await using var context = CreateDbContext();
+        var (officer, shift) = await SeedOfficerAndShift(context);
+        shift.Status = ExamShiftWindow.InProgress;
+        shift.IsExamPublished = true;
+        shift.StartTime = DateTime.UtcNow.AddHours(-1);
+        shift.EndTime = shift.StartTime.AddHours(1);
+        var ticket = new StudentExamTicket
+        {
+            Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = Guid.NewGuid(), SeatNumber = 1,
+            CheckedInAt = checkedIn ? shift.StartTime : default,
+            Status = checkedIn ? ExamTicketStatus.InProgress : ExamTicketStatus.Scheduled
+        };
+        context.StudentExamTickets.Add(ticket);
+        await context.SaveChangesAsync();
+        var handler = new UpdateExamShiftStatusCommandHandler(context, new CloseClock(shift.StartTime.AddSeconds(seconds)));
+        var result = await handler.Handle(new UpdateExamShiftStatusCommand(officer.Id, officer.Role, shift.Id,
+            ExamShiftWindow.Completed), CancellationToken.None);
+        result.IsSuccess.Should().Be(allowed, result.Error);
+        ticket.SubmittedAt.Should().BeNull();
+        shift.Status.Should().Be(allowed ? ExamShiftWindow.Completed : ExamShiftWindow.InProgress);
+    }
+
+    private sealed class CloseClock(DateTime now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(now);
+    }
+
+    [Theory]
     [InlineData(ExamShiftWindow.InProgress)]
     [InlineData(ExamShiftWindow.Completed)]
     public async Task UpdateStatus_Completed_AutoSubmitsActiveTicketsOnlyOnce(string initialStatus)
@@ -238,6 +274,13 @@ public class UpdateExamShiftStatusTests
 
         var handler = new UpdateExamShiftStatusCommandHandler(context);
         var command = new UpdateExamShiftStatusCommand(officer.Id, officer.Role, shift.Id, ExamShiftWindow.Completed);
+        if (initialStatus == ExamShiftWindow.InProgress)
+        {
+            (await handler.Handle(command, default)).IsSuccess.Should().BeFalse();
+            activeTicket.SubmittedAt.Should().BeNull();
+            shift.EndTime = DateTime.UtcNow.AddMinutes(-3);
+            await context.SaveChangesAsync();
+        }
         var first = await handler.Handle(command, CancellationToken.None);
         first.IsSuccess.Should().BeTrue(first.Error);
         activeTicket.Status.Should().Be(ExamTicketStatus.Submitted);
