@@ -433,6 +433,7 @@ describe('Package 2 — Student Check-in Photo Capture, Contract v2.2 & RBAC Vie
         },
       ])
       vi.spyOn(officialExamService, 'getAuditEvidence').mockResolvedValue([evidenceItem])
+      vi.spyOn(officialExamService, 'getShiftOverview').mockResolvedValue(null as never)
       const photoUrlSpy = vi.spyOn(officialExamService, 'getCheckInPhotoUrl').mockResolvedValue({
         ticketId: 'ticket-aud-1',
         previewUrl: 'https://r2.example.com/audit-preview.jpg',

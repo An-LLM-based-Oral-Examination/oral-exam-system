@@ -369,4 +369,232 @@ public sealed class M1ShiftCloseReceiptTests
         Assert.Equal(0, row.Reconciliation.Missing);
         Assert.Null(row.Reconciliation.Decision);
     }
+
+    [Fact]
+    public async Task AssignedExaminerCanInspectOverviewAndResolveTicketReconciliationWhileProctorLecturerCannot()
+    {
+        await using var db = NewDb();
+        var (ticket, answer, _) = Seed(db);
+        var session = db.OfficialExamSessions.Local.Single();
+        var shift = db.RealExamSessionShifts.Local.Single();
+        var semester = new Semester
+        {
+            Id = session.SemesterId,
+            Code = "FA26",
+            Name = "Fall 2026",
+            StartDate = DateOnly.FromDateTime(End.AddMonths(-2)),
+            EndDate = DateOnly.FromDateTime(End.AddMonths(1))
+        };
+        var examiner = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "examiner@example.org",
+            FullName = "Giám Khảo Ca",
+            Role = UserRole.Lecturer,
+            IsActive = true
+        };
+        var proctorOnlyLecturer = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "proctor-lec@example.org",
+            FullName = "Giám Thị Ca",
+            Role = UserRole.Lecturer,
+            IsActive = true
+        };
+        var student = new User
+        {
+            Id = ticket.StudentId,
+            Email = "sv-examiner@example.org",
+            StudentCode = "SE181111",
+            FullName = "Phạm Văn C",
+            Role = UserRole.Student,
+            IsActive = true
+        };
+        var course = new Course
+        {
+            Id = session.CourseId,
+            SemesterId = semester.Id,
+            Code = "SWD392",
+            Name = "Software Architecture",
+            IsActive = true
+        };
+        shift.ExaminerUserId = examiner.Id;
+        shift.ProctorUserId = proctorOnlyLecturer.Id;
+        answer.WrittenAnswerText = "Submitted architecture essay";
+        answer.GradingStatus = "ai_graded";
+        answer.AiScore = 8m;
+        answer.FinalScore = 8m;
+        db.AddRange(
+            semester,
+            course,
+            examiner,
+            proctorOnlyLecturer,
+            student,
+            new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                EntityName = "student_exam_tickets",
+                EntityId = ticket.Id,
+                Action = "RECONCILIATION_05A_REQUIRED",
+                NewValues = System.Text.Json.JsonSerializer.Serialize(new { trigger = "TIME_TRUNCATED_BY_SHIFT_END" }),
+                CreatedAt = End
+            });
+        await db.SaveChangesAsync();
+
+        var proctorOverview = await new OralExamination.Application.Features.OfficialExams.Queries.GetShiftOverview.GetShiftOverviewQueryHandler(db)
+            .Handle(new(shift.Id, proctorOnlyLecturer.Id, proctorOnlyLecturer.Role), default);
+        Assert.True(proctorOverview.IsSuccess, proctorOverview.Error);
+        Assert.Null(Assert.Single(proctorOverview.Value!.Students).Reconciliation);
+
+        var proctorAttempt = await new ResolveTicketReconciliationCommandHandler(db, new Clock(125))
+            .Handle(new(ticket.Id, proctorOnlyLecturer.Id, proctorOnlyLecturer.Role, "FORCE_ZERO", "Giám thị không được tự ý chốt đối soát điểm."), default);
+        Assert.False(proctorAttempt.IsSuccess);
+        Assert.StartsWith("FORBIDDEN:", proctorAttempt.Error);
+
+        var examinerOverview = await new OralExamination.Application.Features.OfficialExams.Queries.GetShiftOverview.GetShiftOverviewQueryHandler(db)
+            .Handle(new(shift.Id, examiner.Id, examiner.Role), default);
+        Assert.True(examinerOverview.IsSuccess, examinerOverview.Error);
+        var examinerRow = Assert.Single(examinerOverview.Value!.Students);
+        Assert.NotNull(examinerRow.Reconciliation);
+        Assert.Equal("Hết ca khi đang khôi phục", examinerRow.Reconciliation!.Cause);
+
+        var examinerResolve = await new ResolveTicketReconciliationCommandHandler(db, new Clock(125))
+            .Handle(new(ticket.Id, examiner.Id, examiner.Role, "GRADE_AS_IS", "Giám khảo đã kiểm tra bài viết hợp lệ và giữ điểm chấm."), default);
+        Assert.True(examinerResolve.IsSuccess, examinerResolve.Error);
+        Assert.Equal(ExamTicketStatus.AiGraded, examinerResolve.Value!.TicketStatus);
+    }
+
+    [Fact]
+    public async Task ExaminerGradeAsIsRetriesFailedValidEvidenceInsteadOfZeroingAndBlocksConfirmNoDataOrFinalizedShift()
+    {
+        await using var db = NewDb();
+        var (ticket, answer, _) = Seed(db);
+        var shift = db.RealExamSessionShifts.Local.Single();
+        var examiner = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "examiner-retry@example.org",
+            FullName = "Giám Khảo Retry",
+            Role = UserRole.Lecturer,
+            IsActive = true
+        };
+        shift.ExaminerUserId = examiner.Id;
+        answer.WrittenAnswerText = "Valid student essay hit temporary LLM rate limit.";
+        answer.GradingStatus = "failed";
+        db.GradingJobs.Add(new GradingJob { SubmissionId = answer.Id, Status = "failed", AttemptCount = 3 });
+        db.AddRange(
+            examiner,
+            new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                EntityName = "student_exam_tickets",
+                EntityId = ticket.Id,
+                Action = "RECONCILIATION_05A_REQUIRED",
+                CreatedAt = End
+            });
+        await db.SaveChangesAsync();
+
+        var handler = new ResolveTicketReconciliationCommandHandler(db, new Clock(125));
+
+        // 1) Examiner cannot invoke EO-only CONFIRM_NO_DATA
+        var confirmNoData = await handler.Handle(
+            new(ticket.Id, examiner.Id, examiner.Role, "CONFIRM_NO_DATA", "Giám khảo không dùng mã của Khảo thí.", true),
+            default);
+        Assert.False(confirmNoData.IsSuccess);
+        Assert.StartsWith("FORBIDDEN:", confirmNoData.Error);
+
+        // 2) Examiner GRADE_AS_IS re-queues valid failed essay instead of zeroing it to 0.00m
+        var retryRes = await handler.Handle(
+            new(ticket.Id, examiner.Id, examiner.Role, "GRADE_AS_IS", "Bài viết đã có trên hệ thống, cho chấm lại."),
+            default);
+        Assert.True(retryRes.IsSuccess, retryRes.Error);
+        var reloadedAnswer = await db.ExamQuestionSubmissions.AsNoTracking().SingleAsync(s => s.Id == answer.Id);
+        var reloadedJob = await db.GradingJobs.AsNoTracking().SingleAsync(j => j.SubmissionId == answer.Id);
+        Assert.Equal("pending", reloadedAnswer.GradingStatus);
+        Assert.Null(reloadedAnswer.FinalScore);
+        Assert.Equal("pending", reloadedJob.Status);
+        Assert.Equal(0, reloadedJob.AttemptCount);
+
+        // 3) Once shift.GradingFinalizedAt is set, any subsequent 05-A attempt is rejected as LOCKED
+        shift.GradingFinalizedAt = End.AddMinutes(5);
+        db.AuditLogs.Add(new AuditLog
+        {
+            Id = Guid.NewGuid(),
+            EntityName = "student_exam_tickets",
+            EntityId = ticket.Id,
+            Action = "RECONCILIATION_05A_REQUIRED",
+            CreatedAt = End.AddMinutes(6)
+        });
+        await db.SaveChangesAsync();
+
+        var finalizedReject = await handler.Handle(
+            new(ticket.Id, examiner.Id, examiner.Role, "FORCE_ZERO", "Ca đã khóa sổ hậu kiểm toàn ca."),
+            default);
+        Assert.False(finalizedReject.IsSuccess);
+        Assert.Contains("TICKET_LOCKED", finalizedReject.Error);
+    }
+
+    [Theory]
+    [InlineData("[SUSPENDED] Mở phần mềm điều khiển từ xa")]
+    [InlineData("[ABSENT] Không có mặt tại phòng thi")]
+    public async Task DisciplinedOrAbsentTicketRejectsGradeAsIsAndPreservesPrefixOnForceZero(string prefixReason)
+    {
+        await using var db = NewDb();
+        var (ticket, answer, _) = Seed(db);
+        var shift = db.RealExamSessionShifts.Local.Single();
+        var examiner = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "examiner-disc@example.org",
+            FullName = "Giám Khảo Kỷ Luật",
+            Role = UserRole.Lecturer,
+            IsActive = true
+        };
+        shift.ExaminerUserId = examiner.Id;
+        answer.WrittenAnswerText = "Draft before suspension";
+        answer.GradingStatus = "draft";
+        var existingAudit = new LecturerAudit
+        {
+            Id = Guid.NewGuid(),
+            TicketId = ticket.Id,
+            LecturerId = examiner.Id,
+            OriginalAiScore = 0m,
+            AuditedScore = 0m,
+            OverrideReason = prefixReason,
+            IsLocked = false,
+            AuditedAt = End
+        };
+        ticket.LecturerAudit = existingAudit;
+        db.AddRange(
+            examiner,
+            existingAudit,
+            new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                EntityName = "student_exam_tickets",
+                EntityId = ticket.Id,
+                Action = "RECONCILIATION_05A_REQUIRED",
+                CreatedAt = End
+            });
+        await db.SaveChangesAsync();
+
+        var handler = new ResolveTicketReconciliationCommandHandler(db, new Clock(125));
+
+        var gradeAsIs = await handler.Handle(
+            new(ticket.Id, examiner.Id, examiner.Role, "GRADE_AS_IS", "Thử mở lại bài đã đình chỉ hoặc vắng."),
+            default);
+        Assert.False(gradeAsIs.IsSuccess);
+        Assert.Contains("DISCIPLINED_OR_ABSENT_TICKET_REQUIRES_ZERO", gradeAsIs.Error);
+        Assert.Empty(await db.GradingJobs.ToListAsync());
+
+        var forceZero = await handler.Handle(
+            new(ticket.Id, examiner.Id, examiner.Role, "FORCE_ZERO", "Xác nhận giữ nguyên xử lý 0 điểm để chốt sổ."),
+            default);
+        Assert.True(forceZero.IsSuccess, forceZero.Error);
+
+        var updatedAudit = await db.LecturerAudits.AsNoTracking().SingleAsync(a => a.TicketId == ticket.Id);
+        Assert.StartsWith(prefixReason, updatedAudit.OverrideReason);
+        Assert.Contains("[05A_FORCE_ZERO]", updatedAudit.OverrideReason);
+        Assert.Equal(0m, updatedAudit.AuditedScore);
+    }
 }

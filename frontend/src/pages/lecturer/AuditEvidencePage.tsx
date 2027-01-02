@@ -304,6 +304,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
     draftShiftState.baseRouteShiftId === routeShiftId ? draftShiftState.value : routeShiftId
   const [evidence, setEvidence] = useState<AuditEvidenceItem[]>([])
   const [shiftOverview, setShiftOverview] = useState<ShiftOverview | null>(null)
+  const [overviewFailedShiftId, setOverviewFailedShiftId] = useState('')
   const [selectedTicketId, setSelectedTicketId] = useState('')
   const [selectedSubmissionId, setSelectedSubmissionId] = useState('')
   const [filter, setFilter] = useState<AuditFilter>('attention')
@@ -384,7 +385,31 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
     () => sortedShifts.find((shift) => shift.id === routeShiftId) ?? null,
     [routeShiftId, sortedShifts],
   )
-  const shiftEnded = isShiftEndedForAudit(activeShift)
+  const activeShiftOverview = useMemo(
+    () => (shiftOverview && shiftOverview.shiftId === routeShiftId ? shiftOverview : null),
+    [routeShiftId, shiftOverview],
+  )
+  const overviewLoadFailed = Boolean(routeShiftId) && overviewFailedShiftId === routeShiftId
+  const effectiveShiftForAudit = useMemo<ExamShift | null>(() => {
+    if (activeShift) return activeShift
+    if (!activeShiftOverview) return null
+    return {
+      id: activeShiftOverview.shiftId,
+      sessionId: activeShiftOverview.sessionId,
+      shiftName: activeShiftOverview.shiftName,
+      roomLab: activeShiftOverview.roomLab,
+      startTime: activeShiftOverview.startTime,
+      endTime: activeShiftOverview.endTime,
+      proctorUserId: activeShiftOverview.proctorUserId,
+      examinerUserId: activeShiftOverview.examinerUserId,
+      proctorName: activeShiftOverview.proctorName,
+      examinerName: activeShiftOverview.examinerName,
+      status: activeShiftOverview.status,
+      gradingFinalizedAt: activeShiftOverview.gradingFinalizedAt ?? null,
+      gradesPublishedAt: activeShiftOverview.gradesPublishedAt ?? null,
+    }
+  }, [activeShift, activeShiftOverview])
+  const shiftEnded = isShiftEndedForAudit(effectiveShiftForAudit)
 
   const selectInitialFilter = useEffectEvent((items: AuditEvidenceItem[]) => {
     if (embedded || !items.length || items.some(item => isAttentionGroupCandidate(item, shiftEnded))) {
@@ -405,15 +430,24 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
         setNotice('')
       }
       try {
-        const [result, overviewResult] = await Promise.all([
+        const [evidenceOutcome, overviewOutcome] = await Promise.allSettled([
           officialExamService.getAuditEvidence(routeShiftId),
-          normalizedRole === 'DepartmentHead' &&
-          typeof officialExamService.getShiftOverview === 'function'
+          canAudit && typeof officialExamService.getShiftOverview === 'function'
             ? officialExamService.getShiftOverview(routeShiftId)
             : Promise.resolve(null),
         ])
         if (!isActive) return
-        setShiftOverview(overviewResult)
+        if (evidenceOutcome.status === 'rejected') {
+          throw evidenceOutcome.reason
+        }
+        const result = evidenceOutcome.value
+        if (overviewOutcome.status === 'fulfilled') {
+          setShiftOverview(overviewOutcome.value ?? null)
+          setOverviewFailedShiftId('')
+        } else {
+          setShiftOverview(null)
+          setOverviewFailedShiftId(routeShiftId)
+        }
         const sorted = [...result].sort((left, right) => {
           const getPriority = (candidate: AuditEvidenceItem) =>
             needsLecturerAttention(candidate) ? 0 : isPendingEvaluation(candidate) ? 1 : 2
@@ -434,6 +468,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
         if (isActive) {
           setEvidence([])
           setShiftOverview(null)
+          setOverviewFailedShiftId('')
           setSelectedTicketId('')
           setSelectedSubmissionId('')
           setError(getErrorMessage(loadError))
@@ -450,9 +485,9 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
       isActive = false
       window.clearTimeout(timer)
     }
-  }, [routeShiftId, reloadKey, normalizedRole])
+  }, [routeShiftId, reloadKey, canAudit])
 
-  const shiftBlocksAudit = Boolean(activeShift) && !shiftEnded
+  const shiftBlocksAudit = Boolean(effectiveShiftForAudit) && !shiftEnded
   useEffect(() => {
     if (!activeShift || shiftEnded || activeShift.status.toLowerCase() !== 'in_progress') return
     const remaining = getEffectiveShiftEndMs(activeShift) + SUBMISSION_GRACE_PERIOD_MS - Date.now()
@@ -512,8 +547,12 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
   const completedScoreCount = evidence.filter(hasCompleteScore).length
   const lockedCount = evidence.filter((candidate) => candidate.isLocked).length
   const unlockedCount = evidence.length - lockedCount
-  const alreadyPublished = isPublishedShift(activeShift, evidence)
-  const gradingFinalized = Boolean(activeShift?.gradingFinalizedAt)
+  const alreadyPublished = Boolean(
+    isPublishedShift(effectiveShiftForAudit, evidence) || activeShiftOverview?.isGradesPublished,
+  )
+  const gradingFinalized = Boolean(
+    effectiveShiftForAudit?.gradingFinalizedAt || activeShiftOverview?.gradingFinalizedAt,
+  )
 
   const finalizeStats = useMemo(() => {
     let aiKeptCount = 0
@@ -587,20 +626,23 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
   }, [evidence, shiftEnded])
 
   const pending05ACount = useMemo(() => {
-    if (normalizedRole !== 'DepartmentHead' || !shiftOverview) return 0
-    const pendingFromStudents = shiftOverview.students.filter(
+    if (!canAudit || !activeShiftOverview) return 0
+    const pendingFromStudents = activeShiftOverview.students.filter(
       (student) =>
         Boolean(student.hasPending05AReconciliation || student.reconciliation) &&
         !student.isLocked &&
         !student.gradesPublishedAt,
     ).length
-    return Math.max(shiftOverview.summary.pending05AReconciliationCount ?? 0, pendingFromStudents)
-  }, [normalizedRole, shiftOverview])
+    return Math.max(activeShiftOverview.summary.pending05AReconciliationCount ?? 0, pendingFromStudents)
+  }, [canAudit, activeShiftOverview])
 
   const finalizeBlockedReason = useMemo(() => {
     if (alreadyPublished) return 'Ca thi đã được Phòng Khảo thí công bố điểm.'
     if (activeShift && !shiftEnded) return 'Ca thi chưa kết thúc nên chưa thể chốt điểm toàn ca.'
     if (gradingFinalized) return 'Ca thi đã hoàn tất hậu kiểm.'
+    if (canAudit && overviewLoadFailed) {
+      return 'Chưa tải được trạng thái đối soát 05-A của ca thi. Hãy tải lại bằng chứng trước khi khóa sổ.'
+    }
     if (pending05ACount > 0) {
       return `Còn ${pending05ACount} vé cần đối soát hồ sơ bất thường 05-A trước khi hoàn tất hậu kiểm.`
     }
@@ -622,7 +664,9 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
   }, [
     activeShift,
     alreadyPublished,
+    canAudit,
     embedded,
+    overviewLoadFailed,
     pending05ACount,
     pendingAuditCount,
     pendingWords,
@@ -1212,10 +1256,31 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
         }}
       />
 
-      {routeShiftId && normalizedRole === 'DepartmentHead' && shiftOverview ? (
+      {routeShiftId && canAudit && overviewLoadFailed && !alreadyPublished ? (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-950"
+        >
+          <span>
+            Chưa tải được trạng thái đối soát hồ sơ 05-A của ca thi. Vui lòng tải lại trước khi khóa sổ toàn ca.
+          </span>
+          <button
+            type="button"
+            className={cn(ds.outlineButton, 'h-8 px-3 text-xs')}
+            onClick={refreshShift}
+            disabled={isLoading}
+          >
+            Tải lại đối soát 05-A
+          </button>
+        </div>
+      ) : null}
+
+      {routeShiftId && canAudit && activeShiftOverview ? (
         <DepartmentHeadReconciliationPanel
-          students={shiftOverview.students}
+          students={activeShiftOverview.students}
           alreadyPublished={alreadyPublished}
+          gradingFinalized={gradingFinalized}
+          shiftBlocksAudit={shiftBlocksAudit}
           canInspectTicket={(ticketId) => {
             const allSource = embedded ? reviewGroups.all : evidence
             const matched = allSource.find((item) => item.ticketId === ticketId)

@@ -166,7 +166,11 @@ public sealed class GetShiftOverviewQueryHandler(
         var pending05AByTicket = await OfficialExamReconciliation05AHelper
             .GetPendingRequiredAuditIdsAsync(context, ticketIds, cancellationToken);
 
-        var canViewReconciliationDetails = actor.Role is UserRole.ExaminationOfficer or UserRole.DepartmentHead;
+        var isAssignedExaminer = string.Equals(actor.Role, UserRole.Lecturer, StringComparison.OrdinalIgnoreCase)
+            && shift.ExaminerUserId.HasValue
+            && shift.ExaminerUserId.Value == actor.Id;
+        var canViewReconciliationDetails = actor.Role is UserRole.ExaminationOfficer or UserRole.DepartmentHead
+            || isAssignedExaminer;
         var pendingIds = canViewReconciliationDetails
             ? pending05AByTicket.Keys.ToArray() : Array.Empty<Guid>();
         var auditIds = pendingIds.SelectMany(id => pending05AByTicket[id]).ToArray();
