@@ -66,8 +66,11 @@ public sealed class BatchSubmitQuestionsForReviewCommandHandler
 
         var practiceQuestions = await _context.PracticeQuestions
             .Include(q => q.Clo)
+            .Include(q => q.QuestionType)
+            .Include(q => q.Items)
             .Include(q => q.Rubric)
                 .ThenInclude(r => r.Criteria)
+            .AsSplitQuery()
             .Where(q => distinctIds.Contains(q.Id) && q.CourseId == request.CourseId && !q.IsDeleted)
             .ToListAsync(cancellationToken);
 
@@ -88,11 +91,11 @@ public sealed class BatchSubmitQuestionsForReviewCommandHandler
                 "FORBIDDEN: Chỉ người soạn được gửi câu hỏi nháp hoặc cần chỉnh sửa của chính mình.");
         }
 
-        if (examQuestions.Any(q => q.ApprovalStatus is not (ApprovalStatus.Draft or ApprovalStatus.NeedsRevision)) ||
-            practiceQuestions.Any(q => q.ApprovalStatus is not (ApprovalStatus.Draft or ApprovalStatus.NeedsRevision)))
+        if (examQuestions.Any(q => q.ApprovalStatus != ApprovalStatus.Draft) ||
+            practiceQuestions.Any(q => q.ApprovalStatus != ApprovalStatus.Draft))
         {
             return Result<BatchSubmitQuestionsForReviewResponseDto>.Failure(
-                "Chỉ bản nháp hoặc câu cần chỉnh sửa được gửi duyệt.");
+                "Chỉ có thể gửi duyệt câu hỏi ở trạng thái bản nháp.");
         }
 
         if (await _context.QuestionReviewRequestItems.AnyAsync(
@@ -102,7 +105,7 @@ public sealed class BatchSubmitQuestionsForReviewCommandHandler
                 "CONFLICT: Câu hỏi đã nằm trong yêu cầu chờ duyệt.");
         }
 
-        // 3. HARD VERIFICATION GATE: Kiểm tra Barem 10.0 và Model Answer >= 50 ký tự cho TỪNG CÂU
+        // 3. HARD VERIFICATION GATE: Kiểm tra Barem 10.0 và Model Answer không rỗng cho TỪNG CÂU
         foreach (var q in examQuestions)
         {
             var validationError = ValidateQuestionForSubmission(q.Title, q.SampleAnswer, q.Rubric);
@@ -119,7 +122,18 @@ public sealed class BatchSubmitQuestionsForReviewCommandHandler
             {
                 return Result<BatchSubmitQuestionsForReviewResponseDto>.Failure(validationError);
             }
+
+            var practiceErr = PracticeQuestionAuthoringHelper.ValidatePersistedPracticeQuestionBeforeApprove(pq);
+            if (practiceErr != null)
+            {
+                return Result<BatchSubmitQuestionsForReviewResponseDto>.Failure(practiceErr);
+            }
         }
+
+        var errors = await QuestionPresentationValidator.CheckAsync(_context, examQuestions, true, cancellationToken);
+        if (errors.Count > 0)
+            return Result<BatchSubmitQuestionsForReviewResponseDto>.Failure("UNPROCESSABLE: " +
+                string.Join("\n", errors.Select(pair => $"{pair.Key}: {pair.Value}")));
 
         // 4. Cập nhật trạng thái sang SUBMITTED_FOR_REVIEW cho cả 2 kho
         var now = DateTime.UtcNow;
@@ -206,9 +220,9 @@ public sealed class BatchSubmitQuestionsForReviewCommandHandler
 
     private static string? ValidateQuestionForSubmission(string title, string? sampleAnswer, Rubric? rubric)
     {
-        if (string.IsNullOrWhiteSpace(sampleAnswer) || sampleAnswer.Trim().Length < 50)
+        if (string.IsNullOrWhiteSpace(sampleAnswer))
         {
-            return $"Câu hỏi '{title}' có Model Answer ngắn hơn 50 ký tự. Vui lòng bổ sung đầy đủ trước khi gửi thẩm định.";
+            return $"Câu hỏi '{title}' thiếu câu trả lời mẫu. Vui lòng bổ sung đầy đủ trước khi gửi thẩm định.";
         }
 
         if (rubric == null || rubric.Criteria.Count < 2)
@@ -227,6 +241,6 @@ public sealed class BatchSubmitQuestionsForReviewCommandHandler
             return $"Câu hỏi '{title}' có tiêu chí con trong Barem Rubric mang điểm nhỏ hơn hoặc bằng 0.";
         }
 
-        return null;
+        return QuestionPresentationValidator.CheckBands(rubric);
     }
 }

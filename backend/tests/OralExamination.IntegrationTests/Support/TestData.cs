@@ -12,10 +12,12 @@ internal static class TestData
     public static async Task<AcademicData> AcademicAsync(OralExamDbContext context)
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
+        var minEndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(30));
         var semester = new Semester
         {
             Code = "IT" + suffix, Name = "Integration semester",
-            StartDate = new DateOnly(2026, 1, 1), EndDate = new DateOnly(2026, 12, 31)
+            StartDate = new DateOnly(2026, 1, 1),
+            EndDate = minEndDate > new DateOnly(2026, 12, 31) ? minEndDate : new DateOnly(2026, 12, 31)
         };
         var student = new User { Email = suffix + "@student.example.test", FullName = "Integration Student" };
         var lecturer = new User { Email = suffix + "@lecturer.example.test", FullName = "Integration Lecturer", Role = "lecturer" };
@@ -28,7 +30,8 @@ internal static class TestData
         return new(course, rubric, clo, student, lecturer);
     }
 
-    public static async Task<OfficialData> OfficialAsync(OralExamDbContext context, bool locked = false)
+    public static async Task<OfficialData> OfficialAsync(OralExamDbContext context, bool locked = false,
+        bool sharedRoleplay = false)
     {
         var academic = await AcademicAsync(context);
         var questionType = new CourseQuestionType
@@ -82,6 +85,17 @@ internal static class TestData
             Title = "Integration official session",
             ExamDate = new DateOnly(2026, 11, 14)
         };
+        if (sharedRoleplay)
+        {
+            academic.Course.Code = "PEN401";
+            session.ExamDistributionMode = ExamDistributionModes.SharedPerShift;
+            questionType.ArchetypeCode = QuestionArchetype.AiRoleplay;
+            slot.InputMode = ExamInputMode.VoiceOnly;
+            slot.HasFollowUp = true;
+            slot.MaxFollowUpQuestions = 1; // Legacy column required by the slot constraint.
+            slot.GradingMode = SlotGradingMode.TranscriptRubric;
+            slot.RoleplayRulesJson = """{"responseMode":"AUDIO_AND_TEXT"}""";
+        }
         var question = new ExamQuestion
         {
             CourseId = academic.Course.Id,

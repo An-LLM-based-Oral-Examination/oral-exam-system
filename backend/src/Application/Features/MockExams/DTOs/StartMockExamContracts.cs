@@ -1,3 +1,5 @@
+using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.Practice.DTOs;
 using System;
 using System.Collections.Generic;
 
@@ -34,7 +36,65 @@ public record MockExamQuestionDto(
     string? ImageUrl = null,
     string? ImageDescription = null,
     string? FollowUpPrompt = null,
-    string? CloCode = null
+    string? CloCode = null,
+    Guid? QuestionTypeId = null,
+    string? QuestionTypeCode = null,
+    string? QuestionTypeName = null,
+    string? ArchetypeCode = null,
+    string? AudioPreviewUrl = null,
+    string? AuthoringConfigJson = null,
+    List<PracticeStudentQuestionItemDto>? Items = null
+);
+
+/// <summary>
+/// Trạng thái tóm tắt từng câu trả lời (hoặc câu hỏi con) thuộc một Slot trong bài thi thử 2 tầng.
+/// </summary>
+public record MockExamAnswerBriefDto(
+    Guid AnswerId,
+    Guid? QuestionItemId,
+    string Status,
+    string? Transcript,
+    decimal? Score,
+    string? Feedback,
+    string InputModality = "VOICE"
+);
+
+/// <summary>
+/// Chi tiết một Slot trong cấu trúc đề thi thử 2 tầng (Part 1 / Part 2.1 / Part 2.2 / Part 3).
+/// </summary>
+public record MockExamSlotDto(
+    Guid SlotId,
+    int GlobalOrderIndex,
+    Guid QuestionId,
+    Guid QuestionTypeId,
+    string? QuestionTypeCode,
+    string QuestionTypeName,
+    string ArchetypeCode,
+    decimal MaxPoints,
+    string InputModality,
+    int? MaxAudioPlays,
+    bool AllowNotepad,
+    bool KeepStimulusVisible,
+    string Title,
+    string Content,
+    string? ImageUrl,
+    string? ImageDescription,
+    string? AudioPreviewUrl,
+    string? AuthoringConfigJson,
+    List<PracticeStudentQuestionItemDto> Items,
+    List<MockExamAnswerBriefDto> Answers
+);
+
+/// <summary>
+/// Chi tiết một Phần (Section) trong cấu trúc đề thi thử 2 tầng (MF-02 Tiếng Anh).
+/// </summary>
+public record MockExamSectionDto(
+    Guid SectionId,
+    int OrderIndex,
+    string Title,
+    int DurationMinutes,
+    List<MockExamSlotDto> Slots,
+    int? EndsAtRemainingSeconds = null
 );
 
 /// <summary>
@@ -58,7 +118,9 @@ public record StartMockExamResponse(
     DateTime ServerNowUtc = default,
     int RemainingSeconds = 0,
     bool EnglishStt = false,
-    string ExamInputMode = "VoiceWithTranscriptEdit"
+    string ExamInputMode = "VoiceWithTranscriptEdit",
+    List<MockExamSectionDto>? Sections = null,
+    List<OralMockPart>? OralParts = null
 );
 
 /// <summary>
@@ -73,7 +135,9 @@ public record MockExamStoredAnswerDto(
     DateTime AnsweredAt,
     bool IsFollowUp = false,
     Guid? ParentAnswerId = null,
-    string? PromptText = null
+    string? PromptText = null,
+    Guid? QuestionItemId = null,
+    string InputModality = "VOICE"
 );
 
 /// <summary>
@@ -111,5 +175,9 @@ public record ResumeMockExamResponse(
     DateTime ServerNowUtc = default,
     int RemainingSeconds = 0,
     bool EnglishStt = false,
-    string ExamInputMode = "VoiceWithTranscriptEdit"
+    string ExamInputMode = "VoiceWithTranscriptEdit",
+    List<MockExamSectionDto>? Sections = null,
+    List<OralMockPart>? OralParts = null
 );
+
+public record OralMockPart(string Title, int QuestionCount, int Minutes);

@@ -213,7 +213,7 @@ public sealed class BeFixerV4RegressionTests
         await using var db = CreateDbContext();
         var officer = new User { Email = "be5-eo@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
         var student = new User { Email = "be5-sv@fpt.edu.vn", FullName = "SV", StudentCode = "SE185555", Role = UserRole.Student, IsActive = true };
-        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31) };
+        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(3)) };
         var course = new Course { Code = "PRN231", Name = "PRN231", Semester = semester };
         var structure = new ExamStructure { Course = course, Name = "BP", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, CreatedBy = officer.Id };
         var session = new OfficialExamSession { Course = course, Semester = semester, ExamStructure = structure, Title = "Final", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(2)) };
@@ -254,7 +254,7 @@ public sealed class BeFixerV4RegressionTests
         await using var db = CreateDbContext();
         var deptHead = new User { Email = "be6-dh@fpt.edu.vn", FullName = "DH", Role = UserRole.DepartmentHead, IsActive = true };
         var officer = new User { Email = "be6-eo@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
-        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31) };
+        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(3)) };
         var course = new Course { Code = "PRN231", Name = "PRN231", Semester = semester, DepartmentHeadUser = deptHead, IsActive = true };
         var clo = new CourseClo { Course = course, CloCode = "CLO1", Description = "CLO 1", IsActive = true };
         var session = new OfficialExamSession
@@ -381,7 +381,7 @@ public sealed class BeFixerV4RegressionTests
         var proctor = new User { Email = "be8-pr@fpt.edu.vn", FullName = "Proctor", Role = UserRole.Proctor, IsActive = true };
         var examiner = new User { Email = "be8-ex@fpt.edu.vn", FullName = "Examiner", Role = UserRole.Lecturer, IsActive = true };
         var student = new User { Email = "be8-sv@fpt.edu.vn", FullName = "SV BE8", StudentCode = "SE188001", Role = UserRole.Student, IsActive = true };
-        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31) };
+        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(3)) };
         var course = new Course { Code = "PRN231", Name = "PRN231", Semester = semester };
         var qType = new CourseQuestionType { Course = course, Code = "ORAL", Name = "Vấn đáp", DisplayOrder = 1, IsActive = true, CreatedBy = officer.Id };
         var structure = new ExamStructure { Course = course, Name = "BP BE8", StructureKind = ExamStructureKind.Official, Version = 1, TotalQuestions = 1, DurationMinutes = 20, CreatedBy = officer.Id };
@@ -423,12 +423,18 @@ public sealed class BeFixerV4RegressionTests
         lateFirstCheckIn.IsSuccess.Should().BeFalse();
         lateFirstCheckIn.Error.Should().Be(OfficialExamErrors.ShiftNotOpen);
 
-        // 4. EO đóng ca in_progress -> completed: KHÔNG nộp trắng vé chưa gắn thiết bị/chưa chạy đồng hồ
+        shift.StartTime = DateTime.UtcNow.AddHours(-1);
+        shift.EndTime = DateTime.UtcNow.AddMinutes(-3);
+        await db.SaveChangesAsync();
+        // 4. EO đóng ca in_progress -> completed: Gói 5 Case 2 chốt 0đ UNSTARTED_AFTER_CHECKIN (bảo toàn CheckedInAt & không tạo submission giả)
         var closeRes = await new UpdateExamShiftStatusCommandHandler(db).Handle(
             new UpdateExamShiftStatusCommand(officer.Id, officer.Role, shift.Id, ExamShiftWindow.Completed),
             CancellationToken.None);
         closeRes.IsSuccess.Should().BeTrue(closeRes.Error);
-        ticket.SubmittedAt.Should().BeNull();
+        ticket.Status.Should().Be(ExamTicketStatus.Audited);
+        ticket.SubmittedAt.Should().NotBeNull();
+        (await db.AuditLogs.AnyAsync(a => a.Action == "SHIFT_CLOSE_FORCED_ZERO_UNSTARTED" && a.EntityId == ticket.Id))
+            .Should().BeTrue();
         (await db.ExamQuestionSubmissions.CountAsync(s => s.TicketId == ticket.Id)).Should().Be(0);
     }
 

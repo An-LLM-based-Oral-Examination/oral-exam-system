@@ -460,7 +460,7 @@ public sealed class AdversarialApiStatusCodesAndContractsChallengerTests
 
         var problemDetails = objectResult.Value.Should().BeOfType<ProblemDetails>().Subject;
         problemDetails.Status.Should().Be(StatusCodes.Status403Forbidden);
-        problemDetails.Title.Should().Be("Forbidden");
+        problemDetails.Title.Should().Be("Không có quyền truy cập");
         problemDetails.Detail.Should().Be("Chỉ có Quản trị viên (Admin) mới có quyền replay tác vụ Luyện tập hoặc Thi thử.");
     }
 

@@ -1,3 +1,4 @@
+import { PageRefreshAction } from '@/components/common/PageRefresh'
 import { useState } from 'react'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { useStudentNotifications } from '@/hooks/useStudentNotifications'
@@ -74,7 +75,7 @@ const PAGE_META: Record<string, { label: string; icon: LucideIcon }> = {
   '/department-head/exam-structures': { label: 'Chuẩn bị đề', icon: ClipboardList },
   '/official-exams/manage': { label: 'Kỳ thi chính thức', icon: TicketCheck },
   '/appeals': { label: 'Phúc khảo', icon: ClipboardCheck },
-  '/proctor': { label: 'Ca coi thi', icon: UsersRound },
+  '/proctor': { label: 'Lịch phân công', icon: UsersRound },
   '/proctor/attendance': { label: 'Phòng thi', icon: UsersRound },
   '/dlq': { label: 'Bài chấm cần xử lý', icon: AlertTriangle },
   '/admin': { label: 'Tổng quan quản trị', icon: LayoutDashboard },
@@ -300,6 +301,7 @@ export function Navbar({ onOpenSidebar, headerClassName }: NavbarProps) {
         )}
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <PageRefreshAction />
           {hasNotifications && (
           <button
             type="button"

@@ -13,4 +13,5 @@ public sealed record UpdateExamTicketCommand(
     string? ActorRole,
     Guid TicketId,
     Guid? TargetShiftId,
-    int? SeatNumber) : IRequest<Result<ExamTicketResponse>>;
+    int? SeatNumber,
+    string? Reason = null) : IRequest<Result<ExamTicketResponse>>;

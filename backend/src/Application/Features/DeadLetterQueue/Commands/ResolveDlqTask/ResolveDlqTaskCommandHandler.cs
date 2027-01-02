@@ -32,7 +32,7 @@ public class ResolveDlqTaskCommandHandler : IRequestHandler<ResolveDlqTaskComman
 
         if (dlqItem == null)
         {
-            return Result<Unit>.Failure("NOT_FOUND: Không tìm thấy tác vụ xử lý lại tương ứng.");
+            return Result<Unit>.Failure("NOT_FOUND: Không tìm thấy bài chấm lỗi.");
         }
 
         if (!await DlqAuthorization.CanAccessAsync(_context, actor, dlqItem, cancellationToken))
@@ -40,13 +40,13 @@ public class ResolveDlqTaskCommandHandler : IRequestHandler<ResolveDlqTaskComman
 
         if (string.Equals(dlqItem.Status, "resolved", StringComparison.OrdinalIgnoreCase))
         {
-            return Result<Unit>.Failure("CONFLICT: Tác vụ xử lý lại này đã được giải quyết trước đó.");
+            return Result<Unit>.Failure("CONFLICT: Bài chấm lỗi này đã được xử lý trước đó.");
         }
 
         var trimmedNotes = request.ResolutionNotes?.Trim() ?? string.Empty;
         if (trimmedNotes.Length < MinResolutionNotesLength)
         {
-            return Result<Unit>.Failure($"VALIDATION: Ghi chú xử lý bắt buộc có tối thiểu {MinResolutionNotesLength} ký tự.");
+            return Result<Unit>.Failure($"VALIDATION: Ghi chú xử lý cần tối thiểu {MinResolutionNotesLength} ký tự.");
         }
 
         var now = DateTime.UtcNow;
@@ -101,12 +101,12 @@ public class ResolveDlqTaskCommandHandler : IRequestHandler<ResolveDlqTaskComman
             .FirstOrDefaultAsync(q => q.Id == request.Id, ct);
         if (trackedDlq == null)
         {
-            return Result<Unit>.Failure("NOT_FOUND: Không tìm thấy tác vụ xử lý lại tương ứng.");
+            return Result<Unit>.Failure("NOT_FOUND: Không tìm thấy bài chấm lỗi.");
         }
 
         if (string.Equals(trackedDlq.Status, "resolved", StringComparison.OrdinalIgnoreCase))
         {
-            return Result<Unit>.Failure("CONFLICT: Tác vụ xử lý lại này đã được giải quyết trước đó.");
+            return Result<Unit>.Failure("CONFLICT: Bài chấm lỗi này đã được xử lý trước đó.");
         }
 
         var submission = await _context.ExamQuestionSubmissions
@@ -128,7 +128,7 @@ public class ResolveDlqTaskCommandHandler : IRequestHandler<ResolveDlqTaskComman
             if (!hasSubmissionScore)
             {
                 return Result<Unit>.Failure(
-                    "CONFLICT: Bài nộp thi thật này vẫn đang ở trạng thái lỗi chấm và chưa có điểm. Vui lòng bấm \"Chấm lại\" hoặc đề nghị Giám khảo chấm điểm thủ công trên màn Hậu kiểm trước khi đóng tác vụ.");
+                    "CONFLICT: Bài thi này chưa có điểm. Vui lòng bấm \"Chấm lại\" hoặc nhờ Giám khảo chấm thủ công ở màn Hậu kiểm trước khi đóng.");
             }
 
             submission.GradingStatus = submission.FinalScore.HasValue ? "audited" : "ai_graded";

@@ -1,7 +1,10 @@
+using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common.Models;
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Security.Claims;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
@@ -24,13 +27,16 @@ using OralExamination.Application.Features.InClassShifts.Commands.EnterInClassSh
 using OralExamination.Application.Features.InClassShifts.Commands.FinalizeInClassShiftGrades;
 using OralExamination.Application.Features.InClassShifts.Commands.FinishStudentInClassExam;
 using OralExamination.Application.Features.InClassShifts.Commands.MarkInClassParticipantAbsent;
+using OralExamination.Application.Features.InClassShifts.Commands.ReportInClassSecurityEvent;
 using OralExamination.Application.Features.InClassShifts.Commands.ResumeInClassShift;
+using OralExamination.Application.Features.InClassShifts.Commands.SetInClassParticipantHold;
 using OralExamination.Application.Features.InClassShifts.Commands.SubmitInClassShiftAnswer;
 using OralExamination.Application.Features.InClassShifts.DTOs;
 using OralExamination.Application.Features.InClassShifts.Queries.ExportInClassShiftGrades;
 using OralExamination.Application.Features.InClassShifts.Queries.GetInClassShiftById;
 using OralExamination.Application.Features.InClassShifts.Queries.GetInClassShiftCurrentPassword;
 using OralExamination.Application.Features.InClassShifts.Queries.GetInClassShiftPoolStats;
+using OralExamination.Application.Features.InClassShifts.Queries.GetInClassShiftSecurityAlerts;
 using OralExamination.Application.Features.InClassShifts.Queries.GetInClassShiftSubmissions;
 using OralExamination.Application.Features.InClassShifts.Queries.GetInClassShiftsByClass;
 using OralExamination.Application.Features.InClassShifts.Queries.GetMyInClassShifts;
@@ -48,7 +54,8 @@ namespace API.Controllers.v1;
 [Authorize]
 public class InClassShiftsController(
     ISender sender,
-    IHubContext<InClassShiftHub, IInClassShiftClient>? inClassHubContext = null) : ControllerBase
+    IHubContext<InClassShiftHub, IInClassShiftClient>? inClassHubContext = null,
+    IInClassShiftSecurityMonitor? securityMonitor = null) : ControllerBase
 {
     [HttpPut("{id:guid}")]
     [HttpPut("/api/v1/lecturer/in-class-shifts/{id:guid}")]
@@ -67,7 +74,8 @@ public class InClassShiftsController(
             request.StartTime, request.EndTime, request.Description, request.QuestionPoolMode,
             request.SelectedQuestionIds, request.TotalQuestionsPerStudent, request.HasFollowUp,
             request.MaxFollowUpQuestions, request.IsAutoPublishGrades, request.ExamDurationMinutes,
-            request.SelectedDifficulties, request.SelectedCloIds), cancellationToken);
+            request.SelectedDifficulties, request.SelectedCloIds, request.Sections,
+            request.TypeAllocations, request.Blueprint), cancellationToken);
         return result.IsSuccess ? NoContent() : ShiftMutationProblem.Create(result.Error);
     }
 
@@ -86,6 +94,27 @@ public class InClassShiftsController(
         return result.IsSuccess ? NoContent() : ShiftMutationProblem.Create(result.Error);
     }
 
+    [HttpGet("/api/v1/cloze-audio/{kind}/{answerId:guid}")]
+    [Authorize(Roles = "student,lecturer")]
+    public async Task<IActionResult> GetClozeAudio(string kind, Guid answerId,
+        [FromServices] OralExamination.Application.Common.Interfaces.IApplicationDbContext db, CancellationToken ct)
+    {
+        var user = GetAuthenticatedUserId();
+        if (user == Guid.Empty) return Unauthorized();
+        var bytes = kind switch
+        {
+            "mock" => await db.MockExamAnswers.Where(a => a.Id == answerId && a.Session.StudentId == user)
+                .Select(a => a.ClozeAudio).FirstOrDefaultAsync(ct),
+            "class" => await db.InClassExamSubmissions.Where(a => a.Id == answerId &&
+                (a.StudentId == user || a.Shift.LecturerId == user)).Select(a => a.ClozeAudio).FirstOrDefaultAsync(ct),
+            _ => null
+        };
+        if (bytes is null) return NotFound();
+        Response.Headers.CacheControl = "private, no-store";
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        return File(bytes, "audio/" + OralExamination.Application.Common.WebCloze.FileName(bytes).Split('.')[1]);
+    }
+
     private Guid GetAuthenticatedUserId()
     {
         var claim = User?.FindFirst(ClaimTypes.NameIdentifier)?.Value
@@ -97,6 +126,161 @@ public class InClassShiftsController(
         }
 
         return Guid.Empty;
+    }
+
+    private string? ResolveClientIpAddress() =>
+        IInClassShiftSecurityMonitor.SanitizeAuditIpAddress(
+            HttpContext?.Connection?.RemoteIpAddress?.ToString());
+
+    private async Task<string?> ResolveClientDeviceIdAsync(
+        string? explicitDeviceId,
+        CancellationToken cancellationToken,
+        bool allowBodyFallback = true)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitDeviceId))
+        {
+            return explicitDeviceId.Trim();
+        }
+
+        var request = HttpContext?.Request;
+        if (request is null)
+        {
+            return null;
+        }
+
+        var headerDeviceId = request.Headers["X-Device-Id"].FirstOrDefault()
+            ?? request.Headers["X-In-Class-Device-Id"].FirstOrDefault()
+            ?? request.Headers["X-Client-Device-Id"].FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(headerDeviceId))
+        {
+            return headerDeviceId.Trim();
+        }
+
+        var queryDeviceId = request.Query["deviceId"].FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(queryDeviceId))
+        {
+            return queryDeviceId.Trim();
+        }
+
+        const int maxDeviceFallbackBodyBytes = 65_536;
+        if (!allowBodyFallback ||
+            request.ContentLength is 0 or > maxDeviceFallbackBodyBytes ||
+            request.Body is null ||
+            !request.Body.CanRead)
+        {
+            return null;
+        }
+
+        var mayContainJsonBody = request.ContentLength is > 0 ||
+            request.ContentType?.Contains("json", StringComparison.OrdinalIgnoreCase) == true;
+        if (!mayContainJsonBody)
+        {
+            return null;
+        }
+
+        HttpRequestRewindExtensions.EnableBuffering(request);
+        if (request.Body.CanSeek && request.Body.Position > 0)
+        {
+            request.Body.Position = 0;
+        }
+
+        try
+        {
+            using var reader = new System.IO.StreamReader(
+                request.Body,
+                System.Text.Encoding.UTF8,
+                detectEncodingFromByteOrderMarks: true,
+                bufferSize: 1024,
+                leaveOpen: true);
+            var buffer = new char[maxDeviceFallbackBodyBytes + 1];
+            var totalChars = 0;
+            while (totalChars < buffer.Length)
+            {
+                var read = await reader.ReadAsync(
+                    buffer.AsMemory(totalChars, buffer.Length - totalChars),
+                    cancellationToken);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                totalChars += read;
+            }
+
+            if (totalChars == 0 || totalChars > maxDeviceFallbackBodyBytes)
+            {
+                return null;
+            }
+
+            var rawBody = new string(buffer, 0, totalChars);
+            if (string.IsNullOrWhiteSpace(rawBody))
+            {
+                return null;
+            }
+
+            using var doc = JsonDocument.Parse(rawBody);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var prop in doc.RootElement.EnumerateObject())
+                {
+                    if (string.Equals(prop.Name, "deviceId", StringComparison.OrdinalIgnoreCase) &&
+                        prop.Value.ValueKind == JsonValueKind.String)
+                    {
+                        var bodyDeviceId = prop.Value.GetString();
+                        if (!string.IsNullOrWhiteSpace(bodyDeviceId))
+                        {
+                            return bodyDeviceId.Trim();
+                        }
+                    }
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // Bỏ qua nếu body không phải JSON hợp lệ
+        }
+        finally
+        {
+            if (request.Body.CanSeek)
+            {
+                request.Body.Position = 0;
+            }
+        }
+
+        return null;
+    }
+
+    private async Task BroadcastSecurityAlertAsync(Guid shiftId, InClassSecurityAlertDto alert)
+    {
+        if (inClassHubContext is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await inClassHubContext.Clients
+                .Group(InClassShiftHub.StaffGroupName(shiftId))
+                .InClassSecurityAlert(alert);
+        }
+        catch
+        {
+            // Không chặn phản hồi HTTP nếu kết nối SignalR MF-05 tạm thời gián đoạn
+        }
+    }
+
+    private async Task BroadcastPendingSecurityAlertsAsync(Guid shiftId)
+    {
+        var pending = securityMonitor?.DrainPendingBroadcastAlerts(shiftId);
+        if (inClassHubContext is null || pending is null || pending.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var alert in pending)
+        {
+            await BroadcastSecurityAlertAsync(shiftId, alert);
+        }
     }
 
     /// <summary>
@@ -190,7 +374,9 @@ public class InClassShiftsController(
             request.IsAutoPublishGrades ?? false,
             request.ExamDurationMinutes ?? 20,
             request.SelectedDifficulties,
-            request.SelectedCloIds
+            request.SelectedCloIds,
+            request.Sections,
+            request.TypeAllocations, request.Blueprint ?? []
         );
 
         var result = await sender.Send(command, cancellationToken);
@@ -310,6 +496,8 @@ public class InClassShiftsController(
                 Status = StatusCodes.Status400BadRequest
             }, result.Error));
         }
+
+        securityMonitor?.ClearShiftHolds(id);
 
         if (inClassHubContext is not null)
         {
@@ -561,7 +749,171 @@ public class InClassShiftsController(
             return MapShiftFailure(result.Error);
         }
 
+        securityMonitor?.ClearParticipantHold(id, studentId);
         return Ok(result.Value);
+    }
+
+    public sealed record SuspendRequest(string Reason);
+
+    [HttpPost("{id:guid}/participants/{studentId:guid}/suspend")]
+    [HttpPost("/api/v1/lecturer/in-class-shifts/{id:guid}/participants/{studentId:guid}/suspend")]
+    [Authorize(Roles = "lecturer")]
+    public async Task<IActionResult> SuspendParticipant(Guid id, Guid studentId,
+        [FromBody] SuspendRequest body, CancellationToken cancellationToken)
+    {
+        var actor = GetAuthenticatedUserId();
+        if (actor == Guid.Empty) return Unauthorized();
+        var result = await sender.Send(new MarkInClassParticipantAbsentCommand(
+            actor, id, studentId, Suspend: true, Reason: body.Reason), cancellationToken);
+        if (!result.IsSuccess) return MapShiftFailure(result.Error);
+        if (inClassHubContext is not null)
+        {
+            try
+            {
+                await inClassHubContext.Clients.Group(InClassShiftHub.StudentGroupName(id, studentId))
+                    .InClassParticipantSuspended(new { shiftId = id });
+            }
+            catch (Exception)
+            {
+                // The persisted status is authoritative. Clients also check it on reconnect.
+            }
+        }
+        return Ok(result.Value);
+    }
+
+    /// <summary>
+    /// Giảng viên phụ trách lớp tạm khóa hoặc mở khóa thủ công bài làm của một sinh viên trong ca thi để xác minh tại lớp (MF-05 CT-7).
+    /// </summary>
+    [HttpPost("{id:guid}/participants/{studentId:guid}/hold")]
+    [HttpPost("/api/v1/lecturer/in-class-shifts/{id:guid}/participants/{studentId:guid}/hold")]
+    [Authorize(Roles = "lecturer")]
+    [ProducesResponseType(typeof(InClassParticipantHoldStateDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> SetParticipantHold(
+        [FromRoute] Guid id,
+        [FromRoute] Guid studentId,
+        [FromBody] SetInClassParticipantHoldRequest request,
+        CancellationToken cancellationToken)
+    {
+        var actorId = GetAuthenticatedUserId();
+        if (actorId == Guid.Empty)
+        {
+            return Unauthorized();
+        }
+
+        var result = await sender.Send(
+            new SetInClassParticipantHoldCommand(
+                actorId,
+                id,
+                studentId,
+                request.IsOnHold,
+                request.Reason,
+                ResolveClientIpAddress()),
+            cancellationToken);
+
+        if (!result.IsSuccess)
+        {
+            return MapShiftFailure(result.Error);
+        }
+
+        if (inClassHubContext is not null)
+        {
+            try
+            {
+                await inClassHubContext.Clients
+                    .Group(InClassShiftHub.StudentGroupName(id, studentId))
+                    .InClassParticipantHoldChanged(result.Value);
+                await inClassHubContext.Clients
+                    .Group(InClassShiftHub.StaffGroupName(id))
+                    .InClassParticipantHoldChanged(result.Value);
+            }
+            catch
+            {
+                // Không chặn phản hồi HTTP nếu kết nối SignalR MF-05 tạm thời gián đoạn
+            }
+        }
+
+        return Ok(result.Value);
+    }
+
+    /// <summary>
+    /// Giảng viên phụ trách lớp / Trưởng bộ môn lấy danh sách cảnh báo an ninh của ca kiểm tra trên lớp (MF-05 CT-7).
+    /// </summary>
+    [HttpGet("{id:guid}/security-alerts")]
+    [HttpGet("/api/v1/lecturer/in-class-shifts/{id:guid}/security-alerts")]
+    [Authorize(Roles = "lecturer,department_head")]
+    [ProducesResponseType(typeof(IReadOnlyList<InClassSecurityAlertDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetSecurityAlerts(
+        [FromRoute] Guid id,
+        CancellationToken cancellationToken)
+    {
+        var actorId = GetAuthenticatedUserId();
+        if (actorId == Guid.Empty)
+        {
+            return Unauthorized();
+        }
+
+        var result = await sender.Send(new GetInClassShiftSecurityAlertsQuery(actorId, id), cancellationToken);
+        if (!result.IsSuccess)
+        {
+            return MapShiftFailure(result.Error);
+        }
+
+        return Ok(result.Value);
+    }
+
+    /// <summary>
+    /// Sinh viên báo cáo sự kiện đổi tab / mất focus trong lúc làm bài ca kiểm tra trên lớp (chỉ cảnh báo cho GV, không tự khóa bài).
+    /// </summary>
+    [HttpPost("{id:guid}/security-events")]
+    [HttpPost("/api/v1/student/in-class-shifts/{id:guid}/security-events")]
+    [Authorize(Roles = "student")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ReportSecurityEvent(
+        [FromRoute] Guid id,
+        [FromBody] ReportInClassSecurityEventRequest? request,
+        CancellationToken cancellationToken)
+    {
+        var studentId = GetAuthenticatedUserId();
+        if (studentId == Guid.Empty)
+        {
+            return Unauthorized();
+        }
+
+        var effectiveRequest = request ?? new ReportInClassSecurityEventRequest();
+        var result = await sender.Send(
+            new ReportInClassSecurityEventCommand(
+                studentId,
+                id,
+                effectiveRequest.EventType,
+                effectiveRequest.FocusLossCount,
+                effectiveRequest.AwayDurationSeconds,
+                ResolveClientIpAddress()),
+            cancellationToken);
+
+        if (!result.IsSuccess)
+        {
+            return MapShiftFailure(result.Error);
+        }
+
+        if (result.Value.Alert is not null)
+        {
+            await BroadcastSecurityAlertAsync(id, result.Value.Alert);
+        }
+
+        return Ok(new
+        {
+            recorded = result.Value.Recorded,
+            alertTriggered = result.Value.AlertTriggered,
+            occurrenceCount = result.Value.OccurrenceCount
+        });
     }
 
     /// <summary>
@@ -685,6 +1037,8 @@ public class InClassShiftsController(
             return MapShiftFailure(result.Error);
         }
 
+        securityMonitor?.ClearShiftHolds(id);
+
         if (inClassHubContext is not null)
         {
             try
@@ -760,19 +1114,32 @@ public class InClassShiftsController(
             return Unauthorized();
         }
 
-        var command = new EnterInClassShiftCommand(studentId, id, request.OtpCode);
+        var deviceId = await ResolveClientDeviceIdAsync(request.DeviceId, cancellationToken, allowBodyFallback: false);
+        var command = new EnterInClassShiftCommand(
+            studentId,
+            id,
+            request.OtpCode,
+            deviceId,
+            ResolveClientIpAddress());
         var result = await sender.Send(command, cancellationToken);
+        await BroadcastPendingSecurityAlertsAsync(id);
 
         if (!result.IsSuccess)
         {
-            if (result.Error == InClassShiftErrors.InvalidOtp)
+            if (result.Error == InClassShiftErrors.InvalidOtp ||
+                string.Equals(
+                    ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(result.Error).ErrorCode,
+                    InClassShiftErrors.InvalidOtpCode,
+                    StringComparison.OrdinalIgnoreCase))
             {
-                return Unauthorized(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
+                var problem = Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Title = "Unauthorized",
                     Detail = ApiErrorMessageSanitizer.CleanDetail(result.Error),
                     Status = StatusCodes.Status401Unauthorized
-                }, result.Error));
+                }, result.Error);
+                problem.Extensions["errorCode"] = InClassShiftErrors.InvalidOtpCode;
+                return Unauthorized(problem);
             }
 
             return MapShiftFailure(result.Error);
@@ -801,7 +1168,11 @@ public class InClassShiftsController(
             return Unauthorized();
         }
 
-        var result = await sender.Send(new ResumeInClassShiftCommand(studentId, id), cancellationToken);
+        var deviceId = await ResolveClientDeviceIdAsync(explicitDeviceId: null, cancellationToken);
+        var result = await sender.Send(
+            new ResumeInClassShiftCommand(studentId, id, deviceId, ResolveClientIpAddress()),
+            cancellationToken);
+        await BroadcastPendingSecurityAlertsAsync(id);
         if (!result.IsSuccess)
         {
             return MapShiftFailure(result.Error);
@@ -839,9 +1210,19 @@ public class InClassShiftsController(
         return Ok(result.Value);
     }
 
-    /// <summary>
-    /// Sinh viên nộp bài làm transcript vấn đáp, đẩy vào hàng đợi chấm tự động.
-    /// </summary>
+    [HttpPut("/api/v1/student/in-class-shifts/{id:guid}/writing-drafts/{questionId:guid}")]
+    [Authorize(Roles = "student")]
+    public async Task<IActionResult> SaveWritingDraft(Guid id, Guid questionId,
+        [FromBody] WritingDraftRequest request, CancellationToken cancellationToken)
+    {
+        var studentId = GetAuthenticatedUserId();
+        if (studentId == Guid.Empty) return Unauthorized();
+        var result = await sender.Send(new SubmitInClassShiftAnswerCommand(
+            studentId, id, questionId, request.Text ?? string.Empty, InputModality: "TEXT", SaveWritingDraft: true), cancellationToken);
+        if (!result.IsSuccess) return MapShiftFailure(result.Error);
+        return NoContent();
+    }
+
     [HttpPost("{id}/submit-answer")]
     [HttpPost("/api/v1/student/in-class-shifts/{id}/submit-answer")]
     [Authorize(Roles = "student")]
@@ -871,7 +1252,10 @@ public class InClassShiftsController(
             effectiveTranscript,
             request.IsFollowUp ?? false,
             request.ParentSubmissionId,
-            request.FollowUpIndex ?? 0
+            request.FollowUpIndex ?? 0,
+            request.QuestionItemId,
+            request.InputModality,
+            request.ClozeAudio
         );
 
         var result = await sender.Send(command, cancellationToken);
@@ -927,6 +1311,7 @@ public class InClassShiftsController(
         [FromRoute] Guid id,
         [FromQuery] Guid? questionId = null,
         [FromQuery] int? followUpIndex = null,
+        [FromQuery] Guid? questionItemId = null,
         CancellationToken cancellationToken = default)
     {
         var studentId = GetAuthenticatedUserId();
@@ -935,7 +1320,7 @@ public class InClassShiftsController(
             return Unauthorized();
         }
 
-        var query = new GetStudentInClassSubmissionQuery(studentId, id, questionId, followUpIndex);
+        var query = new GetStudentInClassSubmissionQuery(studentId, id, questionId, followUpIndex, questionItemId);
         var result = await sender.Send(query, cancellationToken);
 
         if (!result.IsSuccess)
@@ -986,12 +1371,22 @@ public class InClassShiftsController(
 
         var orderedSubmissions = shiftDetailResult.Value.Submissions
             .OrderBy(s => assignedOrder.TryGetValue(s.QuestionId, out var qIdx) ? qIdx : int.MaxValue)
-            .ThenBy(s => s.SubmittedAt)
+            .ThenBy(s => s.QuestionItemOrderIndex ?? 0)
             .ThenBy(s => s.IsFollowUp ? 1 : 0)
             .ThenBy(s => s.FollowUpIndex)
+            .ThenBy(s => s.SubmittedAt)
             .ToList();
 
         return Ok(orderedSubmissions);
+    }
+    [Authorize(Roles = "student")]
+    [HttpPost("/api/v1/student/in-class-shifts/{id:guid}/parts/{number:int}/advance")]
+    public async Task<IActionResult> AdvancePart(Guid id, int number, CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(new OralExamination.Application.Features.AdvanceExamPart(
+            id, GetAuthenticatedUserId(), number, true), cancellationToken);
+        return result.IsSuccess ? Ok(new { remainingSeconds = result.Value })
+            : Problem(statusCode: 409, detail: result.Error);
     }
 }
 
@@ -1009,17 +1404,34 @@ public sealed record CreateInClassShiftRequest(
     bool? IsAutoPublishGrades = false,
     int? ExamDurationMinutes = 20,
     IReadOnlyList<string>? SelectedDifficulties = null,
-    IReadOnlyList<Guid>? SelectedCloIds = null
+    IReadOnlyList<Guid>? SelectedCloIds = null,
+    IReadOnlyList<ResultSectionInput>? Sections = null,
+    IReadOnlyList<InClassShiftTypeAllocationInput>? TypeAllocations = null, IReadOnlyList<ClassPart>? Blueprint = null
 );
 
-public sealed record EnterInClassShiftRequest(string OtpCode);
+public sealed record EnterInClassShiftRequest(string OtpCode, string? DeviceId = null);
+
+public sealed record ReportInClassSecurityEventRequest(
+    string EventType = "FOCUS_LOSS",
+    int FocusLossCount = 1,
+    int AwayDurationSeconds = 0
+);
+
+public sealed record SetInClassParticipantHoldRequest(
+    bool IsOnHold,
+    string? Reason = null
+);
 
 public sealed record UpdateInClassShiftRequest(
     string ShiftName, DateTime StartTime, DateTime EndTime, string? Description = null,
     string QuestionPoolMode = "ALL_COURSE_BANK", IReadOnlyList<Guid>? SelectedQuestionIds = null,
     int TotalQuestionsPerStudent = 1, bool HasFollowUp = false, int MaxFollowUpQuestions = 2,
     bool IsAutoPublishGrades = false, int ExamDurationMinutes = 20,
-    IReadOnlyList<string>? SelectedDifficulties = null, IReadOnlyList<Guid>? SelectedCloIds = null);
+    IReadOnlyList<string>? SelectedDifficulties = null, IReadOnlyList<Guid>? SelectedCloIds = null,
+    IReadOnlyList<ResultSectionInput>? Sections = null,
+    IReadOnlyList<InClassShiftTypeAllocationInput>? TypeAllocations = null, IReadOnlyList<ClassPart>? Blueprint = null);
+
+public sealed record WritingDraftRequest(string? Text);
 
 public sealed record SubmitInClassAnswerRequest(
     Guid QuestionId,
@@ -1027,7 +1439,10 @@ public sealed record SubmitInClassAnswerRequest(
     bool? IsFollowUp = false,
     Guid? ParentSubmissionId = null,
     int? FollowUpIndex = 0,
-    string? Transcript = null
+    string? Transcript = null,
+    Guid? QuestionItemId = null,
+    string? InputModality = null,
+    byte[]? ClozeAudio = null
 );
 
 public sealed record AdjustSubmissionScoreRequest(
@@ -1044,4 +1459,5 @@ public sealed record AdjustSubmissionScoreRequest(
         : !string.IsNullOrWhiteSpace(OverrideReason)
             ? OverrideReason
             : LecturerComment;
+
 }

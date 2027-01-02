@@ -94,20 +94,30 @@ public class ShiftMutationTests
         await using var context = Context();
         var (actor, shift) = await Seed(context);
         var sessionId = shift.SessionId;
-        var ticket = new StudentExamTicket { ShiftId = shift.Id, StudentId = Guid.NewGuid(), SeatNumber = 7, SessionSetId = Guid.NewGuid() };
+        var sessionSetId = Guid.NewGuid();
+        var ticket = new StudentExamTicket { ShiftId = shift.Id, StudentId = Guid.NewGuid(), SeatNumber = 7, SessionSetId = sessionSetId };
         context.StudentExamTickets.Add(ticket);
         await context.SaveChangesAsync();
         var command = Update(actor, shift);
+
+        // KT-15: Khi ca đã công bố đề (IsExamPublished == true), cấm chỉnh sửa/dời giờ
+        shift.IsExamPublished = true;
+        await context.SaveChangesAsync();
         var rejected = await new UpdateExamShiftCommandHandler(context).Handle(command, default);
-        rejected.Error.Should().Contain("đã cấp đề");
-        command = command with { StartTime = shift.StartTime, EndTime = shift.EndTime };
+        rejected.IsSuccess.Should().BeFalse();
+        rejected.Error.Should().Be(ShiftMutationErrors.Published);
+
+        // KT-15: Khi ca chưa mở đề (!IsExamPublished && !PublishedAt), cho phép dời giờ và giữ nguyên phân bổ vé nháp
+        shift.IsExamPublished = false;
+        await context.SaveChangesAsync();
         var result = await new UpdateExamShiftCommandHandler(context).Handle(command, default);
-        result.IsSuccess.Should().BeTrue();
+        result.IsSuccess.Should().BeTrue(result.Error);
         shift.ShiftName.Should().Be("Updated");
         shift.RoomLab.Should().Be("Room 2");
         shift.StartTime.Should().Be(command.StartTime);
         shift.SessionId.Should().Be(sessionId);
         ticket.SeatNumber.Should().Be(7);
+        ticket.SessionSetId.Should().Be(sessionSetId);
         (await context.StudentExamTickets.CountAsync()).Should().Be(1);
     }
 
@@ -268,7 +278,7 @@ public class ShiftMutationTests
     }
 
     [Fact]
-    public async Task Update_UnopenedPastStartShift_AllowsKeepingExistingStartTime_ButBlocksMovingToDifferentPastTime()
+    public async Task Update_UnopenedPastStartShift_BlocksEditsKeepingPastStart_AndAllowsReschedulingToFuture()
     {
         await using var context = Context();
         var (actor, shift) = await Seed(context);
@@ -281,7 +291,7 @@ public class ShiftMutationTests
 
         var handler = new UpdateExamShiftCommandHandler(context);
 
-        // Giữ nguyên giờ bắt đầu (kể cả khi HTML datetime-local cắt giây về :00) để sửa tên ca / sức chứa trên ca chưa mở -> được phép & giữ nguyên giây gốc
+        // Phòng chưa mở đề nhưng đã qua StartTime -> bị khóa sửa tên ca / sức chứa nếu vẫn giữ giờ bắt đầu ở quá khứ
         var keepTruncatedResult = await handler.Handle(
             new UpdateExamShiftCommand(
                 actor.Id,
@@ -295,10 +305,8 @@ public class ShiftMutationTests
                 shift.ExaminerUserId!.Value,
                 15),
             default);
-        keepTruncatedResult.IsSuccess.Should().BeTrue(keepTruncatedResult.Error);
-        shift.ShiftName.Should().Be("Ca 2 (Đã cập nhật)");
-        shift.MaxSeats.Should().Be(15);
-        shift.StartTime.Should().Be(pastStart);
+        keepTruncatedResult.IsSuccess.Should().BeFalse();
+        keepTruncatedResult.Error.Should().Contain("SHIFT_LOCKED_AFTER_START_OR_PUBLISH");
 
         // Chủ động đổi sang một giờ bắt đầu mới nằm trong quá khứ (khác phút) -> vẫn bị chặn
         var movePastResult = await handler.Handle(
@@ -315,8 +323,25 @@ public class ShiftMutationTests
                 15),
             default);
         movePastResult.IsSuccess.Should().BeFalse();
-        shift.ShiftName.Should().Be("Ca 2 (Đã cập nhật)");
-        shift.StartTime.Should().Be(pastStart);
+
+        // Dời StartTime sang khung giờ tương lai -> thành công và mở lại ca thi
+        var futureStart = DateTime.UtcNow.AddHours(2);
+        var rescheduleFutureResult = await handler.Handle(
+            new UpdateExamShiftCommand(
+                actor.Id,
+                UserRole.ExaminationOfficer,
+                shift.Id,
+                "Ca 2 (Dời Sang Tương Lai)",
+                "Phòng 102",
+                futureStart,
+                futureStart.AddMinutes(90),
+                shift.ProctorUserId!.Value,
+                shift.ExaminerUserId!.Value,
+                15),
+            default);
+        rescheduleFutureResult.IsSuccess.Should().BeTrue(rescheduleFutureResult.Error);
+        shift.ShiftName.Should().Be("Ca 2 (Dời Sang Tương Lai)");
+        shift.MaxSeats.Should().Be(15);
     }
 
     [Fact]
@@ -328,7 +353,7 @@ public class ShiftMutationTests
         var lecturer = new User { Email = "lec-del@test.local", FullName = "Lec", Role = UserRole.Lecturer, IsActive = true };
         var s1 = new User { Email = "sv1-del@test.local", FullName = "SV1", StudentCode = "SE990001", Role = UserRole.Student, IsActive = true };
         var s2 = new User { Email = "sv2-del@test.local", FullName = "SV2", StudentCode = "SE990002", Role = UserRole.Student, IsActive = true };
-        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Code = "ENT001", Name = "English 1", SemesterId = semester.Id, DepartmentHeadUserId = head.Id, IsActive = true };
         var structure = new ExamStructure { CourseId = course.Id, Name = "BP", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 60, IsActive = true };
         var session = new OfficialExamSession
@@ -500,7 +525,7 @@ public class ShiftMutationTests
         var examiner2 = new User { Email = "e2-del-se@test.local", FullName = "E2", Role = UserRole.Lecturer, IsActive = true };
 
         var course = new Course { Code = "SWD392", Name = "Architecture", IsActive = true };
-        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var structure = new ExamStructure { CourseId = course.Id, Name = "BP", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 60, IsActive = true };
         var session = new OfficialExamSession
         {

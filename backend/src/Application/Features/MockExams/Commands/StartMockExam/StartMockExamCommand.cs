@@ -11,5 +11,6 @@ namespace OralExamination.Application.Features.MockExams.Commands.StartMockExam;
 public record StartMockExamCommand(
     Guid CourseId,
     Guid StudentId,
-    bool HasFollowUp
+    bool HasFollowUp,
+    IReadOnlyList<ResultSectionInput>? Sections = null
 ) : IRequest<Result<StartMockExamResponse>>;

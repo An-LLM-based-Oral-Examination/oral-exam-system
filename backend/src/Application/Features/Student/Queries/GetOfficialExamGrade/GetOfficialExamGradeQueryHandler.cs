@@ -55,6 +55,7 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
                     .ThenInclude(ss => ss.CreatedByUser)
             .Include(t => t.LecturerAudit)
                 .ThenInclude(la => la!.Lecturer)
+            .Include(t => t.Submissions).ThenInclude(sub => sub.PronunciationAssessment)
             .Include(t => t.Submissions).ThenInclude(sub => sub.GradingJob)
             .Include(t => t.Submissions)
                 .ThenInclude(sub => sub.QuestionItem)
@@ -125,6 +126,14 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
                 questionMap,
                 treatEmptyAsZero: true);
 
+        static string[]? PronunciationHints(ExamQuestionSubmission? submission) =>
+            AuditEvidenceItemBuilder.BuildPronunciationAssessmentDto(submission?.PronunciationAssessment)?.Words
+                .Where(w => !string.IsNullOrWhiteSpace(w.Word) && (w.SuspectedMissingEnding ||
+                    w.ErrorType is "Mispronunciation" or "Omission"))
+                .Select(w => w.Word + " · " + (w.SuspectedMissingEnding ? "Có thể thiếu âm cuối" :
+                    w.ErrorType == "Omission" ? "Chưa nghe rõ từ này" : "Cần luyện lại phát âm"))
+                .Distinct().Take(10).ToArray();
+
         var subsByQuestionId = nonDraftSubmissions
             .GroupBy(s => s.ExamQuestionId)
             .ToDictionary(g => g.Key, g => g.OrderBy(s => s.FollowUpIndex).ThenBy(s => s.SubmittedAt).ToList());
@@ -145,10 +154,22 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
             var examQuestion = loadedQuestion ?? questionSubs?.Select(s => s.ExamQuestion).FirstOrDefault(q => q is not null);
             var resolvedQuestionType = slot?.QuestionType ?? examQuestion?.QuestionType ?? loadedQuestion?.QuestionType;
             var resolvedArchetypeCode = resolvedQuestionType?.ArchetypeCode;
+            var reviewConfig = KioskQuestionPresentation.ReviewConfig(examQuestion, slot, resolvedArchetypeCode);
             var resolvedGradingMode = slot?.GradingMode
                 ?? (resolvedArchetypeCode is not null
                     ? QuestionArchetype.GetDefaultGradingMode(resolvedArchetypeCode)
                     : null);
+
+            StudentRoleplayTurnDto[]? RoleplayTurns(IEnumerable<ExamQuestionSubmission> submissions)
+            {
+                if (resolvedArchetypeCode != QuestionArchetype.AiRoleplay) return null;
+                // Each follow-up can reference the previous turn rather than the initial answer.
+                return submissions.Where(s => s.IsFollowUp)
+                    .OrderBy(s => s.FollowUpIndex)
+                    .ThenBy(s => s.SubmittedAt)
+                    .Select(s => new StudentRoleplayTurnDto(s.FollowUpIndex, s.FollowUpPrompt, s.TranscriptWhisper))
+                    .ToArray();
+            }
 
             var resolvedItems = examQuestion?.Items is { Count: > 0 }
                 ? examQuestion.Items.OrderBy(i => i.OrderIndex).ThenBy(i => i.Id).ToList()
@@ -222,7 +243,7 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
                         examQuestion?.Content,
                         examQuestion?.ImageUrl,
                         examQuestion?.ImageDescription,
-                        primarySub?.TranscriptWhisper,
+                        resolvedArchetypeCode == QuestionArchetype.AiRoleplay ? itemMain?.TranscriptWhisper : primarySub?.TranscriptWhisper,
                         primarySub is not null ? ticket.LecturerAudit?.OverrideReason : null,
                         slot?.Section?.OrderIndex,
                         slot?.Section?.Title,
@@ -239,7 +260,7 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
                         item.InternalWeight,
                         primarySub?.WrittenAnswerText,
                         itemMain?.Id == Guid.Empty ? null : itemMain?.Id,
-                        itemEffectiveMaxPoints));
+                        itemEffectiveMaxPoints, reviewConfig, PronunciationHints(primarySub), RoleplayTurns(itemFollowUps)));
                 }
 
                 return;
@@ -284,7 +305,7 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
                     examQuestion?.Content,
                     examQuestion?.ImageUrl,
                     examQuestion?.ImageDescription,
-                    sub.TranscriptWhisper,
+                    resolvedArchetypeCode == QuestionArchetype.AiRoleplay ? main?.TranscriptWhisper : sub.TranscriptWhisper,
                     ticket.LecturerAudit?.OverrideReason,
                     slot?.Section?.OrderIndex,
                     slot?.Section?.Title,
@@ -303,7 +324,7 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
                     sub.QuestionItem?.InternalWeight,
                     sub.WrittenAnswerText,
                     main?.Id == Guid.Empty ? null : main?.Id,
-                    questionPoints.HasValue ? Math.Round(questionPoints.Value, 2, MidpointRounding.AwayFromZero) : null));
+                    questionPoints.HasValue ? Math.Round(questionPoints.Value, 2, MidpointRounding.AwayFromZero) : null, reviewConfig, PronunciationHints(sub), RoleplayTurns(followUps)));
                 return;
             }
 
@@ -337,7 +358,7 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
                 null,
                 null,
                 null,
-                questionPoints.HasValue ? Math.Round(questionPoints.Value, 2, MidpointRounding.AwayFromZero) : null));
+                questionPoints.HasValue ? Math.Round(questionPoints.Value, 2, MidpointRounding.AwayFromZero) : null, reviewConfig));
         }
 
         if (orderedExamSetQuestions.Count > 0)

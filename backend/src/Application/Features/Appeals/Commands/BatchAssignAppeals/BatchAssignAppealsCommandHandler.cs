@@ -83,7 +83,7 @@ public sealed class BatchAssignAppealsCommandHandler(
             return Result<BatchAssignAppealsResponseDto>.Failure("NOT_FOUND: Một số giảng viên được phân công không tồn tại trong hệ thống.");
         }
 
-        if (targetUsers.Values.Any(u => !u.IsActive || u.Role != UserRole.Lecturer))
+        if (targetUsers.Values.Any(u => !u.IsActive || u.Role is not (UserRole.Lecturer or UserRole.DepartmentHead)))
         {
             return Result<BatchAssignAppealsResponseDto>.Failure("UNPROCESSABLE: Một số người dùng được phân công không hoạt động hoặc không có vai trò giảng viên.");
         }
@@ -151,7 +151,7 @@ public sealed class BatchAssignAppealsCommandHandler(
             cancellationToken);
 
         var assignedDtos = new List<AppealResponseDto>();
-        var courseAccessCache = new Dictionary<(Guid CourseId, Guid? SemesterId, Guid LecturerId), bool>();
+        var reviewerAccessCache = new Dictionary<(Guid CourseId, Guid? SemesterId, Guid LecturerId, Guid? InitialExaminerId, Guid? InitialAuditorId), bool>();
         var validatedPairs = new List<(Domain.Entities.AppealRequest Appeal, Domain.Entities.User Lecturer)>(request.Assignments.Count);
 
         // Pass 1: Kiểm tra toàn bộ hợp lệ trước khi biến đổi bất kỳ thực thể nào (đảm bảo all-or-nothing sạch ChangeTracker).
@@ -185,14 +185,23 @@ public sealed class BatchAssignAppealsCommandHandler(
                     "UNPROCESSABLE: Giảng viên không được phân công giảng dạy môn học của đơn phúc khảo.");
             }
 
-            if (!courseAccessCache.TryGetValue((courseId, semesterId, lecturer.Id), out var canAccessCourse))
+            var initialExaminerId = appeal.Ticket?.Shift?.ExaminerUserId;
+            var initialAuditorId = appeal.Ticket?.LecturerAudit?.LecturerId;
+            var cacheKey = (courseId, semesterId, lecturer.Id, initialExaminerId, initialAuditorId);
+            if (!reviewerAccessCache.TryGetValue(cacheKey, out var canAssignReviewer))
             {
-                canAccessCourse = await OfficialExamAuthorization.CanLecturerAccessCourseAsync(
-                    _context, courseId, lecturer.Id, semesterId, cancellationToken);
-                courseAccessCache[(courseId, semesterId, lecturer.Id)] = canAccessCourse;
+                canAssignReviewer = await AppealWorkflowEffects.CanAssignAppealReviewerAsync(
+                    _context,
+                    lecturer,
+                    courseId,
+                    semesterId,
+                    initialExaminerId,
+                    initialAuditorId,
+                    cancellationToken);
+                reviewerAccessCache[cacheKey] = canAssignReviewer;
             }
 
-            if (!canAccessCourse)
+            if (!canAssignReviewer)
             {
                 return Result<BatchAssignAppealsResponseDto>.Failure(
                     "UNPROCESSABLE: Giảng viên không được phân công giảng dạy môn học của đơn phúc khảo trong học kỳ này.");

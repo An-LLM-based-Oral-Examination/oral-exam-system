@@ -184,10 +184,29 @@ describe('official result appeal controls', () => {
     ).toBeInTheDocument()
   })
 
-  it('renders weighted v3 scorecard sections, publishedBy fallback, room label normalization, and unanswered 0đ badge', () => {
+  it('shows expandable questions only within the selected section', () => {
+    const rows = [1, 1, 2].map((sectionOrderIndex, index) => ({
+      strengths: null, weaknesses: null, improvementSuggestions: null,
+      questionImageUrl: null, questionImageDescription: null, studentTranscript: null, lecturerOverrideReason: null,
+      questionId: 'q' + index,
+      questionTitle: 'Chủ đề ' + index,
+      questionContent: 'Nội dung ' + index,
+      score: 8, criteriaScores: [], sectionOrderIndex, slotOrder: index + 1,
+    }))
+    render(<OfficialExamScorecardView {...initial} focusAppeal={false}
+      grade={{ ...initial.grade, detailedScorecard: rows }} />)
+    expect(screen.queryByRole('tab', { name: 'Câu 1' })).toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: /Phần 2/ }))
+    expect(screen.queryByRole('tablist', { name: 'Các câu trong bài thi' })).not.toBeInTheDocument()
+    expect(screen.getByText(/Câu 3 · Chủ đề 2/)).toBeInTheDocument()
+    expect(screen.queryByText('Nội dung 0')).not.toBeInTheDocument()
+  })
+
+  it('opens only the first question by default in a single weighted section', () => {
     render(
       <OfficialExamScorecardView
         {...initial}
+        focusAppeal={false}
         ticket={{
           ...initial.ticket,
           roomLab: 'Phòng AL-R301',
@@ -250,12 +269,23 @@ describe('official result appeal controls', () => {
     expect(screen.queryByRole('tablist', { name: 'Các phần của bài thi' })).not.toBeInTheDocument()
     expect(screen.queryByText(/Phần 1:\s*Phần 1:/)).not.toBeInTheDocument()
     expect(screen.queryByText('Tổng điểm quy đổi theo trọng số đề thi')).not.toBeInTheDocument()
-    expect(screen.queryByRole('tab', { name: 'Câu 2' })).not.toBeInTheDocument()
-    expect(screen.queryByText('Bỏ trống · 0đ')).not.toBeInTheDocument()
-    const unansweredQuestion = screen.getByText(/Câu 2 ·/).closest('details')
-    const questions = unansweredQuestion?.parentElement
-    expect(questions?.querySelector('details')).toHaveAttribute('open')
-    expect(unansweredQuestion).not.toHaveAttribute('open')
+    expect(screen.queryByRole('tab', { name: 'Câu 1' })).toBeNull()
+    expect(screen.queryByRole('tab', { name: 'Câu 2' })).toBeNull()
+    const first = screen.getByText(/Câu 1 · SOLID Principles/).closest('details')
+    const criteria = screen.getByText('Tiêu chí chấm')
+    const panel = criteria.closest('details')
+    expect(panel).not.toHaveAttribute('open')
+    fireEvent.click(criteria)
+    expect(panel).toHaveAttribute('open')
+    expect(first).toHaveAttribute('open')
+    fireEvent.click(criteria)
+    expect(panel).not.toHaveAttribute('open')
+    const second = screen.getByText(/Câu 2 · Thiết kế hệ thống/)
+    expect(first).toHaveAttribute('open')
+    expect(second.closest('details')).not.toHaveAttribute('open')
+    fireEvent.click(second)
+    expect(second.closest('details')).toHaveAttribute('open')
+    expect(first).toHaveAttribute('open')
   })
 
   it('disables appeal textarea and scope selector when cannot appeal and displays multiple appeals', () => {
@@ -490,6 +520,11 @@ describe('official result appeal controls', () => {
       </MemoryRouter>,
     )
 
+    const tabs = await screen.findAllByRole('tab')
+    expect(tabs[0]).toHaveTextContent('Sắp tới')
+    expect(tabs[0]).toHaveAttribute('aria-selected', 'true')
+    expect(tabs.at(-1)).toHaveTextContent('Tất cả')
+    fireEvent.click(await screen.findByRole('tab', { name: /Đã có điểm/ }))
     await waitFor(() => expect(screen.getByText('Đã hủy đơn phúc khảo')).toBeInTheDocument())
     fireEvent.click(await screen.findByRole('button', { name: /Xem chi tiết/ }))
     const detailDialog = await screen.findByRole('dialog', { name: 'Chi tiết thi chính thức' })
@@ -682,6 +717,7 @@ describe('official result appeal controls', () => {
         </MemoryRouter>,
       )
 
+      fireEvent.click(await screen.findByRole('tab', { name: /Đã có điểm/ }))
       fireEvent.click(await screen.findByRole('button', { name: /Xem chi tiết/ }))
       const detailDialog = await screen.findByRole('dialog', { name: 'Chi tiết thi chính thức' })
       fireEvent.click(within(detailDialog).getByRole('button', { name: 'Phúc khảo câu khác' }))

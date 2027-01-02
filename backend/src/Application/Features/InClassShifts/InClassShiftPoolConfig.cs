@@ -8,14 +8,27 @@ namespace OralExamination.Application.Features.InClassShifts;
 public sealed record PoolCandidateQuestion(
     Guid Id,
     Guid? CloId,
-    string Difficulty
+    string Difficulty,
+    Guid? QuestionTypeId = null
 );
 
 public static class InClassShiftPoolConfig
 {
     public const string AllCourseBank = "ALL_COURSE_BANK";
     public const string SelectedClos = "SELECTED_CLOS";
+    public const string QuestionTypes = "QUESTION_TYPES";
     public const string SelectedPoolLegacy = "SELECTED_POOL";
+
+    public static readonly IReadOnlyList<string> CanonicalPoolModes =
+    [
+        AllCourseBank,
+        SelectedClos,
+        QuestionTypes
+    ];
+
+    public static bool IsCanonicalPoolMode(string? mode) =>
+        !string.IsNullOrWhiteSpace(mode)
+        && CanonicalPoolModes.Contains(mode.Trim().ToUpperInvariant(), StringComparer.OrdinalIgnoreCase);
 
     public static readonly IReadOnlyList<string> CanonicalDifficulties =
     [
@@ -303,6 +316,64 @@ public static class InClassShiftPoolConfig
             pickedIds.Add(next.Id);
             pickedOrdered.Add(next.Id);
             diffPickedCount[next.Difficulty] = diffPickedCount.GetValueOrDefault(next.Difficulty, 0) + 1;
+        }
+
+        return pickedOrdered;
+    }
+
+    public static List<Guid> AllocateQuestionsByType(
+        IReadOnlyList<PoolCandidateQuestion> candidates,
+        IReadOnlyList<(Guid QuestionTypeId, int QuestionCount)> orderedAllocations,
+        IReadOnlyDictionary<Guid, int> usageCounts)
+    {
+        if (orderedAllocations.Count == 0)
+        {
+            return new List<Guid>();
+        }
+
+        var targetTotal = orderedAllocations.Sum(a => a.QuestionCount);
+        if (targetTotal <= 0 || candidates.Count < targetTotal)
+        {
+            return new List<Guid>();
+        }
+
+        var pickedIds = new HashSet<Guid>();
+        var pickedOrdered = new List<Guid>(targetTotal);
+        var diffPickedCount = new Dictionary<string, int>(StringComparer.Ordinal)
+        {
+            ["easy"] = 0,
+            ["medium"] = 0,
+            ["hard"] = 0
+        };
+
+        foreach (var (questionTypeId, questionCount) in orderedAllocations)
+        {
+            if (questionTypeId == Guid.Empty || questionCount <= 0)
+            {
+                return new List<Guid>();
+            }
+
+            for (var i = 0; i < questionCount; i++)
+            {
+                var remaining = candidates
+                    .Where(q => q.QuestionTypeId == questionTypeId && !pickedIds.Contains(q.Id))
+                    .ToList();
+
+                if (remaining.Count == 0)
+                {
+                    return new List<Guid>();
+                }
+
+                var chosen = remaining
+                    .OrderBy(q => diffPickedCount.GetValueOrDefault(q.Difficulty, 0))
+                    .ThenBy(q => usageCounts.GetValueOrDefault(q.Id, 0))
+                    .ThenBy(_ => Random.Shared.Next())
+                    .First();
+
+                pickedIds.Add(chosen.Id);
+                pickedOrdered.Add(chosen.Id);
+                diffPickedCount[chosen.Difficulty] = diffPickedCount.GetValueOrDefault(chosen.Difficulty, 0) + 1;
+            }
         }
 
         return pickedOrdered;

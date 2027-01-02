@@ -272,9 +272,32 @@ public sealed partial class UploadTicketCheckInPhotoCommandHandler(
                 return "CONFLICT: SHIFT_CLOSED — Ca thi đã quá giờ kết thúc, không thể tải ảnh xác thực điểm danh.";
             }
 
-            if (!ExamShiftWindow.ContainsPreShiftCheckInWindow(ticket.Shift, nowUtc))
+            if (string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase))
             {
-                return "CONFLICT: SHIFT_NOT_OPEN — Ca thi chưa tới giờ mở điểm danh (từ 15 phút trước giờ bắt đầu), không thể tải ảnh xác thực điểm danh.";
+                if (ticket.Shift.StartTime != default)
+                {
+                    if (nowUtc < ExamShiftWindow.AttendanceOpensAtUtc(ticket.Shift))
+                    {
+                        return OfficialExamErrors.AttendanceWindowNotOpen;
+                    }
+
+                    if (nowUtc > ExamShiftWindow.AttendanceClosesAtUtc(ticket.Shift))
+                    {
+                        return OfficialExamErrors.AttendanceWindowClosed;
+                    }
+                }
+            }
+            else
+            {
+                if (ticket.Shift.StartTime != default && nowUtc < ExamShiftWindow.AttendanceOpensAtUtc(ticket.Shift))
+                {
+                    return OfficialExamErrors.AttendanceWindowNotOpen;
+                }
+
+                if (!ExamShiftWindow.ContainsPreShiftCheckInWindow(ticket.Shift, nowUtc))
+                {
+                    return "CONFLICT: SHIFT_NOT_OPEN — Ca thi chưa tới giờ mở điểm danh (từ 15 phút trước giờ bắt đầu), không thể tải ảnh xác thực điểm danh.";
+                }
             }
         }
 

@@ -105,14 +105,22 @@ public sealed class SubmitPracticeBatchCommandHandler : IRequestHandler<SubmitPr
             .Distinct()
             .ToList();
 
-        var validQuestionIds = requestedQuestionIds.Count > 0
-            ? (await _context.PracticeQuestions
+        var allRelevantQuestionIds = requestedQuestionIds
+            .Concat(session.SelectedQuestionIds.Where(id => id != Guid.Empty))
+            .Distinct()
+            .ToList();
+
+        var validQuestionsById = allRelevantQuestionIds.Count > 0
+            ? await _context.PracticeQuestions
                 .AsNoTracking()
-                .Where(q => q.CourseId == session.CourseId && q.IsActive && !q.IsDeleted && q.ApprovalStatus == ApprovalStatus.Approved && requestedQuestionIds.Contains(q.Id))
-                .Select(q => q.Id)
-                .ToListAsync(cancellationToken))
-                .ToHashSet()
-            : new HashSet<Guid>();
+                .Include(q => q.QuestionType)
+                .Include(q => q.Items)
+                .Include(q => q.Rubric)
+                    .ThenInclude(r => r.Criteria)
+                .AsSplitQuery()
+                .Where(q => q.CourseId == session.CourseId && q.IsActive && !q.IsDeleted && q.ApprovalStatus == ApprovalStatus.Approved && allRelevantQuestionIds.Contains(q.Id))
+                .ToDictionaryAsync(q => q.Id, cancellationToken)
+            : new Dictionary<Guid, PracticeQuestion>();
 
         foreach (var answerDto in request.Answers)
         {
@@ -126,29 +134,32 @@ public sealed class SubmitPracticeBatchCommandHandler : IRequestHandler<SubmitPr
                 return Result<List<GradingTask>>.Failure("VALIDATION: Câu hỏi nộp không nằm trong danh sách câu hỏi của phiên luyện tập này.");
             }
 
-            if (!validQuestionIds.Contains(answerDto.QuestionId))
+            if (!validQuestionsById.ContainsKey(answerDto.QuestionId))
             {
                 return Result<List<GradingTask>>.Failure("VALIDATION: Câu hỏi không tồn tại hoặc không thuộc môn học của phiên luyện tập này.");
             }
         }
 
-        // Khử trùng lặp theo QuestionId (lấy câu trả lời cuối cùng cho mỗi QuestionId trong batch)
+        // Khử trùng lặp theo (QuestionId, QuestionItemId) (lấy câu trả lời cuối cùng cho mỗi cặp trong batch)
         var deduplicatedAnswers = request.Answers
-            .GroupBy(a => a.QuestionId)
+            .GroupBy(a => (a.QuestionId, a.QuestionItemId))
             .Select(g => g.Last())
             .ToList();
 
-        var existingMainQuestionIds = (await _context.PracticeAnswers
+        var existingMainEntries = await _context.PracticeAnswers
             .AsNoTracking()
             .Where(a => a.SessionId == request.SessionId && !a.IsFollowUp)
-            .Select(a => a.QuestionId)
-            .ToListAsync(cancellationToken))
+            .Select(a => new { a.QuestionId, a.QuestionItemId })
+            .ToListAsync(cancellationToken);
+
+        var existingMainKeys = existingMainEntries
+            .Select(e => (e.QuestionId, e.QuestionItemId))
             .ToHashSet();
 
-        // P1-29: Xử lý lũy đẳng (idempotent) cho các câu hỏi đã được ghi nhận trong cùng phiên khi mạng retry batch,
+        // P1-29: Xử lý lũy đẳng (idempotent) cho các câu hỏi/câu con đã được ghi nhận trong cùng phiên khi mạng retry batch,
         // giữ nguyên bài đã lưu và không enqueue chấm đúp thay vì làm hỏng toàn bộ batch bằng 409 CONFLICT.
         deduplicatedAnswers = deduplicatedAnswers
-            .Where(a => !existingMainQuestionIds.Contains(a.QuestionId))
+            .Where(a => !existingMainKeys.Contains((a.QuestionId, a.QuestionItemId)))
             .ToList();
 
         var courseExamInputMode = await _context.Courses
@@ -157,45 +168,84 @@ public sealed class SubmitPracticeBatchCommandHandler : IRequestHandler<SubmitPr
             .Select(c => (string?)c.ExamInputMode)
             .FirstOrDefaultAsync(cancellationToken) ?? session.Course?.ExamInputMode;
 
-        if (CourseLearningPolicyHelper.IsVoiceOnly(courseExamInputMode))
+        var combinedByQuestion = existingMainKeys
+            .Concat(deduplicatedAnswers.Select(a => (a.QuestionId, a.QuestionItemId)))
+            .GroupBy(k => k.QuestionId);
+        foreach (var qGroup in combinedByQuestion)
         {
-            foreach (var answerDto in deduplicatedAnswers)
+            var hasWhole = qGroup.Any(k => !k.QuestionItemId.HasValue);
+            var hasPerItem = qGroup.Any(k => k.QuestionItemId.HasValue);
+            if (hasWhole && hasPerItem)
             {
-                if (!string.IsNullOrWhiteSpace(answerDto.AnswerText) &&
-                    !TranscriptHelper.IsVerifiedServerTranscript(answerDto.AnswerText, request.StudentId))
-                {
-                    return Result<List<GradingTask>>.Failure(
-                        "VOICE_ONLY_MODE: Môn học này cấu hình chỉ thu giọng nói (VoiceOnly), không cho phép nhập hoặc chỉnh sửa văn bản thủ công.");
-                }
+                return Result<List<GradingTask>>.Failure(
+                    "CONFLICT: MIXED_SUBMISSION_GRANULARITY: Không thể nộp trộn cả bài và từng ý con cho cùng một câu hỏi trong cùng một phiên.");
             }
+        }
+
+        var resolvedModalities = new Dictionary<(Guid QuestionId, Guid? QuestionItemId), string>();
+        foreach (var answerDto in deduplicatedAnswers)
+        {
+            var questionEntity = validQuestionsById[answerDto.QuestionId];
+            var (resolvedModality, modalityError) = PracticeQuestionDtoHelper.ResolveAndValidateSubmissionModalityAndItem(
+                questionEntity,
+                answerDto.QuestionItemId,
+                answerDto.InputModality,
+                answerDto.AnswerText,
+                request.StudentId,
+                courseExamInputMode,
+                allowEmptySkippedText: true,
+                allowClozePerItem: true);
+
+            if (modalityError is not null)
+            {
+                return Result<List<GradingTask>>.Failure(modalityError);
+            }
+
+            resolvedModalities[(answerDto.QuestionId, answerDto.QuestionItemId)] = resolvedModality;
         }
 
         if (session.SelectedQuestionIds.Count > 0)
         {
-            var submittedIds = deduplicatedAnswers.Select(a => a.QuestionId).ToHashSet();
+            var submittedKeys = deduplicatedAnswers
+                .Select(a => (a.QuestionId, a.QuestionItemId))
+                .ToHashSet();
+
             foreach (var selectedQId in session.SelectedQuestionIds)
             {
-                if (!submittedIds.Contains(selectedQId) && !existingMainQuestionIds.Contains(selectedQId))
+                validQuestionsById.TryGetValue(selectedQId, out var selectedQ);
+                var selectedArchetype = selectedQ?.QuestionType?.ArchetypeCode;
+                if (selectedQ is not null &&
+                    string.Equals(selectedArchetype, QuestionArchetype.StimulusMultiOral, StringComparison.OrdinalIgnoreCase) &&
+                    selectedQ.Items is { Count: > 0 })
                 {
-                    deduplicatedAnswers.Add(new BatchAnswerDto(selectedQId, string.Empty, false, null));
+                    foreach (var item in selectedQ.Items.OrderBy(i => i.OrderIndex))
+                    {
+                        var itemKey = (selectedQId, (Guid?)item.Id);
+                        if (!submittedKeys.Contains(itemKey) && !existingMainKeys.Contains(itemKey))
+                        {
+                            deduplicatedAnswers.Add(new BatchAnswerDto(selectedQId, string.Empty, false, null, item.Id, "VOICE"));
+                            resolvedModalities[itemKey] = "VOICE";
+                            submittedKeys.Add(itemKey);
+                        }
+                    }
+                }
+                else
+                {
+                    var anySubmittedForQ = submittedKeys.Any(k => k.QuestionId == selectedQId);
+                    var anyExistingForQ = existingMainKeys.Any(k => k.QuestionId == selectedQId);
+                    if (!anySubmittedForQ && !anyExistingForQ)
+                    {
+                        var padModality = string.Equals(selectedArchetype, QuestionArchetype.TextWriting, StringComparison.OrdinalIgnoreCase)
+                            ? "TEXT"
+                            : "VOICE";
+                        deduplicatedAnswers.Add(new BatchAnswerDto(selectedQId, string.Empty, false, null, null, padModality));
+                        resolvedModalities[(selectedQId, null)] = padModality;
+                    }
                 }
             }
         }
 
-        var skippedQuestionIds = deduplicatedAnswers
-            .Where(a => string.IsNullOrWhiteSpace(a.AnswerText))
-            .Select(a => a.QuestionId)
-            .Distinct()
-            .ToList();
-
-        var skippedQuestionsWithRubrics = skippedQuestionIds.Count > 0
-            ? await _context.PracticeQuestions
-                .AsNoTracking()
-                .Include(q => q.Rubric)
-                    .ThenInclude(r => r.Criteria)
-                .Where(q => skippedQuestionIds.Contains(q.Id))
-                .ToDictionaryAsync(q => q.Id, cancellationToken)
-            : new Dictionary<Guid, PracticeQuestion>();
+        var skippedQuestionsWithRubrics = validQuestionsById;
 
         // 2. Prepare Entities for Bulk Insert
         var answers = new List<PracticeAnswer>();
@@ -208,14 +258,19 @@ public sealed class SubmitPracticeBatchCommandHandler : IRequestHandler<SubmitPr
             var isSkipped = string.IsNullOrWhiteSpace(answerDto.AnswerText);
             var selectedIdx = session.SelectedQuestionIds.IndexOf(answerDto.QuestionId);
             var orderIndex = selectedIdx >= 0 ? selectedIdx + 1 : i + 1;
+            var modality = resolvedModalities.TryGetValue((answerDto.QuestionId, answerDto.QuestionItemId), out var resolvedMod)
+                ? resolvedMod
+                : "VOICE";
 
             var answer = new PracticeAnswer
             {
                 SessionId = request.SessionId,
                 QuestionId = answerDto.QuestionId,
+                QuestionItemId = answerDto.QuestionItemId,
                 StudentId = request.StudentId,
                 OrderIndex = orderIndex,
                 AnswerText = isSkipped ? string.Empty : answerDto.AnswerText.Trim(),
+                InputModality = modality,
                 IsFollowUp = false,
                 ParentAnswerId = null,
                 Status = isSkipped ? "graded" : "pending",
@@ -267,7 +322,9 @@ public sealed class SubmitPracticeBatchCommandHandler : IRequestHandler<SubmitPr
                     IsFollowUp = false,
                     ParentAnswerId = null,
                     IsFullSession = true,
-                    ConnectionId = string.Empty
+                    ConnectionId = string.Empty,
+                    QuestionItemId = answer.QuestionItemId,
+                    InputModality = answer.InputModality
                 };
 
                 pendingQueuePairs.Add((task, answer));
@@ -280,7 +337,7 @@ public sealed class SubmitPracticeBatchCommandHandler : IRequestHandler<SubmitPr
         session.LastActivityAt = DateTime.UtcNow;
         if (pendingQueuePairs.Count == 0)
         {
-            if (existingMainQuestionIds.Count == 0)
+            if (existingMainKeys.Count == 0)
             {
                 session.TotalScore = 0.0m;
             }
@@ -288,6 +345,7 @@ public sealed class SubmitPracticeBatchCommandHandler : IRequestHandler<SubmitPr
             {
                 var existingAnswers = await _context.PracticeAnswers
                     .AsNoTracking()
+                    .Include(a => a.QuestionItem)
                     .Include(a => a.AiEvaluations)
                         .ThenInclude(e => e.Details)
                             .ThenInclude(d => d.Criterion)
@@ -310,7 +368,7 @@ public sealed class SubmitPracticeBatchCommandHandler : IRequestHandler<SubmitPr
                     var allAnswers = new List<PracticeAnswer>(existingAnswers.Count + answers.Count);
                     allAnswers.AddRange(existingAnswers);
                     allAnswers.AddRange(answers);
-                    session.TotalScore = PracticeSessionTimeoutHelper.ComputeSessionTotalScore(session, allAnswers);
+                    session.TotalScore = PracticeSessionTimeoutHelper.ComputeSessionTotalScore(session, allAnswers, validQuestionsById);
                 }
             }
         }

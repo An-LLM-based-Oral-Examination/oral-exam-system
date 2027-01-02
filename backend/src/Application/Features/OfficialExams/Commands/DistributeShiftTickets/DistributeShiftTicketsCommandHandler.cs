@@ -77,11 +77,24 @@ public sealed class DistributeShiftTicketsCommandHandler(
                     "CONFLICT: Ca thi đã mở đề hoặc đang diễn ra, không thể chạy phát đề lại.");
             }
 
-            if (shift.Session is not null
-                && (string.Equals(shift.Session.Status, "concluded", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(shift.Session.Status, "cancelled", StringComparison.OrdinalIgnoreCase)))
+            if (shift.Session is not null)
             {
-                return Result<DistributeShiftTicketsResponse>.Failure("CONFLICT: Không thể phát đề cho kỳ thi đã kết thúc hoặc bị hủy.");
+                if (string.Equals(shift.Session.Status, "concluded", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(shift.Session.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+                {
+                    return Result<DistributeShiftTicketsResponse>.Failure(
+                        "CONFLICT: SESSION_CONCLUDED_OR_CANCELLED: Không thể phát đề cho kỳ thi đã kết thúc hoặc bị hủy.");
+                }
+
+                var semesterOpenError = await OfficialExamSchedulingHelper.ValidateSemesterOpenForSetupAsync(
+                    context,
+                    shift.Session.SemesterId,
+                    shift.Session.CourseId,
+                    ct);
+                if (semesterOpenError is not null)
+                {
+                    return Result<DistributeShiftTicketsResponse>.Failure(semesterOpenError);
+                }
             }
 
             if (shift.EndTime != default && OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime) <= DateTime.UtcNow)

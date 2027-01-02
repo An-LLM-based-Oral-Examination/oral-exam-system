@@ -107,6 +107,7 @@ export type PracticeAnswerStatus = 'pending' | 'grading' | 'graded' | 'failed'
 export type ExamInputMode = 'VoiceOnly' | 'VoiceWithTranscriptEdit'
 
 export interface PracticeSessionConfig {
+  academicProgramCode?: string | null
   courseId: string
   courseName: string
   courseCode: string
@@ -118,6 +119,7 @@ export interface PracticeSessionConfig {
 }
 
 export interface CourseDto {
+  academicProgramCode?: string | null
   id: string
   code: string
   name: string
@@ -131,6 +133,7 @@ export interface CourseDto {
 }
 
 export interface CourseConfigurationDto {
+  academicProgramCode?: string | null
   courseId: string
   courseCode: string
   courseName: string
@@ -153,7 +156,22 @@ export type UpdateCourseConfigurationRequest = Pick<CourseConfigurationDto,
   clearMaxLivePracticePerDay?: boolean
 }
 
-export interface PracticeQuestion {
+export interface PracticeQuestionMetadata {
+  questionTypeId?: string | null
+  questionTypeCode?: string | null
+  questionTypeName?: string | null
+  archetypeCode?: string | null
+  audioPreviewUrl?: string | null
+  authoringConfigJson?: string | null
+  items?: { id: string; orderIndex: number; promptText: string; internalWeight: number }[]
+}
+
+export interface PracticeQuestion extends PracticeQuestionMetadata {
+  parentQuestionId?: string
+  /** Ngữ liệu gốc, nội dung và vị trí ý con khi câu nhiều ý được tách thành từng bước trả lời. */
+  stimulusContent?: string
+  itemPrompt?: string
+  itemPosition?: { number: number; total: number }
   questionId: string
   content: string
   imageUrl?: string | null
@@ -164,7 +182,7 @@ export interface PracticeQuestion {
   rubricCriteria: string[]
 }
 
-export interface NextPracticeQuestion {
+export interface NextPracticeQuestion extends PracticeQuestionMetadata {
   id: string
   content: string
   imageUrl?: string | null
@@ -183,6 +201,7 @@ export interface NextPracticeQuestionResponse {
 }
 
 export interface StartPracticeSessionRequest {
+  questionTypeIds?: string[]
   courseId: string
   difficulty?: PracticeDifficultyOption | null
   questionCount?: number | null
@@ -199,7 +218,12 @@ export interface StartPracticeSessionResponse {
   questions: PracticeQuestion[]
 }
 
-export interface SubmitPracticeAnswerRequest {
+export interface PracticeAnswerMetadata {
+  questionItemId?: string | null
+  inputModality?: 'VOICE' | 'TEXT' | null
+}
+
+export interface SubmitPracticeAnswerRequest extends PracticeAnswerMetadata {
   questionId: string
   studentId: string
   answerText: string
@@ -211,7 +235,7 @@ export interface SubmitPracticeAnswerResponse {
   answerId: string
 }
 
-export interface BatchPracticeAnswer {
+export interface BatchPracticeAnswer extends PracticeAnswerMetadata {
   questionId: string
   answerText: string
   isFollowUp: boolean
@@ -235,7 +259,7 @@ export interface PracticeEvaluationDetail {
   comment: string | null
 }
 
-export interface PracticeAnswerDetail {
+export interface PracticeAnswerDetail extends PracticeAnswerMetadata {
   answerId: string
   questionId: string
   answerText: string
@@ -254,6 +278,7 @@ export interface PracticeAnswerDetail {
 }
 
 export interface PracticeSessionDetail {
+  academicProgramCode?: string | null
   sessionId: string
   courseId: string
   courseCode: string

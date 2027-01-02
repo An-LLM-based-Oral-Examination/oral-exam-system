@@ -1,17 +1,10 @@
+import { ErrorState } from '@/components/common/ErrorState'
+import { ReviewContext } from '@/components/question/ReviewContext'
+import { ExamPrompt } from '@/components/question/ExamPrompt'
 import { drawerButtons } from '@/design/drawerButtons'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import {
-  FileAudio2,
-  FileText,
-  LoaderCircle,
-  MessageSquareQuote,
-  Play,
-  RefreshCw,
-  ShieldCheck,
-  Sparkles,
-  X,
-} from 'lucide-react'
+import { FileAudio2, FileText, LoaderCircle, MessageSquareQuote, Play, ShieldCheck, Sparkles, X } from 'lucide-react'
 import { appealsService } from '@/services/appeals.service'
 import type {
   AuditEvidenceItem,
@@ -90,7 +83,7 @@ function filterFollowUpsForSubmission(
 
 function formatSubmissionTabLabel(sub: AuditMainSubmissionItem, fallbackIndex = 0): string {
   const base = `Câu ${sub.orderIndex || fallbackIndex + 1}`
-  return sub.questionItemOrderIndex != null ? `${base} · Ý ${sub.questionItemOrderIndex}` : base
+  return sub.questionItemOrderIndex != null ? `${base} · ${sub.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' ? 'Từ' : 'Ý'} ${sub.questionItemOrderIndex}` : base
 }
 
 function getEvidenceItemKey(sub: AuditMainSubmissionItem): string {
@@ -268,7 +261,7 @@ export function AppealRegradeEvidenceDrawer({
   const appealedItemLabel =
     appealedOrderIndex != null
       ? appealedSub?.questionItemOrderIndex != null
-        ? `Câu ${appealedOrderIndex} · Ý ${appealedSub.questionItemOrderIndex}`
+        ? `Câu ${appealedOrderIndex} · ${appealedSub.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' ? 'Từ' : 'Ý'} ${appealedSub.questionItemOrderIndex}`
         : `Câu ${appealedOrderIndex}`
       : null
 
@@ -469,19 +462,7 @@ export function AppealRegradeEvidenceDrawer({
               <span>Đang tải bản ghi âm, nội dung chuyển giọng nói và nhận xét AI…</span>
             </div>
           ) : error ? (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-4 py-3 text-xs font-semibold text-[#a43d4b]"
-            >
-              <span>{error}</span>
-              <button
-                type="button"
-                onClick={() => void loadEvidence()}
-                className={drawerButtons.secondary}
-              >
-                <RefreshCw className="size-3.5" /> Thử lại
-              </button>
-            </div>
+            <ErrorState title={error} onRetry={() => void loadEvidence()} />
           ) : evidence ? (
             <>
               <div className="grid gap-3 sm:grid-cols-3">
@@ -703,9 +684,9 @@ export function AppealRegradeEvidenceDrawer({
                     {activeQuestionTitle ? `: ${activeQuestionTitle}` : ''}
                   </p>
                   {activeQuestionContent ? (
-                    <p className="mt-1.5 whitespace-pre-wrap leading-relaxed">
-                      {activeQuestionContent}
-                    </p>
+                    <div className="mt-1.5 whitespace-pre-wrap leading-relaxed">
+                      <ExamPrompt type={activeSub?.archetypeCode} config={activeSub?.reviewConfigJson} text={activeQuestionContent} />
+                    </div>
                   ) : null}
                   {activeQuestionImageUrl ? (
                     <QuestionImage
@@ -718,7 +699,7 @@ export function AppealRegradeEvidenceDrawer({
                     <div className="mt-3 space-y-2 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] p-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <strong className="text-[#0F2854]">
-                          Câu hỏi con #{activeSub.questionItemOrderIndex ?? 1}
+                          {activeSub.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' ? 'Từ' : 'Câu hỏi con #'} {activeSub.questionItemOrderIndex ?? 1}
                         </strong>
                         {typeof activeSub.questionItemWeight === 'number' ? (
                           <span className={ds.infoChip}>
@@ -757,6 +738,7 @@ export function AppealRegradeEvidenceDrawer({
               ) : null}
 
               <div className="grid gap-3 sm:grid-cols-2">
+                <ReviewContext key={activeSub?.submissionId} row={activeSub} />
                 {activeIsTextWriting ? (
                   <section className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-4 text-xs text-[#1E3A5F]">
                     <div className="flex flex-wrap items-center justify-between gap-2">

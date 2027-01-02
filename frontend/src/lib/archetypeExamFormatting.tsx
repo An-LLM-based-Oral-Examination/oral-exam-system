@@ -3,8 +3,16 @@ import { normalizeQuestionArchetype } from '@/lib/mf04V4Archetypes'
 import { renderTtsFormattedPrompt } from '@/lib/ttsPromptFormat'
 import type { QuestionArchetype } from '@/types/mf04V3.types'
 
+export function hasNumberedBlank(text?: string | null) {
+  return /\[[1-9]\d?:[A-Za-z'-]*_+\]/.test(text ?? '')
+}
+
+export function hasClozeBlank(text?: string | null) {
+  return Boolean(text?.match(CLOZE_BLANK_PATTERN))
+}
+
 const CLOZE_BLANK_PATTERN =
-  /(\(\d+\)\s*[A-Za-zÀ-ỹ]*(?:\s*_)+[A-Za-zÀ-ỹ]*|[A-Za-zÀ-ỹ]+(?:\s*_){2,}[A-Za-zÀ-ỹ]*|_(?:\s*_){2,})/g
+  /(\[[1-9]\d?:[A-Za-z'-]*_+\]|\(\d+\)\s*[A-Za-zÀ-ỹ]*(?:\s*_)+[A-Za-zÀ-ỹ]*|[A-Za-zÀ-ỹ]+(?:\s*_){2,}[A-Za-zÀ-ỹ]*|_(?:\s*_){2,})/g
 
 const CUE_CARD_LABEL_PATTERN =
   /^([A-Za-zÀ-ỹ][A-Za-zÀ-ỹ0-9\s/()&-]{1,36}):\s+(.+)$/
@@ -39,7 +47,7 @@ export function renderClozeFormattedContent(content?: string | null): ReactNode 
         data-cloze-blank="true"
         className="mx-0.5 inline-flex items-baseline rounded-md border border-[#d6b36a] bg-[#fff8e6] px-1.5 py-0.5 font-mono text-[13px] font-bold tracking-wider text-[#7a4b06]"
       >
-        {matchedText.trim()}
+        {matchedText.trim().replace(/^\[(\d+):([^\]]+)\]$/, '($1) $2')}
       </span>,
     )
     lastIndex = start + matchedText.length

@@ -1,7 +1,6 @@
-using System.Linq;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.EntityFrameworkCore;
 using OralExamination.Domain.Entities;
 
 namespace OralExamination.Application.Features.OfficialExams;
@@ -18,6 +17,7 @@ public static class ExamShiftWindow
     public const string Completed = "completed";
     public const string Cancelled = "cancelled";
     public static readonly TimeSpan PreShiftCheckInLeadTime = TimeSpan.FromMinutes(15);
+    public static readonly TimeSpan AttendanceCloseGrace = TimeSpan.FromMinutes(10);
     public static readonly TimeSpan SubmissionGracePeriod = TimeSpan.FromMinutes(2);
 
     public static bool IsOpenStatus(string? status)
@@ -30,6 +30,38 @@ public static class ExamShiftWindow
     {
         return string.Equals(shift.Status, InProgress, StringComparison.OrdinalIgnoreCase)
             && shift.IsExamPublished;
+    }
+
+    /// <summary>
+    /// Mốc mở cửa sổ điểm danh cố định: 15 phút trước StartTime.
+    /// </summary>
+    public static DateTime AttendanceOpensAtUtc(RealExamSessionShift shift)
+    {
+        var startUtc = AsUtc(shift.StartTime);
+        return startUtc <= DateTime.SpecifyKind(DateTime.MinValue, DateTimeKind.Utc) + PreShiftCheckInLeadTime
+            ? DateTime.SpecifyKind(DateTime.MinValue, DateTimeKind.Utc)
+            : startUtc - PreShiftCheckInLeadTime;
+    }
+
+    /// <summary>
+    /// Mốc đóng cửa sổ điểm danh cố định (khóa 2 chiều): 10 phút sau StartTime.
+    /// </summary>
+    public static DateTime AttendanceClosesAtUtc(RealExamSessionShift shift) =>
+        AsUtc(shift.StartTime) + AttendanceCloseGrace;
+
+    /// <summary>
+    /// Kiểm tra thời điểm gọi có nằm trong cửa sổ điểm danh [StartTime - 15p, StartTime + 10p] (inclusive 2 đầu)
+    /// và ca thi còn trạng thái mở hay không.
+    /// </summary>
+    public static bool IsWithinAttendanceWindow(RealExamSessionShift shift, DateTime atUtc)
+    {
+        if (!IsOpenStatus(shift.Status))
+        {
+            return false;
+        }
+
+        var at = AsUtc(atUtc);
+        return at >= AttendanceOpensAtUtc(shift) && at <= AttendanceClosesAtUtc(shift);
     }
 
     /// <summary>
@@ -71,9 +103,11 @@ public static class ExamShiftWindow
         return at >= start && at < end;
     }
 
-    public static DateTime EndFor(StudentExamTicket ticket, RealExamSessionShift? shift = null) =>
-        ticket.CompensatedSeconds > 0 && ticket.ExamDeadlineUtc is DateTime deadline && deadline > (shift ?? ticket.Shift).EndTime
-            ? deadline : (shift ?? ticket.Shift).EndTime;
+    public static DateTime EndFor(StudentExamTicket ticket, RealExamSessionShift? shift = null)
+    {
+        var resolvedShift = shift ?? ticket.Shift;
+        return resolvedShift.EndTime == default ? default : AsUtc(resolvedShift.EndTime);
+    }
 
     public static bool CanReconnect(StudentExamTicket ticket, DateTime atUtc) =>
         ticket.ResumeState is "HOLD" or "RESUME_READY" or "BLOCKED" or "SYNC_ONLY" or "SEALED_SYNC" ||
@@ -82,47 +116,18 @@ public static class ExamShiftWindow
 
     public static DateTime MaxEndForShift(RealExamSessionShift shift, IEnumerable<StudentExamTicket> tickets)
     {
-        var maxEnd = AsUtc(shift.EndTime);
-        foreach (var ticket in tickets)
-        {
-            if (ticket.CompensatedSeconds <= 0 || !ticket.ExamDeadlineUtc.HasValue)
-            {
-                continue;
-            }
-
-            var ticketEnd = AsUtc(EndFor(ticket, shift));
-            if (ticketEnd > maxEnd)
-            {
-                maxEnd = ticketEnd;
-            }
-        }
-
-        return maxEnd;
+        _ = tickets;
+        return AsUtc(shift.EndTime);
     }
 
-    public static async Task<DateTime> MaxEndForShiftAsync(
+    public static Task<DateTime> MaxEndForShiftAsync(
         OralExamination.Application.Common.Interfaces.IApplicationDbContext context,
         RealExamSessionShift shift,
         CancellationToken ct)
     {
-        var compensatedDeadlines = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.ToListAsync(
-            context.StudentExamTickets
-                .AsNoTracking()
-                .Where(t => t.ShiftId == shift.Id && t.CompensatedSeconds > 0 && t.ExamDeadlineUtc != null)
-                .Select(t => t.ExamDeadlineUtc!.Value),
-            ct);
-
-        var maxEnd = AsUtc(shift.EndTime);
-        foreach (var deadline in compensatedDeadlines)
-        {
-            var utcDeadline = AsUtc(deadline);
-            if (utcDeadline > maxEnd)
-            {
-                maxEnd = utcDeadline;
-            }
-        }
-
-        return maxEnd;
+        _ = context;
+        _ = ct;
+        return Task.FromResult(AsUtc(shift.EndTime));
     }
 
     public static bool ContainsWithSubmissionGrace(RealExamSessionShift shift, DateTime atUtc, DateTime? effectiveEnd = null)

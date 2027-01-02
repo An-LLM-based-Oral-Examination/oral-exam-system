@@ -46,6 +46,8 @@ public sealed class GetStudentPracticeHistoryQueryHandler : IRequestHandler<GetS
             .AsNoTracking()
             .Include(s => s.Course)
             .Include(s => s.Answers)
+                .ThenInclude(a => a.QuestionItem)
+            .Include(s => s.Answers)
                 .ThenInclude(a => a.AiEvaluations)
                     .ThenInclude(e => e.Details)
                         .ThenInclude(d => d.Criterion)
@@ -54,6 +56,21 @@ public sealed class GetStudentPracticeHistoryQueryHandler : IRequestHandler<GetS
             .OrderByDescending(s => s.StartedAt)
             .ThenByDescending(s => s.Id)
             .ToListAsync(cancellationToken);
+
+        var allQuestionIds = sessions
+            .SelectMany(s => (s.SelectedQuestionIds ?? []).Concat((s.Answers ?? []).Select(a => a.QuestionId)))
+            .Where(id => id != Guid.Empty)
+            .Distinct()
+            .ToList();
+        var questionsById = allQuestionIds.Count > 0
+            ? await _context.PracticeQuestions
+                .AsNoTracking()
+                .Include(q => q.QuestionType)
+                .Include(q => q.Items)
+                .AsSplitQuery()
+                .Where(q => allQuestionIds.Contains(q.Id))
+                .ToDictionaryAsync(q => q.Id, cancellationToken)
+            : null;
 
         var result = sessions.Select(s =>
         {
@@ -68,7 +85,7 @@ public sealed class GetStudentPracticeHistoryQueryHandler : IRequestHandler<GetS
                 .Distinct()
                 .Count();
 
-            var avgScore = PracticeSessionTimeoutHelper.ResolveSessionTotalScore(s, answers);
+            var avgScore = PracticeSessionTimeoutHelper.ResolveSessionTotalScore(s, answers, questionsById);
 
             var isLiveVoice = string.Equals(s.PracticeMode, LivePracticeConfigHelper.PracticeModeLiveVoice, StringComparison.OrdinalIgnoreCase);
 

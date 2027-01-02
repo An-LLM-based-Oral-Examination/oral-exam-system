@@ -15,6 +15,8 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
     const lecturer = makeUser('Instructor')
     const proctor = makeUser('Proctor')
 
+    // Keep the browser, shift and preparation deadline inside the shared FA26 semester.
+    await page.clock.setFixedTime(new Date('2026-10-15T03:00:00Z'))
     await authSession.seedSession('ExaminationOfficer')
     await apiMocks.mockJson('GET', '/api/v1/official-exams/sessions', 200, [
       {
@@ -26,7 +28,7 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
         examAttemptType: 'FE',
         examStructureId: E2E_IDS.examStructure,
         title: 'PRN231 · Fall 2026 · FE',
-        examDate: '2099-11-20',
+        examDate: '2026-11-20',
         hasFollowUp: false,
         maxFollowUpQuestions: 2,
         examInputMode: 'VoiceWithTranscriptEdit',
@@ -40,8 +42,8 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
         sessionId,
         shiftName: 'Ca 1 · P101',
         roomLab: 'P101',
-        startTime: '2099-11-20T01:00:00.000Z',
-        endTime: '2099-11-20T03:00:00.000Z',
+        startTime: '2026-11-20T01:00:00.000Z',
+        endTime: '2026-11-20T03:00:00.000Z',
         maxSeats: 24,
         assignedTicketsCount: 0,
         status: 'scheduled',
@@ -147,7 +149,7 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
         id: makeUuid('0f04', 99),
         sessionId,
         requiredSetCount: 4,
-        deadline: '2099-11-18T10:00:00.000Z',
+        deadline: '2026-11-18T10:00:00.000Z',
       },
     )
 
@@ -155,7 +157,9 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
     await expect(page.getByText(/PRN231 · Fall 2026 · FE/)).toBeVisible()
 
     await page.getByRole('tab', { name: /Yêu cầu & Nhận đề/ }).click()
-    await page.getByRole('button', { name: /Yêu cầu chuẩn bị đề/ }).click()
+    const requestPreparation = page.getByRole('button', { name: /Yêu cầu chuẩn bị đề/ })
+    await expect(requestPreparation).toBeEnabled()
+    await requestPreparation.click()
     const prepDialog = page.getByRole('dialog')
     await expect(prepDialog).toBeVisible()
 
@@ -163,7 +167,7 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
     await expect(setCountInput).toHaveValue('24')
 
     await setCountInput.fill('4')
-    await prepDialog.getByLabel(/Hạn bàn giao bộ đề/).fill('2099-11-18T17:00')
+    await prepDialog.getByLabel(/Hạn bàn giao bộ đề/).fill('2026-11-18T17:00')
     await prepDialog.getByLabel(/Ghi chú cho Trưởng Bộ môn/).fill('Chuẩn bị 4 bộ đề thi FE.')
     await prepDialog.getByRole('button', { name: /Gửi yêu cầu cho Trưởng BM/ }).click()
 
@@ -286,8 +290,11 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
     })
 
     await page.goto('/proctor', { waitUntil: 'domcontentloaded' })
-    await expect(page.getByRole('heading', { name: 'Ca coi thi của tôi' })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Mở menu điều hướng' })).toHaveCount(0)
+    await expect(page.getByRole('main').getByRole('heading', { name: 'Lịch phân công' })).toBeVisible()
+    await page.getByRole('button', { name: 'Mở menu điều hướng' }).click()
+    await expect(page.getByRole('navigation', { name: 'Các phân hệ portal' })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Giám sát phòng thi', exact: true })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Đóng menu', exact: true }).click()
     await page.getByRole('link', { name: /Vào phòng thi.*PRN231/ }).click()
 
     const seat = page.getByRole('button', { name: /#01/ }).filter({ hasText: 'SE180001' })
@@ -358,6 +365,45 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
         isExamPublished: true,
       },
     ])
+    await apiMocks.mockJson(
+      'GET',
+      `/api/v1/official-exams/shifts/${shiftId}/overview`,
+      200,
+      {
+        shiftId,
+        sessionId,
+        shiftName: 'Ca 1 · PRN231 FE',
+        roomLab: 'LAB-301',
+        startTime: '2026-11-20T08:00:00.000Z',
+        endTime: '2026-11-20T09:30:00.000Z',
+        status: 'completed',
+        proctorUserId: E2E_IDS.users.Proctor,
+        examinerUserId: E2E_IDS.users.Instructor,
+        gradingFinalizedAt: null,
+        isGradesPublished: false,
+        gradesPublishedAt: null,
+        summary: {
+          totalTickets: 1,
+          scheduledCount: 0,
+          inProgressCount: 0,
+          submittedCount: 0,
+          aiGradedCount: 1,
+          auditedCount: 0,
+          violationLockedCount: 0,
+          finalizedCount: 0,
+          publishedCount: 0,
+          absentCount: 0,
+          suspendedCount: 0,
+          canReassignStaff: false,
+          canMarkAbsent: false,
+          canFinalizeGrading: false,
+          canPublishGrades: false,
+          pending05AReconciliationCount: 0,
+        },
+        students: [],
+        recentAuditLogs: [],
+      },
+    )
     await apiMocks.mockJson(
       'GET',
       `/api/v1/official-exams/shifts/${shiftId}/audit-evidence`,

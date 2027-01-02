@@ -23,10 +23,12 @@ export function ApproveIncidentsDialog({
   const [error, setError] = useState('')
   const [result, setResult] = useState<BatchResult[]>()
   const current = new Map(rows.map((row) => [row.id, row]))
-  const eligible = selected.filter((row) => row.batchEligible && current.get(row.id)?.batchEligible)
-  const excluded = selected.filter(
-    (row) => !row.batchEligible || !current.get(row.id)?.batchEligible,
-  )
+  const canApprove = (row: IncidentRow) => {
+    const latest = current.get(row.id)
+    return row.batchEligible && !row.pendingDisciplineId && latest?.batchEligible && !latest.pendingDisciplineId
+  }
+  const eligible = selected.filter(canApprove)
+  const excluded = selected.filter((row) => !canApprove(row))
   const rooms = new Map<string, IncidentRow[]>()
   for (const row of selected) {
     const list = rooms.get(row.shiftId) ?? []
@@ -109,10 +111,10 @@ export function ApproveIncidentsDialog({
             <div className="rounded-xl bg-sky-50 p-3 font-semibold">
               {rooms.size} phòng · {selected.length} đã chọn · {eligible.length} đủ điều kiện
             </div>
-            <div className="max-h-52 space-y-2 overflow-y-auto">
+            <div className="exam-scroll max-h-52 divide-y divide-slate-200 overflow-y-auto rounded-xl border border-slate-200">
               {Array.from(rooms, ([id, group]) => (
-                <details key={id} className="rounded-lg border border-slate-200 p-2">
-                  <summary className="cursor-pointer font-semibold">
+                <details key={id} className="bg-white px-3 open:bg-slate-50 open:pb-2">
+                  <summary className="cursor-pointer py-2 font-semibold">
                     {group[0].courseCode} · {group[0].roomLab} · {group.length} yêu cầu
                   </summary>
                   {group.map((r) => (

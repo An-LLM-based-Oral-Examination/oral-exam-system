@@ -35,7 +35,6 @@ public static class ExamReuseRules
             .AsNoTracking()
             .Where(x => x.ExamSet.CourseId == courseId
                 && x.ExamSet.IsActive
-                && !x.ExamSet.IsSampleSet
                 && (x.ExamSet.Status == ExamSetStatus.SubmittedForReview
                     || x.ExamSet.Status == ExamSetStatus.Official
                     || (draftOwnerId != null
@@ -54,15 +53,26 @@ public static class ExamReuseRules
     }
 
     /// <summary>
-    /// Đếm số lần dùng câu hỏi trong tập bộ đề gắn với 1 kỳ thi cụ thể (qua official_exam_session_sets & assignments của kỳ).
+    /// Đếm số lần dùng câu hỏi trong riêng 1 đợt thi (sessionId).
     /// </summary>
-    public static async Task<Dictionary<Guid, int>> Counts(
+    public static async Task<Dictionary<Guid, int>> SessionOnlyCountsAsync(
         IApplicationDbContext db,
         Guid sessionId,
         CancellationToken ct,
         Guid? draftOwnerId = null,
         Guid? excludeDraftId = null)
     {
+        var sessionStatus = await db.OfficialExamSessions
+            .AsNoTracking()
+            .Where(s => s.Id == sessionId)
+            .Select(s => s.Status)
+            .FirstOrDefaultAsync(ct);
+
+        if (sessionStatus is null || string.Equals(sessionStatus, "cancelled", StringComparison.OrdinalIgnoreCase))
+        {
+            return [];
+        }
+
         var handedOverSetIds = await db.OfficialExamSessionSets
             .AsNoTracking()
             .Where(ss => ss.SessionId == sessionId && ss.RevokedAt == null)
@@ -78,12 +88,12 @@ public static class ExamReuseRules
         var rows = await db.ExamSetQuestions
             .AsNoTracking()
             .Where(x => x.ExamSet.IsActive
-                && !x.ExamSet.IsSampleSet
-                && (handedOverSetIds.Contains(x.ExamSetId)
-                    || (x.ExamSet.AssignmentId.HasValue && sessionAssignmentIds.Contains(x.ExamSet.AssignmentId.Value)))
-                && (x.ExamSet.Status == ExamSetStatus.SubmittedForReview
-                    || x.ExamSet.Status == ExamSetStatus.Official
+                && (((handedOverSetIds.Contains(x.ExamSetId)
+                        || (x.ExamSet.AssignmentId.HasValue && sessionAssignmentIds.Contains(x.ExamSet.AssignmentId.Value)))
+                     && (x.ExamSet.Status == ExamSetStatus.SubmittedForReview || x.ExamSet.Status == ExamSetStatus.Official))
                     || (draftOwnerId != null
+                        && x.ExamSet.AssignmentId.HasValue
+                        && sessionAssignmentIds.Contains(x.ExamSet.AssignmentId.Value)
                         && x.ExamSet.Status == ExamSetStatus.Draft
                         && x.ExamSet.CreatedBy == draftOwnerId
                         && (excludeDraftId == null || x.ExamSetId != excludeDraftId))))
@@ -96,6 +106,43 @@ public static class ExamReuseRules
             .ToListAsync(ct);
 
         return rows.GroupBy(x => x.Source).ToDictionary(x => x.Key, x => x.Count());
+    }
+
+    // FE and RE cannot share a source, regardless of handover order or remaining quota.
+    internal static async Task<HashSet<Guid>> OppositeAttemptSourcesAsync(
+        IApplicationDbContext db, OfficialExamSession session, CancellationToken ct)
+    {
+        var opposite = session.ExamAttemptType == OfficialExamAttemptType.RetakeExam
+            ? OfficialExamAttemptType.FinalExam : OfficialExamAttemptType.RetakeExam;
+        var handedSets = db.OfficialExamSessionSets.AsNoTracking()
+            .Where(ss => ss.CourseId == session.CourseId && ss.SemesterId == session.SemesterId
+                && ss.RevokedAt == null && ss.Session.Status.ToLower() != "cancelled"
+                && ss.Session.ExamAttemptType == opposite)
+            .Select(ss => ss.ExamSetId);
+        var sources = await db.ExamSetQuestions.AsNoTracking()
+            .Where(q => handedSets.Contains(q.ExamSetId))
+            .Select(q => q.SourceQuestionId ?? q.ExamQuestion.OriginQuestionId ?? q.ExamQuestionId)
+            .Distinct().ToListAsync(ct);
+        return sources.ToHashSet();
+    }
+
+    internal static string AttemptConflict(OfficialExamSession session) =>
+        session.ExamAttemptType == OfficialExamAttemptType.RetakeExam
+            ? "Câu hỏi đã được bàn giao cho FE cùng môn trong học kỳ này, không thể dùng cho RE."
+            : "Câu hỏi đã được bàn giao cho RE cùng môn trong học kỳ này, không thể dùng cho FE.";
+
+    internal static async Task<string?> ValidateAttemptAsync(
+        IApplicationDbContext db, OfficialExamSession session, IEnumerable<ExamSet> papers, CancellationToken ct)
+    {
+        var blocked = await OppositeAttemptSourcesAsync(db, session, ct);
+        foreach (var paper in papers)
+        {
+            var conflict = paper.ExamSetQuestions.FirstOrDefault(q =>
+                blocked.Contains(q.SourceQuestionId ?? q.ExamQuestion?.OriginQuestionId ?? q.ExamQuestionId));
+            if (conflict is not null)
+                return $"CONFLICT: FE_RE_QUESTION_CONFLICT: Đề {paper.SetCode}, câu {conflict.OrderIndex}. {AttemptConflict(session)}";
+        }
+        return null;
     }
 
     /// <summary>
@@ -127,7 +174,6 @@ public static class ExamReuseRules
                     esq.ExamSet.StructureId == paper.StructureId
                     && esq.ExamSetId != paper.Id
                     && esq.ExamSet.IsActive
-                    && !esq.ExamSet.IsSampleSet
                     && esq.ExamSet.Status == ExamSetStatus.SubmittedForReview
                     && esq.ExamSet.CreatedBy.HasValue
                     && paper.CreatedBy.HasValue
@@ -170,13 +216,18 @@ public static class ExamReuseRules
             var session = await db.OfficialExamSessions
                 .AsNoTracking()
                 .FirstOrDefaultAsync(s => s.Id == group.Key, ct);
-            if (session is null || !session.RequiredSetCount.HasValue)
+            if (session is null
+                || string.Equals(session.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
-            var counts = await Counts(db, session.Id, ct);
-            var limit = Limit(session.RequiredSetCount.Value, session.ReusePercent);
+            var conflict = await ValidateAttemptAsync(db, session, group, ct);
+            if (conflict is not null) return conflict;
+            if (!session.RequiredSetCount.HasValue) continue;
+
+            var sessionCounts = await SessionOnlyCountsAsync(db, session.Id, ct);
+            var sessionLimit = Limit(session.RequiredSetCount.Value, session.ReusePercent);
             var additions = group
                 .SelectMany(p => p.ExamSetQuestions.Select(q => new
                 {
@@ -190,9 +241,10 @@ public static class ExamReuseRules
 
             foreach (var addition in additions)
             {
-                if (counts.GetValueOrDefault(addition.Key) + addition.Count() > limit)
+                var sessionUsed = sessionCounts.GetValueOrDefault(addition.Key);
+                if (sessionUsed + addition.Count() > sessionLimit)
                 {
-                    return $"CONFLICT: REUSE_PERCENT_EXCEEDED: Câu '{addition.First().Title}' có trong các bộ đề đang gửi: {string.Join(", ", addition.Select(x => x.SetCode).OrderBy(x => x, StringComparer.Ordinal))}. Đã dùng {counts.GetValueOrDefault(addition.Key)}/{limit} đề; gửi thêm {addition.Count()} đề sẽ vượt giới hạn.";
+                    return $"CONFLICT: REUSE_PERCENT_EXCEEDED: Câu '{addition.First().Title}' có trong các bộ đề đang gửi: {string.Join(", ", addition.Select(x => x.SetCode).OrderBy(x => x, StringComparer.Ordinal))}. Đã dùng {sessionUsed}/{sessionLimit} đề trong đợt thi; gửi thêm {addition.Count()} đề sẽ vượt giới hạn.";
                 }
             }
         }
@@ -200,58 +252,35 @@ public static class ExamReuseRules
         return null;
     }
 
-    /// <summary>
-    /// Tầng 2 (Bàn giao từ Ngân hàng vào Kỳ thi): Kiểm tra ngưỡng ReusePercent trên toàn tập N bộ đề bàn giao của kỳ thi.
-    /// </summary>
     public static async Task<string?> ValidateHandOverReuseAsync(
         IApplicationDbContext db,
         OfficialExamSession session,
         IReadOnlyCollection<Guid> candidateExamSetIds,
         CancellationToken ct)
     {
-        var existingActiveSetIds = await db.OfficialExamSessionSets
-            .AsNoTracking()
+        var setIds = await db.OfficialExamSessionSets.AsNoTracking()
             .Where(ss => ss.SessionId == session.Id && ss.RevokedAt == null)
-            .Select(ss => ss.ExamSetId)
-            .ToListAsync(ct);
-
-        var combinedSetIds = existingActiveSetIds
-            .Concat(candidateExamSetIds)
-            .Distinct()
-            .ToList();
-        if (combinedSetIds.Count <= 1)
-        {
-            return null;
-        }
-
-        var denominator = Math.Max(session.RequiredSetCount ?? combinedSetIds.Count, combinedSetIds.Count);
-        var limit = Limit(denominator, session.ReusePercent);
-
-        var rows = await db.ExamSetQuestions
-            .AsNoTracking()
-            .Where(x => combinedSetIds.Contains(x.ExamSetId))
-            .Select(x => new
+            .Select(ss => ss.ExamSetId).ToListAsync(ct);
+        var combinedIds = setIds.Concat(candidateExamSetIds).Distinct().ToList();
+        var rows = await db.ExamSetQuestions.AsNoTracking()
+            .Where(q => combinedIds.Contains(q.ExamSetId))
+            .Select(q => new
             {
-                Source = x.SourceQuestionId ?? x.ExamQuestion.OriginQuestionId ?? x.ExamQuestionId,
-                x.ExamSetId,
-                x.ExamSet.SetCode,
-                x.ExamQuestion.Title
-            })
-            .ToListAsync(ct);
+                Source = q.SourceQuestionId ?? q.ExamQuestion.OriginQuestionId ?? q.ExamQuestionId,
+                q.ExamSetId, q.ExamSet.SetCode, q.OrderIndex, q.ExamQuestion.Title
+            }).ToListAsync(ct);
 
-        var violations = rows
-            .DistinctBy(x => (x.Source, x.ExamSetId))
-            .GroupBy(x => x.Source)
-            .Where(g => g.Count() > limit)
-            .ToList();
+        var blocked = await OppositeAttemptSourcesAsync(db, session, ct);
+        var conflict = rows.FirstOrDefault(q => candidateExamSetIds.Contains(q.ExamSetId) && blocked.Contains(q.Source));
+        if (conflict is not null)
+            return $"UNPROCESSABLE: FE_RE_QUESTION_CONFLICT: Đề {conflict.SetCode}, câu {conflict.OrderIndex}. {AttemptConflict(session)}";
 
-        if (violations.Count == 0)
-        {
-            return null;
-        }
+        var limit = Limit(session.RequiredSetCount ?? combinedIds.Count, session.ReusePercent);
+        var violation = rows.DistinctBy(q => (q.Source, q.ExamSetId))
+            .GroupBy(q => q.Source).FirstOrDefault(g => g.Count() > limit);
+        if (violation is null) return null;
 
-        var first = violations[0];
-        var setCodes = string.Join(", ", first.Select(x => x.SetCode).Distinct().OrderBy(c => c, StringComparer.Ordinal));
-        return $"UNPROCESSABLE: REUSE_PERCENT_EXCEEDED: Câu '{first.First().Title}' xuất hiện ở {first.Count()}/{limit} bộ đề bàn giao ({setCodes}), vượt quá tỷ lệ trùng lặp cho phép {session.ReusePercent}% của kỳ thi.";
+        var codes = string.Join(", ", violation.Select(q => q.SetCode).OrderBy(c => c, StringComparer.Ordinal));
+        return $"UNPROCESSABLE: REUSE_PERCENT_EXCEEDED: Câu '{violation.First().Title}' xuất hiện trong {violation.Count()} bộ đề ({codes}), vượt giới hạn {limit} bộ đề của đợt thi.";
     }
 }

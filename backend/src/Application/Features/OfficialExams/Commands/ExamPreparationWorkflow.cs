@@ -56,8 +56,21 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
         }
 
         return command.Action == PreparationAction.HandOver
-            ? await db.ExecuteCourseSemesterHandoverLockAsync(sessionMeta.CourseId, sessionMeta.SemesterId, token => Execute(command, token), ct)
-            : await db.ExecuteCourseBlueprintLockAsync(sessionMeta.CourseId, token => Execute(command, token), ct);
+            ? await db.ExecuteCourseSemesterHandoverLockAsync(
+                sessionMeta.CourseId,
+                sessionMeta.SemesterId,
+                handoverCt => db.ExecuteOfficialSessionAllocationAsync(
+                    command.Id,
+                    allocCt => Execute(command, allocCt),
+                    handoverCt),
+                ct)
+            : await db.ExecuteCourseBlueprintLockAsync(
+                sessionMeta.CourseId,
+                blueprintCt => db.ExecuteOfficialSessionAllocationAsync(
+                    command.Id,
+                    allocCt => Execute(command, allocCt),
+                    blueprintCt),
+                ct);
     }
 
     private async Task<Result<object>> Execute(ExamPreparationCommand c, CancellationToken ct)
@@ -73,8 +86,24 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
                 .ThenInclude(course => course.AcademicProgram)
             .FirstOrDefaultAsync(x => x.Id == c.Id, ct);
         if (session is null) return Fail("NOT_FOUND: Không tìm thấy kỳ thi.");
-        if (session.Status != "scheduled") return Fail("CONFLICT: Kỳ thi đã qua giai đoạn chuẩn bị đề.");
+        if (string.Equals(session.Status, "concluded", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(session.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+            return Fail("CONFLICT: SESSION_CONCLUDED_OR_CANCELLED: Kỳ thi đã kết thúc hoặc đã hủy, không thể thay đổi dữ liệu chuẩn bị đề.");
+        var allowsSupplementalInProgress = c.Action is PreparationAction.UpdateRequest
+            or PreparationAction.Assign
+            or PreparationAction.AssignBatch
+            or PreparationAction.HandOver;
+        if (!string.Equals(session.Status, "scheduled", StringComparison.OrdinalIgnoreCase)
+            && !(allowsSupplementalInProgress && string.Equals(session.Status, "in_progress", StringComparison.OrdinalIgnoreCase)))
+            return Fail("CONFLICT: Kỳ thi đã qua giai đoạn chuẩn bị đề.");
         if (!session.Course.IsActive) return Fail(OfficialExamErrors.CourseNotFound);
+        var semesterOpenError = await OfficialExamSchedulingHelper.ValidateSemesterOpenForSetupAsync(
+            db,
+            session.SemesterId,
+            session.CourseId,
+            ct);
+        if (semesterOpenError is not null)
+            return Fail(semesterOpenError);
         if (role == UserRole.DepartmentHead && !await OfficialExamAuthorization.OwnsAcademicCourseAsync(db, session.CourseId, c.ActorId, ct))
             return Fail(OfficialExamErrors.Forbidden);
 
@@ -84,17 +113,20 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
             var updating = c.Action == PreparationAction.UpdateRequest;
             if (b is null || b.RequiredSetCount < 1)
                 return Fail("VALIDATION: Phải yêu cầu ít nhất một bộ đề.");
+            var activeDeliveredSetCount = 0;
             if (updating)
             {
                 if (!session.PreparationRequestedAt.HasValue || !session.RequiredSetCount.HasValue || !session.PreparationDeadline.HasValue)
                     return Fail("CONFLICT: Kỳ thi chưa có yêu cầu chuẩn bị đề.");
-                if (session.HandedOverAt.HasValue || await db.OfficialExamSessionSets.AnyAsync(x => x.SessionId == session.Id && x.RevokedAt == null, ct))
-                    return Fail("CONFLICT: Không thể thay đổi số đề khi đang có bộ đề bàn giao. Hãy thu hồi bộ đề bàn giao trước khi điều chỉnh số lượng.");
+                activeDeliveredSetCount = await db.OfficialExamSessionSets.AsNoTracking()
+                    .CountAsync(x => x.SessionId == session.Id && x.RevokedAt == null, ct);
+                if (activeDeliveredSetCount > 0 && b.RequiredSetCount < activeDeliveredSetCount)
+                    return Fail($"CONFLICT: Không thể giảm số bộ đề yêu cầu xuống thấp hơn số bộ đề đang bàn giao ({activeDeliveredSetCount}).");
                 if (session.RequiredSetCount > b.RequiredSetCount)
                 {
-                    var usages = await ExamReuseRules.Counts(db, session.Id, ct);
-                    var limit = ExamReuseRules.Limit(b.RequiredSetCount, session.ReusePercent);
-                    if (usages.Values.Any(v => v > limit))
+                    var sessionUsages = await ExamReuseRules.SessionOnlyCountsAsync(db, session.Id, ct);
+                    var sessionLimit = ExamReuseRules.Limit(b.RequiredSetCount, session.ReusePercent);
+                    if (sessionUsages.Values.Any(v => v > sessionLimit))
                         return Fail("CONFLICT: Giảm số đề sẽ làm vượt giới hạn tái sử dụng câu hỏi hiện tại. Vui lòng lưu trữ hoặc xóa bớt các bộ đề nháp thừa trước khi hạ số lượng.");
                 }
             }
@@ -107,7 +139,8 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
             }
 
             var rooms = await ExamPaperRules.ActiveRooms(db, [session.Id]).ToListAsync(ct);
-            if (rooms.Any(r => r.IsExamPublished))
+            var isSupplementalIncrease = updating && b.RequiredSetCount >= activeDeliveredSetCount;
+            if (!isSupplementalIncrease && rooms.Any(r => r.IsExamPublished))
                 return Fail("CONFLICT: Kỳ thi đã công bố đề.");
             var candidateCount = await db.OfficialExamCandidates.AsNoTracking()
                 .CountAsync(x => x.SessionId == session.Id, ct);
@@ -161,6 +194,28 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
                 });
             }
             session.RequiredSetCount = b.RequiredSetCount;
+            if (updating && b.RequiredSetCount > activeDeliveredSetCount)
+            {
+                session.HandedOverAt = null;
+                session.HandedOverBy = null;
+            }
+            else if (updating
+                && activeDeliveredSetCount > 0
+                && b.RequiredSetCount <= activeDeliveredSetCount
+                && !session.HandedOverAt.HasValue)
+            {
+                var latestActiveHandover = await db.OfficialExamSessionSets
+                    .AsNoTracking()
+                    .Where(x => x.SessionId == session.Id && x.RevokedAt == null)
+                    .OrderByDescending(x => x.HandedOverAt)
+                    .Select(x => new { x.HandedOverAt, x.HandedOverBy })
+                    .FirstOrDefaultAsync(ct);
+                if (latestActiveHandover is not null)
+                {
+                    session.HandedOverAt = latestActiveHandover.HandedOverAt;
+                    session.HandedOverBy = latestActiveHandover.HandedOverBy;
+                }
+            }
 
             var departmentHeadId = AcademicCourseOwnership.EffectiveDepartmentHead(session.Course);
             if (changed && departmentHeadId.HasValue && departmentHeadId.Value != c.ActorId &&
@@ -190,7 +245,7 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
                 SessionId = session.Id,
                 RequiredSetCount = session.RequiredSetCount.Value,
                 session.ExamDistributionMode,
-                MinimumRequiredSetCount = requiredMinimum,
+                MinimumRequiredSetCount = Math.Max(requiredMinimum, activeDeliveredSetCount),
                 MaximumRequiredSetCount = maxAllowed,
                 SuggestedRequiredSetCount = demand.Suggested,
                 IsSetCountEstimate = demand.IsEstimate,
@@ -207,9 +262,10 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
         if (c.Action == PreparationAction.UpdateReuse)
         {
             if (c.ReusePercent is null or < 10 or > 50) return Fail("VALIDATION: Tỷ lệ tái sử dụng phải từ 10% đến 50%.");
-            var usages = await ExamReuseRules.Counts(db, session.Id, ct);
-            var limit = ExamReuseRules.Limit(requiredSetCount, c.ReusePercent.Value);
-            if (usages.Values.Any(v => v > limit)) return Fail("CONFLICT: Tỷ lệ mới thấp hơn số lượt câu đã được sử dụng trong kỳ thi.");
+            var sessionUsages = await ExamReuseRules.SessionOnlyCountsAsync(db, session.Id, ct);
+            var sessionLimit = ExamReuseRules.Limit(requiredSetCount, c.ReusePercent.Value);
+            if (sessionUsages.Values.Any(v => v > sessionLimit))
+                return Fail("CONFLICT: Tỷ lệ mới thấp hơn số lượt câu đã được sử dụng trong kỳ thi.");
             db.AuditLogs.Add(new AuditLog
             {
                 UserId = c.ActorId,
@@ -221,7 +277,7 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
             });
             session.ReusePercent = c.ReusePercent.Value;
             await db.SaveChangesAsync(ct);
-            return Result<object>.Success(new { session.ReusePercent, MaxUses = limit, RequiredSetCount = requiredSetCount });
+            return Result<object>.Success(new { session.ReusePercent, MaxUses = sessionLimit, RequiredSetCount = requiredSetCount });
         }
 
         if (c.Action == PreparationAction.Configure)
@@ -237,14 +293,15 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
                 return Fail("VALIDATION: Nhập cấu trúc hợp lệ (1-20 câu, 5-180 phút), tổng phân bổ độ khó bằng số câu và chọn ít nhất một CLO.");
             if (await db.CourseClos.AsNoTracking().CountAsync(x => b.CloIds.Contains(x.Id) && x.CourseId == session.CourseId && x.IsActive, ct) != b.CloIds.Count)
                 return Fail("VALIDATION: CLO phải đang hoạt động và thuộc môn của kỳ thi.");
-            var usages = await ExamReuseRules.Counts(db, session.Id, ct);
-            if (usages.Values.Any(v => v > ExamReuseRules.Limit(requiredSetCount, b.ReusePercent)))
+            var sessionUsages = await ExamReuseRules.SessionOnlyCountsAsync(db, session.Id, ct);
+            var sessionLimit = ExamReuseRules.Limit(requiredSetCount, b.ReusePercent);
+            if (sessionUsages.Values.Any(v => v > sessionLimit))
                 return Fail("CONFLICT: Tỷ lệ mới thấp hơn số lượt câu đã được sử dụng trong kỳ thi.");
 
             if (await db.OfficialExamSessionSets.AsNoTracking()
                 .AnyAsync(ss => ss.SessionId == session.Id && ss.RevokedAt == null, ct))
             {
-                return Fail("CONFLICT: SESSION_HAS_HANDED_OVER_SETS: Kỳ thi đã có bộ đề được bàn giao. Hãy rút các bộ đề bàn giao trước khi thay đổi cấu trúc đề.");
+                return Fail("CONFLICT: SESSION_HAS_HANDED_OVER_SETS: Khung đề đã khóa vì kỳ thi đã được bàn giao đề.");
             }
 
             var hasPublishedShift = await db.RealExamSessionShifts.AsNoTracking()
@@ -338,35 +395,6 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
                         CloIds = b.CloIds.OrderBy(x => x).ToList()
                     })
                 });
-
-                var assignedLecturerIds = await db.ExamAuthoringAssignments.AsNoTracking()
-                    .Where(a => a.StructureId == activeOfficial.Id && a.LecturerId != c.ActorId)
-                    .Select(a => a.LecturerId)
-                    .Distinct()
-                    .ToListAsync(ct);
-                if (assignedLecturerIds.Count > 0)
-                {
-                    var activeLecturers = await db.Users.AsNoTracking()
-                        .Where(u => assignedLecturerIds.Contains(u.Id) && u.IsActive)
-                        .Select(u => u.Id)
-                        .ToListAsync(ct);
-                    foreach (var lecturerId in activeLecturers)
-                    {
-                        db.Notifications.Add(WorkflowNotificationFactory.Create(
-                            lecturerId,
-                            WorkflowNotificationTypes.ExamAuthoringAssigned,
-                            $"Cập nhật cấu trúc đề thi {session.Course.Code}",
-                            $"Trưởng Bộ môn đã cập nhật khung đề \"{activeOfficial.Name}\" cho kỳ thi \"{session.Title}\".",
-                            "official_exam_session",
-                            session.Id,
-                            new Dictionary<string, string?>
-                            {
-                                ["sessionId"] = session.Id.ToString(),
-                                ["structureId"] = activeOfficial.Id.ToString(),
-                                ["courseCode"] = session.Course.Code
-                            }));
-                    }
-                }
 
                 await db.SaveChangesAsync(ct);
                 return Result<object>.Success(new { StructureId = activeOfficial.Id, UpdatedInPlace = true });
@@ -495,7 +523,7 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
             if (await db.OfficialExamSessionSets.AsNoTracking()
                 .AnyAsync(ss => ss.SessionId == session.Id && ss.RevokedAt == null, ct))
             {
-                return Fail("CONFLICT: SESSION_HAS_HANDED_OVER_SETS: Kỳ thi đã có bộ đề được bàn giao. Hãy rút các bộ đề bàn giao trước khi đổi phiên bản Khung đề.");
+                return Fail("CONFLICT: SESSION_HAS_HANDED_OVER_SETS: Khung đề đã khóa vì kỳ thi đã được bàn giao đề.");
             }
 
             var hasPublishedShift = await db.RealExamSessionShifts.AsNoTracking()
@@ -683,9 +711,10 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
 
         if (c.Action == PreparationAction.AssignBatch)
         {
-            if (session.HandedOverAt.HasValue
-                || await db.OfficialExamSessionSets.AsNoTracking().AnyAsync(ss => ss.SessionId == session.Id && ss.RevokedAt == null, ct))
-                return Fail("CONFLICT: Kỳ thi đã bàn giao bộ đề, không thể phân công soạn đề mới.");
+            var deliveredCount = await db.OfficialExamSessionSets.AsNoTracking()
+                .CountAsync(ss => ss.SessionId == session.Id && ss.RevokedAt == null, ct);
+            if (deliveredCount > 0 ? deliveredCount >= requiredSetCount : session.HandedOverAt.HasValue)
+                return Fail("CONFLICT: Kỳ thi đã bàn giao đủ bộ đề theo yêu cầu, không thể phân công soạn đề mới.");
 
             var b = c.Assignments;
             if (b is null || b.Lecturers is null || b.Lecturers.Count == 0 || b.Lecturers.Any(x => x is null) ||
@@ -754,9 +783,10 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
 
         if (c.Action == PreparationAction.Assign)
         {
-            if (session.HandedOverAt.HasValue
-                || await db.OfficialExamSessionSets.AsNoTracking().AnyAsync(ss => ss.SessionId == session.Id && ss.RevokedAt == null, ct))
-                return Fail("CONFLICT: Kỳ thi đã bàn giao bộ đề, không thể phân công soạn đề mới.");
+            var deliveredCount = await db.OfficialExamSessionSets.AsNoTracking()
+                .CountAsync(ss => ss.SessionId == session.Id && ss.RevokedAt == null, ct);
+            if (deliveredCount > 0 ? deliveredCount >= requiredSetCount : session.HandedOverAt.HasValue)
+                return Fail("CONFLICT: Kỳ thi đã bàn giao đủ bộ đề theo yêu cầu, không thể phân công soạn đề mới.");
 
             var b = c.Assignment;
             if (b is null || b.SetCount is < 1 or > MaxAssignmentSetCount || b.Deadline.Kind == DateTimeKind.Unspecified || b.Deadline.ToUniversalTime() <= DateTime.UtcNow || b.Deadline.ToUniversalTime() > preparationDeadline || b.Notes?.Length > 2000)
@@ -826,7 +856,7 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
                 .Where(x => ids.Contains(x.Id))
                 .ToListAsync(ct);
 
-            if (sets.Count != ids.Count || sets.Any(x => x.CourseId != session.CourseId || !x.IsActive || x.IsSampleSet || x.Status != ExamSetStatus.Official))
+            if (sets.Count != ids.Count || sets.Any(x => x.CourseId != session.CourseId || !x.IsActive || x.Status != ExamSetStatus.Official))
             {
                 return Fail("UNPROCESSABLE: EXAM_SET_NOT_OFFICIAL: Chỉ có thể bàn giao các bộ đề đã được duyệt chính thức (OFFICIAL) thuộc đúng môn học.");
             }
@@ -863,6 +893,34 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
                 return Fail($"CONFLICT: EXAM_SET_ALREADY_USED_IN_SEMESTER: Bộ đề {conflict.SetCode} đã được bàn giao cho đợt thi \"{conflict.SessionTitle}\" trong cùng học kỳ.");
             }
 
+            var semesterSessionIds = await db.OfficialExamSessions.AsNoTracking()
+                .Where(s => s.SemesterId == session.SemesterId)
+                .Select(s => s.Id)
+                .ToListAsync(ct);
+            if (semesterSessionIds.Count > 0)
+            {
+                var exposedRawInSemester = await db.AuditLogs.AsNoTracking()
+                    .Where(a => a.EntityName == "official_exam_sessions"
+                        && a.EntityId.HasValue
+                        && semesterSessionIds.Contains(a.EntityId.Value)
+                        && a.Action == UpdateExamShiftStatus.UpdateExamShiftStatusCommandHandler.ExposedExamSetAuditAction)
+                    .Select(a => a.NewValues)
+                    .ToListAsync(ct);
+                var exposedInSemesterSet = new HashSet<Guid>();
+                foreach (var raw in exposedRawInSemester)
+                {
+                    if (Guid.TryParse(raw, out var parsedExposedSetId) && parsedExposedSetId != Guid.Empty)
+                    {
+                        exposedInSemesterSet.Add(parsedExposedSetId);
+                    }
+                }
+                var exposedSelected = sets.FirstOrDefault(s => exposedInSemesterSet.Contains(s.Id));
+                if (exposedSelected is not null)
+                {
+                    return Fail($"CONFLICT: EXAM_SET_ALREADY_EXPOSED_IN_SEMESTER: Bộ đề {exposedSelected.SetCode} đã bị lộ trong một ca thi gặp sự cố hệ thống của học kỳ này, không thể bàn giao lại.");
+                }
+            }
+
             foreach (var set in sets)
             {
                 var error = await ExamPaperRules.Validate(db, set, ct);
@@ -881,8 +939,39 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
                 return Fail($"UNPROCESSABLE: Cần bàn giao đúng {requiredSetCount} bộ đề, đã bàn giao {delivered} bộ.");
 
             var rooms = await ExamPaperRules.ActiveRooms(db, [session.Id]).ToListAsync(ct);
-            if (rooms.Any(r => r.IsExamPublished))
-                return Fail("CONFLICT: Kỳ thi đã công bố đề.");
+            if (delivered == 0 && rooms.Any(r => r.IsExamPublished))
+            {
+                var hasExposedHistory = await db.AuditLogs.AsNoTracking()
+                    .AnyAsync(a => a.EntityName == "official_exam_sessions"
+                        && a.EntityId == session.Id
+                        && a.Action == UpdateExamShiftStatus.UpdateExamShiftStatusCommandHandler.ExposedExamSetAuditAction, ct);
+                if (!hasExposedHistory)
+                {
+                    return Fail("CONFLICT: Kỳ thi đã công bố đề.");
+                }
+            }
+
+            var blueprintMinutes = sets[0].Structure?.DurationMinutes is > 0
+                ? sets[0].Structure!.DurationMinutes
+                : await ExamPaperRules.ResolveBlueprintDurationMinutesAsync(
+                    db,
+                    session.Id,
+                    session.ExamStructureId ?? sets[0].StructureId,
+                    ct);
+            if (blueprintMinutes.HasValue)
+            {
+                var tooShortRoom = rooms.FirstOrDefault(r =>
+                    r.StartTime != default
+                    && r.EndTime != default
+                    && (r.EndTime - r.StartTime).TotalMinutes < blueprintMinutes.Value);
+                if (tooShortRoom is not null)
+                {
+                    return Fail(ExamPaperRules.BuildShortShiftDurationError(
+                        (tooShortRoom.EndTime - tooShortRoom.StartTime).TotalMinutes,
+                        blueprintMinutes.Value));
+                }
+            }
+
             var candidateCount = await db.OfficialExamCandidates.AsNoTracking()
                 .CountAsync(x => x.SessionId == session.Id, ct);
             var demand = ExamPaperRules.SetDemand(session.ExamDistributionMode, rooms, candidateCount);
@@ -1084,14 +1173,14 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
     }
 
     private async Task<bool> IsStructureReferencedAsync(Guid structureId, Guid currentSessionId, CancellationToken ct) =>
-        await db.ExamSets.AsNoTracking().AnyAsync(s => s.StructureId == structureId && !s.IsSampleSet && (s.IsActive || s.SessionSets.Any()), ct)
+        await db.ExamSets.AsNoTracking().AnyAsync(s => s.StructureId == structureId && (s.IsActive || s.SessionSets.Any()), ct)
+        || await db.ExamAuthoringAssignments.AsNoTracking().AnyAsync(a => a.StructureId == structureId, ct)
         || await db.OfficialExamSessionSets.AsNoTracking().AnyAsync(ss => ss.StructureId == structureId, ct)
         || await db.OfficialExamSessions.AsNoTracking().AnyAsync(o => o.Id != currentSessionId && o.ExamStructureId == structureId, ct)
         || await db.ExamSetQuestions.AsNoTracking().AnyAsync(
             esq => esq.StructureSlotId.HasValue
                 && esq.StructureSlot != null
-                && esq.StructureSlot.StructureId == structureId
-                && (esq.ExamSet == null || !esq.ExamSet.IsSampleSet), ct)
+                && esq.StructureSlot.StructureId == structureId, ct)
         || await db.TicketSectionStates.AsNoTracking().AnyAsync(
             tss => tss.Section != null && tss.Section.StructureId == structureId, ct)
         || await db.TicketSlotStates.AsNoTracking().AnyAsync(
@@ -1167,7 +1256,12 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
         {
             if (!await ExamPaperRules.CanAuthor(db, set, c.ActorId, c.ActorRole, ct, allowInactive: true)) return Fail(OfficialExamErrors.Forbidden);
             if (!set.IsActive) return Fail("CONFLICT: Bộ đề đã bị xóa trước đó.");
-            if (set.Status is not (ExamSetStatus.Draft or ExamSetStatus.NeedsRevision or ExamSetStatus.Rejected)) return Fail(OfficialExamErrors.ExamSetStatusInvalid);
+            if (set.Status is not (ExamSetStatus.Draft or ExamSetStatus.NeedsRevision)) return Fail(OfficialExamErrors.ExamSetStatusInvalid);
+            if (set.Assignment?.Session is { ExamStructureId: Guid activeSessionStructureId }
+                && set.Assignment.StructureId != activeSessionStructureId)
+            {
+                return Fail("CONFLICT: ASSIGNMENT_BLUEPRINT_OUTDATED: Bộ đề/phân công thuộc phiên bản Khung đề cũ không còn khớp với Khung đề hiện tại của kỳ thi, không thể chỉnh sửa hoặc lưu nháp.");
+            }
             var error = await ExamPaperRules.SetQuestionsWithSlots(db, set, c.Draft?.SlotAssignments, c.Draft?.QuestionIds, c.ActorId, ct);
             if (error is not null) return Fail(error);
             set.Status = ExamSetStatus.Draft;
@@ -1225,6 +1319,7 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
                 db.ExamSetQuestions.RemoveRange(links);
                 set.ExamSetQuestions.Clear();
                 await ExamPaperRules.RetireUnreferencedPaperCopiesAsync(db, set.Id, links, ct);
+                await ExamPaperRules.RetireOrphanedInlineDraftSourcesAsync(db, set.Id, links, ct);
             }
             set.IsActive = false;
             await ExamPaperRules.Record(db, set, c.ActorId, "ARCHIVED", null, ct);
@@ -1234,7 +1329,7 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
         else
         {
             if (!await OfficialExamAuthorization.OwnsAcademicCourseAsync(db, set.CourseId, c.ActorId, ct)) return Fail(OfficialExamErrors.Forbidden);
-            if (!set.IsActive || set.IsSampleSet || set.Status != ExamSetStatus.SubmittedForReview) return Fail(OfficialExamErrors.ExamSetStatusInvalid);
+            if (!set.IsActive || set.Status != ExamSetStatus.SubmittedForReview) return Fail(OfficialExamErrors.ExamSetStatusInvalid);
             if (set.Assignment?.Session is not null && set.Assignment.Session.Status != "scheduled")
                 return Fail("CONFLICT: Kỳ thi gắn với phân công đã qua giai đoạn chuẩn bị đề.");
             if (string.IsNullOrWhiteSpace(c.Review?.Notes) || c.Review.Notes.Length > 2000) return Fail("VALIDATION: Nhập phản hồi tối đa 2000 ký tự.");
@@ -1351,34 +1446,72 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
         if (!await OfficialExamAuthorization.OwnsAcademicCourseAsync(db, assignment.CourseId, c.ActorId, ct))
             return Fail(OfficialExamErrors.Forbidden);
         if (!assignment.Course.IsActive) return Fail(OfficialExamErrors.CourseNotFound);
-        if (session is not null && session.Status != "scheduled")
-            return Fail("CONFLICT: Kỳ thi đã qua giai đoạn chuẩn bị đề.");
-        if (session is not null && (session.HandedOverAt.HasValue
-            || await db.OfficialExamSessionSets.AsNoTracking().AnyAsync(ss => ss.SessionId == session.Id && ss.RevokedAt == null, ct)))
-            return Fail("CONFLICT: Kỳ thi đã bàn giao bộ đề, không thể chỉnh sửa hoặc gỡ phân công.");
+        if (session is not null)
+        {
+            if (string.Equals(session.Status, "concluded", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(session.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+                return Fail("CONFLICT: SESSION_CONCLUDED_OR_CANCELLED: Kỳ thi đã kết thúc hoặc đã hủy, không thể thay đổi phân công soạn đề.");
+            if (session.Status != "scheduled")
+                return Fail("CONFLICT: Kỳ thi đã qua giai đoạn chuẩn bị đề.");
+            var semesterOpenError = await OfficialExamSchedulingHelper.ValidateSemesterOpenForSetupAsync(
+                db,
+                session.SemesterId,
+                session.CourseId,
+                ct);
+            if (semesterOpenError is not null)
+                return Fail(semesterOpenError);
+        }
+        if (session is not null)
+        {
+            var deliveredCount = await db.OfficialExamSessionSets.AsNoTracking()
+                .CountAsync(ss => ss.SessionId == session.Id && ss.RevokedAt == null, ct);
+            var quotaMet = deliveredCount > 0
+                ? (!session.RequiredSetCount.HasValue || deliveredCount >= session.RequiredSetCount.Value)
+                : session.HandedOverAt.HasValue;
+            if (quotaMet)
+                return Fail("CONFLICT: Kỳ thi đã bàn giao đủ bộ đề theo yêu cầu, không thể chỉnh sửa hoặc gỡ phân công.");
+        }
 
         if (c.Action == PreparationAction.UpdateAssignment)
         {
-            if (session is not null && session.ExamStructureId.HasValue && assignment.StructureId != session.ExamStructureId.Value)
-                return Fail("CONFLICT: Phân công gắn với phiên bản cấu trúc cũ, không thể cập nhật.");
-            if (session is null && !(assignment.Structure?.IsActive ?? false))
+            var isOutdatedSessionAssignment = session is not null
+                && session.ExamStructureId.HasValue
+                && assignment.StructureId != session.ExamStructureId.Value;
+            if (!isOutdatedSessionAssignment && session is null && !(assignment.Structure?.IsActive ?? false))
                 return Fail("CONFLICT: Phiên bản Khung đề của phân công bổ sung kho đã ngừng hoạt động, không thể cập nhật.");
 
             var b = c.AssignmentUpdate;
-            if (b is null || b.SetCount is < 1 or > MaxAssignmentSetCount || b.Deadline.Kind == DateTimeKind.Unspecified ||
-                b.Deadline.ToUniversalTime() <= DateTime.UtcNow ||
-                (session?.PreparationDeadline is not null && b.Deadline.ToUniversalTime() > session.PreparationDeadline.Value) ||
-                b.Notes?.Length > 2000)
+            var isCappingOutdatedAssignment = isOutdatedSessionAssignment && b is not null && b.SetCount <= assignment.SetCount;
+            if (b is null || b.SetCount is < 1 or > MaxAssignmentSetCount || b.Notes?.Length > 2000)
                 return Fail($"VALIDATION: Số đề phải từ 1 đến {MaxAssignmentSetCount}, hạn nộp ở tương lai có múi giờ và không sau hạn bàn giao.");
+
+            if (isOutdatedSessionAssignment && b.SetCount > assignment.SetCount)
+                return Fail("CONFLICT: ASSIGNMENT_BLUEPRINT_OUTDATED: Bộ đề/phân công thuộc phiên bản Khung đề cũ không còn khớp với Khung đề hiện tại của kỳ thi, không thể tăng số bộ đề.");
+
+            if (isCappingOutdatedAssignment)
+            {
+                if (b.Deadline != default && b.Deadline.Kind == DateTimeKind.Unspecified)
+                    return Fail($"VALIDATION: Số đề phải từ 1 đến {MaxAssignmentSetCount}, hạn nộp ở tương lai có múi giờ và không sau hạn bàn giao.");
+            }
+            else if (b.Deadline.Kind == DateTimeKind.Unspecified ||
+                b.Deadline.ToUniversalTime() <= DateTime.UtcNow ||
+                (session?.PreparationDeadline is not null && b.Deadline.ToUniversalTime() > session.PreparationDeadline.Value))
+            {
+                return Fail($"VALIDATION: Số đề phải từ 1 đến {MaxAssignmentSetCount}, hạn nộp ở tương lai có múi giờ và không sau hạn bàn giao.");
+            }
 
             var committedSetCount = await db.ExamSets.AsNoTracking()
                 .CountAsync(x => x.AssignmentId == assignment.Id
                     && x.IsActive
-                    && (x.Status == ExamSetStatus.SubmittedForReview || x.Status == ExamSetStatus.Official), ct);
+                    && (x.Status == ExamSetStatus.SubmittedForReview
+                        || x.Status == ExamSetStatus.Official
+                        || x.Status == ExamSetStatus.HandedOver), ct);
             if (b.SetCount < committedSetCount)
                 return Fail($"CONFLICT: Không thể hạ số bộ đề ({b.SetCount}) thấp hơn số bộ đề đã gửi duyệt hoặc đã duyệt chính thức ({committedSetCount}).");
 
-            var newDeadlineUtc = b.Deadline.ToUniversalTime();
+            var newDeadlineUtc = isCappingOutdatedAssignment && b.Deadline == default
+                ? assignment.Deadline
+                : b.Deadline.ToUniversalTime();
             var newNotes = b.Notes?.Trim();
             var hasScheduleOrCountChange = assignment.SetCount != b.SetCount || assignment.Deadline != newDeadlineUtc;
 
@@ -1420,9 +1553,6 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
             return Result<object>.Success(new { assignment.Id, assignment.SetCount, assignment.Deadline, assignment.Notes });
         }
 
-        if (await db.ExamSets.AsNoTracking().AnyAsync(x => x.AssignmentId == assignment.Id && x.IsActive, ct))
-            return Fail("CONFLICT: Giảng viên đã tạo bộ đề cho phân công này, không thể gỡ phân công.");
-
         var archivedSets = await db.ExamSets
             .Where(x => x.AssignmentId == assignment.Id && !x.IsActive)
             .ToListAsync(ct);
@@ -1430,7 +1560,67 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
         if (archivedSets.Any(x => x.Status == ExamSetStatus.Official) ||
             (archivedIds.Count > 0 && await db.OfficialExamSessionSets.AsNoTracking().AnyAsync(ss => archivedIds.Contains(ss.ExamSetId), ct)))
             return Fail("CONFLICT: Giảng viên đã tạo bộ đề cho phân công này, không thể gỡ phân công.");
-        foreach (var archived in archivedSets)
+
+        var isOutdatedForDelete = session is not null
+            && session.ExamStructureId.HasValue
+            && assignment.StructureId != session.ExamStructureId.Value;
+
+        var setsToDetach = new List<ExamSet>(archivedSets);
+        if (isOutdatedForDelete)
+        {
+            var activeOutdatedSets = await db.ExamSets
+                .Include(x => x.ExamSetQuestions)
+                .Where(x => x.AssignmentId == assignment.Id && x.IsActive)
+                .ToListAsync(ct);
+            var activeOutdatedSetIds = activeOutdatedSets.Select(x => x.Id).ToList();
+            var hasCommittedOrHandedOverActiveSet = activeOutdatedSets.Any(x =>
+                    x.Status is not (ExamSetStatus.Draft or ExamSetStatus.NeedsRevision or ExamSetStatus.Rejected))
+                || (activeOutdatedSetIds.Count > 0 && await db.OfficialExamSessionSets.AsNoTracking()
+                    .AnyAsync(ss => activeOutdatedSetIds.Contains(ss.ExamSetId), ct));
+
+            if (hasCommittedOrHandedOverActiveSet)
+                return Fail("CONFLICT: Giảng viên đã gửi duyệt hoặc có bộ đề chính thức cho phân công này; vui lòng hạ số bộ đề về đúng số bộ đã nộp thay vì gỡ phân công.");
+
+            if (activeOutdatedSets.Count > 0)
+            {
+                var allDraftLinks = new List<ExamSetQuestion>();
+                foreach (var outdatedDraft in activeOutdatedSets)
+                {
+                    var draftLinks = outdatedDraft.ExamSetQuestions.ToList();
+                    if (draftLinks.Count > 0)
+                    {
+                        allDraftLinks.AddRange(draftLinks);
+                        db.ExamSetQuestions.RemoveRange(draftLinks);
+                        outdatedDraft.ExamSetQuestions.Clear();
+                        await ExamPaperRules.RetireUnreferencedPaperCopiesAsync(db, outdatedDraft.Id, draftLinks, ct);
+                    }
+
+                    outdatedDraft.IsActive = false;
+                    await ExamPaperRules.Record(db, outdatedDraft, c.ActorId, "ARCHIVED", "Tự động lưu trữ bản nháp thuộc Khung đề cũ khi Trưởng Bộ môn gỡ phân công.", ct);
+                }
+
+                if (allDraftLinks.Count > 0)
+                {
+                    await ExamPaperRules.RetireOrphanedInlineDraftSourcesAsync(
+                        db,
+                        Guid.Empty,
+                        allDraftLinks,
+                        ct,
+                        excludeExamSetIds: activeOutdatedSetIds.ToHashSet());
+                }
+
+                // Lưu trạng thái đã lưu trữ (IsActive = false) trước trong cùng giao dịch khóa blueprint,
+                // rồi bước tách AssignmentId = null bên dưới hợp lệ 100% theo ProtectExamPapersAsync.
+                await db.SaveChangesAsync(ct);
+                setsToDetach.AddRange(activeOutdatedSets);
+            }
+        }
+        else if (await db.ExamSets.AsNoTracking().AnyAsync(x => x.AssignmentId == assignment.Id && x.IsActive, ct))
+        {
+            return Fail("CONFLICT: Giảng viên đã tạo bộ đề cho phân công này, không thể gỡ phân công.");
+        }
+
+        foreach (var archived in setsToDetach)
         {
             archived.AssignmentId = null;
         }

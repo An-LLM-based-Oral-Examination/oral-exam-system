@@ -135,7 +135,8 @@ public static partial class CouncilPromptBuilder
         return FollowUpPromptBuilder.IsEnglishCourse(
             request.CourseCode,
             request.Criteria?.Select(c => c.Name),
-            activeQuestion);
+            activeQuestion,
+            request.AcademicProgramCode);
     }
 
     [GeneratedRegex(@"(?:<\s*/?\s*(?:PART3_WRITTEN_ANSWER_DATA|student_transcript|SLOT_SCORING_RULE|ACOUSTIC_PRONUNCIATION_REPORT|FEEDBACK_QUESTION|FEEDBACK_DETAILS|ACOUSTIC_SUMMARY|JUDGE_1_FEEDBACK|JUDGE_2_FEEDBACK)\b[^<>]*>|</?[a-zA-Z_][^<>]*>|<\|[^|>]+\|>|(?m)^\s*#{1,6}\s*|(?<!\w)#{2,6}\s*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]

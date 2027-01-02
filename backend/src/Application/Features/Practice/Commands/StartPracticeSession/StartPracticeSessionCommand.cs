@@ -14,5 +14,6 @@ public sealed record StartPracticeSessionCommand(
     bool IsFullSession = false,
     string? Topic = null,
     List<string>? Difficulties = null,
-    string? PracticeMode = null
+    string? PracticeMode = null,
+    List<Guid>? QuestionTypeIds = null
 ) : IRequest<Result<StartPracticeSessionResponse>>;

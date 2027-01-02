@@ -127,7 +127,7 @@ public sealed class BackendHardeningWs2Mf03AppealsTests
         var officer = MakeUser(UserRole.ExaminationOfficer, "eo-cfg");
         var lecturer = MakeUser(UserRole.Lecturer, "lec-cfg");
         var student = MakeUser(UserRole.Student, "sv-cfg", "SE190101");
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "Architecture", SemesterId = semester.Id, DepartmentHeadUserId = head.Id, IsActive = true };
         var clo = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "Design", BloomLevel = BloomLevel.Apply, OrderIndex = 1, IsActive = true };
         var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "ORAL", Name = "Vấn đáp", DisplayOrder = 1, IsActive = true, CreatedBy = head.Id };
@@ -286,7 +286,7 @@ public sealed class BackendHardeningWs2Mf03AppealsTests
         var head = MakeUser(UserRole.DepartmentHead, "head-ho");
         var officer = MakeUser(UserRole.ExaminationOfficer, "eo-ho");
         var lecturer = MakeUser(UserRole.Lecturer, "lec-ho");
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = ".NET", SemesterId = semester.Id, DepartmentHeadUserId = head.Id, IsActive = true };
         var clo = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "API", BloomLevel = BloomLevel.Apply, OrderIndex = 1, IsActive = true };
         var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "ORAL", Name = "Vấn đáp", DisplayOrder = 1, IsActive = true, CreatedBy = head.Id };
@@ -944,6 +944,7 @@ public sealed class BackendHardeningWs2Mf03AppealsTests
     public async Task RegradeAppeal_EnforcesNotesLength_DefenseInDepthCoi_SameScoreWording_AndPreservesAuditHistory()
     {
         var dbName = $"ws2-regrade-{Guid.NewGuid():N}";
+        var questionIdForReview = Guid.NewGuid();
         Guid appealSameScoreId, appealCoiExaminerId, appealCoiAuditorId;
         Guid regraderId, initialExaminerId, initialAuditorId, studentId, auditSameId;
 
@@ -975,6 +976,7 @@ public sealed class BackendHardeningWs2Mf03AppealsTests
             seed.Courses.Add(course);
             seed.OfficialExamSessions.Add(session);
             seed.RealExamSessionShifts.Add(shift);
+            AppealPaper.Assign(seed, ticketSame, questionIdForReview);
             seed.StudentExamTickets.AddRange(ticketSame, ticketCoiEx, ticketCoiAud);
             seed.LecturerAudits.AddRange(auditSame, auditCoiAud);
             seed.AppealRequests.AddRange(appealSame, appealCoiEx, appealCoiAud);
@@ -1012,7 +1014,7 @@ public sealed class BackendHardeningWs2Mf03AppealsTests
 
         // 3. Chấm lại giữ nguyên điểm (7.50 == 7.50) dưới OneWayLockInterceptor -> thông báo "Giữ nguyên điểm" & bảo toàn OverrideReason + LecturerId gốc
         var sameScoreRes = await handler.Handle(new RegradeAppealCommand(
-            appealSameScoreId, regraderId, 7.50m, "Đã nghe lại toàn bộ bài nói, chấm đúng barem nên giữ nguyên 7.50."), CancellationToken.None);
+            appealSameScoreId, regraderId, 0m, "Đã nghe lại toàn bộ bài nói, chấm đúng barem nên giữ nguyên 7.50.", [new(questionIdForReview, null, 7.5m)]), CancellationToken.None);
         sameScoreRes.IsSuccess.Should().BeTrue(sameScoreRes.Error);
 
         var studentNotif = await db.Notifications.AsNoTracking().SingleAsync(n => n.UserId == studentId && n.RelatedEntityId == appealSameScoreId);
@@ -1168,13 +1170,13 @@ public sealed class BackendHardeningWs2Mf03AppealsTests
             new SubmitExamSetForReviewCommand(needsRevisionSet.Id, lecturer.Id, UserRole.Lecturer, AssignmentId: activeAssignment.Id, ChangeAssignment: true),
             CancellationToken.None);
         singleBypass.IsSuccess.Should().BeFalse();
-        singleBypass.Error.Should().Contain("EXAM_SET_REJECTED_REQUIRES_EDIT");
+        singleBypass.Error.Should().Contain("EXAM_SET_NEEDS_REVISION");
 
         var batchBypass = await new SubmitExamAssignmentCommandHandler(db).Handle(
             new SubmitExamAssignmentCommand(activeAssignment.Id, [needsRevisionSet.Id], lecturer.Id, UserRole.Lecturer, ChangeAssignment: true),
             CancellationToken.None);
         batchBypass.IsSuccess.Should().BeFalse();
-        batchBypass.Error.Should().Contain("EXAM_SET_REJECTED_REQUIRES_EDIT");
+        batchBypass.Error.Should().Contain("EXAM_SET_NEEDS_REVISION");
 
         // 2. ReturnExamSetForRevision không hạ privateSource đang có phiếu duyệt ngân hàng độc lập PENDING
         var returnRes = await new ReturnExamSetForRevisionCommandHandler(db).Handle(

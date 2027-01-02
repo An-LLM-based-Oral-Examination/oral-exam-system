@@ -10,5 +10,7 @@ public sealed record SubmitPracticeAnswerCommand(
     Guid StudentId,
     string AnswerText,
     bool IsFollowUp,
-    Guid? ParentAnswerId
+    Guid? ParentAnswerId,
+    Guid? QuestionItemId = null,
+    string? InputModality = null
 ) : IRequest<Result<Guid>>;

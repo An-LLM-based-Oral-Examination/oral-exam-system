@@ -34,7 +34,8 @@ public sealed record ResolvedSlotRuntimeConfig(
     bool HasStrictSlotTimers = false,
     bool AllowSlotCarryOver = false,
     int MaxReRecordings = 0,
-    bool AllowRecordingPlayback = true);
+    bool AllowRecordingPlayback = true,
+    string? RoleplayResponseMode = null);
 
 /// <summary>
 /// Nguồn sự thật duy nhất để truy vấn các Bộ đề đã bàn giao vào Kỳ thi (official_exam_session_sets),
@@ -49,7 +50,6 @@ public static class OfficialExamHandedOverSetResolver
             .Where(ss => ss.SessionId == sessionId
                 && ss.RevokedAt == null
                 && ss.ExamSet.IsActive
-                && !ss.ExamSet.IsSampleSet
                 && ss.ExamSet.Status == ExamSetStatus.Official);
 
     public static Task<List<OfficialExamSessionSet>> GetActiveSessionSetsAsync(
@@ -129,7 +129,12 @@ public static class OfficialExamHandedOverSetResolver
         var buffer = mode == ExamInputMode.VoiceOnly
             ? (int?)null
             : Math.Clamp(slot.TranscriptBufferSeconds ?? 60, 10, 300);
-        var maxFollowUps = (!isTextWriting && slot.HasFollowUp)
+        // Missing responseMode preserves the published blueprint's original turn limit.
+        var responseMode = archetypeCode == QuestionArchetype.AiRoleplay && slot.HasFollowUp
+            ? SlotPresentationRules.ReadRoleplay(slot.RoleplayRulesJson)?.ResponseMode
+            : null;
+        if (!RoleplayRules.IsConversationMode(responseMode)) responseMode = null;
+        var maxFollowUps = responseMode is not null ? int.MaxValue : (!isTextWriting && slot.HasFollowUp)
             ? Math.Clamp(slot.MaxFollowUpQuestions <= 0 ? 2 : slot.MaxFollowUpQuestions, 1, 5)
             : 0;
 
@@ -140,8 +145,8 @@ public static class OfficialExamHandedOverSetResolver
             SlotOrderInSection: slot.SlotOrderInSection,
             QuestionTypeName: slot.QuestionType?.Name ?? examSetQuestion?.ExamQuestion?.QuestionType?.Name,
             MaxPoints: slot.MaxPoints,
-            InputMode: mode,
-            TranscriptBufferSeconds: buffer,
+            InputMode: responseMode is null ? mode : ExamInputMode.VoiceOnly,
+            TranscriptBufferSeconds: responseMode is null ? buffer : null,
             HasFollowUp: !isTextWriting && slot.HasFollowUp && maxFollowUps > 0,
             MaxFollowUpQuestions: maxFollowUps,
             ArchetypeCode: archetypeCode,
@@ -152,12 +157,13 @@ public static class OfficialExamHandedOverSetResolver
             MaxSubItems: slot.MaxSubItems,
             ContextSourceSlotId: slot.ContextSourceSlotId,
             MaxAudioPlays: slot.MaxAudioPlays,
-            MaxReRecordings: slot.MaxReRecordings,
-            AllowRecordingPlayback: slot.AllowRecordingPlayback,
+            MaxReRecordings: responseMode is null ? slot.MaxReRecordings : 0,
+            AllowRecordingPlayback: responseMode is null && slot.AllowRecordingPlayback,
             AllowNotepad: slot.AllowNotepad,
             KeepStimulusVisible: slot.KeepStimulusVisible,
             HasStrictSlotTimers: slot.Section?.HasStrictSlotTimers ?? false,
-            AllowSlotCarryOver: slot.Section?.AllowSlotCarryOver ?? false);
+            AllowSlotCarryOver: slot.Section?.AllowSlotCarryOver ?? false,
+            RoleplayResponseMode: responseMode);
     }
 
     public static ResolvedSlotRuntimeConfig ResolveTicketAggregateFallback(IReadOnlyCollection<ExamSetQuestion>? examSetQuestions)

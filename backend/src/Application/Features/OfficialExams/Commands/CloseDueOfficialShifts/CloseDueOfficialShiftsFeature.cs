@@ -33,7 +33,7 @@ public sealed class CloseDueOfficialShiftsCommandHandler(
             .AsNoTracking()
             .Where(s => s.Status == ExamShiftWindow.InProgress
                 && s.EndTime != default
-                && s.EndTime <= graceCutoffUtc)
+                && s.EndTime < graceCutoffUtc)
             .OrderBy(s => s.EndTime)
             .Select(s => s.Id)
             .ToListAsync(cancellationToken);
@@ -63,7 +63,7 @@ public sealed class CloseDueOfficialShiftsCommandHandler(
                     var lockNowUtc = _clock.GetUtcNow().UtcDateTime;
                     var effectiveDeadlineUtc = (await ExamShiftWindow.MaxEndForShiftAsync(context, shift, ct))
                         .Add(ExamShiftWindow.SubmissionGracePeriod);
-                    if (lockNowUtc < effectiveDeadlineUtc)
+                    if (lockNowUtc <= effectiveDeadlineUtc)
                     {
                         return false;
                     }
@@ -94,7 +94,8 @@ public sealed class CloseDueOfficialShiftsCommandHandler(
                         {
                             status = shift.Status,
                             autoSubmittedCount = finalization.AutoSubmittedCount,
-                            demotedToScheduledCount = finalization.DemotedToScheduledCount
+                            demotedToScheduledCount = finalization.DemotedToScheduledCount,
+                            forcedZeroUnstartedCount = finalization.ForcedZeroUnstartedCount
                         }),
                         CreatedAt = lockNowUtc
                     });

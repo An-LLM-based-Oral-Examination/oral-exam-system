@@ -111,9 +111,9 @@ public sealed class AcademicProgramsController(ISender sender) : ControllerBase
 
         var title = statusCode switch
         {
-            StatusCodes.Status404NotFound => "Not Found",
-            StatusCodes.Status409Conflict => "Conflict",
-            _ => "Unprocessable Entity"
+            StatusCodes.Status404NotFound => "Không tìm thấy ngành đào tạo",
+            StatusCodes.Status409Conflict => "Xung đột dữ liệu",
+            _ => "Dữ liệu không hợp lệ"
         };
 
         var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(error);

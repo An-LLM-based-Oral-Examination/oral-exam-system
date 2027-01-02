@@ -60,7 +60,7 @@ public sealed class UpdateSystemConfigCommandHandler
         if (string.IsNullOrWhiteSpace(request.Key) || string.IsNullOrWhiteSpace(request.Value))
         {
             return Result<SystemConfigItemDto>.Failure(
-                "VALIDATION: Khóa cấu hình (Key) và giá trị (Value) không được để trống.");
+                "VALIDATION: Khóa cấu hình và giá trị cấu hình không được để trống.");
         }
 
         var rawKey = request.Key.Trim();
@@ -69,13 +69,13 @@ public sealed class UpdateSystemConfigCommandHandler
         if (rawKey.Length > MaxKeyLength)
         {
             return Result<SystemConfigItemDto>.Failure(
-                $"VALIDATION: Khóa cấu hình (Key) không được vượt quá {MaxKeyLength} ký tự.");
+                $"VALIDATION: Khóa cấu hình không được vượt quá {MaxKeyLength} ký tự.");
         }
 
         if (value.Length > MaxValueLength)
         {
             return Result<SystemConfigItemDto>.Failure(
-                $"VALIDATION: Giá trị cấu hình (Value) không được vượt quá {MaxValueLength} ký tự.");
+                $"VALIDATION: Giá trị cấu hình không được vượt quá {MaxValueLength} ký tự.");
         }
 
         if (!AllowedCanonicalKeys.TryGetValue(rawKey, out var key))
@@ -116,7 +116,7 @@ public sealed class UpdateSystemConfigCommandHandler
             if (minQ > maxExisting)
             {
                 return Result<SystemConfigItemDto>.Failure(
-                    $"VALIDATION: MinMixedPracticeQuestions ({minQ}) không được lớn hơn MaxMixedPracticeQuestions hiện tại ({maxExisting}).");
+                    $"VALIDATION: Số câu hỏi tối thiểu của chế độ luyện tập tổng hợp ({minQ}) không được lớn hơn số câu hỏi tối đa hiện tại ({maxExisting}).");
             }
         }
         else if (key == "MaxMixedPracticeQuestions" &&
@@ -132,7 +132,7 @@ public sealed class UpdateSystemConfigCommandHandler
             if (maxQ < minExisting)
             {
                 return Result<SystemConfigItemDto>.Failure(
-                    $"VALIDATION: MaxMixedPracticeQuestions ({maxQ}) không được nhỏ hơn MinMixedPracticeQuestions hiện tại ({minExisting}).");
+                    $"VALIDATION: Số câu hỏi tối đa của chế độ luyện tập tổng hợp ({maxQ}) không được nhỏ hơn số câu hỏi tối thiểu hiện tại ({minExisting}).");
             }
         }
 
@@ -198,7 +198,7 @@ public sealed class UpdateSystemConfigCommandHandler
                 if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var bufferSec) ||
                     bufferSec < 10 || bufferSec > 300)
                 {
-                    return "TranscriptBufferSeconds bắt buộc là số nguyên trong khoảng từ 10 đến 300 giây.";
+                    return "Thời gian đệm chỉnh sửa câu trả lời phải là số nguyên từ 10 đến 300 giây.";
                 }
                 break;
 
@@ -206,7 +206,7 @@ public sealed class UpdateSystemConfigCommandHandler
                 if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var maxFollowUp) ||
                     maxFollowUp < 1 || maxFollowUp > 5)
                 {
-                    return "MaxPracticeFollowUpQuestions bắt buộc là số nguyên trong khoảng từ 1 đến 5 câu.";
+                    return "Số câu hỏi phụ tối đa khi luyện tập phải là số nguyên từ 1 đến 5 câu.";
                 }
                 break;
 
@@ -215,7 +215,10 @@ public sealed class UpdateSystemConfigCommandHandler
                 if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var mixedCount) ||
                     mixedCount < 3 || mixedCount > 50)
                 {
-                    return $"{key} bắt buộc là số nguyên trong khoảng từ 3 đến 50 câu.";
+                    var label = key == "MinMixedPracticeQuestions"
+                        ? "Số câu hỏi tối thiểu của chế độ luyện tập tổng hợp"
+                        : "Số câu hỏi tối đa của chế độ luyện tập tổng hợp";
+                    return $"{label} phải là số nguyên từ 3 đến 50 câu.";
                 }
                 break;
 
@@ -223,7 +226,7 @@ public sealed class UpdateSystemConfigCommandHandler
                 if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var timeoutMin) ||
                     timeoutMin < 1 || timeoutMin > 60)
                 {
-                    return "SessionInactivityTimeoutMinutes bắt buộc là số nguyên trong khoảng từ 1 đến 60 phút.";
+                    return "Thời gian tự đóng phiên luyện tập khi không tương tác phải là số nguyên từ 1 đến 60 phút.";
                 }
                 break;
 
@@ -232,7 +235,7 @@ public sealed class UpdateSystemConfigCommandHandler
                 if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var quota) ||
                     quota < 1 || quota > 50)
                 {
-                    return "Hạn ngạch thi thử mỗi ngày (max_mock_exams_per_day) phải là số nguyên từ 1 đến 50.";
+                    return "Hạn ngạch thi thử mỗi ngày phải là số nguyên từ 1 đến 50 lượt.";
                 }
                 break;
 
@@ -240,14 +243,14 @@ public sealed class UpdateSystemConfigCommandHandler
                 if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var maxPracticeQuestions) ||
                     maxPracticeQuestions < 1 || maxPracticeQuestions > 50)
                 {
-                    return "MaxPracticeQuestionsPerSession bắt buộc là số nguyên trong khoảng từ 1 đến 50 câu.";
+                    return "Số câu hỏi tối đa mỗi phiên luyện tập phải là số nguyên từ 1 đến 50 câu.";
                 }
                 break;
 
             case "Practice:LiveEnabled":
                 if (!bool.TryParse(value, out _))
                 {
-                    return "Practice:LiveEnabled bắt buộc là giá trị boolean hợp lệ ('true' hoặc 'false').";
+                    return "Trạng thái bật/tắt luyện phỏng vấn trực tiếp chỉ chấp nhận giá trị bật hoặc tắt hợp lệ.";
                 }
                 break;
 
@@ -255,7 +258,7 @@ public sealed class UpdateSystemConfigCommandHandler
                 if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var liveQuota) ||
                     liveQuota < 0 || liveQuota > 20)
                 {
-                    return "Practice:LiveMaxSessionsPerCoursePerDay bắt buộc là số nguyên trong khoảng từ 0 đến 20 phiên/ngày/môn.";
+                    return "Số phiên luyện phỏng vấn trực tiếp tối đa mỗi ngày cho mỗi môn phải là số nguyên từ 0 đến 20 phiên.";
                 }
                 break;
 
@@ -263,7 +266,7 @@ public sealed class UpdateSystemConfigCommandHandler
                 if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var liveDuration) ||
                     liveDuration < 60 || liveDuration > 600)
                 {
-                    return "Practice:LiveMaxDurationSeconds bắt buộc là số nguyên trong khoảng từ 60 đến 600 giây.";
+                    return "Thời lượng tối đa mỗi phiên luyện phỏng vấn trực tiếp phải là số nguyên từ 60 đến 600 giây.";
                 }
                 break;
 
@@ -271,7 +274,7 @@ public sealed class UpdateSystemConfigCommandHandler
                 if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var liveIdle) ||
                     liveIdle < 15 || liveIdle > 120)
                 {
-                    return "Practice:LiveIdleTimeoutSeconds bắt buộc là số nguyên trong khoảng từ 15 đến 120 giây.";
+                    return "Thời gian tự ngắt khi không có phản hồi ở luyện phỏng vấn trực tiếp phải là số nguyên từ 15 đến 120 giây.";
                 }
                 break;
 
@@ -279,7 +282,7 @@ public sealed class UpdateSystemConfigCommandHandler
                 if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var liveStrikes) ||
                     liveStrikes < 1 || liveStrikes > 5)
                 {
-                    return "Practice:LiveMaxOffTopicStrikes bắt buộc là số nguyên trong khoảng từ 1 đến 5 lần cảnh báo.";
+                    return "Số lần cảnh báo lạc đề tối đa ở luyện phỏng vấn trực tiếp phải là số nguyên từ 1 đến 5 lần.";
                 }
                 break;
         }

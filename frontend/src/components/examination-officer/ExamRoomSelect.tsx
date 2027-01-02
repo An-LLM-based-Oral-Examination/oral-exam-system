@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { AlertTriangle, List } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { eoUi } from './eoUi'
 import { normalizeRoomKey } from './shiftStaffHelpers'
 
@@ -201,51 +202,51 @@ export function ExamRoomSelect({
 
   return (
     <div className="min-w-0 space-y-1">
-      <select
+      <FilterDropMenu
         id={id}
-        required={required}
+        label={ariaLabel ?? 'Phòng thi'}
         disabled={disabled}
-        aria-label={ariaLabel}
-        className={cn(
-          eoUi.selectField,
-          isDuplicateInSameShift && 'border-rose-400 bg-rose-50/50',
-          !isDuplicateInSameShift && isBusyInOtherShift && 'border-amber-400 bg-amber-50/50',
-          className,
-        )}
         value={resolvedSelectValue}
-        onChange={(event) => {
-          const next = event.target.value
+        options={[
+          { value: '', label: 'Chọn phòng thi' },
+          ...(!isKnownOption && trimmedValue
+            ? [
+                {
+                  value: trimmedValue,
+                  label: formatOptionLabel(trimmedValue),
+                  description: 'Phòng chưa có trong danh mục',
+                },
+              ]
+            : []),
+          ...extraExistingRooms.map((room) => ({
+            value: room,
+            label: formatOptionLabel(room),
+            description: 'Phòng đã dùng trong hệ thống',
+          })),
+          ...STANDARD_EXAM_ROOM_GROUPS.flatMap((group) =>
+            group.rooms.map((room) => ({
+              value: room,
+              label: formatOptionLabel(room),
+              description: group.label,
+            })),
+          ),
+          { value: CUSTOM_ROOM_SENTINEL, label: '+ Nhập tên phòng khác…' },
+        ]}
+        onChange={(next) => {
           if (next === CUSTOM_ROOM_SENTINEL) {
             setCustomMode(true)
             return
           }
           onChange(next)
         }}
-      >
-        <option value="">Chọn phòng thi</option>
-        {!isKnownOption && trimmedValue ? (
-          <option value={trimmedValue}>{formatOptionLabel(trimmedValue)}</option>
-        ) : null}
-        {extraExistingRooms.length > 0 ? (
-          <optgroup label="Phòng đã dùng trong hệ thống">
-            {extraExistingRooms.map((room) => (
-              <option key={`existing-${room}`} value={room}>
-                {formatOptionLabel(room)}
-              </option>
-            ))}
-          </optgroup>
-        ) : null}
-        {STANDARD_EXAM_ROOM_GROUPS.map((group) => (
-          <optgroup key={group.label} label={group.label}>
-            {group.rooms.map((room) => (
-              <option key={room} value={room}>
-                {formatOptionLabel(room)}
-              </option>
-            ))}
-          </optgroup>
-        ))}
-        <option value={CUSTOM_ROOM_SENTINEL}>+ Nhập tên phòng khác…</option>
-      </select>
+        buttonClassName={cn(
+          'h-10',
+          isDuplicateInSameShift && 'border-rose-400 bg-rose-50/50',
+          !isDuplicateInSameShift && isBusyInOtherShift && 'border-amber-400 bg-amber-50/50',
+          className,
+        )}
+        wrapOptions
+      />
       {isDuplicateInSameShift ? (
         <p className="flex items-center gap-1 text-[11px] font-medium text-rose-700">
           <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />

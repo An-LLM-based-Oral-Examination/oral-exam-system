@@ -456,9 +456,46 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     expect(within(all).getByText('2')).toBeTruthy()
   })
 
+  it('excludes bank, delivered and outdated sets from list approval progress', async () => {
+    const assignment = preparation.assignments[0]
+    vi.mocked(service.list).mockResolvedValue([{
+      ...preparation,
+      requiredSetCount: 3,
+      approvedSetCount: 3,
+      handedOverSetCount: 1,
+      assignments: [
+        { ...assignment, approved: 2, handedOver: 1 },
+        { ...assignment, id: 'old', structureId: 'old', approved: 1 },
+      ],
+    }])
+    mount(base)
+    fireEvent.click(await screen.findByRole('tab', { name: /^Tất cả/ }))
+    const row = await screen.findByRole('link', { name: /Kỳ thi PRN231 FE/ })
+    expect(within(row).getByRole('progressbar')).toHaveAttribute('value', '1')
+    expect(row).toHaveTextContent('1/3 bộ')
+  })
+  it.each(['CONFIGURED', 'READY_FOR_HANDOVER'] as const)(
+    'shows %s without lecturer assignments as unassigned',
+    async (status) => {
+      vi.mocked(service.list).mockResolvedValue([{ ...preparation, status, assignments: [] }])
+      mount(base)
+      expect(await screen.findByRole('link', { name: /Kỳ thi PRN231 FE/ })).toBeVisible()
+      expect(screen.getByRole('tab', { name: /^Chưa phân công/ })).toHaveTextContent('1')
+      expect(screen.getByRole('tab', { name: /^Đang chuẩn bị/ })).toHaveTextContent('0')
+    },
+  )
+  it('includes ready sessions in the preparing tab on legacy links', async () => {
+    vi.mocked(service.list).mockResolvedValue([{ ...preparation, status: 'READY_FOR_HANDOVER' }])
+    mount(base + '?status=READY_FOR_HANDOVER')
+    expect(await screen.findByRole('link', { name: /Kỳ thi PRN231 FE/ })).toBeVisible()
+    const tab = screen.getByRole('tab', { name: /^Đang chuẩn bị/ })
+    expect(tab).toHaveAttribute('aria-selected', 'true')
+    expect(within(tab).getByText('1')).toBeVisible()
+    expect(screen.queryByRole('tab', { name: /^Đủ đề/ })).toBeNull()
+  })
   it('defaults to current semester and links the request to its detail', async () => {
     mount(base)
-    expect(await screen.findByRole('tab', { name: /^Chưa cấu hình/ })).toHaveAttribute('aria-selected', 'true')
+    expect(await screen.findByRole('tab', { name: /^Chưa phân công/ })).toHaveAttribute('aria-selected', 'true')
     fireEvent.click(screen.getByRole('tab', { name: /^Tất cả/ }))
     expect(screen.getByRole('tab', { name: /^Tất cả/ })).toHaveAttribute('aria-selected', 'true')
     const row = await screen.findByRole('link', { name: /Kỳ thi PRN231 FE/ })
@@ -480,7 +517,8 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
   it('distinguishes API errors from empty state', async () => {
     vi.mocked(service.list).mockRejectedValueOnce(new Error('Không kết nối được máy chủ'))
     mount(base)
-    expect(await screen.findByRole('alert')).toHaveTextContent('Không kết nối')
+    expect(await screen.findByText('Chưa thể hiển thị dữ liệu')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Làm mới' })).toBeEnabled()
     expect(screen.queryByText('Chưa có yêu cầu chuẩn bị đề')).toBeNull()
   })
   it('shows a shared empty state when no request exists', async () => {
@@ -503,11 +541,14 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     expect(within(nextDrawer).getByRole('heading', { name: 'DE-02' })).toBeInTheDocument()
     expect(screen.getByTestId('location')).toHaveTextContent(`${base}/session`)
   })
-  it('keeps question numbering, weighted items and seen progress across sections', async () => {
+  it('keeps question numbering, weighted items and hides seen progress across sections', async () => {
     stored[0].questions.forEach((q, index) => {
       q.sectionOrderIndex = index ? 2 : 1
       q.sectionTitle = index ? 'Thực hành' : 'Lý thuyết'
       q.maxPoints = [4, 3, 3][index]
+    })
+    stored[0].questions[1].authoringConfigJson = JSON.stringify({
+      presentation: { groups: [{ label: 'Reading', count: 1 }, { label: 'Listening', count: 1 }] },
     })
     stored[0].questions[1].items = [1, 2].map(i => ({
       id: 'item-' + i, orderIndex: i, internalWeight: i, promptText: 'Nội dung ý ' + i,
@@ -521,15 +562,18 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     fireEvent.click(await screen.findByRole('option', { name: /Thực hành/ }))
     expect(drawer.getByText('6.00 đ')).toBeInTheDocument()
     expect(drawer.getByRole('tab', { name: /^Câu 2/ })).toHaveAttribute('aria-selected', 'true')
-    expect(drawer.getByText('1.00 đ')).toBeInTheDocument()
-    fireEvent.click(drawer.getByRole('tab', { name: 'Ý 2' }))
-    expect(drawer.getByText('2.00 đ')).toBeInTheDocument()
+    expect(drawer.getByRole('tab', { name: /^Ý 1/ })).toHaveTextContent('(1.00 đ)')
+    expect(drawer.getByText('Nội dung ý 1')).toHaveTextContent('Reading')
+    const secondItem = drawer.getByRole('tab', { name: /^Ý 2/ })
+    expect(secondItem).toHaveTextContent('(2.00 đ)')
+    fireEvent.click(secondItem)
+    expect(drawer.getByText('Nội dung ý 2')).toHaveTextContent('Listening')
     expect(drawer.getByText('Đáp án ý 2')).toBeInTheDocument()
     expect(drawer.getAllByText('Nội dung câu 2')).toHaveLength(1)
-    expect(drawer.getByRole('progressbar')).toHaveAttribute('value', '2')
+    expect(drawer.queryByRole('progressbar')).toBeNull()
     fireEvent.click(drawer.getByRole('tab', { name: /^Câu 3/ }))
     expect(drawer.queryByText('Đáp án ý 2')).toBeNull()
-    expect(drawer.getByRole('progressbar')).toHaveAttribute('value', '3')
+    expect(drawer.queryByRole('progressbar')).toBeNull()
   })
 
   it('advances to the next pending set and closes after approving the last one', async () => {
@@ -842,7 +886,10 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     mount()
     fireEvent.click(await screen.findByRole('tab', { name: /^Đã duyệt/ }))
     expect(await screen.findByText('Cấu trúc cũ')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Bàn giao (1/2)' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Bàn giao (1/2)' }))
+    const dialog = within(await screen.findByRole('dialog', { name: 'Chọn bộ đề bàn giao' }))
+    expect(dialog.getByText('1/2')).toBeVisible()
+    expect(dialog.getByRole('button', { name: 'Bàn giao bộ đề' })).toBeDisabled()
   })
   it('requires enough selected approved sets before confirming delivery', async () => {
     stored.forEach((p) => {
@@ -850,12 +897,12 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     })
     mount()
     fireEvent.click(await screen.findByRole('button', { name: 'Bàn giao (2/2)' }))
-    const dialog = screen.getByRole('dialog', { name: 'Bàn giao đề thi' })
+    const dialog = screen.getByRole('dialog', { name: 'Chọn bộ đề bàn giao' })
     const boxes = within(dialog).getAllByRole('checkbox')
     fireEvent.click(boxes[0])
-    expect(within(dialog).getByRole('button', { name: 'Xác nhận bàn giao' })).toBeDisabled()
+    expect(within(dialog).getByRole('button', { name: 'Bàn giao bộ đề' })).toBeDisabled()
     fireEvent.click(boxes[0])
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận bàn giao' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Bàn giao bộ đề' }))
     await waitFor(() =>
       expect(service.handOver).toHaveBeenCalledWith(
         'session',

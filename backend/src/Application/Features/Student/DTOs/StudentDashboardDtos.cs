@@ -127,7 +127,12 @@ public sealed record StudentOfficialExamQuestionScorecardDto(
     decimal? QuestionItemWeight = null,
     string? WrittenAnswerText = null,
     Guid? SubmissionId = null,
-    decimal? EffectiveMaxPoints = null);
+    decimal? EffectiveMaxPoints = null,
+    string? ReviewConfigJson = null,
+    string[]? PronunciationHints = null,
+    StudentRoleplayTurnDto[]? RoleplayTurns = null);
+
+public sealed record StudentRoleplayTurnDto(int FollowUpIndex, string? Prompt, string? Transcript);
 
 public sealed record StudentInternalAppealInfoDto(
     bool CanAppeal,

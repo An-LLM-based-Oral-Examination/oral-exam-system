@@ -572,7 +572,7 @@ public sealed class Round2Mf03AndAuthHardeningTests
         var officer = new User { Id = Guid.NewGuid(), Email = "eo-ho@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
         var lecturer = new User { Id = Guid.NewGuid(), Email = "lec-ho@fpt.edu.vn", FullName = "Lecturer", Role = UserRole.Lecturer, IsActive = true };
         var pastSem = new Semester { Id = Guid.NewGuid(), Code = "SU26", Name = "Summer 2026", StartDate = new(2026, 5, 1), EndDate = new(2026, 8, 31), IsActive = false };
-        var currentSem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var currentSem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN231", SemesterId = currentSem.Id, DepartmentHeadUserId = head.Id, IsActive = true };
         var clo = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "CLO1", BloomLevel = BloomLevel.Apply, OrderIndex = 1, IsActive = true };
         var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "ORAL", Name = "Vấn đáp", DisplayOrder = 1, IsActive = true, CreatedBy = head.Id };
@@ -741,11 +741,11 @@ public sealed class Round2Mf03AndAuthHardeningTests
         revMeta["courseId"].Should().Be(course.Id.ToString());
         revMeta.Should().ContainKey("sessionId").And.ContainKey("assignmentId");
 
-        // 3. Chặn nộp duyệt trực tiếp bộ đề REJECTED trước khi chỉnh sửa/lưu nháp
-        var directSubmitRejected = await new SubmitExamSetForReviewCommandHandler(db).Handle(
+        // 3. Chặn nộp duyệt trực tiếp bộ đề NEEDS_REVISION trước khi chỉnh sửa/lưu nháp
+        var directSubmitRevision = await new SubmitExamSetForReviewCommandHandler(db).Handle(
             new SubmitExamSetForReviewCommand(created.Value.Id, lec.Id, UserRole.Lecturer), CancellationToken.None);
-        directSubmitRejected.IsSuccess.Should().BeFalse();
-        directSubmitRejected.Error.Should().Contain("EXAM_SET_REJECTED_REQUIRES_EDIT");
+        directSubmitRevision.IsSuccess.Should().BeFalse();
+        directSubmitRevision.Error.Should().Contain("EXAM_SET_NEEDS_REVISION");
 
         // 4. UpdateExamSet trả đầy đủ chi tiết & BankCurationStatus = PENDING_CURATION
         var updated = await new UpdateExamSetCommandHandler(db).Handle(

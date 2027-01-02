@@ -237,6 +237,7 @@ describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts',
   })
 
   it('does not expose EO ticket suspension controls on ProctorAttendancePage', async () => {
+    window.history.replaceState({}, '', '/proctor/attendance?shiftId=shift-24')
     mockUseAuth.mockReturnValue({
       user: {
         id: 'eo-1',
@@ -296,7 +297,11 @@ describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts',
     expect(retryButton).toBeEnabled()
 
     fireEvent.click(retryButton)
-    expect(await screen.findByRole('heading', { name: 'Ca sáng Lab 201' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Không có ca đang diễn ra' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Xem lịch sử coi thi' })).toHaveAttribute(
+      'href', '/proctor/history',
+    )
+    expect(getShiftAttendance).not.toHaveBeenCalled()
     expect(getShifts).toHaveBeenCalledTimes(2)
   })
 
@@ -309,8 +314,8 @@ describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts',
         shiftName: 'Ca sáng',
         roomLab: 'Lab 202',
         shiftStatus: 'IN_PROGRESS',
-        startTime: '2026-11-20T10:00:00.000Z',
-        endTime: '2026-11-20T11:30:00.000Z',
+        startTime: new Date(Date.now() - 60_000).toISOString(),
+        endTime: new Date(Date.now() + 3_600_000).toISOString(),
         totalSeats: 1,
         assignedTicketsCount: 1,
         checkedInCount: 1,
@@ -343,6 +348,36 @@ describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts',
     },
   )
 
+  it.each([false, true])('limits the receipt warning to shift end (ended=%s)', async (ended) => {
+    window.history.replaceState({}, '', '/proctor/attendance?shiftId=shift-24')
+    const startTime = new Date(Date.now() - 60_000).toISOString()
+    mockReadRecovery.mockRejectedValueOnce(new Error('offline'))
+    getShiftAttendance.mockResolvedValue({
+      shiftId: 'shift-24',
+      shiftName: 'Ca mặc định 24',
+      roomLab: 'Lab 202',
+      shiftStatus: 'IN_PROGRESS',
+      startTime,
+      endTime: new Date(Date.now() + (ended ? -1000 : 60_000)).toISOString(),
+      totalSeats: 24,
+      assignedTicketsCount: 1,
+      checkedInCount: 1,
+      inProgressCount: 1,
+      submittedCount: 0,
+      suspendedCount: 0,
+      seats: createSeats(24).map((seat) => seat.seatNumber === 1
+        ? { ...seat, status: 'IN_PROGRESS', isCheckedIn: true, examStartedAt: startTime }
+        : seat),
+    })
+    render(<ProctorAttendancePage />, { wrapper: BrowserRouter })
+    const icon = /Chưa cập nhật được trạng thái nộp bài/
+    const warning = /Chỉ giữ lại sinh viên/
+    expect(await screen.findByText(ended ? warning : icon)).toBeInTheDocument()
+    expect(screen.queryByText(ended ? icon : warning)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Làm mới/i }))
+    await waitFor(() => expect(screen.queryByText(ended ? warning : icon)).toBeNull())
+  })
+
   it('shows only violation report after check-in, including SUBMITTED tickets', async () => {
     window.history.replaceState({}, '', '/proctor/attendance?shiftId=shift-24')
     const seats: ProctorSeatItem[] = createSeats(24).map((seat) =>
@@ -353,8 +388,8 @@ describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts',
       shiftName: 'Ca mặc định 24',
       roomLab: 'Lab 202',
       shiftStatus: 'IN_PROGRESS',
-      startTime: '2026-11-20T10:00:00.000Z',
-      endTime: '2026-11-20T11:30:00.000Z',
+      startTime: new Date(Date.now() - 60_000).toISOString(),
+      endTime: new Date(Date.now() + 3_600_000).toISOString(),
       totalSeats: 24,
       assignedTicketsCount: 1,
       checkedInCount: 1,
@@ -370,6 +405,8 @@ describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts',
     expect(screen.queryByRole('button', { name: /Ghi vắng/i })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Lập biên bản' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Đổi ghế/i })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Lập biên bản' }))
+    expect(screen.queryByRole('radio', { name: /Đề nghị Khảo thí/ })).toBeNull()
   })
 
   it('hides violation report before check-in and only shows Có mặt', async () => {
@@ -460,6 +497,59 @@ describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts',
     expect(getShiftAttendance).toHaveBeenCalledWith('shift-scheduled-later')
   })
 
+  it('lets the proctor choose when multiple assigned shifts are active', async () => {
+    getShifts.mockResolvedValue([
+      {
+        id: 'shift-live-1',
+        sessionId: 'session-1',
+        shiftName: 'Ca phòng A',
+        roomLab: 'Lab 201',
+        startTime: '2026-12-10T08:00:00.000Z',
+        endTime: '2026-12-10T09:30:00.000Z',
+        proctorUserId: 'proctor-1',
+        examinerUserId: 'examiner-1',
+        proctorName: 'Giám thị 1',
+        examinerName: 'Giám khảo 1',
+        status: 'IN_PROGRESS',
+      },
+      {
+        id: 'shift-live-2',
+        sessionId: 'session-1',
+        shiftName: 'Ca phòng B',
+        roomLab: 'Lab 202',
+        startTime: '2026-12-10T08:00:00.000Z',
+        endTime: '2026-12-10T09:30:00.000Z',
+        proctorUserId: 'proctor-1',
+        examinerUserId: 'examiner-1',
+        proctorName: 'Giám thị 1',
+        examinerName: 'Giám khảo 1',
+        status: 'ACTIVE',
+      },
+    ])
+    getShiftAttendance.mockImplementation(async (targetId) => ({
+      shiftId: targetId,
+      shiftName: targetId === 'shift-live-1' ? 'Ca phòng A' : 'Ca phòng B',
+      roomLab: targetId === 'shift-live-1' ? 'Lab 201' : 'Lab 202',
+      shiftStatus: 'IN_PROGRESS',
+      startTime: '2026-12-10T08:00:00.000Z',
+      endTime: '2026-12-10T09:30:00.000Z',
+      totalSeats: 0,
+      assignedTicketsCount: 0,
+      checkedInCount: 0,
+      inProgressCount: 0,
+      submittedCount: 0,
+      suspendedCount: 0,
+      seats: [],
+    }))
+
+    render(<ProctorAttendancePage />, { wrapper: BrowserRouter })
+    expect(await screen.findByRole('heading', { name: 'Chọn ca đang diễn ra' })).toBeInTheDocument()
+    expect(getShiftAttendance).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('link', { name: 'Ca phòng B · Lab 202' }))
+    expect(await screen.findByRole('heading', { name: 'Ca phòng B' })).toBeInTheDocument()
+    expect(getShiftAttendance).toHaveBeenCalledWith('shift-live-2')
+  })
+
   it('distinguishes a checked-in student waiting in the lobby from a student who started the exam', async () => {
     window.history.replaceState({}, '', '/proctor/attendance?shiftId=shift-cap')
     const seats: ProctorSeatItem[] = createSeats(2)
@@ -501,7 +591,7 @@ describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts',
     const room = await screen.findByRole('region', { name: 'Sơ đồ phòng thi' })
     expect(within(room).getByText('Đã điểm danh')).toBeInTheDocument()
     expect(within(room).getByText('Đang thi')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Đang thi 2' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Đang thi 1' })).toBeInTheDocument()
     const search = within(room).getByRole('searchbox')
     const before = within(room)
       .getAllByRole('button')
@@ -510,10 +600,11 @@ describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts',
       within(room)
         .getAllByRole('button')
         .filter((b) => b.dataset.match === 'true')
-    fireEvent.click(screen.getByRole('button', { name: 'Đang thi 2' }))
-    fireEvent.change(search, { target: { value: '#01' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Đang thi 1' }))
     expect(matched()).toHaveLength(1)
-    expect(matched()[0]).toHaveTextContent('Đã điểm danh')
+    expect(matched()[0]).toHaveTextContent('SE170002')
+    fireEvent.change(search, { target: { value: '#01' } })
+    expect(matched()).toHaveLength(0)
     fireEvent.click(screen.getByRole('button', { name: 'Đã điểm danh 1/1' }))
     expect(matched()).toHaveLength(1)
     fireEvent.change(search, { target: { value: 'sinh vien da bat dau' } })

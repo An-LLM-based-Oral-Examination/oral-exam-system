@@ -19,6 +19,7 @@ vi.mock('@/services/officialExam.service', async (importOriginal) => {
       ...actual.officialExamService,
       getShifts: vi.fn(),
       getAuditEvidence: vi.fn(),
+      getShiftOverview: vi.fn().mockResolvedValue(null),
       overrideScore: vi.fn(),
       finalizeShiftGrading: vi.fn(),
     },
@@ -122,9 +123,9 @@ describe('AuditEvidencePage word pronunciation review blocking', () => {
     )
 
     expect(
-      await screen.findByText(/Còn 2 từ đọc chờ giảng viên duyệt phát âm trước khi chốt ca\./i),
+      await screen.findByText(/Còn 2 từ cần kiểm tra\./i),
     ).toBeInTheDocument()
-    expect(screen.getByText('2 từ chờ duyệt')).toBeInTheDocument()
+    expect(screen.getByText('2 từ cần kiểm tra')).toBeInTheDocument()
   })
 
   it('allows playback but blocks scoring and locking during the submission grace period', async () => {
@@ -148,7 +149,7 @@ describe('AuditEvidencePage word pronunciation review blocking', () => {
     expect(await screen.findByText(/Chỉ có thể chấm và chốt điểm/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Nhận dạng: customs/ })).toBeEnabled()
     expect(screen.queryByRole('button', { name: /Chấm điểm customs/ })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Chốt điểm' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Lưu xác nhận hậu kiểm' })).toBeDisabled()
   })
 
   it('preserves confirmation notice across reloadKey refreshes on the same shift and clears it when shift changes', async () => {
@@ -212,19 +213,17 @@ describe('AuditEvidencePage word pronunciation review blocking', () => {
       ),
     )
 
-    // Switching to another shift clears the previous shift's notice
+    // Assert immediately after rerender so the toast timeout cannot mask a stale notice.
     rerender(
       <MemoryRouter>
         <AuditEvidencePage detailShiftId="shift-toast-2" />
       </MemoryRouter>,
     )
-    await waitFor(() =>
-      expect(officialExamService.getAuditEvidence).toHaveBeenCalledWith('shift-toast-2'),
+    expect(getToasts()).not.toContainEqual(
+      expect.objectContaining({ message: 'Đã lưu điểm hậu kiểm và lý do giải trình.' }),
     )
     await waitFor(() =>
-      expect(
-        getToasts().some((item) => item.message === 'Đã lưu điểm hậu kiểm và lý do giải trình.'),
-      ).toBe(false),
+      expect(officialExamService.getAuditEvidence).toHaveBeenCalledWith('shift-toast-2'),
     )
   })
 

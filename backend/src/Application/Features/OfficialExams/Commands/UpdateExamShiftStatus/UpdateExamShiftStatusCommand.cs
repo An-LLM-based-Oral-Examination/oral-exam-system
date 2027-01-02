@@ -10,4 +10,5 @@ public sealed record UpdateExamShiftStatusCommand(
     string? ActorRole,
     Guid ShiftId,
     string Status,
-    string? Reason = null) : IRequest<Result<ExamShiftResponse>>;
+    string? Reason = null,
+    bool CancelDueToSystemFault = false) : IRequest<Result<ExamShiftResponse>>;

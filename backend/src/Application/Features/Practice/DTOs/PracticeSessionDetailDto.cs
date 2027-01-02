@@ -10,6 +10,7 @@ public sealed class PracticeSessionDetailDto
 {
     public Guid SessionId { get; set; }
     public Guid CourseId { get; set; }
+    public string? AcademicProgramCode { get; set; }
     public string CourseCode { get; set; } = null!;
     public string CourseName { get; set; } = null!;
     public Guid StudentId { get; set; }
@@ -35,6 +36,8 @@ public sealed class PracticeAnswerDetailDto
 {
     public Guid AnswerId { get; set; }
     public Guid QuestionId { get; set; }
+    public Guid? QuestionItemId { get; set; }
+    public string InputModality { get; set; } = "VOICE";
     public string AnswerText { get; set; } = null!;
     public bool IsFollowUp { get; set; }
     public Guid? ParentAnswerId { get; set; }

@@ -79,7 +79,7 @@ public sealed class Mf04V3BlueprintBankAndKioskRuntimeTests
         var officer = new User { Id = Guid.NewGuid(), Email = "eo@v3.test", FullName = "Khảo thí", Role = UserRole.ExaminationOfficer, IsActive = true };
         var lecturer = new User { Id = Guid.NewGuid(), Email = "lec@v3.test", FullName = "Giảng viên", Role = UserRole.Lecturer, IsActive = true };
         var student = new User { Id = Guid.NewGuid(), Email = "sv@v3.test", FullName = "Sinh viên", StudentCode = "SE180999", Role = UserRole.Student, IsActive = true };
-        var sem1 = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var sem1 = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var sem2 = new Semester { Id = Guid.NewGuid(), Code = "SP27", Name = "Spring 2027", StartDate = new(2027, 1, 1), EndDate = new(2027, 4, 30), IsActive = true };
         var program = new AcademicProgram { Id = Guid.NewGuid(), Code = "SE", Name = "Software Engineering", DepartmentHeadUserId = head.Id };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "Cross-Platform", SemesterId = sem1.Id, AcademicProgram = program, DepartmentHeadUserId = head.Id, IsActive = true };
@@ -322,7 +322,7 @@ public sealed class Mf04V3BlueprintBankAndKioskRuntimeTests
         (await db.ExamStructures.AsNoTracking().SingleAsync(s => s.Id == v1Id)).IsActive.Should().BeFalse();
     }
 
-    [Fact(DisplayName = "V3-02B: Luật 1 Khung đề OFFICIAL active/môn — chặn Disable khi đang dùng, SwitchBlueprint lịch sử 1 bước & bỏ qua IsSampleSet lưu trữ")]
+    [Fact(DisplayName = "V3-02B: Luật 1 Khung đề OFFICIAL active/môn — chặn Disable khi đang dùng, SwitchBlueprint lịch sử 1 bước & tự nhảy v2 khi có IsSampleSet lưu trữ")]
     public async Task SingleActiveOfficialBlueprint_DisableGuards_OneStepHistoricalSwitch_AndSampleSetIgnore()
     {
         var (db, head, officer, lecturer, _, sem1, _, course, clo1, typeTheory, typeCode, rubric) = await SeedBaseAsync();
@@ -423,21 +423,23 @@ public sealed class Mf04V3BlueprintBankAndKioskRuntimeTests
         });
         await db.SaveChangesAsync();
 
-        // P1-22: IsReferencedAsync và ExamPaperProtection phải bỏ qua archived IsSampleSet -> lưu v1 vẫn cập nhật IN-PLACE (không nhảy v2)
-        var inPlaceWithArchivedSample = await saveHandler.Handle(new SaveOfficialBlueprintCommand(course.Id, BuildReq("Khung v1 sửa tại chỗ"), head.Id, head.Role), default);
-        inPlaceWithArchivedSample.IsSuccess.Should().BeTrue(inPlaceWithArchivedSample.Error);
-        inPlaceWithArchivedSample.Value.CreatedNewVersion.Should().BeFalse();
-        inPlaceWithArchivedSample.Value.Blueprint.Id.Should().Be(v1Id);
-        inPlaceWithArchivedSample.Value.Blueprint.Version.Should().Be(1);
-        inPlaceWithArchivedSample.Value.Blueprint.IsReferenced.Should().BeFalse();
+        // P0-4: IsReferencedAsync KHÔNG được bỏ qua archived IsSampleSet -> lưu v1 phải tự nhảy v2 để tránh lỗi PG16 FK 23503
+        var versionedFromArchivedSample = await saveHandler.Handle(new SaveOfficialBlueprintCommand(course.Id, BuildReq("Khung v2 sau sample"), head.Id, head.Role), default);
+        versionedFromArchivedSample.IsSuccess.Should().BeTrue(versionedFromArchivedSample.Error);
+        versionedFromArchivedSample.Value.CreatedNewVersion.Should().BeTrue();
+        var v2Id = versionedFromArchivedSample.Value.Blueprint.Id;
+        v2Id.Should().NotBe(v1Id);
+        versionedFromArchivedSample.Value.Blueprint.Version.Should().Be(2);
+        versionedFromArchivedSample.Value.Blueprint.IsReferenced.Should().BeFalse();
 
-        // 2. Tạo khung độc lập B (CreateIndependent = true) -> tự tắt v1
+        // 2. Tạo khung độc lập B (CreateIndependent = true) -> tự tắt v2 (v1 đã tắt sẵn)
         var reqB = BuildReq("Khung B");
         reqB.CreateIndependent = true;
         var bRes = await saveHandler.Handle(new SaveOfficialBlueprintCommand(course.Id, reqB, head.Id, head.Role), default);
         bRes.IsSuccess.Should().BeTrue(bRes.Error);
         var bId = bRes.Value.Blueprint.Id;
         (await db.ExamStructures.AsNoTracking().SingleAsync(s => s.Id == v1Id)).IsActive.Should().BeFalse();
+        (await db.ExamStructures.AsNoTracking().SingleAsync(s => s.Id == v2Id)).IsActive.Should().BeFalse();
         (await db.ExamStructures.AsNoTracking().SingleAsync(s => s.Id == bId)).IsActive.Should().BeTrue();
 
         // 3. Chặn Disable khi đang gắn cho OfficialExamSession chưa hoàn tất
@@ -877,21 +879,53 @@ public sealed class Mf04V3BlueprintBankAndKioskRuntimeTests
         await db.SaveChangesAsync();
 
         var unlockRes = await new UnlockExamTicketDeviceCommandHandler(db).Handle(
-            new UnlockExamTicketDeviceCommand(officer.Id, ticket.Id, "Thí sinh đổi máy BYOD dự phòng sau sự cố", ReconciliationConfirmed: true), default);
+            new UnlockExamTicketDeviceCommand(
+                officer.Id,
+                ticket.Id,
+                "Thí sinh đổi máy BYOD dự phòng sau sự cố",
+                ReconciliationConfirmed: true,
+                RequireDeviceChange: true),
+            default);
         unlockRes.IsSuccess.Should().BeTrue(unlockRes.Error);
 
         var rebindDevice = "BYOD-LAPTOP-00002";
-        var rebindRes = await checkInHandler.Handle(new CheckInExamTicketCommand(
+        var initialRebindRes = await checkInHandler.Handle(new CheckInExamTicketCommand(
             student.Id, ticket.Id, "127.0.0.1", DateTime.UtcNow, rebindDevice, "1.0.0"), default);
+        initialRebindRes.IsSuccess.Should().BeTrue(initialRebindRes.Error);
+        var reboundSessionToken = initialRebindRes.Value.ActiveSessionToken;
+
+        var resumeRes = await new OralExamination.Application.Features.OfficialExams.Common.RecoveryHandler(db).Handle(
+            new OralExamination.Application.Features.OfficialExams.Common.RecoveryRequest(
+                student.Id,
+                ticket.Id,
+                new OralExamination.Application.Features.OfficialExams.Common.SyncReport(0),
+                DeviceId: rebindDevice,
+                SessionToken: reboundSessionToken,
+                ResumeId: unlockRes.Value.RecoveryIncidentId),
+            default);
+        resumeRes.IsSuccess.Should().BeTrue(resumeRes.Error);
+
+        var rebindRes = await new OralExamination.Application.Features.OfficialExams.Commands.KioskHeartbeat.KioskHeartbeatCommandHandler(db).Handle(
+            new OralExamination.Application.Features.OfficialExams.Commands.KioskHeartbeat.KioskHeartbeatCommand(
+                student.Id,
+                ticket.Id,
+                rebindDevice,
+                reboundSessionToken,
+                "1.0.0",
+                "127.0.0.1",
+                65,
+                true,
+                1),
+            default);
         rebindRes.IsSuccess.Should().BeTrue(rebindRes.Error);
-        rebindRes.Value.AutoSubmittedOnTimeout.Should().BeFalse();
+        rebindRes.Value.ShouldTerminateExam.Should().BeFalse();
         rebindRes.Value.ActiveSectionId.Should().Be(sec3.Id);
         rebindRes.Value.SectionStates!.Single(s => s.SectionId == sec2.Id).Status.Should().Be(TicketSectionStatus.TimedOut);
         rebindRes.Value.SectionStates!.Single(s => s.SectionId == sec3.Id).Status.Should().Be(TicketSectionStatus.InProgress);
 
         // 6. SubmitOfficialExam đóng phần đang mở sang COMPLETED / EXAM_SUBMITTED / UnusedSecondsCarriedOut = 0
         var submitRes = await new SubmitOfficialExamCommandHandler(db).Handle(
-            new SubmitOfficialExamCommand(student.Id, ticket.Id, "127.0.0.1", null, rebindDevice, rebindRes.Value.ActiveSessionToken, FinalizePerTurn: true), default);
+            new SubmitOfficialExamCommand(student.Id, ticket.Id, "127.0.0.1", null, rebindDevice, reboundSessionToken, FinalizePerTurn: true), default);
         submitRes.IsSuccess.Should().BeTrue(submitRes.Error);
         var sec3AfterSubmit = await db.TicketSectionStates.AsNoTracking().SingleAsync(s => s.TicketId == ticket.Id && s.SectionId == sec3.Id);
         sec3AfterSubmit.Status.Should().Be(TicketSectionStatus.Completed);

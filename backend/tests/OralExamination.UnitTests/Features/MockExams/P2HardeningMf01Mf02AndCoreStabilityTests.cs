@@ -20,7 +20,6 @@ using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.Courses.Commands.UpdateCourseConfiguration;
 using OralExamination.Application.Features.Courses.DTOs;
-using OralExamination.Application.Features.MockExams.Commands;
 using OralExamination.Application.Features.MockExams.Commands.StartMockExam;
 using OralExamination.Application.Features.MockExams.Commands.SubmitMockExamAnswer;
 using OralExamination.Application.Features.MockExams.Commands.SubmitMockExamSession;
@@ -141,11 +140,10 @@ public class P2HardeningMf01Mf02AndCoreStabilityTests
     }
 
     // =========================================================================
-    // 2. P2-02 & MF-02 — Infinite Pause Exploit, Paused 409, Slow STT Race & Controller
     // =========================================================================
 
-    [Fact(DisplayName = "P2-02A: ResumeMockExam chặn exploit pause nhiều ngày vượt trần 15 phút và đóng ca hết giờ sạch")]
-    public async Task P2_02_ResumeMockExam_MultiDayPauseExceedingCeiling_ExpiresCleanlyInsteadOfReopening()
+    [Fact]
+    public async Task Resume_ExpiredLegacySessions_ClosesWithoutExtension()
     {
         using var context = CreateDbContext();
         var studentId = Guid.NewGuid();
@@ -201,8 +199,7 @@ public class P2HardeningMf01Mf02AndCoreStabilityTests
         resEmpty.Error.Should().StartWith("SESSION_EXPIRED:");
 
         var savedEmpty = await context.MockExamSessions.AsNoTracking().SingleAsync(s => s.Id == sessionNoAnswers.Id);
-        savedEmpty.PausedAt.Should().BeNull();
-        savedEmpty.ExpiresAt.Should().Be(startedAt.AddMinutes(30 + MockExamClockHelper.MaxPauseExtensionMinutes));
+        savedEmpty.ExpiresAt.Should().Be(startedAt.AddMinutes(30));
         savedEmpty.Status.Should().Be("graded");
         savedEmpty.TotalScore.Should().Be(0.0m);
 
@@ -211,13 +208,12 @@ public class P2HardeningMf01Mf02AndCoreStabilityTests
         resAnswered.Error.Should().StartWith("SESSION_EXPIRED:");
 
         var savedAnswered = await context.MockExamSessions.AsNoTracking().SingleAsync(s => s.Id == sessionWithAnswer.Id);
-        savedAnswered.PausedAt.Should().BeNull();
-        savedAnswered.ExpiresAt.Should().Be(startedAt.AddMinutes(30 + MockExamClockHelper.MaxPauseExtensionMinutes));
+        savedAnswered.ExpiresAt.Should().Be(startedAt.AddMinutes(30));
         savedAnswered.Status.Should().Be("submitted");
     }
 
-    [Fact(DisplayName = "P2-02B: Pause-Resume nhiều lần bị kẹp đúng mốc trần StartedAt + Base + 15p và không phình DurationMinutes")]
-    public async Task P2_02_ResumeMockExam_MultiplePauseCycles_ClampsAtCeiling_AndPreservesBaseDurationMinutes()
+    [Fact]
+    public async Task Resume_RepeatedRequests_PreserveExpiryAndDuration()
     {
         using var context = CreateDbContext();
         var studentId = Guid.NewGuid();
@@ -233,7 +229,7 @@ public class P2HardeningMf01Mf02AndCoreStabilityTests
 
         var now = DateTime.UtcNow;
         var startedAt = now.AddMinutes(-25);
-        var maxAllowedExpiresAt = startedAt.AddMinutes(30 + MockExamClockHelper.MaxPauseExtensionMinutes);
+        var maxAllowedExpiresAt = startedAt.AddMinutes(30);
 
         var session = new MockExamSession
         {
@@ -249,128 +245,14 @@ public class P2HardeningMf01Mf02AndCoreStabilityTests
         await context.SaveChangesAsync();
 
         var resumeHandler = new ResumeMockExamSessionQueryHandler(context);
-        var pauseHandler = new PauseMockExamSessionCommandHandler(context);
-
-        // Resume lần 1 (+10 phút -> ExpiresAt = StartedAt + 40m < trần 45m)
         var firstResume = await resumeHandler.Handle(new ResumeMockExamSessionQuery(session.Id, studentId), CancellationToken.None);
         firstResume.IsSuccess.Should().BeTrue();
-        firstResume.Value.DurationMinutes.Should().Be(30, "DurationMinutes không được phình theo thời gian pause");
-        firstResume.Value.ExpiresAt.Should().BeCloseTo(startedAt.AddMinutes(40), TimeSpan.FromSeconds(5));
-
-        // Chu kỳ 2: giả lập tạm dừng thêm 10 phút nữa (tổng 20 phút > trần 15 phút)
-        var tracked = await context.MockExamSessions.SingleAsync(s => s.Id == session.Id);
-        tracked.PausedAt = DateTime.UtcNow.AddMinutes(-10);
-        await context.SaveChangesAsync();
-
+        firstResume.Value.DurationMinutes.Should().Be(30);
+        firstResume.Value.ExpiresAt.Should().Be(maxAllowedExpiresAt);
         var secondResume = await resumeHandler.Handle(new ResumeMockExamSessionQuery(session.Id, studentId), CancellationToken.None);
         secondResume.IsSuccess.Should().BeTrue();
         secondResume.Value.DurationMinutes.Should().Be(30);
-        secondResume.Value.ExpiresAt.Should().Be(maxAllowedExpiresAt, "ExpiresAt tuyệt đối không vượt trần StartedAt + base + 15m");
-
-        // Khi đã chạm trần cộng bù 15 phút, bấm pause thêm phải bị từ chối (CONFLICT -> 409)
-        var thirdPause = await pauseHandler.Handle(new PauseMockExamSessionCommand(session.Id, studentId), CancellationToken.None);
-        thirdPause.IsSuccess.Should().BeFalse();
-        thirdPause.Error.Should().StartWith("CONFLICT:");
-
-        // M1-MF02-02: Phân biệt NOT_FOUND / FORBIDDEN / CONFLICT (completed) / SESSION_EXPIRED
-        var missingRes = await pauseHandler.Handle(new PauseMockExamSessionCommand(Guid.NewGuid(), studentId), CancellationToken.None);
-        missingRes.IsSuccess.Should().BeFalse();
-        missingRes.Error.Should().StartWith("NOT_FOUND:");
-
-        var forbiddenRes = await pauseHandler.Handle(new PauseMockExamSessionCommand(session.Id, Guid.NewGuid()), CancellationToken.None);
-        forbiddenRes.IsSuccess.Should().BeFalse();
-        forbiddenRes.Error.Should().StartWith("FORBIDDEN:");
-
-        var expiredSession = new MockExamSession
-        {
-            Id = Guid.NewGuid(),
-            StudentId = studentId,
-            CourseId = course.Id,
-            StartedAt = DateTime.UtcNow.AddHours(-3),
-            ExpiresAt = DateTime.UtcNow.AddHours(-2),
-            Status = "in_progress"
-        };
-        var completedSession = new MockExamSession
-        {
-            Id = Guid.NewGuid(),
-            StudentId = studentId,
-            CourseId = course.Id,
-            StartedAt = DateTime.UtcNow.AddMinutes(-20),
-            ExpiresAt = DateTime.UtcNow.AddMinutes(10),
-            Status = "graded"
-        };
-        context.MockExamSessions.AddRange(expiredSession, completedSession);
-        await context.SaveChangesAsync();
-
-        var expiredRes = await pauseHandler.Handle(new PauseMockExamSessionCommand(expiredSession.Id, studentId), CancellationToken.None);
-        expiredRes.IsSuccess.Should().BeFalse();
-        expiredRes.Error.Should().StartWith("SESSION_EXPIRED:");
-
-        var completedRes = await pauseHandler.Handle(new PauseMockExamSessionCommand(completedSession.Id, studentId), CancellationToken.None);
-        completedRes.IsSuccess.Should().BeFalse();
-        completedRes.Error.Should().StartWith("CONFLICT:");
-    }
-
-    [Fact(DisplayName = "P2-02C: SubmitMockExamAnswer khi ca đang tạm dừng trả CONFLICT (HTTP 409) thay vì 410 Gone")]
-    public async Task P2_02_SubmitMockExamAnswer_WhenPaused_ReturnsConflictPrefix_AndControllerMapsTo409()
-    {
-        using var context = CreateDbContext();
-        var studentId = Guid.NewGuid();
-        var courseId = Guid.NewGuid();
-        var questionId = Guid.NewGuid();
-
-        context.Courses.Add(new Course { Id = courseId, Code = "PRN231", Name = ".NET", IsActive = true });
-        var session = new MockExamSession
-        {
-            Id = Guid.NewGuid(),
-            StudentId = studentId,
-            CourseId = courseId,
-            StartedAt = DateTime.UtcNow.AddMinutes(-5),
-            ExpiresAt = DateTime.UtcNow.AddMinutes(25),
-            PausedAt = DateTime.UtcNow.AddMinutes(-1),
-            Status = "in_progress"
-        };
-        session.Answers.Add(new MockExamAnswer
-        {
-            Id = Guid.NewGuid(),
-            SessionId = session.Id,
-            QuestionId = questionId,
-            Status = "pending"
-        });
-        context.MockExamSessions.Add(session);
-        await context.SaveChangesAsync();
-
-        var sttMock = new Mock<ISpeechToTextService>();
-        var handler = new SubmitMockExamAnswerCommandHandler(context, sttMock.Object);
-        using var audio = new MemoryStream(Encoding.UTF8.GetBytes("voice-payload"));
-
-        var result = await handler.Handle(new SubmitMockExamAnswerCommand(
-            SessionId: session.Id,
-            StudentId: studentId,
-            QuestionId: questionId,
-            AudioStream: audio,
-            FileName: "ans.webm",
-            ContentType: "audio/webm",
-            TimeTakenSeconds: 15), CancellationToken.None);
-
-        result.IsSuccess.Should().BeFalse();
-        result.Error.Should().StartWith("CONFLICT:");
-
-        var senderMock = new Mock<ISender>();
-        senderMock.Setup(s => s.Send(It.IsAny<SubmitMockExamAnswerCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(result);
-        var controller = new MockExamsController(senderMock.Object)
-        {
-            ControllerContext = CreateUserContext(studentId, "student")
-        };
-
-        var actionResult = await controller.SubmitAnswer(
-            session.Id,
-            new SubmitMockExamAnswerFormRequest { QuestionId = questionId, TimeTakenSeconds = 15 },
-            CancellationToken.None);
-
-        var conflict = actionResult.Should().BeOfType<ConflictObjectResult>().Subject;
-        conflict.StatusCode.Should().Be(StatusCodes.Status409Conflict);
+        secondResume.Value.ExpiresAt.Should().Be(maxAllowedExpiresAt);
     }
 
     [Fact(DisplayName = "P2-02D: Race SubmitMockExamAnswer chạy STT chậm không ghi đè vào ca thi đã nộp/chấm trong lúc chờ STT")]
@@ -1048,7 +930,7 @@ public class P2HardeningMf01Mf02AndCoreStabilityTests
     // 6. Remediation Panel A — A1 (ExamStructure Duration), A2 (Phase 3A Upsert + Stale Claim), A3 (History Lock)
     // =========================================================================
 
-    [Fact(DisplayName = "Remediation A1: MF-02 (ExamSetId=null) dùng ExamStructure.DurationMinutes=60 (> Course=30) cho Pause, không cắt ExpiresAt khi F5 ở phút 46, và trả DurationMinutes=60 trên Scorecard/History")]
+    [Fact]
     public async Task Remediation_A1_MockExamClock_UsesActiveExamStructureDuration_NoTruncationOnF5_AndPreservesDurationOnScorecardAndHistory()
     {
         using var context = CreateDbContext();
@@ -1117,28 +999,20 @@ public class P2HardeningMf01Mf02AndCoreStabilityTests
         context.MockExamSessions.Add(session);
         await context.SaveChangesAsync();
 
-        // 1. Pause ở phút thứ 1 phải thành công (không bị chặn bởi Course.MockExamDurationMinutes=30 + 15=45)
-        var pauseHandler = new PauseMockExamSessionCommandHandler(context);
-        var pauseResult = await pauseHandler.Handle(new PauseMockExamSessionCommand(session.Id, studentId), CancellationToken.None);
-        pauseResult.IsSuccess.Should().BeTrue();
-        pauseResult.Value.Should().BeGreaterThan(3400);
-
-        // 2. Giả lập SV không pause mà chỉ F5/reload ở phút 46 (còn 14 phút): tuyệt đối không cắt ExpiresAt xuống 45p và không đóng sớm 410
         var startedAtMinute46 = DateTime.UtcNow.AddMinutes(-46);
         var expectedExpiresAt = startedAtMinute46.AddMinutes(60);
         var tracked = await context.MockExamSessions.SingleAsync(s => s.Id == session.Id);
         tracked.StartedAt = startedAtMinute46;
         tracked.ExpiresAt = expectedExpiresAt;
-        tracked.PausedAt = null;
         await context.SaveChangesAsync();
 
         var resumeHandler = new ResumeMockExamSessionQueryHandler(context);
         var f5Res = await resumeHandler.Handle(new ResumeMockExamSessionQuery(session.Id, studentId), CancellationToken.None);
         f5Res.IsSuccess.Should().BeTrue(because: f5Res.Error);
         f5Res.Value.DurationMinutes.Should().Be(60);
-        f5Res.Value.ExpiresAt.Should().Be(expectedExpiresAt, "F5/reload bình thường khi không pause tuyệt đối không được cắt xén ExpiresAt");
+        f5Res.Value.ExpiresAt.Should().Be(expectedExpiresAt);
 
-        // 3. Giả lập có cộng bù pause 10 phút (ExpiresAt = StartedAt + 70m <= trần 75m) -> Scorecard & History vẫn trả DurationMinutes = 60
+        // Historical sessions can have an extended deadline but retain their original duration.
         tracked = await context.MockExamSessions.SingleAsync(s => s.Id == session.Id);
         tracked.ExpiresAt = startedAtMinute46.AddMinutes(70);
         await context.SaveChangesAsync();

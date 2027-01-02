@@ -1,5 +1,13 @@
+import { Bot, CircleCheck, CircleMinus, Clock, TriangleAlert, UserRound } from 'lucide-react'
+import { readPresentation } from '@/lib/paperPresentation'
+import { ItemGroupLabel } from '@/components/question/ItemGroupLabel'
+import { groupLabel } from '@/lib/paperPresentation'
+import { ConfidenceBadge } from './ConfidenceBadge'
+import { ReviewContext } from '@/components/question/ReviewContext'
+import { ExamPrompt } from '@/components/question/ExamPrompt'
 import { drawerButtons } from '@/design/drawerButtons'
 import { WordReadingReview } from './WordReadingReview'
+import { RoleplayReview } from './RoleplayReview'
 import {
   formatConfidence,
   formatSubmissionTabLabel,
@@ -22,7 +30,8 @@ import {
 } from 'lucide-react'
 import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
-import { countWords, resolveSubItemMaxPointsFromGroup } from '@/lib/mf04V4Archetypes'
+import { ListeningPrompt } from './ListeningPrompt'
+import { countWords, parseAuthoringConfig, resolveSubItemMaxPointsFromGroup } from '@/lib/mf04V4Archetypes'
 import type {
   AuditEvidenceItem,
   AuditMainSubmissionItem,
@@ -47,12 +56,34 @@ import {
 import { StatusTabs } from '@/components/common/StatusTabs'
 import { useReviewNavigationRef } from './useReviewNavigationRef'
 export { CONFIDENCE_THRESHOLD }
+function ItemStatus({ part }: { part: AuditMainSubmissionItem }) {
+  const [Icon, label, color] = part.answerStatus === 'UNRECORDED' || part.answerStatus === 'MISSING'
+    ? [CircleMinus, 'Bỏ trống', 'text-[#526D8F]'] as const
+    : part.answerStatus === 'PROCESSING'
+      ? [Clock, 'Đang chấm', 'text-[#1C4D8D]'] as const
+      : submissionNeedsAttention(part)
+        ? [TriangleAlert, 'Cần kiểm tra', 'text-[#A32232]'] as const
+        : [CircleCheck, 'Đã trả lời', 'text-[#086445]'] as const
+
+  return (
+    <span title={label} className={cn('inline-flex rounded-full bg-white p-0.5', color)}>
+      <Icon size={14} aria-hidden="true" />
+      <span className="sr-only">{label}</span>
+    </span>
+  )
+}
+
 function cleanComment(text?: string | null) {
   return (
     text
       ?.trim()
       .replace(/^Đạt\s+\d+(?:[.,]\d+)?\s*\/\s*\d+(?:[.,]\d+)?\s*(?:điểm|đ)\s*[—–-]\s*/iu, '') ?? ''
   )
+}
+
+// Older Roleplay evaluations appended one evidence line per recording.
+function rubricSummary(text?: string | null) {
+  return text?.split(/\r?\n/).filter(line => !/^\s*\[Lượt \d+\]/u.test(line)).join('\n').trim()
 }
 
 function conciseFeedback(text?: string | null, comments: (string | null | undefined)[] = []) {
@@ -75,7 +106,17 @@ function filterFollowUpsForSubmission(
   mainCount: number,
 ): AuditFollowUpEvidenceItem[] {
   if (activeSub?.answerStatus === 'MISSING' || allFollowUps.length === 0) return []
-  if (!activeSub || mainCount <= 1) return allFollowUps
+  if (!activeSub) return allFollowUps
+  if (activeSub.archetypeCode === 'AI_ROLEPLAY' && activeSub.roleplayResponseMode) {
+    const ids = new Set([activeSub.submissionId])
+    return [...allFollowUps].sort((a, b) => a.followUpIndex - b.followUpIndex).filter(turn => {
+      if (turn.examQuestionId && turn.examQuestionId !== activeSub.examQuestionId) return false
+      if (turn.parentSubmissionId ? !ids.has(turn.parentSubmissionId) : turn.examQuestionId !== activeSub.examQuestionId) return false
+      ids.add(turn.submissionId)
+      return true
+    })
+  }
+  if (mainCount <= 1) return allFollowUps
   const hasAnyLinkage = allFollowUps.some((fu) =>
     Boolean(fu.parentSubmissionId || fu.examQuestionId),
   )
@@ -101,30 +142,7 @@ function isTextWritingSubmission(
   )
 }
 
-function ConfidenceBadge({ score }: { score?: number | null }) {
-  return (
-  <span
-    className={cn(
-      'inline-flex min-w-10 items-center justify-center rounded-full px-2 py-0.5 align-middle font-bold leading-4 whitespace-nowrap tabular-nums',
-      score == null
-        ? 'bg-[#EDF2F7] text-[#526D8F]'
-        : score < CONFIDENCE_THRESHOLD
-          ? 'bg-[#FFE4E8] text-[#A32232]'
-          : 'bg-[#D6F5E6] text-[#086445]',
-    )}
-  >
-    <span className="sr-only">Độ tin cậy AI </span>
-    {score == null ? (
-      <span title="Chưa có dữ liệu về độ tin cậy AI">
-        <span aria-hidden="true" className="inline-block w-5 rounded-full border-t-2 align-middle" />
-        <span className="sr-only">chưa có dữ liệu</span>
-      </span>
-    ) : (
-      formatConfidence(score)
-    )}
-  </span>
-  )
-}
+
 
 export function ReviewScopeHeader({ children }: { children: ReactNode }) {
   const navigationRef = useReviewNavigationRef()
@@ -159,7 +177,7 @@ export function ReviewTabs({
     const target = items.find(item => item.submissionId === targetId)
     const selected = items.find(item => item.submissionId === activeSub?.submissionId)
     const preferred = selected ?? target ?? items.find(submissionNeedsAttention) ?? items[0]
-    const scores = items.flatMap(item => item.confidenceScore == null ? [] : [item.confidenceScore])
+    const scores = items.flatMap(item => item.confidenceScore == null || item.answerStatus === 'UNRECORDED' || item.answerStatus === 'MISSING' ? [] : [item.confidenceScore])
     return { items, preferred, target, lowest: scores.length ? Math.min(...scores) : null }
   })
   return (
@@ -186,7 +204,7 @@ export function ReviewTabs({
           label: (
             <>
               {items.length > 1 ? 'Câu ' + (items[0].orderIndex || index + 1) : formatSubmissionTabLabel(sub, index)}
-              {sub.archetypeCode !== 'ORAL_CLOZE_READ_ALOUD' && sub.answerStatus !== 'UNRECORDED' && <>
+              {(lowest != null || sub.answerStatus !== 'UNRECORDED') && <>
                 <span aria-hidden="true" className="mx-0.5 text-[#526D8F]">·</span>
                 <ConfidenceBadge score={lowest} />
               </>}
@@ -256,9 +274,9 @@ interface ReviewAnswerProps {
   embedded: boolean
   enableKeyboardShortcuts: boolean
   onEditPart?: (id: string) => void
+  allowMissingEdit?: boolean
+  draftIds?: ReadonlySet<string>
   onEditWholeTicket?: () => void
-  onQuickScore?: (submissionId: string, rawScoreOutOf10: number, reason: string) => Promise<void> | void
-  isSavingQuickScore?: boolean
   showFinal?: boolean
 }
 
@@ -266,7 +284,8 @@ function CompactScore({ points, maximum, final, label }: { points: number | null
   if (maximum == null || maximum <= 0) return null
   return <span className={cn('inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold tabular-nums',
     final ? 'border-[#A6DCCD] bg-[#EFFBF6] text-[#076552]' : 'border-[#ADCDEE] bg-[#EFF7FF] text-[#174785]')}>
-    {label ?? (final ? 'Sau hậu kiểm' : 'Điểm AI')} · <span className="text-sm font-black"><ReviewPoints points={points} maximum={maximum.toFixed(2)} /></span>
+    <span className="sr-only">{label ?? (final ? 'Sau hậu kiểm' : 'Điểm AI')} · </span>
+    <span className="text-sm font-black"><ReviewPoints points={points} maximum={maximum.toFixed(2)} /></span>
   </span>
 }
 
@@ -277,16 +296,18 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
   targetId?: string | null
   showFinal?: boolean
 }) {
-  const { activeSub, mainSubmissions, embedded, onEditPart, onEditWholeTicket, onQuickScore, isSavingQuickScore, targetId, showFinal } = props
+  const { activeSub, mainSubmissions, embedded, onEditPart, onEditWholeTicket, targetId, showFinal } = props
   const words = questionParts(activeSub, mainSubmissions)
-  if (!targetId && activeSub?.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' && words.length > 0) {
-    return <WordReadingReview candidate={props.activeCandidate} words={words} selected={activeSub} parentQuestion={props.parentQuestion}
-      onSelect={props.onPartChange} onEdit={onEditPart} onQuickScore={onQuickScore} isSavingQuickScore={isSavingQuickScore} enableKeyboardShortcuts={props.enableKeyboardShortcuts} />
+  const visibleWords = targetId ? words.filter(word => word.submissionId === targetId) : words
+  if (activeSub?.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' && visibleWords.length > 0) {
+    return <WordReadingReview candidate={props.activeCandidate} words={visibleWords} scoreGroup={words} selected={targetId ? visibleWords[0] : activeSub} parentQuestion={props.parentQuestion}
+      onSelect={props.onPartChange} onEdit={onEditPart} allowMissingEdit={props.allowMissingEdit} enableKeyboardShortcuts={props.enableKeyboardShortcuts} />
   }
-  const parts = embedded ? words.filter(part => !targetId || part.submissionId === targetId) : []
+  const parts = embedded ? visibleWords : []
   if (!activeSub || !parts.length) return <SubmissionAnswer {...props} />
   const item = parts.includes(activeSub) ? activeSub : parts[0]
   const number = item.questionItemOrderIndex ?? parts.indexOf(item) + 1
+  const group = groupLabel(item.reviewConfigJson ?? props.parentQuestion?.reviewConfigJson ?? activeSub.reviewConfigJson, number)
   const maximum = resolveSubItemMaxPointsFromGroup(item, mainSubmissions)
   let useFinal = false
   let total: number | null = 0
@@ -303,19 +324,35 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
     total = total == null || points == null ? null : total + points
   }
   const image = props.parentQuestion?.questionImageUrl ? props.parentQuestion : parts.find(item => item.questionImageUrl)
+  const recording = props.parentQuestion?.questionAudioUrl || parts.find(part => part.questionAudioUrl)?.questionAudioUrl
+  const material = Boolean(recording) || activeSub.archetypeCode === 'STIMULUS_MULTI_ORAL'
   const prompt = props.parentQuestion?.questionContent || parts.find(item => item.questionContent)?.questionContent
   return (
-    <div className="space-y-4">
+    <div className="review-material space-y-4" onPlayCapture={event => {
+      event.currentTarget.querySelectorAll('audio').forEach(audio => {
+        if (audio !== event.target && !audio.paused) audio.pause()
+      })
+    }}>
       <div>
         <div className="flex items-center gap-2">
           <BookOpen className="size-4 text-[#1C4D8D]" aria-hidden="true" />
           <h3 className="text-base font-bold text-[#0F2854]">Câu hỏi</h3>
           {parts.length > 1 && <CompactScore points={total} maximum={maxTotal} final={useFinal}
-            label={useFinal ? 'Tổng điểm câu' : 'Tổng điểm AI'} />}
+            label={props.draftIds ? 'Điểm câu' : useFinal ? 'Tổng điểm câu' : 'Tổng điểm AI'} />}
           {image && <QuestionImage imageUrl={image.questionImageUrl} imageAlt={image.questionImageDescription}
             triggerLabel="Xem ảnh" className="ml-auto" />}
         </div>
-        {prompt && <p className="mt-2 text-[15px] font-semibold leading-relaxed whitespace-pre-wrap wrap-anywhere text-[#111827]">{prompt}</p>}
+        {recording && <ListeningPrompt key={'audio-' + activeSub.examQuestionId} src={recording} />}
+        {prompt && !material && <div className="mt-2 whitespace-pre-wrap wrap-anywhere"><ExamPrompt type={activeSub.archetypeCode} config={activeSub.reviewConfigJson} text={prompt} /></div>}
+        {prompt && material && (
+          <details key={activeSub.examQuestionId} className="mt-2 rounded-xl border border-[#B7CBE0] bg-[#F4FAFF] px-3 py-2">
+            <summary className="cursor-pointer text-sm font-bold text-[#1C4D8D]">{recording ? 'Transcript bài nghe' : 'Bài đọc'}</summary>
+            <div className="mt-2 text-[15px] leading-relaxed whitespace-pre-wrap wrap-anywhere text-[#111827]">
+              <ExamPrompt type={activeSub.archetypeCode} config={activeSub.reviewConfigJson} text={prompt} />
+            </div>
+          </details>
+        )}
+        <ReviewContext key={'context-' + activeSub.examQuestionId} row={{ ...activeSub, questionAudioUrl: null }} scope="question" />
       </div>
       {parts.length > 1 && (
         <div className="sticky top-[var(--review-navigation-height,0px)] z-10 isolate flex border-y border-[#9EB7D2] bg-white py-2">
@@ -327,7 +364,7 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
                 <>
                   Ý {part.questionItemOrderIndex ?? index + 1}
 
-                  {part.answerStatus !== 'UNRECORDED' && <ConfidenceBadge score={part.confidenceScore} />}
+                  {material ? <ItemStatus part={part} /> : <ConfidenceBadge score={part.confidenceScore} />}
                   {part.submissionId === targetId && 'Phúc khảo'}
                 </>
               ),
@@ -335,16 +372,16 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
           />
         </div>
       )}
-      <section key={item.submissionId} aria-label={'Ý ' + number} className="space-y-4">
-        {parts.length === 1 && item.confidenceScore != null && <span className={item.confidenceScore < CONFIDENCE_THRESHOLD ? ds.dangerChip : ds.successChip}>
-            Độ tin cậy AI · {formatConfidence(item.confidenceScore)}
+      <section key={item.submissionId} aria-label={'Ý ' + number} className="space-y-4 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1 motion-safe:duration-200">
+        {(material || parts.length === 1) && item.confidenceScore != null && <span className={item.confidenceScore < CONFIDENCE_THRESHOLD ? ds.dangerChip : ds.successChip}>
+            AI tin cậy {formatConfidence(item.confidenceScore)}
         </span>}
         <div className="flex flex-wrap items-center gap-2 empty:hidden">
-          {item.questionItemPrompt && item.questionItemPrompt.trim() !== prompt?.trim() && (
-            <p className="min-w-0 flex-1 text-[15px] font-semibold whitespace-pre-wrap wrap-anywhere text-[#111827]">{item.questionItemPrompt}</p>
+          {(group || (item.questionItemPrompt && item.questionItemPrompt.trim() !== prompt?.trim())) && (
+            <p className="min-w-0 flex-1 text-[15px] font-semibold whitespace-pre-wrap wrap-anywhere text-[#111827]">{item.questionItemPrompt?.trim() && item.questionItemPrompt.trim() !== prompt?.trim() ? item.questionItemPrompt : 'Ý ' + number}<ItemGroupLabel label={group} /></p>
           )}
-          <CompactScore {...answerScore(item, maximum, showFinal)} />
-          {onEditPart && item.answerStatus !== 'MISSING' && item.answerStatus !== 'UNRECORDED' && item.answerStatus !== 'PROCESSING' ? <button type="button" aria-label={'Chỉnh điểm ý ' + number}
+          <CompactScore {...answerScore(item, maximum, showFinal)} {...(props.draftIds && { label: props.draftIds.has(item.submissionId) ? 'Điểm tạm' : 'Điểm ý' })} />
+          {onEditPart && (props.allowMissingEdit || (item.answerStatus !== 'MISSING' && item.answerStatus !== 'UNRECORDED')) && item.answerStatus !== 'PROCESSING' ? <button type="button" aria-label={'Chỉnh điểm ý ' + number}
             className={cn(drawerButtons.secondary, 'ml-auto shrink-0')}
             onClick={() => onEditPart(item.submissionId)}>
             <Pencil className="size-3.5" aria-hidden="true" /> Chỉnh điểm
@@ -354,9 +391,10 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
             <Pencil className="size-3.5" aria-hidden="true" /> Chấm điểm toàn vé
           </button> : null}
         </div>
+        <ReviewContext row={item} scope="item" />
         {item.questionItemScoringNotes?.trim() && (
-          <p className="rounded-lg bg-[#EFF7FF] px-3 py-2 text-sm whitespace-pre-wrap wrap-anywhere text-[#1E3A5F]">
-            <strong>Hướng dẫn chấm bổ sung · </strong>{item.questionItemScoringNotes}
+          <p className="border-l-2 border-[#94BDE6] pl-2 text-sm leading-5 whitespace-pre-wrap wrap-anywhere text-[#365579]">
+            <strong>Gợi ý chấm · </strong>{item.questionItemScoringNotes}
           </p>
         )}
         {submissionNeedsAttention(item) && <p className="rounded-lg bg-[#FFEEF0] px-3 py-2 text-sm font-semibold text-[#8C2836]">
@@ -369,8 +407,18 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
   )
 }
 
+function TurnDetails({ collapse, label, children }: { collapse: boolean; label: string; children: ReactNode }) {
+  if (!collapse) return <>{children}</>
+  return (
+    <details className="mt-1 text-sm text-[#142B48]">
+      <summary className="w-fit cursor-pointer py-1 font-semibold text-[#1C4D8D] hover:underline">{label}</summary>
+      {children}
+    </details>
+  )
+}
+
 function SubmissionAnswer({
-  activeCandidate, activeMaxPoints, activeSub, mainSubmissions, embedded, enableKeyboardShortcuts, grouped, onEditPart, onEditWholeTicket, showFinal, onReloadEvidence,
+  activeCandidate, activeMaxPoints, activeSub, mainSubmissions, embedded, enableKeyboardShortcuts, grouped, onEditPart, allowMissingEdit, draftIds, onEditWholeTicket, showFinal, onReloadEvidence,
 }: ReviewAnswerProps & { grouped?: boolean }) {
   const [timelineSelection, setTimelineSelection] = useState<{
     scopeKey: string
@@ -409,6 +457,8 @@ function SubmissionAnswer({
     ? activeSub.dualModelGrading
     : (activeCandidate?.dualModelGrading ?? null)
   const resolvedDualModel = resolveDualModelGrading(activeDualModelGrading, activeCotTrace)
+  const roleplay = activeSub?.archetypeCode === 'AI_ROLEPLAY'
+  const conversation = roleplay && activeSub.roleplayResponseMode
   const activeWrittenAnswerText = activeSub?.writtenAnswerText ?? null
   const reviewSectionClass = embedded
     ? undefined
@@ -420,6 +470,9 @@ function SubmissionAnswer({
     'text-[15px] font-medium leading-[1.75] whitespace-pre-wrap wrap-anywhere text-[#182230]'
   const feedbackTextClass = 'text-sm font-medium leading-relaxed wrap-anywhere text-[#243044]'
   const activeIsTextWriting = isTextWritingSubmission(activeSub, activeAudioUrl)
+  const { minWords, maxWords } = parseAuthoringConfig(activeSub?.reviewConfigJson)
+  const wordLimit = minWords && maxWords ? ' / ' + minWords + '–' + maxWords
+    : minWords ? ' / tối thiểu ' + minWords : maxWords ? ' / tối đa ' + maxWords : ''
   const activeSubLabel = activeSub
     ? formatSubmissionTabLabel(activeSub, Math.max(0, mainSubmissions.indexOf(activeSub)))
     : null
@@ -455,14 +508,8 @@ function SubmissionAnswer({
     timelineSelection.scopeKey === activeTimelineScopeKey ? timelineSelection.markerIndex : null
   const selectedTimelineMarker =
     selectedMarkerIndex !== null ? (activeTimelineMarkers[selectedMarkerIndex] ?? null) : null
-  const activeWaveformSeekRequest: WaveformSeekRequest | null =
-    waveformSeekState?.scopeKey === activeTimelineScopeKey
-      ? {
-          timeSec: waveformSeekState.timeSec,
-          nonce: waveformSeekState.nonce,
-          autoPlay: waveformSeekState.autoPlay,
-        }
-      : null
+  const activeWaveformSeekRequest =
+    waveformSeekState?.scopeKey === activeTimelineScopeKey ? waveformSeekState : null
   const activeTranscriptHighlightTone = resolveTranscriptHighlightTone(selectedTimelineMarker)
   const rubricMarkerIndexByCriterion = buildRubricMarkerLookup(activeTimelineMarkers)
 
@@ -535,33 +582,190 @@ function SubmissionAnswer({
       : activeMaxPoints
   if (embedded && activeSub?.answerStatus === 'UNRECORDED' && !activeFollowUps.length && !activeAudioUrl) {
     return <div className="space-y-3">
-      {!grouped && activeQuestionContent && <p className="whitespace-pre-wrap">{activeQuestionContent}</p>}
+      {!grouped && activeQuestionContent && <div className="whitespace-pre-wrap"><ExamPrompt type={activeSub?.archetypeCode} config={activeIsTextWriting && embedded ? undefined : activeSub?.reviewConfigJson} text={activeQuestionContent} /></div>}
+      {!grouped && <ReviewContext row={activeSub} />}
       <p className="text-sm font-semibold text-[#526D8F]">Bỏ trống</p>
     </div>
   }
+  const { studentRole, examinerRole } = readPresentation(roleplay ? activeSub.reviewConfigJson : null)
+  const studentLabel = studentRole?.trim() ? 'Sinh viên · ' + studentRole.trim() : 'Sinh viên'
+  const aiLabel = examinerRole?.trim() ? 'AI · ' + examinerRole.trim() : 'AI'
+  const turns = roleplay ? [...activeFollowUps].sort((a, b) => a.followUpIndex - b.followUpIndex) : activeFollowUps
+  const followUpView = activeFollowUps.length > 0 && (
+        <section
+          className={roleplay ? 'min-w-0' : cn(
+            'rounded-2xl border border-[#9EB7D2] bg-white p-4',
+            ds.panelShadow,
+            embedded ? 'mt-4' : 'sm:p-5',
+          )}
+        >
+          {!roleplay && <div className="flex items-center gap-2">
+            <MessageSquareMore className="size-4 text-[#1C4D8D]" />
+            <h3 className={reviewHeadingClass}>
+              Câu hỏi phụ &amp; câu trả lời ({activeFollowUps.length})
+            </h3>
+          </div>}
+          <div className={roleplay ? "space-y-4" : "mt-3 space-y-3"}>
+            {turns.map((fu) => {
+              const fuScore = fu.finalScore ?? fu.aiScore
+              const fuDualModel = resolveDualModelGrading(fu.dualModelGrading, fu.cotTrace)
+              const cleanFuCot = fuDualModel
+                ? stripDualModelHeaderFromCotTrace(fu.cotTrace)
+                : fu.cotTrace
+              const followUpFeedback = embedded ? conciseFeedback(cleanFuCot) : cleanFuCot
+              const turnFeedback = (!embedded || followUpFeedback || fuDualModel) && (
+                      <div className="rounded-lg border border-[#CBD8E6] bg-white p-2.5">
+                        {!roleplay && <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">Nhận xét của AI</p>}
+                        {embedded && fuDualModel && (
+                          <JudgeScoreSummary summary={fuDualModel} maxPoints={activeMaxPoints} />
+                        )}
+                        <p
+                          className={cn(
+                            'mt-1 whitespace-pre-wrap',
+                            embedded ? feedbackTextClass : 'text-xs leading-relaxed text-[#1E3A5F]',
+                          )}
+                        >
+                          {followUpFeedback || 'Chưa có phân tích AI.'}
+                        </p>
+                      </div>
+                    )
+              return (
+                <article
+                  key={fu.submissionId}
+                  className={roleplay ? 'min-w-0' : 'space-y-2.5 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3'}
+                >
+                  {!roleplay && <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#0F2854]">
+                      Câu hỏi phụ #{fu.followUpIndex}
+                    </span>
+                    <span className="rounded-full bg-[#E7F3FB] px-2 py-0.5 font-mono text-xs font-bold text-[#1C4D8D]">
+                      {fuScore == null ? 'Chưa chấm' : embedded ? 'Tính chung với câu chính' : `${fuScore.toFixed(1)} / 10`}
+                    </span>
+                  </div>}
+                  {!roleplay && !embedded && fuDualModel && <DualModelScoreCard summary={fuDualModel} compact />}
+                  {roleplay ? (
+                    <div className="mb-3">
+                      <p className="flex items-center gap-1.5 text-sm font-bold text-[#117560]"><Bot className="size-4" />{aiLabel}</p>
+                      <p className={cn('mt-1', answerTextClass)}>{fu.followUpPrompt?.trim() || 'Chưa có lời thoại của AI.'}</p>
+                    </div>
+                  ) : fu.followUpPrompt && (
+                    <p
+                      className={
+                        embedded ? questionTextClass : 'text-xs font-semibold text-[#0F2854]'
+                      }
+                    >
+                      {fu.followUpPrompt}
+                    </p>
+                  )}
+                  <div className={cn("grid gap-2.5", !roleplay && "lg:grid-cols-2")}>
+                    <div className={roleplay ? 'min-w-0' : 'rounded-lg border border-[#CBD8E6] bg-white p-2.5'}>
+                      {roleplay ? (
+                        <p className="flex items-center gap-1.5 text-sm font-bold text-[#1C4D8D]"><UserRound className="size-4" />{studentLabel}</p>
+                      ) : <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">Nội dung trả lời</p>}
+                      <p
+                        className={cn(
+                          'mt-1 whitespace-pre-wrap',
+                          embedded ? answerTextClass : 'text-xs leading-relaxed text-[#1E3A5F]',
+                        )}
+                      >
+                        {fu.transcriptWhisper?.trim() || (fu.audioR2Url ? 'Chưa có bản chép lời. Hãy nghe bản ghi bên dưới.' : 'Chưa ghi nhận câu trả lời của sinh viên.')}
+                      </p>
+                    </div>
+                    {!roleplay && turnFeedback}
+                  </div>
+                  {(fu.audioR2Url || roleplay) && (
+                    <div
+                      ref={(el) => {
+                        followUpWaveformRefs.current[fu.submissionId] = el
+                      }}
+                    >
+                      <WaveformPlayer
+                        compact={embedded || roleplay}
+                        inlinePlayback={roleplay}
+                        key={`waveform-followup-${fu.submissionId}`}
+                        audioUrl={fu.audioR2Url}
+                        hashSha256={fu.audioHashSha256}
+                        studentCode={activeCandidate.studentCode}
+                        seatNumber={activeCandidate.seatNumber}
+                        ticketId={activeCandidate.ticketId}
+                        submissionId={fu.submissionId}
+                        timelineMarkers={fu.timelineMarkers}
+                        seekRequest={
+                          followUpSeekState?.submissionId === fu.submissionId
+                            ? {
+                                timeSec: followUpSeekState.timeSec,
+                                nonce: followUpSeekState.nonce,
+                                autoPlay: followUpSeekState.autoPlay,
+                              }
+                            : null
+                        }
+                        onSeekHandled={(handledNonce) =>
+                          setFollowUpSeekState((prev) => (prev?.nonce === handledNonce ? null : prev))
+                        }
+                      />
+                    </div>
+                  )}
+                  {(fu.pronunciationAssessment || (fu.pronunciationAssessmentStatus && fu.pronunciationAssessmentStatus !== 'NOT_ENABLED')) && (
+                    <TurnDetails collapse={roleplay && !!fu.pronunciationAssessment} label="Phân tích phát âm">
+                    <PronunciationAssessmentPanel
+                      compact={embedded}
+                      assessment={fu.pronunciationAssessment}
+                      status={fu.pronunciationAssessmentStatus}
+                      maxWordPoints={activeMaxPoints}
+                      onSeekToMs={
+                        fu.audioR2Url
+                          ? (offsetMs) => {
+                              seekNonceRef.current += 1
+                              setFollowUpSeekState({
+                                submissionId: fu.submissionId,
+                                timeSec: Math.max(0, offsetMs / 1000),
+                                nonce: seekNonceRef.current,
+                                autoPlay: true,
+                              })
+                              scrollElementIntoViewNearest(
+                                followUpWaveformRefs.current[fu.submissionId],
+                              )
+                            }
+                          : undefined
+                      }
+                    />
+                    </TurnDetails>
+                  )}
+                  {roleplay && turnFeedback && (
+                    <TurnDetails collapse label="Nhận xét của AI cho lượt này">
+                      {!embedded && fuDualModel && <DualModelScoreCard summary={fuDualModel} compact />}
+                      {turnFeedback}
+                    </TurnDetails>
+                  )}
+                </article>
+              )
+            })}
+          </div>
+        </section>
+      )
   return (
     <>
-      {!grouped && ((!embedded && activeQuestionTitle) ||
-        activeQuestionContent ||
+      {!grouped && ((embedded && onEditPart && activeSub) || (!embedded && activeQuestionTitle) ||
+        activeQuestionContent || (roleplay && activeSub?.reviewConfigJson) ||
         activeQuestionImageUrl ||
-        activeSub?.questionItemPrompt) && (
+        activeSub?.questionItemPrompt || activeSub?.questionAudioUrl || activeSub?.itemAudioUrl || activeSub?.scoringGuidance || activeSub?.sampleAnswer || activeSub?.keyPoints || activeSub?.sourcePrompt || activeSub?.sourceWriting) && (
         <section className={reviewSectionClass}>
           <div className="flex flex-wrap items-center gap-2">
             <BookOpen className="size-4 text-[#1C4D8D]" />
             <h3 className={reviewHeadingClass}>
               {embedded
-                ? 'Câu hỏi'
+                ? (roleplay ? 'Câu hỏi nhập vai' : 'Câu hỏi')
                 : activeSubLabel
                   ? `Nội dung ${activeSubLabel}`
                   : 'Nội dung câu hỏi'}
             </h3>
-            {embedded && <CompactScore {...answerScore(activeSub ?? activeCandidate, activeMaxPoints, showFinal)} />}
+            {embedded && <CompactScore {...answerScore(activeSub ?? activeCandidate, activeMaxPoints, showFinal)} {...(activeSub && draftIds && { label: draftIds.has(activeSub.submissionId) ? 'Điểm tạm' : 'Điểm câu' })} />}
             {embedded && <div className="ml-auto flex flex-wrap items-center gap-2 empty:hidden">
             {activeQuestionImageUrl && (
               <QuestionImage imageUrl={activeQuestionImageUrl} imageAlt={activeQuestionImageDescription}
                 triggerLabel="Xem ảnh" />
             )}
-            {onEditPart && activeSub && activeSub.answerStatus !== 'MISSING' && activeSub.answerStatus !== 'UNRECORDED' && activeSub.answerStatus !== 'PROCESSING' ? <button type="button" className={cn(drawerButtons.secondary, 'shrink-0')}
+            {onEditPart && activeSub && (allowMissingEdit || (activeSub.answerStatus !== 'MISSING' && activeSub.answerStatus !== 'UNRECORDED')) && activeSub.answerStatus !== 'PROCESSING' ? <button type="button" className={cn(drawerButtons.secondary, 'shrink-0')}
               onClick={() => onEditPart(activeSub.submissionId)}><Pencil className="size-3.5" aria-hidden="true" /> Chỉnh điểm</button>
               : onEditWholeTicket && (!activeSub || activeSub.answerStatus === 'MISSING' || activeSub.answerStatus === 'UNRECORDED') ? <button type="button" className={cn(drawerButtons.secondary, 'shrink-0')}
               onClick={onEditWholeTicket}><Pencil className="size-3.5" aria-hidden="true" /> Chấm điểm toàn vé</button> : null}
@@ -572,17 +776,17 @@ function SubmissionAnswer({
             activeQuestionTitle.trim() !== activeQuestionContent?.trim() && (
               <p className="mt-2 text-sm font-bold text-[#0F2854]">{activeQuestionTitle}</p>
             )}
-          {activeQuestionContent && (
-            <p
+          {(activeQuestionContent || (roleplay && activeSub?.reviewConfigJson)) && (
+            <div
               className={cn(
                 'mt-1.5',
                 embedded
-                  ? questionTextClass
+                  ? cn(questionTextClass, activeIsTextWriting && 'font-normal')
                   : 'text-sm leading-relaxed whitespace-pre-wrap text-[#1E3A5F]',
               )}
             >
-              {activeQuestionContent}
-            </p>
+              <ExamPrompt type={activeSub?.archetypeCode} config={activeSub?.reviewConfigJson} text={activeQuestionContent} />
+            </div>
           )}
           {!embedded && activeQuestionImageUrl && (
             <QuestionImage
@@ -606,26 +810,14 @@ function SubmissionAnswer({
                   {activeSub.questionItemPrompt}
                 </p>
               )}
-              {activeSub.questionItemExpectedAnswer && (
-                <div className="rounded-lg border border-[#CBD8E6] bg-white p-2.5">
-                  <p className="text-[11px] font-bold text-[#14765e] uppercase">Đáp án chuẩn</p>
-                  <p className="mt-1 leading-relaxed whitespace-pre-wrap text-[#0F2854]">
-                    {activeSub.questionItemExpectedAnswer}
-                  </p>
-                </div>
-              )}
-              {activeSub.questionItemScoringNotes && (
-                <div className="rounded-lg border border-[#CBD8E6] bg-white p-2.5">
-                  <p className="text-[11px] font-bold text-[#1C4D8D] uppercase">
-                    Tiêu chí / điểm bán phần
-                  </p>
-                  <p className="mt-1 leading-relaxed whitespace-pre-wrap text-[#1E3A5F]">
-                    {activeSub.questionItemScoringNotes}
-                  </p>
-                </div>
+              {activeSub.questionItemScoringNotes?.trim() && (
+                <p className="border-l-2 border-[#94BDE6] pl-2 text-sm leading-5 whitespace-pre-wrap wrap-anywhere text-[#365579]">
+                  <strong>Gợi ý chấm · </strong>{activeSub.questionItemScoringNotes}
+                </p>
               )}
             </div>
           )}
+          <ReviewContext key={activeSub?.submissionId} row={activeSub} />
         </section>
       )}
 
@@ -634,21 +826,23 @@ function SubmissionAnswer({
           embedded ? 'space-y-4 border-t border-[#9EB7D2] pt-4' : 'grid gap-4 xl:grid-cols-2'
         }
       >
-        {activeIsTextWriting ? (
+        {conversation && !unrecorded ? (
+          <RoleplayReview key={activeTimelineScopeKey} ticketId={activeCandidate.ticketId}
+            first={activeSub} turns={turns} studentLabel={studentLabel} aiLabel={aiLabel}
+            maximum={activeMaxPoints} seek={activeWaveformSeekRequest}
+            onSeekHandled={handleWaveformSeekHandled} />
+        ) : activeIsTextWriting ? (
           <section className={reviewSectionClass}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <FileText className="size-4 text-[#14765e]" />
-                <h3 className={reviewHeadingClass}>Câu trả lời</h3>
+                <h3 className={reviewHeadingClass}>Câu trả lời <span className="text-sm font-semibold text-[#365579]">({countWords(activeWrittenAnswerText?.trim() || activeTranscript || '')}{wordLimit} từ)</span></h3>
               </div>
-              <span className={ds.successChip}>
-                {countWords(activeWrittenAnswerText?.trim() || activeTranscript || '')} từ
-              </span>
             </div>
             <div
               className={
                 embedded
-                  ? 'mt-2 text-sm'
+                  ? 'mt-2 rounded-xl border border-[#B7CBE0] bg-[#F4FAFF] p-3 text-sm'
                   : 'mt-3 max-h-72 overflow-y-auto rounded-xl border border-[#9EB7D2] bg-[#F8FBFD] p-3'
               }
             >
@@ -669,16 +863,18 @@ function SubmissionAnswer({
           <div className={embedded ? undefined : 'contents'}>
             <section className={reviewSectionClass}>
               <div className="flex items-center gap-2">
-                <FileSearch className="size-4 text-[#1C4D8D]" />
-                <h3 className={reviewHeadingClass}>Câu trả lời</h3>
+                {roleplay ? <MessageSquareMore className="size-4 text-[#1C4D8D]" /> : <FileSearch className="size-4 text-[#1C4D8D]" />}
+                <h3 className={reviewHeadingClass}>{roleplay ? 'Hội thoại nhập vai' : 'Câu trả lời'}</h3>
+                {roleplay && turns.length > 0 && <span className={ds.infoChip}>{turns.length} lượt trao đổi</span>}
               </div>
               <div
                 className={
-                  embedded
+                  roleplay ? 'mt-3' : embedded
                     ? 'mt-2 text-sm'
                     : 'mt-3 max-h-72 overflow-y-auto rounded-xl border border-[#9EB7D2] bg-white p-3'
                 }
               >
+                {roleplay && <p className="mb-1 flex items-center gap-1.5 text-sm font-bold text-[#1C4D8D]"><UserRound className="size-4" />{studentLabel}</p>}
                 <HighlightedTranscript
                   className={embedded ? answerTextClass : undefined}
                   transcript={activeTranscript}
@@ -699,7 +895,8 @@ function SubmissionAnswer({
             <div ref={waveformContainerRef}>
               {masterOnly && <p className="text-sm font-semibold text-[#0F2854]">Bản ghi âm toàn bài</p>}
               <WaveformPlayer
-                compact={embedded}
+                compact={embedded || roleplay}
+                inlinePlayback={roleplay}
                 key={`waveform-${activeCandidate.ticketId}:${activeSubmissionId ?? ''}:${activeSub?.questionItemId ?? ''}`}
                 audioUrl={activeAudioUrl}
                 hashSha256={activeAudioHash}
@@ -723,6 +920,7 @@ function SubmissionAnswer({
                 onSeekHandled={handleWaveformSeekHandled}
               />
               {(activePronunciation || (shownPronunciationStatus && shownPronunciationStatus !== 'AVAILABLE')) && (
+                <TurnDetails key={activeSubmissionId} collapse={roleplay && !!activePronunciation} label="Phân tích phát âm">
                 <PronunciationAssessmentPanel
                   compact={embedded}
                   assessment={activePronunciation}
@@ -745,11 +943,13 @@ function SubmissionAnswer({
                       : undefined
                   }
                 />
+                </TurnDetails>
               )}
             </div>
           </div>
         )}
 
+        {roleplay && (!conversation || unrecorded) && followUpView}
         {embedded && !resolvedDualModel && !feedback && activeCriterionDetails.length === 0 ? (
           <p className="border-t border-[#9EB7D2] pt-4 text-sm font-medium text-[#526D8F]">
             {processing ? 'AI đang xử lý câu trả lời.' : 'Chưa có nhận xét của AI.'}
@@ -764,9 +964,7 @@ function SubmissionAnswer({
                 {embedded ? 'Nhận xét của AI' : 'Phân tích AI theo tiêu chí'}
               </h3>
             </div>
-            {embedded && resolvedDualModel ? (
-              <JudgeScoreSummary key={activeSub?.submissionId} summary={resolvedDualModel} maxPoints={activeMaxPoints} />
-            ) : resolvedDualModel && (
+            {!embedded && resolvedDualModel && (
               <DualModelScoreCard
                 summary={resolvedDualModel}
                 maxPoints={activeMaxPoints}
@@ -802,7 +1000,7 @@ function SubmissionAnswer({
                       const scale = !embedded ? 1 : activeMaxPoints != null && activeMaxPoints > 0
                         ? activeMaxPoints / 10 : null
                       const earned = criterion.auditedScore ?? criterion.aiScore
-                      const comment = cleanComment(criterion.comment).replace(
+                      const comment = cleanComment(conversation ? rubricSummary(criterion.aiComment ?? criterion.comment) : criterion.comment).replace(
                         'đáp ứng tốt tiêu chí "' + criterion.criterionName + '"',
                         'đáp ứng tốt tiêu chí',
                       )
@@ -866,10 +1064,13 @@ function SubmissionAnswer({
                                 </button>
                               ) : null}
                             </div>
+                            {conversation && criterion.aiComment != null && criterion.comment && criterion.comment !== criterion.aiComment && (
+                              <p className="mt-1 text-sm">Giảng viên · {criterion.comment}</p>
+                            )}
                             {comment && (
                               <p
                                 className={cn(
-                                  'mt-0.5 text-[13px] leading-normal',
+                                  'mt-0.5 text-[13px] leading-normal wrap-anywhere',
                                   embedded ? 'font-medium text-[#344054]' : 'text-[#365679]',
                                 )}
                               >
@@ -909,149 +1110,14 @@ function SubmissionAnswer({
                 </table>
               </div>
             )}
+            {embedded && resolvedDualModel && (
+              <JudgeScoreSummary key={activeSub?.submissionId} summary={resolvedDualModel} maxPoints={activeMaxPoints} />
+            )}
           </section>
         )}
       </div>
 
-      {activeFollowUps.length > 0 && (
-        <section
-          className={cn(
-            'rounded-2xl border border-[#9EB7D2] bg-white p-4',
-            ds.panelShadow,
-            embedded ? 'mt-4' : 'sm:p-5',
-          )}
-        >
-          <div className="flex items-center gap-2">
-            <MessageSquareMore className="size-4 text-[#1C4D8D]" />
-            <h3 className={reviewHeadingClass}>
-              Câu hỏi phụ & câu trả lời ({activeFollowUps.length})
-            </h3>
-          </div>
-          <div className="mt-3 space-y-3">
-            {activeFollowUps.map((fu) => {
-              const fuScore = fu.finalScore ?? fu.aiScore
-              const fuDualModel = resolveDualModelGrading(fu.dualModelGrading, fu.cotTrace)
-              const cleanFuCot = fuDualModel
-                ? stripDualModelHeaderFromCotTrace(fu.cotTrace)
-                : fu.cotTrace
-              const followUpFeedback = embedded ? conciseFeedback(cleanFuCot) : cleanFuCot
-              return (
-                <article
-                  key={fu.submissionId}
-                  className="space-y-2.5 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[#0F2854]">
-                      Câu hỏi phụ #{fu.followUpIndex}
-                    </span>
-                    <span className="rounded-full bg-[#E7F3FB] px-2 py-0.5 font-mono text-xs font-bold text-[#1C4D8D]">
-                      {fuScore == null ? 'Chưa chấm' : embedded ? 'Tính chung với câu chính' : `${fuScore.toFixed(1)} / 10`}
-                    </span>
-                  </div>
-                  {!embedded && fuDualModel && <DualModelScoreCard summary={fuDualModel} compact />}
-                  {fu.followUpPrompt && (
-                    <p
-                      className={
-                        embedded ? questionTextClass : 'text-xs font-semibold text-[#0F2854]'
-                      }
-                    >
-                      {fu.followUpPrompt}
-                    </p>
-                  )}
-                  <div className="grid gap-2.5 lg:grid-cols-2">
-                    <div className="rounded-lg border border-[#CBD8E6] bg-white p-2.5">
-                      <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">
-                        Nội dung trả lời
-                      </p>
-                      <p
-                        className={cn(
-                          'mt-1 whitespace-pre-wrap',
-                          embedded ? answerTextClass : 'text-xs leading-relaxed text-[#1E3A5F]',
-                        )}
-                      >
-                        {fu.transcriptWhisper || 'Chưa có nội dung trả lời.'}
-                      </p>
-                    </div>
-                    {(!embedded || followUpFeedback || fuDualModel) && (
-                      <div className="rounded-lg border border-[#CBD8E6] bg-white p-2.5">
-                        <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">
-                          Nhận xét của AI
-                        </p>
-                        {embedded && fuDualModel && (
-                          <JudgeScoreSummary summary={fuDualModel} maxPoints={activeMaxPoints} />
-                        )}
-                        <p
-                          className={cn(
-                            'mt-1 whitespace-pre-wrap',
-                            embedded ? feedbackTextClass : 'text-xs leading-relaxed text-[#1E3A5F]',
-                          )}
-                        >
-                          {followUpFeedback || 'Chưa có phân tích AI.'}
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                  {fu.audioR2Url && (
-                    <div
-                      ref={(el) => {
-                        followUpWaveformRefs.current[fu.submissionId] = el
-                      }}
-                    >
-                      <WaveformPlayer
-                        compact={embedded}
-                        key={`waveform-followup-${fu.submissionId}`}
-                        audioUrl={fu.audioR2Url}
-                        hashSha256={fu.audioHashSha256}
-                        studentCode={activeCandidate.studentCode}
-                        seatNumber={activeCandidate.seatNumber}
-                        ticketId={activeCandidate.ticketId}
-                        submissionId={fu.submissionId}
-                        timelineMarkers={fu.timelineMarkers}
-                        seekRequest={
-                          followUpSeekState?.submissionId === fu.submissionId
-                            ? {
-                                timeSec: followUpSeekState.timeSec,
-                                nonce: followUpSeekState.nonce,
-                                autoPlay: followUpSeekState.autoPlay,
-                              }
-                            : null
-                        }
-                        onSeekHandled={(handledNonce) =>
-                          setFollowUpSeekState((prev) => (prev?.nonce === handledNonce ? null : prev))
-                        }
-                      />
-                    </div>
-                  )}
-                  {(fu.pronunciationAssessment || (fu.pronunciationAssessmentStatus && fu.pronunciationAssessmentStatus !== 'NOT_ENABLED')) && (
-                    <PronunciationAssessmentPanel
-                      compact={embedded}
-                      assessment={fu.pronunciationAssessment}
-                      status={fu.pronunciationAssessmentStatus}
-                      maxWordPoints={activeMaxPoints}
-                      onSeekToMs={
-                        fu.audioR2Url
-                          ? (offsetMs) => {
-                              seekNonceRef.current += 1
-                              setFollowUpSeekState({
-                                submissionId: fu.submissionId,
-                                timeSec: Math.max(0, offsetMs / 1000),
-                                nonce: seekNonceRef.current,
-                                autoPlay: true,
-                              })
-                              scrollElementIntoViewNearest(
-                                followUpWaveformRefs.current[fu.submissionId],
-                              )
-                            }
-                          : undefined
-                      }
-                    />
-                  )}
-                </article>
-              )
-            })}
-          </div>
-        </section>
-      )}
+      {!roleplay && followUpView}
     </>
   )
 }

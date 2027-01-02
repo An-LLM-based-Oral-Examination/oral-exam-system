@@ -858,8 +858,13 @@ public sealed class MilestoneM3RegressionTests
         sessionAItem.CanSelect.Should().BeFalse();
         sessionAItem.UsedCount.Should().Be(1);
         sessionAItem.MaxUses.Should().Be(1);
-        availSessionA.Value.Items.Where(i => i.QuestionId == qLegacy.Id || i.QuestionId == qPendingLegacy.Id || i.QuestionId == qPendingSessionB.Id)
-            .Should().HaveCount(3).And.OnlyContain(i => i.CanSelect && i.UsedCount == 0);
+        availSessionA.Value.Items.Where(i => i.QuestionId == qLegacy.Id || i.QuestionId == qPendingLegacy.Id)
+            .Should().HaveCount(2).And.OnlyContain(i => i.CanSelect && i.UsedCount == 0);
+        // Câu đang chờ duyệt ở đợt B chưa bàn giao và không tiêu hao lượt của đợt A.
+        var sessionBItem = availSessionA.Value.Items.Single(i => i.QuestionId == qPendingSessionB.Id);
+        sessionBItem.CanSelect.Should().BeTrue();
+        sessionBItem.UsedCount.Should().Be(0);
+        sessionBItem.MaxUses.Should().Be(1);
         availSessionA.Value.Items.Where(i => i.IsYellowPendingByOtherLecturer).Should().BeEmpty();
 
         var availLegacyNull = await new GetAvailableExamSetQuestionsQueryHandler(context).Handle(
@@ -1172,7 +1177,8 @@ public sealed class MilestoneM3RegressionTests
         var lecB = new User { Id = Guid.NewGuid(), Email = "lecb-wiso@fpt.edu.vn", FullName = "Lec B", Role = UserRole.Lecturer, IsActive = true };
         var lecC = new User { Id = Guid.NewGuid(), Email = "lecc-wiso@fpt.edu.vn", FullName = "Lec C", Role = UserRole.Lecturer, IsActive = true };
         var lecD = new User { Id = Guid.NewGuid(), Email = "lecd-wiso@fpt.edu.vn", FullName = "Lec D", Role = UserRole.Lecturer, IsActive = true };
-        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var sem = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
+        var semPrev = new Semester { Id = Guid.NewGuid(), Code = "SU26", Name = "Summer 2026", StartDate = new DateOnly(2026, 5, 1), EndDate = new DateOnly(2026, 8, 31), IsActive = false };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN233", Name = "PRN Write Isolation", SemesterId = sem.Id, DepartmentHeadUserId = head.Id, IsActive = true };
         var clo = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "Desc", BloomLevel = BloomLevel.Apply, IsActive = true };
         var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "ORAL", Name = "Vấn đáp", IsActive = true, CreatedBy = head.Id };
@@ -1180,11 +1186,11 @@ public sealed class MilestoneM3RegressionTests
         var structureA = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "FE A Blueprint", StructureKind = ExamStructureKind.Official, TotalQuestions = 2, MediumCount = 2, IsActive = true };
         var structureB = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "RE B Blueprint", StructureKind = ExamStructureKind.Official, TotalQuestions = 2, MediumCount = 2, IsActive = true };
         var sessionA = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = sem.Id, ExamStructureId = structureA.Id, Title = "FE A", ExamAttemptType = "FE", RequiredSetCount = 2, ReusePercent = 10 };
-        var sessionB = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = sem.Id, ExamStructureId = structureB.Id, Title = "RE B", ExamAttemptType = "RE", RequiredSetCount = 2, ReusePercent = 10 };
-        var assignLecA = new ExamAuthoringAssignment { Id = Guid.NewGuid(), CourseId = course.Id, SessionId = sessionA.Id, StructureId = structureA.Id, LecturerId = lecA.Id, AssignedBy = head.Id, SetCount = 2, Deadline = DateTime.UtcNow.AddDays(5) };
-        var assignLecB = new ExamAuthoringAssignment { Id = Guid.NewGuid(), CourseId = course.Id, SessionId = sessionA.Id, StructureId = structureA.Id, LecturerId = lecB.Id, AssignedBy = head.Id, SetCount = 2, Deadline = DateTime.UtcNow.AddDays(5) };
-        var assignLecC = new ExamAuthoringAssignment { Id = Guid.NewGuid(), CourseId = course.Id, SessionId = sessionA.Id, StructureId = structureA.Id, LecturerId = lecC.Id, AssignedBy = head.Id, SetCount = 2, Deadline = DateTime.UtcNow.AddDays(5) };
-        var assignLecD = new ExamAuthoringAssignment { Id = Guid.NewGuid(), CourseId = course.Id, SessionId = sessionA.Id, StructureId = structureA.Id, LecturerId = lecD.Id, AssignedBy = head.Id, SetCount = 2, Deadline = DateTime.UtcNow.AddDays(5) };
+        var sessionB = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = semPrev.Id, ExamStructureId = structureB.Id, Title = "RE B", ExamAttemptType = "RE", RequiredSetCount = 2, ReusePercent = 10 };
+        var assignLecA = new ExamAuthoringAssignment { Id = Guid.NewGuid(), CourseId = course.Id, SessionId = sessionA.Id, StructureId = structureA.Id, LecturerId = lecA.Id, AssignedBy = head.Id, SetCount = 1, Deadline = DateTime.UtcNow.AddDays(5) };
+        var assignLecB = new ExamAuthoringAssignment { Id = Guid.NewGuid(), CourseId = course.Id, SessionId = sessionA.Id, StructureId = structureA.Id, LecturerId = lecB.Id, AssignedBy = head.Id, SetCount = 1, Deadline = DateTime.UtcNow.AddDays(5) };
+        var assignLecC = new ExamAuthoringAssignment { Id = Guid.NewGuid(), CourseId = course.Id, SessionId = sessionA.Id, StructureId = structureA.Id, LecturerId = lecC.Id, AssignedBy = head.Id, SetCount = 1, Deadline = DateTime.UtcNow.AddDays(5) };
+        var assignLecD = new ExamAuthoringAssignment { Id = Guid.NewGuid(), CourseId = course.Id, SessionId = sessionA.Id, StructureId = structureA.Id, LecturerId = lecD.Id, AssignedBy = head.Id, SetCount = 1, Deadline = DateTime.UtcNow.AddDays(5) };
         var assignLecBSesB = new ExamAuthoringAssignment { Id = Guid.NewGuid(), CourseId = course.Id, SessionId = sessionB.Id, StructureId = structureB.Id, LecturerId = lecB.Id, AssignedBy = head.Id, SetCount = 2, Deadline = DateTime.UtcNow.AddDays(5) };
         var rubric = new Rubric
         {
@@ -1253,7 +1259,7 @@ public sealed class MilestoneM3RegressionTests
         {
             Id = Guid.NewGuid(),
             SessionId = sessionB.Id,
-            SemesterId = sem.Id,
+            SemesterId = semPrev.Id,
             CourseId = course.Id,
             ExamSetId = sessionBOfficial.Id,
             StructureId = structureB.Id,
@@ -1263,7 +1269,7 @@ public sealed class MilestoneM3RegressionTests
         };
 
         context.Users.AddRange(head, lecA, lecB, lecC, lecD);
-        context.Semesters.Add(sem);
+        context.Semesters.AddRange(sem, semPrev);
         context.Courses.Add(course);
         context.CourseClos.Add(clo);
         context.CourseQuestionTypes.Add(qType);
@@ -1340,6 +1346,8 @@ public sealed class MilestoneM3RegressionTests
         updateBlockedByApproved.IsSuccess.Should().BeFalse();
         updateBlockedByApproved.Error.Should().StartWith("UNPROCESSABLE:");
 
+        assignLecC.SetCount = 2;
+        await context.SaveChangesAsync();
         // 3b. Cùng SessionA: lecC tự dùng lại qYellow1 ở đề thứ 2 trong SessionA -> bị chặn REUSE_PERCENT_EXCEEDED khi Submit
         var selfReuseDraft = await createHandler.Handle(
             new CreateExamSetCommand(structureA.Id, course.Id, sessionA.Id, "SESA-C-SELF", [qYellow1.Id, qExtraA.Id], lecC.Id, UserRole.Lecturer, AssignmentId: assignLecC.Id),
@@ -1399,7 +1407,7 @@ public sealed class MilestoneM3RegressionTests
         approveA4.Value!.HasDuplicates.Should().BeTrue();
         approveA4.Value.DuplicateWarnings.Should().Contain(w => w.Contains("Câu Q Yellow 2") && w.Contains("BANK-"));
 
-        // 4. Rào Đề mẫu (IsSampleSet) vẫn áp dụng toàn môn học (CourseId)
+        // 4. Rào Đề mẫu (IsSampleSet) đã ngừng hỗ trợ (P0-4 Mức 2): CreateExamSet chặn IsSampleSet = true, nhưng legacy IsSampleSet không còn chặn câu hỏi ở bộ đề thi thật
         var sampleWithRealQ = await createHandler.Handle(
             new CreateExamSetCommand(structureA.Id, course.Id, null, "PRN233-SAMPLE-BAD", [qLegacy.Id], head.Id, UserRole.DepartmentHead, IsSampleSet: true),
             CancellationToken.None);
@@ -1410,15 +1418,15 @@ public sealed class MilestoneM3RegressionTests
             new CreateExamSetCommand(structureA.Id, course.Id, null, "PRN233-SAMPLE-OK", [qSample.Id], head.Id, UserRole.DepartmentHead, IsSampleSet: true),
             CancellationToken.None);
         validSample.IsSuccess.Should().BeFalse();
+        validSample.Error.Should().StartWith("FORBIDDEN:");
         var legacySample = new ExamSet { Id = Guid.NewGuid(), StructureId = structureA.Id, CourseId = course.Id, CreatedBy = head.Id, SetCode = "LEGACY", Status = ExamSetStatus.Draft, IsSampleSet = true, IsActive = true };
         legacySample.ExamSetQuestions.Add(new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = legacySample.Id, ExamQuestionId = qSample.Id, SourceQuestionId = qSample.Id, OrderIndex = 1 });
         context.ExamSets.Add(legacySample);
         await context.SaveChangesAsync();
 
         var sessionAUseSampleQ = await createHandler.Handle(
-            new CreateExamSetCommand(structureA.Id, course.Id, sessionA.Id, "SESA-SAMPLE-BLOCKED", [qSample.Id, qExtraA.Id], lecA.Id, UserRole.Lecturer, AssignmentId: assignLecA.Id),
+            new CreateExamSetCommand(structureA.Id, course.Id, sessionA.Id, "SESA-SAMPLE-ALLOWED", [qSample.Id, qExtraA.Id], lecA.Id, UserRole.Lecturer, AssignmentId: assignLecA.Id),
             CancellationToken.None);
-        sessionAUseSampleQ.IsSuccess.Should().BeFalse();
-        sessionAUseSampleQ.Error.Should().StartWith("VALIDATION:");
+        sessionAUseSampleQ.IsSuccess.Should().BeTrue(sessionAUseSampleQ.Error);
     }
 }

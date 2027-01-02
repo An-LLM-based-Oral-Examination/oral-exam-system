@@ -19,6 +19,9 @@ public sealed class AppealResponseDto
     public Guid? CourseId { get; set; }
     public string? CourseCode { get; set; }
     public string? CourseName { get; set; }
+    public Guid? AcademicProgramId { get; set; }
+    public string? AcademicProgramCode { get; set; }
+    public string? AcademicProgramName { get; set; }
     public Guid? SemesterId { get; set; }
     public string? SemesterCode { get; set; }
     public Guid? SubmissionId { get; set; }
@@ -40,6 +43,8 @@ public sealed class AppealResponseDto
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
     public DateTime? ResolvedAt { get; set; }
+    public double? PendingHours { get; set; }
+    public bool IsOverdueSla { get; set; }
 }
 
 /// <summary>
@@ -115,12 +120,14 @@ public sealed class AssignAppealLecturerRequestDto
     }
 }
 
-/// <summary>
-/// Kết quả chấm lại do chính giảng viên được phân công gửi lên.
-/// Hỗ trợ đồng thời NewScore / ProposedScore và ReviewNotes / LecturerNotes.
-/// </summary>
+/// <summary>Điểm từng câu hoặc ý trên thang 10, trước khi quy đổi theo trọng số.</summary>
+public sealed record AppealAnswerScore(Guid ExamQuestionId, Guid? QuestionItemId, decimal? Score);
+
 public sealed class RegradeAppealRequestDto
 {
+    public List<AppealAnswerScore>? AnswerScores { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasScalarScore => _newScore.HasValue || _proposedScore.HasValue;
     private decimal? _newScore;
     public decimal NewScore
     {
@@ -185,6 +192,9 @@ public sealed class AppealAssignmentProposalItemDto
     public Guid? CourseId { get; set; }
     public string? CourseCode { get; set; }
     public string? CourseName { get; set; }
+    public Guid? AcademicProgramId { get; set; }
+    public string? AcademicProgramCode { get; set; }
+    public string? AcademicProgramName { get; set; }
     public Guid? SemesterId { get; set; }
     public string? SemesterCode { get; set; }
     public Guid? InitialExaminerUserId { get; set; }

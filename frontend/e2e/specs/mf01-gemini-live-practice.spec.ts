@@ -334,7 +334,9 @@ test.describe('Phase 3 v3.1 — MF-01 Gemini 3.8 Live AI Tutor Conversation', ()
     await page.getByRole('button', { name: 'Chỉnh sửa Practice:LiveEnabled' }).first().click()
     await page.getByLabel(/Giá trị cấu hình/i).selectOption('false')
     await page.getByRole('button', { name: /Lưu cấu hình/i }).click()
-    await expect(page.getByText(/Đã cập nhật cấu hình \[Practice:LiveEnabled\]/i)).toBeVisible()
+    await expect(
+      page.getByText('Đã cập nhật cấu hình "Bật chế độ Trợ giảng AI Live".'),
+    ).toBeVisible()
 
     if (!isLiveApiMode()) {
       await apiMocks.mockJson('GET', '/api/v1/semesters*', 200, [makeSemester()])

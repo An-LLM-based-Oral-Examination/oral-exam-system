@@ -6,6 +6,9 @@ namespace OralExamination.Domain.Entities;
 
 public partial class InClassExamShift : ILockableEntity
 {
+    [System.ComponentModel.DataAnnotations.Schema.Column("result_sections", TypeName = "jsonb")]
+    public string? ResultSectionsJson { get; set; }
+
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid ClassId { get; set; }
     public Guid LecturerId { get; set; }
@@ -34,4 +37,6 @@ public partial class InClassExamShift : ILockableEntity
     public virtual ICollection<InClassShiftPassword> Passwords { get; set; } = new List<InClassShiftPassword>();
     public virtual ICollection<InClassShiftParticipant> Participants { get; set; } = new List<InClassShiftParticipant>();
     public virtual ICollection<InClassExamSubmission> Submissions { get; set; } = new List<InClassExamSubmission>();
+    public virtual ICollection<InClassShiftTypeAllocation> TypeAllocations { get; set; } = new List<InClassShiftTypeAllocation>();
+    public virtual ICollection<InClassShiftSelectedQuestion> SelectedQuestions { get; set; } = new List<InClassShiftSelectedQuestion>();
 }

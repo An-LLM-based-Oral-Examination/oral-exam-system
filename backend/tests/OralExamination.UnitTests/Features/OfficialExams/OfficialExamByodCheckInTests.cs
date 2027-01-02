@@ -58,7 +58,7 @@ public class OfficialExamByodCheckInTests
             Code = "FA26",
             Name = "Fall 2026",
             StartDate = new DateOnly(2026, 9, 1),
-            EndDate = new DateOnly(2026, 12, 31),
+            EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)),
             IsActive = true
         };
         context.Semesters.Add(semester);
@@ -103,7 +103,7 @@ public class OfficialExamByodCheckInTests
             SessionId = session.Id,
             ShiftName = "Ca Sáng BYOD",
             RoomLab = "Lab 301",
-            StartTime = InsideShiftTime.AddHours(-1),
+            StartTime = InsideShiftTime.AddMinutes(-5),
             EndTime = InsideShiftTime.AddHours(1),
             ProctorUserId = officer.Id,
             Status = ExamShiftWindow.Scheduled,
@@ -235,6 +235,8 @@ public class OfficialExamByodCheckInTests
     {
         await using var context = CreateDbContext();
         var (student, officer, shift, _) = await SeedByodTicket(context);
+        shift.StartTime = DateTime.UtcNow.AddMinutes(30);
+        shift.EndTime = DateTime.UtcNow.AddHours(2);
 
         var newStudent = new User
         {

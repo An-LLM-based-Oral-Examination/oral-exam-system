@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Enums;
 
@@ -17,7 +18,9 @@ namespace OralExamination.Application.Features.OfficialExams.Queries.GetOfficial
 /// Handler truy vấn danh sách kỳ thi thật (OfficialExamSession) có lọc theo môn, học kỳ, đợt FE/RE và trạng thái.
 /// Áp dụng fail-closed role scoping theo vai trò đã xác thực trong DB.
 /// </summary>
-public sealed class GetOfficialExamSessionsQueryHandler(IApplicationDbContext context)
+public sealed class GetOfficialExamSessionsQueryHandler(
+    IApplicationDbContext context,
+    TimeProvider? clock = null)
     : IRequestHandler<GetOfficialExamSessionsQuery, Result<List<OfficialExamSessionResponse>>>
 {
     private static readonly string[] AllowedRoles =
@@ -29,6 +32,7 @@ public sealed class GetOfficialExamSessionsQueryHandler(IApplicationDbContext co
     ];
 
     private readonly IApplicationDbContext _context = context;
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public async Task<Result<List<OfficialExamSessionResponse>>> Handle(
         GetOfficialExamSessionsQuery request,
@@ -120,6 +124,12 @@ public sealed class GetOfficialExamSessionsQueryHandler(IApplicationDbContext co
             query = query.Where(s => s.CourseId == request.CourseId.Value);
         }
 
+        if (request.AcademicProgramId.HasValue && request.AcademicProgramId.Value != Guid.Empty)
+        {
+            var academicProgramId = request.AcademicProgramId.Value;
+            query = query.Where(s => s.Course.AcademicProgramId == academicProgramId);
+        }
+
         if (!string.IsNullOrWhiteSpace(request.Status))
         {
             var normalizedStatus = request.Status.Trim().ToLowerInvariant();
@@ -162,13 +172,26 @@ public sealed class GetOfficialExamSessionsQueryHandler(IApplicationDbContext co
 
         var courseIds = rawSessions.Select(s => s.CourseId).Distinct().ToList();
         var coursesById = courseIds.Count == 0
-            ? new Dictionary<Guid, (string Code, string Name, Guid SemesterId, bool HasFollowUp, int MaxFollowUpQuestions, string ExamInputMode, int TranscriptBufferSeconds)>()
+            ? new Dictionary<Guid, (string Code, string Name, Guid SemesterId, bool HasFollowUp, int MaxFollowUpQuestions, string ExamInputMode, int TranscriptBufferSeconds, Guid? AcademicProgramId, string? AcademicProgramCode, string? AcademicProgramName)>()
             : (await _context.Courses
                 .AsNoTracking()
                 .Where(c => courseIds.Contains(c.Id))
-                .Select(c => new { c.Id, c.Code, c.Name, c.SemesterId, c.HasFollowUp, c.MaxFollowUpQuestions, c.ExamInputMode, c.TranscriptBufferSeconds })
+                .Select(c => new
+                {
+                    c.Id,
+                    c.Code,
+                    c.Name,
+                    c.SemesterId,
+                    c.HasFollowUp,
+                    c.MaxFollowUpQuestions,
+                    c.ExamInputMode,
+                    c.TranscriptBufferSeconds,
+                    c.AcademicProgramId,
+                    AcademicProgramCode = c.AcademicProgram != null ? c.AcademicProgram.Code : null,
+                    AcademicProgramName = c.AcademicProgram != null ? c.AcademicProgram.Name : null
+                })
                 .ToListAsync(cancellationToken))
-                .ToDictionary(c => c.Id, c => (c.Code, c.Name, c.SemesterId, c.HasFollowUp, c.MaxFollowUpQuestions, c.ExamInputMode, c.TranscriptBufferSeconds));
+                .ToDictionary(c => c.Id, c => (c.Code, c.Name, c.SemesterId, c.HasFollowUp, c.MaxFollowUpQuestions, c.ExamInputMode, c.TranscriptBufferSeconds, c.AcademicProgramId, c.AcademicProgramCode, c.AcademicProgramName));
 
         if (request.SemesterId.HasValue && request.SemesterId.Value != Guid.Empty)
         {
@@ -199,22 +222,43 @@ public sealed class GetOfficialExamSessionsQueryHandler(IApplicationDbContext co
             : await _context.RealExamSessionShifts
                 .AsNoTracking()
                 .Where(sh => sessionIds.Contains(sh.SessionId) && sh.Status.ToLower() != ExamShiftWindow.Cancelled)
-                .Select(sh => new { sh.Id, sh.SessionId, sh.StartTime, sh.EndTime })
+                .Select(sh => new
+                {
+                    sh.Id,
+                    sh.SessionId,
+                    sh.Status,
+                    sh.StartTime,
+                    sh.EndTime,
+                    sh.IsExamPublished,
+                    sh.GradingFinalizedAt
+                })
                 .ToListAsync(cancellationToken);
 
         var shiftToSession = shifts.ToDictionary(sh => sh.Id, sh => sh.SessionId);
         var shiftsBySession = shifts.GroupBy(sh => sh.SessionId).ToDictionary(g => g.Key, g => g.ToList());
         var shiftIds = shifts.Select(sh => sh.Id).ToList();
 
-        var allocatedStudentsBySession = shiftIds.Count == 0
-            ? new Dictionary<Guid, HashSet<Guid>>()
-            : (await _context.StudentExamTickets
+        var ticketRows = shiftIds.Count == 0
+            ? []
+            : await _context.StudentExamTickets
                 .AsNoTracking()
                 .Where(t => shiftIds.Contains(t.ShiftId))
-                .Select(t => new { t.ShiftId, t.StudentId })
-                .ToListAsync(cancellationToken))
-                .GroupBy(t => shiftToSession[t.ShiftId])
-                .ToDictionary(g => g.Key, g => g.Select(x => x.StudentId).ToHashSet());
+                .Select(t => new
+                {
+                    t.ShiftId,
+                    t.StudentId,
+                    t.Status,
+                    t.GradesPublishedAt
+                })
+                .ToListAsync(cancellationToken);
+
+        var allocatedStudentsBySession = ticketRows
+            .GroupBy(t => shiftToSession[t.ShiftId])
+            .ToDictionary(g => g.Key, g => g.Select(x => x.StudentId).ToHashSet());
+
+        var ticketsByShift = ticketRows
+            .GroupBy(t => t.ShiftId)
+            .ToDictionary(g => g.Key, g => g.ToList());
 
         var activeSessionSets = sessionIds.Count == 0
             ? []
@@ -262,6 +306,8 @@ public sealed class GetOfficialExamSessionsQueryHandler(IApplicationDbContext co
                 .GroupBy(es => es.CourseId)
                 .ToDictionary(g => g.Key, g => g.First().DurationMinutes);
 
+        var nowUtc = _clock.GetUtcNow().UtcDateTime;
+
         var sessions = rawSessions.Select(s =>
         {
             var hasCourse = coursesById.TryGetValue(s.CourseId, out var course);
@@ -295,6 +341,42 @@ public sealed class GetOfficialExamSessionsQueryHandler(IApplicationDbContext co
                 ? null
                 : (handedOverCount >= (s.RequiredSetCount ?? 1) && handedOverCount > 0 ? "HANDED_OVER" : "REQUESTED");
 
+            var stageShiftItems = sessionShifts
+                .Select(sh =>
+                {
+                    var shTickets = ticketsByShift.GetValueOrDefault(sh.Id);
+                    var assignedCount = shTickets?.Count ?? 0;
+                    var isGradesPublished = shTickets is { Count: > 0 }
+                        && shTickets.Any(t => t.Status == ExamTicketStatus.Published || t.GradesPublishedAt.HasValue);
+                    DateTime? extendedEnd = sh.EndTime;
+
+                    return new OfficialExamOperationalStageHelper.SessionShiftStageItem(
+                        sh.Status,
+                        sh.StartTime,
+                        sh.EndTime,
+                        extendedEnd,
+                        sh.GradingFinalizedAt,
+                        sh.IsExamPublished,
+                        isGradesPublished,
+                        assignedCount);
+                })
+                .ToList();
+
+            var operationalStage = OfficialExamOperationalStageHelper.ResolveOperationalStage(
+                s.Status,
+                candidateCount,
+                allocatedCandidateCount,
+                prepStatus,
+                handedOverCount,
+                s.RequiredSetCount,
+                stageShiftItems,
+                nowUtc);
+
+            var (pendingHours, isOverdueSla) = OfficialExamOperationalStageHelper.ComputeSessionPendingSla(
+                s.Status,
+                stageShiftItems,
+                nowUtc);
+
             return new OfficialExamSessionResponse(
                 s.Id,
                 s.CourseId,
@@ -320,7 +402,13 @@ public sealed class GetOfficialExamSessionsQueryHandler(IApplicationDbContext co
                 sessionShifts.Count,
                 blueprintDuration,
                 hasMismatch,
-                ExamDistributionMode: s.ExamDistributionMode);
+                ExamDistributionMode: s.ExamDistributionMode,
+                AcademicProgramId: hasCourse ? course.AcademicProgramId : null,
+                AcademicProgramCode: hasCourse ? course.AcademicProgramCode : null,
+                AcademicProgramName: hasCourse ? course.AcademicProgramName : null,
+                OperationalStage: operationalStage,
+                PendingHours: pendingHours,
+                IsOverdueSla: isOverdueSla);
         }).ToList();
 
         return Result<List<OfficialExamSessionResponse>>.Success(sessions);

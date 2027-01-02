@@ -20,6 +20,7 @@ using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Application.Features.OfficialExams.Commands;
+using OralExamination.Application.Features.OfficialExams.Commands.SubmitExamSetForReview;
 using OralExamination.Application.Features.OfficialExams.Commands.ConsumeSlotAudioPlay;
 using OralExamination.Application.Features.OfficialExams.Commands.CreateExamSet;
 using OralExamination.Application.Features.OfficialExams.Commands.UpdateExamSet;
@@ -221,6 +222,56 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
         await db.SaveChangesAsync();
 
         return (db, admin, head, lecturer, otherLecturer, sem, course, clo1, typeOral, typeStimulus, typeWriting, typeReproduction, typeAudioPrompt, rubric);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AssignmentQuota_RequiresExactRemainingCount_AndPreservesExtraDrafts(bool changeAssignment)
+    {
+        var seed = await SeedBaseAsync();
+        await using var db = seed.Db;
+        var lecturer = seed.Lecturer;
+        var assignment = new ExamAuthoringAssignment
+        {
+            Id = Guid.NewGuid(), StructureId = Guid.NewGuid(), CourseId = seed.Course.Id,
+            LecturerId = lecturer.Id, AssignedBy = seed.Head.Id,
+            SetCount = 4, Deadline = DateTime.UtcNow.AddDays(1)
+        };
+        ExamSet Paper(string status) => new()
+        {
+            Id = Guid.NewGuid(), AssignmentId = assignment.Id, StructureId = assignment.StructureId,
+            CourseId = assignment.CourseId, CreatedBy = lecturer.Id, IsActive = true,
+            Status = status, SetCode = Guid.NewGuid().ToString("N")
+        };
+        var drafts = Enumerable.Range(0, 3).Select(_ => Paper(ExamSetStatus.Draft)).ToList();
+        var inactive = Paper(ExamSetStatus.Official);
+        inactive.IsActive = false;
+        db.AddRange(assignment, inactive, Paper(ExamSetStatus.Official), Paper(ExamSetStatus.SubmittedForReview),
+            Paper(ExamSetStatus.Rejected), Paper(ExamSetStatus.NeedsRevision));
+        db.AddRange(drafts);
+        await db.SaveChangesAsync();
+
+        (await ExamPaperRules.ValidateSubmissionCountAsync(db, assignment, 2, default)).Should().BeNull();
+        foreach (var count in new[] { 1, 3 })
+        {
+            var result = await new SubmitExamAssignmentCommandHandler(db).Handle(
+                new SubmitExamAssignmentCommand(assignment.Id, drafts.Take(count).Select(p => p.Id).ToList(),
+                    lecturer.Id, lecturer.Role, changeAssignment), default);
+            result.IsSuccess.Should().BeFalse();
+            if (count < 2)
+                result.Error.Should().Contain("còn thiếu 2 bộ đề");
+            else
+                result.Error.Should().Contain("vượt giới hạn").And.Contain("bỏ bớt 1 bộ đề");
+        }
+        var single = await new SubmitExamSetForReviewCommandHandler(db).Handle(
+            new SubmitExamSetForReviewCommand(drafts[0].Id, lecturer.Id, lecturer.Role, changeAssignment, assignment.Id), default);
+        single.Error.Should().Contain("còn thiếu 2 bộ đề");
+        drafts.Should().OnlyContain(p => p.Status == ExamSetStatus.Draft);
+        assignment.SetCount = 3;
+        (await ExamPaperRules.ValidateSubmissionCountAsync(db, assignment, 1, default)).Should().BeNull();
+        assignment.SetCount = 2;
+        (await ExamPaperRules.ValidateSubmissionCountAsync(db, assignment, 1, default)).Should().StartWith("CONFLICT:");
     }
 
     [Fact(DisplayName = "V4-01: CourseQuestionTypes hỗ trợ ArchetypeCode, kiểm định 422 và chặn đổi khi đã tham chiếu (409 QUESTION_TYPE_ARCHETYPE_IN_USE)")]
@@ -2311,9 +2362,9 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
             CloId = clo1.Id,
             QuestionTypeId = typeOral.Id,
             RubricId = rubric.Id,
-            Title = "Short SampleAnswer Q",
+            Title = "Blank SampleAnswer Q",
             Content = "Content",
-            SampleAnswer = "Quá ngắn",
+            SampleAnswer = "   ",
             Difficulty = QuestionDifficulty.Medium,
             BloomLevel = BloomLevel.Apply,
             SubmittedBy = lecturer.Id,
@@ -2587,15 +2638,24 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
                     {
                         OrderIndex = 1,
                         Title = "Speaking & Writing",
-                        DurationMinutes = 30,
+                        DurationMinutes = 15,
                         Slots =
                         [
                             new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = typeCloze.Id, MaxPoints = 2m, InputMode = null, GradingMode = null },
                             new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 2, QuestionTypeId = typeStimulus.Id, MaxPoints = 2m, InputMode = null, GradingMode = null, MinSubItems = 3, MaxSubItems = 3 },
-                            new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 3, QuestionTypeId = typeWriting.Id, MaxPoints = 2m, InputMode = null, GradingMode = null },
-                            new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 4, QuestionTypeId = typeReproduction.Id, MaxPoints = 1m, InputMode = null, GradingMode = null, ContextSourceGlobalOrderIndex = 3, KeepStimulusVisible = false },
-                            new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 5, QuestionTypeId = typeRoleplay.Id, MaxPoints = 1.5m, InputMode = null, GradingMode = null, HasFollowUp = true, MaxFollowUpQuestions = 2 },
-                            new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 6, QuestionTypeId = typeAudioQa.Id, MaxPoints = 1.5m, InputMode = null, GradingMode = null, MinSubItems = 2, MaxSubItems = 2, KeepStimulusVisible = false }
+                            new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 3, QuestionTypeId = typeWriting.Id, MaxPoints = 2m, InputMode = null, GradingMode = null }
+                        ]
+                    },
+                    new SaveOfficialBlueprintSectionInput
+                    {
+                        OrderIndex = 2,
+                        Title = "Follow-up & Audio QA",
+                        DurationMinutes = 15,
+                        Slots =
+                        [
+                            new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = typeReproduction.Id, MaxPoints = 1m, InputMode = null, GradingMode = null, ContextSourceGlobalOrderIndex = 3, KeepStimulusVisible = false },
+                            new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 2, QuestionTypeId = typeRoleplay.Id, MaxPoints = 1.5m, InputMode = null, GradingMode = null, HasFollowUp = true, MaxFollowUpQuestions = 2 },
+                            new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 3, QuestionTypeId = typeAudioQa.Id, MaxPoints = 1.5m, InputMode = null, GradingMode = null, MinSubItems = 2, MaxSubItems = 2, KeepStimulusVisible = false }
                         ]
                     }
                 ]
@@ -2604,7 +2664,7 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
             head.Role), default);
 
         entDefaultRes.IsSuccess.Should().BeTrue(entDefaultRes.Error);
-        var savedSlots = entDefaultRes.Value!.Blueprint.Sections.Single().Slots.OrderBy(s => s.GlobalOrderIndex).ToList();
+        var savedSlots = entDefaultRes.Value!.Blueprint.Sections.SelectMany(s => s.Slots).OrderBy(s => s.GlobalOrderIndex).ToList();
         savedSlots.Should().OnlyContain(s => s.InputMode == ExamInputMode.VoiceOnly && s.TranscriptBufferSeconds == null);
         savedSlots[0].GradingMode.Should().Be(SlotGradingMode.AudioNativeRubric);
         savedSlots[1].GradingMode.Should().Be(SlotGradingMode.AudioNativeRubric);

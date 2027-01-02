@@ -82,7 +82,7 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
             Code = $"FA{Guid.NewGuid():N}"[..8],
             Name = "Fall 2026",
             StartDate = new DateOnly(2026, 9, 1),
-            EndDate = new DateOnly(2026, 12, 31),
+            EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(1)),
             IsActive = true
         };
         var course = new Course
@@ -200,7 +200,7 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
             SessionId = session.Id,
             ShiftName = "Ca 1 P0A",
             RoomLab = "Lab 301",
-            StartTime = shiftEnded ? DateTime.UtcNow.AddHours(-2) : InsideShift.AddMinutes(-30),
+            StartTime = shiftEnded ? DateTime.UtcNow.AddHours(-2) : InsideShift.AddMinutes(-5),
             EndTime = shiftEnded ? DateTime.UtcNow.AddMinutes(-10) : InsideShift.AddMinutes(90),
             ProctorUserId = proctor.Id,
             ExaminerUserId = examiner.Id,
@@ -1308,14 +1308,14 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
             .Status.Should().Be(ExamTicketStatus.Locked);
     }
 
-    [Fact(DisplayName = "P0-04C: DistributeShiftTickets bỏ qua bộ đề mẫu (IsSampleSet = true) dù trạng thái HANDED_OVER")]
+    [Fact(DisplayName = "P0-04C: DistributeShiftTickets bỏ qua bộ đề đã thu hồi/vô hiệu hóa trong OfficialExamSessionSets")]
     public async Task P0_04_DistributeShiftTickets_ExcludesHandedOverSampleSets()
     {
         await using var context = CreateDbContext();
         var (officer, _, _, _, _, course, session, shift, _, _, ticket1, ticket2) = await SeedStandardShiftAsync(context);
 
         // Clear existing session sets & ticket SessionSetIds (keep existing ExamSets intact per ExamPaperProtection);
-        // seed 1 sample handed-over set + 1 real handed-over set for 2 tickets on an unpublished scheduled shift
+        // seed 1 inactive set + 1 real handed-over set for 2 tickets on an unpublished scheduled shift
         shift.Status = ExamShiftWindow.Scheduled;
         shift.IsExamPublished = false;
         shift.PublishedAt = null;
@@ -1324,15 +1324,15 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         var existingSessionSets = await context.OfficialExamSessionSets.ToListAsync();
         context.OfficialExamSessionSets.RemoveRange(existingSessionSets);
 
-        var sampleSet = new ExamSet
+        var inactiveSet = new ExamSet
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
             StructureId = session.ExamStructureId!.Value,
-            SetCode = "SAMPLE-HANDED-01",
+            SetCode = "INACTIVE-HANDED-01",
             Status = ExamSetStatus.Official,
-            IsSampleSet = true,
-            IsActive = true
+            IsSampleSet = false,
+            IsActive = false
         };
         var realSet1 = new ExamSet
         {
@@ -1344,7 +1344,7 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
             IsSampleSet = false,
             IsActive = true
         };
-        context.ExamSets.AddRange(sampleSet, realSet1);
+        context.ExamSets.AddRange(inactiveSet, realSet1);
         context.OfficialExamSessionSets.AddRange(
             new OfficialExamSessionSet
             {
@@ -1352,7 +1352,7 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
                 SessionId = session.Id,
                 SemesterId = session.SemesterId,
                 CourseId = course.Id,
-                ExamSetId = sampleSet.Id,
+                ExamSetId = inactiveSet.Id,
                 StructureId = session.ExamStructureId!.Value,
                 SourceType = SessionSetSourceType.FromBank,
                 HandedOverBy = officer.Id,
@@ -1381,7 +1381,7 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         insufficient.Error.Should().StartWith("UNPROCESSABLE:");
         insufficient.Error.Should().Contain("chỉ có 1 bộ đề khả dụng");
 
-        // Adding a second real handed-over set succeeds and never assigns sampleSet
+        // Adding a second real handed-over set succeeds and never assigns inactiveSet
         var realSet2 = new ExamSet
         {
             Id = Guid.NewGuid(),
@@ -1413,7 +1413,7 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
 
         ok.IsSuccess.Should().BeTrue(because: ok.Error);
         ok.Value.TotalDistributed.Should().Be(2);
-        ok.Value.DistributedTickets.Select(d => d.ExamSetId).Should().NotContain(sampleSet.Id);
+        ok.Value.DistributedTickets.Select(d => d.ExamSetId).Should().NotContain(inactiveSet.Id);
         ok.Value.DistributedTickets.Select(d => d.ExamSetId).Should().BeEquivalentTo([realSet1.Id, realSet2.Id]);
     }
 
@@ -1677,7 +1677,7 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         inner.Users.Add(appealLecturer);
 
         ticket1.Status = ExamTicketStatus.AiGraded;
-        ticket2.Status = ExamTicketStatus.AiGraded;
+        ticket2.Status = ExamTicketStatus.InProgress;
 
         var sub1 = new ExamQuestionSubmission
         {
@@ -1706,8 +1706,10 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
             CancellationToken.None);
         overrideRes.IsSuccess.Should().BeTrue(because: overrideRes.Error);
 
-        // 2. SuspendExamTicketCommandHandler (on ticket2 before publish)
-        var suspendRes = await new SuspendExamTicketCommandHandler(spy).Handle(
+        // 2. SuspendExamTicketCommandHandler (on ticket2 before submission)
+        var duringShift = new Mock<TimeProvider>();
+        duringShift.Setup(c => c.GetUtcNow()).Returns(new DateTimeOffset(shift.StartTime.AddMinutes(5)));
+        var suspendRes = await new SuspendExamTicketCommandHandler(spy, duringShift.Object).Handle(
             new SuspendExamTicketCommand(officer.Id, ticket2.Id, "Đình chỉ thi do vi phạm quy chế phòng thi Lab."),
             CancellationToken.None);
         suspendRes.IsSuccess.Should().BeTrue(because: suspendRes.Error);

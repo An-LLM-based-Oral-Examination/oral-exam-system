@@ -194,14 +194,43 @@ public class AdversarialPostgresSchemaReconcilerChallengerTests
             "20261221065440_AddBlueprintRubricsAndBandDescriptors",
             "20261222044127_RestoreUniqueOfficialExamSessionSemesterCourseAttempt",
             "20261222115647_EnforceSingleActiveOfficialBlueprintPerCourse",
-            "20261222143000_FollowUpVoiceWait");
+            "20261222143000_FollowUpVoiceWait",
+            "20261226100000_ResultSections",
+            "20261226110000_RemovePracticeSections",
+            "20261228100000_AppealAnswerScores",
+            "20261229114254_AddEnglishPracticeBankAndMockBlueprints",
+            "20261229140000_InClassSuspension",
+            "20261230120000_TimeBasedRoleplay",
+            "20261230153000_RoleplayRetry",
+            "20261231100000_MockExamGradingClaim",
+            "20270101090000_ExamPartProgress",
+            "20270101100000_ClozeAudio",
+            "20270101110000_InClassWritingDrafts");
 
         var migrator = db.GetService<IMigrator>();
         var upSql = migrator.GenerateScript(fromMigration: Migration.InitialDatabase, toMigration: migrations[^1]);
         var v4DeltaSql = migrator.GenerateScript(fromMigration: BaselineMigrationId, toMigration: Mf04V4MigrationId);
         var downSql = migrator.GenerateScript(fromMigration: migrations[^1], toMigration: Migration.InitialDatabase);
+        const string beforeRoleplay = "20261229140000_InClassSuspension";
+        const string roleplay = "20261230120000_TimeBasedRoleplay";
+        const string roleplayRetry = "20261230153000_RoleplayRetry";
+        var retryUp = migrator.GenerateScript(roleplay, roleplayRetry);
+        retryUp.Should().Contain("roleplay_retry_attempts BETWEEN 0 AND 2").And.Contain("pending_roleplay_prompt");
+        migrator.GenerateScript(roleplayRetry, roleplay).Should().Contain("Cannot discard saved Roleplay retry progress");
+        var roleplayUp = migrator.GenerateScript(beforeRoleplay, roleplay);
+        roleplayUp.Should().Contain("finished_roleplay_question_ids")
+            .And.Contain("ck_exam_question_submissions_roleplay");
+        var roleplayDown = migrator.GenerateScript(roleplay, beforeRoleplay);
+        roleplayDown.Should().Contain("Rollback blocked: time-based roleplay is in use")
+            .And.Contain("follow_up_index <= 5");
         const string beforeVoiceWait = "20261222115647_EnforceSingleActiveOfficialBlueprintPerCourse";
         const string voiceWait = "20261222143000_FollowUpVoiceWait";
+        var resultAndAppealSql = migrator.GenerateScript(voiceWait, migrations[^1]);
+        resultAndAppealSql.Should().Contain("ALTER TABLE practice_sessions ADD result_sections jsonb");
+        resultAndAppealSql.Should().NotContain("DROP COLUMN result_sections");
+        resultAndAppealSql.Should().Contain("ALTER TABLE appeal_requests ADD answer_scores jsonb");
+        downSql.Should().Contain("ALTER TABLE appeal_requests DROP COLUMN answer_scores");
+
         var voiceWaitUp = migrator.GenerateScript(beforeVoiceWait, voiceWait);
         var voiceWaitDown = migrator.GenerateScript(voiceWait, beforeVoiceWait);
 
@@ -214,6 +243,10 @@ public class AdversarialPostgresSchemaReconcilerChallengerTests
         upSql.Should().Contain("CREATE TABLE exam_question_items");
         upSql.Should().Contain("CREATE TABLE ticket_slot_states");
         upSql.Should().Contain("CREATE TABLE kiosk_emergency_exit_challenges");
+        upSql.Should().Contain("CREATE TABLE practice_question_items");
+        upSql.Should().Contain("CREATE TABLE in_class_shift_type_allocations");
+        upSql.Should().Contain("CREATE TABLE in_class_shift_selected_questions");
+        upSql.Should().Contain("selected_question_type_ids");
         upSql.Should().Contain("ck_users_role");
         upSql.Should().Contain("ix_practice_sessions_student_course_mode_started");
         upSql.Should().Contain("ck_practice_sessions_live_fields");

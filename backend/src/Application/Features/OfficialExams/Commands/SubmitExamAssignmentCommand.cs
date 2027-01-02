@@ -39,6 +39,11 @@ public sealed class SubmitExamAssignmentCommandHandler(IApplicationDbContext db)
             .Include(a => a.Session)
             .FirstOrDefaultAsync(a => a.Id == c.AssignmentId, ct);
         if (assignment is null || assignment.LecturerId != c.ActorId) return Fail(OfficialExamErrors.Forbidden);
+        if (assignment.SessionId.HasValue
+            && assignment.Session is not null
+            && assignment.Session.ExamStructureId.HasValue
+            && assignment.StructureId != assignment.Session.ExamStructureId.Value)
+            return Fail("CONFLICT: ASSIGNMENT_BLUEPRINT_OUTDATED: Bộ đề/phân công thuộc phiên bản Khung đề cũ không còn khớp với Khung đề hiện tại của kỳ thi.");
         if (assignment.Deadline <= DateTime.UtcNow ||
             (assignment.SessionId.HasValue && assignment.Session?.Status != "scheduled"))
             return Fail("VALIDATION: Yêu cầu đã đóng hoặc quá hạn.");
@@ -49,13 +54,15 @@ public sealed class SubmitExamAssignmentCommandHandler(IApplicationDbContext db)
             .Include(p => p.ExamSetQuestions).ThenInclude(q => q.ExamQuestion).ThenInclude(q => q.Rubric).ThenInclude(r => r.Criteria)
             .Where(p => ids.Contains(p.Id))
             .ToListAsync(ct);
-        if (papers.Count != ids.Count || papers.Any(p => p.CreatedBy != c.ActorId || !p.IsActive || p.IsSampleSet ||
+        if (papers.Count != ids.Count || papers.Any(p => p.CreatedBy != c.ActorId || !p.IsActive ||
             p.CourseId != assignment.CourseId || p.StructureId != assignment.StructureId ||
             (!c.ChangeAssignment && p.AssignmentId != assignment.Id)))
             return Fail("VALIDATION: Chỉ gửi bộ đề hợp lệ của bạn và khớp khung đề của yêu cầu.");
 
-        if (papers.Any(p => p.Status is ExamSetStatus.Rejected or ExamSetStatus.NeedsRevision))
-            return Fail("UNPROCESSABLE: EXAM_SET_REJECTED_REQUIRES_EDIT: Bộ đề đã bị trả về/từ chối. Vui lòng chỉnh sửa và lưu lại bản nháp trước khi gửi duyệt lại.");
+        if (papers.Any(p => p.Status == ExamSetStatus.Rejected))
+            return Fail("UNPROCESSABLE: EXAM_SET_REJECTED: Bộ đề đã bị từ chối. Hãy chọn bộ đề khác.");
+        if (papers.Any(p => p.Status == ExamSetStatus.NeedsRevision))
+            return Fail("UNPROCESSABLE: EXAM_SET_NEEDS_REVISION: Bộ đề cần chỉnh sửa. Vui lòng chỉnh sửa và lưu lại bản nháp trước khi gửi duyệt lại.");
 
         if (papers.Any(p => p.Status != ExamSetStatus.Draft))
             return Fail("VALIDATION: Chỉ gửi bộ đề hợp lệ của bạn và khớp khung đề của yêu cầu.");
@@ -63,11 +70,8 @@ public sealed class SubmitExamAssignmentCommandHandler(IApplicationDbContext db)
         if (c.ChangeAssignment && await db.OfficialExamSessionSets.AnyAsync(s => ids.Contains(s.ExamSetId), ct))
             return Fail("VALIDATION: Bộ đề đã được bàn giao cho kỳ thi.");
 
-        var submitted = await db.ExamSets.AsNoTracking().CountAsync(p => p.AssignmentId == assignment.Id && p.IsActive &&
-            (p.Status == ExamSetStatus.SubmittedForReview || p.Status == ExamSetStatus.Official), ct);
-        var remaining = Math.Max(0, assignment.SetCount - submitted);
-        if (c.ChangeAssignment && papers.Count != remaining)
-            return Fail($"VALIDATION: Yêu cầu còn thiếu {remaining} bộ đề. Hãy chọn đúng số bộ còn thiếu trước khi gửi duyệt.");
+        var countError = await ExamPaperRules.ValidateSubmissionCountAsync(db, assignment, papers.Count, ct);
+        if (countError is not null) return Fail(countError);
 
         foreach (var paper in papers)
         {
@@ -130,7 +134,6 @@ public sealed class SubmitExamAssignmentCommandHandler(IApplicationDbContext db)
                 var usedInApproved = await db.ExamSetQuestions.AsNoTracking().AnyAsync(esq =>
                     esq.ExamSet.StructureId == assignment.StructureId
                     && !batchPaperIds.Contains(esq.ExamSetId)
-                    && !esq.ExamSet.IsSampleSet
                     && esq.ExamSet.IsActive
                     && esq.ExamSet.Status == ExamSetStatus.Official
                     && allBatchList.Contains(esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId),
@@ -143,7 +146,6 @@ public sealed class SubmitExamAssignmentCommandHandler(IApplicationDbContext db)
                 var usedInOwnOtherSet = await db.ExamSetQuestions.AsNoTracking().AnyAsync(esq =>
                     esq.ExamSet.StructureId == assignment.StructureId
                     && !batchPaperIds.Contains(esq.ExamSetId)
-                    && !esq.ExamSet.IsSampleSet
                     && esq.ExamSet.IsActive
                     && esq.ExamSet.Status != ExamSetStatus.Rejected
                     && esq.ExamSet.CreatedBy == c.ActorId
@@ -156,8 +158,6 @@ public sealed class SubmitExamAssignmentCommandHandler(IApplicationDbContext db)
             }
         }
 
-        if (submitted + papers.Count < assignment.SetCount)
-            return Fail($"VALIDATION: Cần ít nhất {assignment.SetCount} bộ đề hợp lệ theo phân công trước khi gửi duyệt.");
         var reuseError = await Common.ExamReuseRules.ValidateSubmission(db, papers, ct);
         if (reuseError is not null) return Fail(reuseError);
 

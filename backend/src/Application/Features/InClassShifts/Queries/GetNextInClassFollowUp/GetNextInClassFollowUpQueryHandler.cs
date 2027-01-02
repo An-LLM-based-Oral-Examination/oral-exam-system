@@ -17,7 +17,8 @@ public sealed class GetNextInClassFollowUpQueryHandler(
     IApplicationDbContext context,
     IAiGradingService? aiGradingService = null,
     ILogger<GetNextInClassFollowUpQueryHandler>? logger = null,
-    IInClassGradingCompletionTracker? gradingCompletionTracker = null)
+    IInClassGradingCompletionTracker? gradingCompletionTracker = null,
+    IInClassShiftSecurityMonitor? securityMonitor = null)
     : IRequestHandler<GetNextInClassFollowUpQuery, Result<InClassNextFollowUpResponse>>
 {
     /// <summary>
@@ -38,6 +39,8 @@ public sealed class GetNextInClassFollowUpQueryHandler(
             .Include(s => s.Shift)
                 .ThenInclude(sh => sh.Class)
                     .ThenInclude(cl => cl.CourseOffering)
+            .Include(s => s.Question)
+                .ThenInclude(q => q!.QuestionType)
             .Include(s => s.ParentSubmission)
             .FirstOrDefaultAsync(
                 s => s.Id == request.SubmissionId && s.ShiftId == request.ShiftId && s.StudentId == request.StudentUserId,
@@ -54,7 +57,12 @@ public sealed class GetNextInClassFollowUpQueryHandler(
             return Result<InClassNextFollowUpResponse>.Failure(InClassShiftErrors.ClassNotFound);
         }
 
-        if (!shift.HasFollowUp || shift.MaxFollowUpQuestions <= 0 || submission.FollowUpIndex >= shift.MaxFollowUpQuestions)
+        var questionArchetype = submission.Question?.QuestionType?.ArchetypeCode;
+        if (!shift.HasFollowUp ||
+            shift.MaxFollowUpQuestions <= 0 ||
+            submission.FollowUpIndex >= shift.MaxFollowUpQuestions ||
+            submission.QuestionItemId.HasValue ||
+            InClassScoreAggregator.DoesArchetypeForbidFollowUp(questionArchetype))
         {
             return Result<InClassNextFollowUpResponse>.Success(new InClassNextFollowUpResponse(
                 HasMoreFollowUp: false,
@@ -95,6 +103,16 @@ public sealed class GetNextInClassFollowUpQueryHandler(
             return Result<InClassNextFollowUpResponse>.Failure(InClassShiftErrors.SubmissionNotFound);
         }
 
+        if (!shiftClosed && securityMonitor is not null)
+        {
+            await securityMonitor.EnsureShiftHydratedAsync(context, shift.Id, cancellationToken);
+            if (securityMonitor.IsParticipantOnHold(shift.Id, request.StudentUserId, out var holdReason))
+            {
+                return Result<InClassNextFollowUpResponse>.Failure(
+                    InClassShiftErrors.BuildParticipantOnHoldError(holdReason));
+            }
+        }
+
         var autoGradedWithoutFollowUp = await TryResolveAutoGradedWithoutFollowUpAsync(
             participant,
             submission,
@@ -109,7 +127,7 @@ public sealed class GetNextInClassFollowUpQueryHandler(
             string.Equals(participant.Status, "GRADED", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(participant.Status, "FINALIZED", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(participant.Status, "COMPLETED", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(participant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase) ||
+            (participant.Status == "SUSPENDED" || string.Equals(participant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase)) ||
             (string.Equals(participant.Status, "SUBMITTED", StringComparison.OrdinalIgnoreCase) &&
              string.IsNullOrWhiteSpace(submission.Transcript)))
         {
@@ -190,6 +208,7 @@ public sealed class GetNextInClassFollowUpQueryHandler(
             var question = await context.PracticeQuestions
                 .AsNoTracking()
                 .Include(q => q.Course)
+                    .ThenInclude(c => c!.AcademicProgram)
                 .Include(q => q.Rubric)
                     .ThenInclude(r => r!.Criteria)
                 .FirstOrDefaultAsync(q => q.Id == submission.QuestionId, cancellationToken);
@@ -239,6 +258,7 @@ public sealed class GetNextInClassFollowUpQueryHandler(
                         QuestionContent = question.Content,
                         SampleAnswer = question.SampleAnswer ?? string.Empty,
                         CourseCode = question.Course?.Code,
+                        AcademicProgramCode = question.Course?.AcademicProgram?.Code,
                         Transcript = submission.Transcript,
                         Criteria = criteriaContext,
                         QuestionImageUrl = question.ImageUrl,
@@ -270,7 +290,8 @@ public sealed class GetNextInClassFollowUpQueryHandler(
                             question.SampleAnswer,
                             submission.Transcript,
                             priorSubmissions.FirstOrDefault(s => !s.IsFollowUp)?.Transcript ?? submission.Transcript,
-                            previousFollowUpPrompts);
+                            previousFollowUpPrompts,
+                            academicProgramCode: question.Course?.AcademicProgram?.Code);
 
                         if (!string.IsNullOrWhiteSpace(validatedPrompt))
                         {
@@ -376,6 +397,14 @@ public sealed class GetNextInClassFollowUpQueryHandler(
                         return Result<InClassNextFollowUpResponse>.Failure(InClassShiftErrors.SubmissionNotFound);
                     }
 
+                    if (!lockShiftClosed &&
+                        securityMonitor is not null &&
+                        securityMonitor.IsParticipantOnHold(request.ShiftId, request.StudentUserId, out var lockedHoldReason))
+                    {
+                        return Result<InClassNextFollowUpResponse>.Failure(
+                            InClassShiftErrors.BuildParticipantOnHoldError(lockedHoldReason));
+                    }
+
                     var lockedAutoGradedWithoutFollowUp = await TryResolveAutoGradedWithoutFollowUpAsync(
                         latestParticipant,
                         latestSubmission,
@@ -390,7 +419,7 @@ public sealed class GetNextInClassFollowUpQueryHandler(
                         string.Equals(latestParticipant.Status, "GRADED", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(latestParticipant.Status, "FINALIZED", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(latestParticipant.Status, "COMPLETED", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(latestParticipant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase) ||
+                        (latestParticipant.Status == "SUSPENDED" || string.Equals(latestParticipant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase)) ||
                         (string.Equals(latestParticipant.Status, "SUBMITTED", StringComparison.OrdinalIgnoreCase) &&
                          string.IsNullOrWhiteSpace(latestSubmission.Transcript)))
                     {

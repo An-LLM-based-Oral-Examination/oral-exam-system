@@ -1,5 +1,7 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { useEffect, useState } from 'react'
-import { ShieldAlert } from 'lucide-react'
+import { ArrowLeft, ShieldAlert } from 'lucide-react'
+import { formatViClock } from '@/lib/formatViDateTime'
 import { FormDialog } from '@/design/overlays'
 import { Button } from '@/components/common/Button'
 import { TextareaField } from '@/components/common/TextareaField'
@@ -12,9 +14,15 @@ import type { ShiftAttendanceMonitor } from '@/types/proctor.types'
 import { markViewed, reviewDiscipline, type IncidentRow } from '@/services/incidentCenter.service'
 import { toast } from '@/components/common/toastStore'
 import { userMessage } from '@/lib/userMessage'
+import { canSuspendTicket, useDisciplineWindow } from '@/hooks/useDisciplineWindow'
 
-type ReviewProps = { row: IncidentRow; close: () => void; complete: () => void }
-export function IncidentReview({ row, close, complete }: ReviewProps) {
+type ReviewProps = {
+  row: IncidentRow
+  close: () => void
+  complete: () => void
+  backToInterruption?: () => void
+}
+export function IncidentReview({ row, close, complete, backToInterruption }: ReviewProps) {
   const [details, setDetails] = useState<{
     attendance: ShiftAttendanceMonitor
     logs: ExamAntiCheatLog[]
@@ -22,6 +30,7 @@ export function IncidentReview({ row, close, complete }: ReviewProps) {
   const [error, setError] = useState('')
   const [revision, retry] = useState(0)
   const { id, shiftId, ticketId } = row
+  const inShift = useDisciplineWindow(row.shiftStatus, row.startTime, row.endTime)
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
@@ -41,26 +50,18 @@ export function IncidentReview({ row, close, complete }: ReviewProps) {
     return () => controller.abort()
   }, [shiftId, ticketId, revision])
   useEffect(() => {
-    if (!details || row.kind !== 'DISCIPLINE' || row.seenAt || row.bucket !== 'pending') return
+    if (!details || row.kind !== 'DISCIPLINE' || !row.canSuspend || !inShift || row.seenAt || row.bucket !== 'pending') return
     void markViewed(id).catch(() => toast.error('Chưa cập nhật được trạng thái đã xem.'))
-  }, [id, details, row.seenAt, row.bucket, row.kind])
+  }, [id, details, row.seenAt, row.bucket, row.kind, row.canSuspend, inShift])
   const caption = [row.courseCode, row.shiftName, row.roomLab].filter(Boolean).join(' · ')
   if (!details)
     return (
       <FormDialog title="Xử lý sự cố thi" variant="calm" onClose={close} contextName={caption}>
         {error ? (
-          <>
-            <p role="alert">{error}</p>
-            <Button
-              size="sm"
-              onClick={() => {
+          <ErrorState title={error} onRetry={() => {
                 setError('')
                 retry((n) => n + 1)
-              }}
-            >
-              Thử lại
-            </Button>
-          </>
+              }} />
         ) : (
           <p role="status">Đang tải hồ sơ sự cố…</p>
         )}
@@ -70,7 +71,14 @@ export function IncidentReview({ row, close, complete }: ReviewProps) {
     return (
       <DisciplineReview
         row={row}
-        logs={details.logs}
+        backToInterruption={backToInterruption}
+        logs={details.logs.filter((log) => log.id !== row.id)}
+        actionable={
+          inShift &&
+          row.canSuspend === true &&
+          details.attendance.shiftStatus.toUpperCase() === 'IN_PROGRESS' &&
+          canSuspendTicket(details.attendance.seats.find((seat) => seat.ticketId === ticketId))
+        }
         caption={caption}
         close={close}
         complete={complete}
@@ -86,11 +94,13 @@ export function IncidentReview({ row, close, complete }: ReviewProps) {
       proctor={{ id: row.proctorId, name: row.proctorName }}
       focusTicket={ticketId}
       focusIncident={id}
+      pendingDisciplineId={row.pendingDisciplineId}
       roomCaption={caption}
       onCloseIssue={close}
       live={
         row.shiftStatus.toLowerCase() === 'in_progress' &&
-        details.attendance.shiftStatus.toLowerCase() === 'in_progress'
+        details.attendance.shiftStatus.toLowerCase() === 'in_progress' &&
+        (row.kind !== 'SESSION_INTERRUPTED' || inShift)
       }
       onMutated={complete}
     />
@@ -99,17 +109,20 @@ export function IncidentReview({ row, close, complete }: ReviewProps) {
 
 function DisciplineReview({
   row,
+  actionable,
+  backToInterruption,
   logs,
   caption,
   close,
   complete,
-}: ReviewProps & { logs: ExamAntiCheatLog[]; caption: string }) {
+}: ReviewProps & { actionable: boolean; logs: ExamAntiCheatLog[]; caption: string }) {
   const [decision, choose] = useState<boolean>()
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const pending = row.status === 'FORWARDED'
-  const invalid = decision === true && note.trim().length < 10
+  const pending = row.status === 'FORWARDED' && actionable
+  const length = note.trim().length
+  const invalid = length > 500 || (decision === false && length < 10)
   async function save() {
     if (!pending || busy || decision === undefined || invalid) return
     setBusy(true)
@@ -130,6 +143,8 @@ function DisciplineReview({
       contextName={caption}
       variant="calm"
       size="xl"
+      align="center"
+      bodyClassName="[scrollbar-gutter:stable]"
       busy={busy}
       onClose={close}
       footer={
@@ -157,59 +172,69 @@ function DisciplineReview({
             </>
           ) : (
             <>
-              <Button variant="ghost" onClick={close}>
-                Đóng
+              <Button
+                variant="ghost"
+                className={backToInterruption ? 'mr-auto max-sm:basis-full max-sm:justify-start' : undefined}
+                onClick={backToInterruption ?? close}
+              >
+                {backToInterruption ? (
+                  <>
+                    <ArrowLeft className="size-4" /> Quay lại
+                  </>
+                ) : 'Đóng'}
               </Button>
               {pending && (
-                <>
+                <div className="flex flex-wrap justify-end gap-2">
                   <Button variant="outline" onClick={() => choose(false)}>
                     Không đình chỉ
                   </Button>
                   <Button variant="danger" onClick={() => choose(true)}>
                     Đình chỉ thi
                   </Button>
-                </>
+                </div>
               )}
             </>
           )}
         </div>
       }
     >
-      <div className="space-y-4 text-sm text-blue-950">
-        <h2 className="font-bold">
-          Ghế {row.seatNumber} · {row.fullName} · {row.studentCode}
-        </h2>
-        <section className="rounded-xl border border-blue-100 bg-sky-50 p-3">
-          <h3 className="font-semibold">
-            Biên bản của Giám thị · {new Date(row.queuedAt).toLocaleString('vi-VN')}
-          </h3>
-          <p className="mt-2 break-words whitespace-pre-line">{row.reason}</p>
+      <div className="exam-enter space-y-3 text-sm text-blue-950">
+        <header className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+          <h2 className="text-base font-bold">{row.fullName}</h2>
+          <p className="text-xs text-slate-600">{row.studentCode} · Ghế {row.seatNumber}</p>
+        </header>
+        <section className="space-y-2 rounded-xl border border-slate-200 bg-white px-4 py-3">
+          <h3 className="font-semibold">Biên bản của Giám thị</h3>
+          <p className="text-xs text-slate-600">
+            {[row.proctorName, formatViClock(row.queuedAt)].filter(Boolean).join(' · ')}
+          </p>
+          <p className="border-l-2 border-blue-200 pl-3 break-words whitespace-pre-line">{row.reason}</p>
         </section>
-        <MonitoringEventList logs={logs} />
+        {logs.length > 0 && <MonitoringEventList logs={logs} />}
         {!pending ? (
           <p className="rounded-lg bg-slate-100 p-3">
-            <strong>{row.status === 'GRANTED' ? 'Đã đình chỉ' : 'Không đình chỉ'}</strong>{' '}
-            {row.decisionReason}
+            <strong>{row.status === 'GRANTED' ? 'Đã đình chỉ' : row.status === 'DISMISSED' ? 'Không đình chỉ' : 'Đã hết hạn xem xét đình chỉ'}</strong>{' '}
+            {row.decisionReason?.trim() !== row.reason?.trim() && row.decisionReason}
           </p>
         ) : (
           decision !== undefined && (
-            <>
+            <div className="exam-enter space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
               <p className={decision ? 'font-semibold text-rose-800' : 'text-blue-950'}>
                 {decision
                   ? 'Sinh viên sẽ bị đình chỉ thi và nhận điểm 0.'
                   : 'Biên bản vẫn được lưu và quyền thi hiện tại được giữ nguyên.'}
               </p>
               <TextareaField
-                label={
-                  decision ? 'Lý do đình chỉ (tối thiểu 10 ký tự)' : 'Ghi chú (không bắt buộc)'
-                }
+                label={decision ? 'Ghi chú bổ sung (tùy chọn)' : 'Lý do không đình chỉ (10–500 ký tự)'}
+                required={!decision}
+                minLength={decision ? undefined : 10}
                 value={note}
                 disabled={busy}
                 onChange={(e) => setNote(e.target.value)}
                 rows={3}
                 maxLength={500}
               />
-            </>
+            </div>
           )
         )}
         {error && (

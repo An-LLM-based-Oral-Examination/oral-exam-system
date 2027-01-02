@@ -447,6 +447,7 @@ public sealed class QuestionImageAndMultimodalGradingTests
             Id = questionId,
             CourseId = courseId,
             RubricId = rubricId,
+            QuestionType = new CourseQuestionType { CourseId = courseId, Name = "Oral", CreatedBy = headId },
             Title = "Câu hỏi sơ đồ ERD",
             Content = "Quan sát sơ đồ ERD đính kèm và phân tích mối quan hệ 1-N.",
             SampleAnswer = "Đáp án mẫu chi tiết dài trên 50 ký tự giải thích khóa ngoại và chuẩn hóa 3NF.",
@@ -494,7 +495,7 @@ public sealed class QuestionImageAndMultimodalGradingTests
         var examQuestionId = Guid.NewGuid();
         var now = DateTime.UtcNow;
 
-        context.Semesters.Add(new Semester { Id = semesterId, Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true });
+        context.Semesters.Add(new Semester { Id = semesterId, Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true });
         context.Courses.Add(new Course { Id = courseId, Code = "SWD392", Name = "Software Architecture", Credits = 3, SemesterId = semesterId, IsActive = true });
         context.Users.AddRange(
             new User { Id = headId, Email = "officer@fpt.edu.vn", FullName = "Cán bộ Khảo thí", Role = UserRole.ExaminationOfficer, IsActive = true },
@@ -598,14 +599,14 @@ public sealed class QuestionImageAndMultimodalGradingTests
             SessionId = sessionId,
             ShiftName = "Ca 1 Phòng Lab 301",
             RoomLab = "Lab 301",
-            StartTime = now.AddMinutes(-15),
-            EndTime = now.AddMinutes(45),
+            StartTime = now.AddMinutes(15),
+            EndTime = now.AddMinutes(75),
             IsExamPublished = false,
             Status = "scheduled"
         });
         await context.SaveChangesAsync();
 
-        // 1. AssignExamTicket gán bộ đề HANDED_OVER hợp lệ khi ca chưa mở đề
+        // 1. AssignExamTicket gán bộ đề HANDED_OVER hợp lệ khi ca chưa mở đề và chưa tới giờ bắt đầu
         var assignHandler = new AssignExamTicketCommandHandler(context, new AssignExamTicketCommandValidator());
         var assignResult = await assignHandler.Handle(new AssignExamTicketCommand(
             headId,
@@ -614,11 +615,13 @@ public sealed class QuestionImageAndMultimodalGradingTests
             1,
             "192.168.1.105"), CancellationToken.None);
 
-        assignResult.IsSuccess.Should().BeTrue();
+        assignResult.IsSuccess.Should().BeTrue(assignResult.Error);
         assignResult.Value.ExamSetId.Should().Be(examSetId);
 
         // Mở ca & chuyển vé sang IN_PROGRESS (đã check-in gắn thiết bị BYOD + phiên) để đủ điều kiện nhận đề thi
         var openedShift = await context.RealExamSessionShifts.FirstAsync(s => s.Id == shiftId);
+        openedShift.StartTime = now.AddMinutes(-15);
+        openedShift.EndTime = now.AddMinutes(45);
         openedShift.IsExamPublished = true;
         openedShift.Status = "in_progress";
         const string boundDeviceId = "BYOD-MULTIMODAL-TEST-0001";

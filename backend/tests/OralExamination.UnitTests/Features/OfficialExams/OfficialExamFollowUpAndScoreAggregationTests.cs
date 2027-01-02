@@ -300,19 +300,22 @@ public sealed class OfficialExamFollowUpAndScoreAggregationTests
         submission.FollowUpCompensatedSeconds.Should().BePositive();
         if (!succeeds)
         {
-            submission.GradingStatus.Should().Be("failed");
+            // P1-6: Lỗi AI Roleplay giữ job pending để OfficialExamGradingWorker tiếp tục STT + chấm các lượt đã nói (hoặc fail nếu 0 lượt)
+            submission.FollowUpGenerationStatus.Should().Be(OfficialExamRules.FollowUpStatusSkippedSystemError);
+            submission.GradingStatus.Should().Be("pending");
             submission.AiScore.Should().BeNull();
             submission.FinalScore.Should().BeNull();
-            job.Status.Should().Be("completed");
-            job.LastError.Should().Contain("FOLLOW_UP_UNAVAILABLE");
+            job.Status.Should().Be("pending");
+            job.LastError.Should().BeNull();
         }
     }
 
     [Fact]
-    public async Task FailedFollowUp_CannotExceedSessionBudget_AndOnlyAuditsOnce()
+    public async Task FailedFollowUp_CannotExceedShiftEndTimeCeiling_AndOnlyAuditsOnce()
     {
         await using var db = CreateDbContext();
-        var (_, _, student, _, ticket, question, _, _) = await SeedTwoQuestionExamAsync(db, 1);
+        var (_, _, student, shift, ticket, question, _, _) = await SeedTwoQuestionExamAsync(db, 1);
+        ticket.ExamDeadlineUtc = shift.EndTime; // Đã chạm trần cứng Shift.EndTime của CT-6
         var submission = new ExamQuestionSubmission
         {
             Id = Guid.NewGuid(), TicketId = ticket.Id, ExamQuestionId = question.Id,
@@ -320,11 +323,6 @@ public sealed class OfficialExamFollowUpAndScoreAggregationTests
             RecordingFinalized = true, RecordingCount = 1, SelectedTakeNumber = 1
         };
         db.ExamQuestionSubmissions.Add(submission);
-        db.ExamRecoveryIncidents.Add(new ExamRecoveryIncident
-        {
-            Id = Guid.NewGuid(), TicketId = ticket.Id, Kind = "SESSION_INTERRUPTED", Status = "RESUMED",
-            CompensationSeconds = OfficialExamRules.MaxRecoveryCompensatedSeconds
-        });
         await db.SaveChangesAsync();
         var deadline = ticket.ExamDeadlineUtc;
         var handler = new GenerateOfficialExamFollowUpCommandHandler(db);

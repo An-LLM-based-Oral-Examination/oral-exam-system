@@ -279,7 +279,7 @@ public sealed class Wave1StabilizationRegressionTests
     // D2: GenerateOfficialExamFollowUp AiRoleplay system error/timeout flags failed + IsSuspicious + Vietnamese reason
     // =========================================================================
 
-    [Theory(DisplayName = "D2: GenerateOfficialExamFollowUp trên slot AiRoleplay khi lỗi hệ thống/timeout đặt GradingStatus=failed, IsSuspicious=true và SuspiciousReason tiếng Việt")]
+    [Theory(DisplayName = "D2 (P1-6): GenerateOfficialExamFollowUp trên slot AiRoleplay khi lỗi hệ thống/timeout giữ GradingStatus=pending & job=pending để Worker chấm lượt đã nói")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task D2_GenerateOfficialExamFollowUp_AiRoleplaySystemErrorOrTimeout_MarksFailedAndSuspiciousWithVietnameseReason(bool simulateTimeout)
@@ -390,13 +390,11 @@ public sealed class Wave1StabilizationRegressionTests
 
         var persistedSub = await db.ExamQuestionSubmissions.AsNoTracking().SingleAsync(s => s.Id == submission.Id);
         persistedSub.FollowUpGenerationStatus.Should().Be(OfficialExamRules.FollowUpStatusSkippedSystemError);
-        persistedSub.GradingStatus.Should().Be("failed");
-        persistedSub.IsSuspicious.Should().BeTrue();
-        persistedSub.SuspiciousReason.Should().Be("[SYSTEM_FALLBACK] Lượt hỏi phụ AI Roleplay không khả dụng — cần Giảng viên hậu kiểm.");
+        persistedSub.GradingStatus.Should().Be("pending");
 
         var persistedJob = await db.GradingJobs.AsNoTracking().SingleAsync(j => j.Id == job.Id);
-        persistedJob.Status.Should().Be("completed");
-        persistedJob.LastError.Should().Contain("FOLLOW_UP_UNAVAILABLE");
+        persistedJob.Status.Should().Be("pending");
+        persistedJob.LastError.Should().BeNull();
     }
 
     [Fact(DisplayName = "D2 (edge): AiRoleplay giữ nguyên SuspiciousReason có sẵn khi fallback và slot thường (OralStandard) không bị gắn lỗi AI Roleplay")]
@@ -478,8 +476,8 @@ public sealed class Wave1StabilizationRegressionTests
         var rpRes = await handler.Handle(new GenerateOfficialExamFollowUpCommand(student.Id, ticket.Id, subRoleplay.Id, LaptopA, rawToken), default);
         rpRes.IsSuccess.Should().BeTrue(rpRes.Error);
         var savedRp = await db.ExamQuestionSubmissions.AsNoTracking().SingleAsync(s => s.Id == subRoleplay.Id);
-        savedRp.GradingStatus.Should().Be("failed");
-        savedRp.IsSuspicious.Should().BeTrue();
+        savedRp.FollowUpGenerationStatus.Should().Be(OfficialExamRules.FollowUpStatusSkippedSystemError);
+        savedRp.GradingStatus.Should().Be("pending");
         savedRp.SuspiciousReason.Should().Be("[EXISTING_NOTE] Đã gắn cờ trước đó.");
 
         var stdRes = await handler.Handle(new GenerateOfficialExamFollowUpCommand(student.Id, ticket.Id, subStd.Id, LaptopA, rawToken), default);
@@ -598,21 +596,20 @@ public sealed class Wave1StabilizationRegressionTests
     // B1: SessionRecovery cumulative 300s cap across multiple incidents + FollowUpCompensatedSeconds isolation + 45s rollback
     // =========================================================================
 
-    [Fact(DisplayName = "B1: SessionRecovery kẹp tổng bù nhiều sự cố SESSION_INTERRUPTED tối đa 300s, tách biệt FollowUpCompensatedSeconds và chặn lùi > 45s")]
+    [Fact(DisplayName = "B1: SessionRecovery đóng băng lũy kế nhiều sự cố SESSION_INTERRUPTED tới trần cứng Shift.EndTime và chặn lùi > 45s")]
     public async Task B1_SessionRecovery_Cumulative300sCapAcrossMultipleIncidents_PreservesFollowUpBudget_AndRejectsRollbackOver45s()
     {
-        OfficialExamRules.MaxRecoveryCompensatedSeconds.Should().Be(300);
         OfficialExamRules.MaxRecoveryDetectedRollbackSeconds.Should().Be(45);
 
         await using var db = CreateDb();
         var start = new DateTime(2026, 12, 22, 8, 0, 0, DateTimeKind.Utc);
-        var end = start.AddMinutes(40);
-        var seed = await SeedBasicTicketAsync(db, start, end, resumeState: "HOLD");
+        var examEnd = start.AddMinutes(40);
+        var shiftEnd = examEnd.AddSeconds(420); // 420s tổng đệm trong ca (120s đã dùng cho follow-up + còn 300s đệm cho các sự cố)
+        var seed = await SeedBasicTicketAsync(db, start, shiftEnd, resumeState: "HOLD");
 
-        // Pre-existing 120s from follow-up wait compensation on the ticket must NOT eat into the 300s incident cap
         db.AuditLogs.Add(RecoveryEvidenceFixture.Fault(seed.Ticket, start.AddMinutes(6)));
         seed.Ticket.CompensatedSeconds = 120;
-        seed.Ticket.ExamDeadlineUtc = end.AddSeconds(120);
+        seed.Ticket.ExamDeadlineUtc = examEnd.AddSeconds(120);
         seed.Ticket.LastSyncAt = start.AddMinutes(5);
         await db.SaveChangesAsync();
 
@@ -645,7 +642,7 @@ public sealed class Wave1StabilizationRegressionTests
         savedInc1.CompensationSeconds.Should().Be(120);
         seed.Ticket.CompensatedSeconds.Should().Be(120 + 120);
 
-        // Incident 2: 300s downtime -> remaining recovery cap is 300 - 120 = 180s (independent of 120s follow-up!)
+        // Incident 2: 300s downtime -> remaining headroom before Shift.EndTime is 300 - 120 = 180s
         clock.Advance(TimeSpan.FromSeconds(1));
         db.AuditLogs.Add(RecoveryEvidenceFixture.Fault(seed.Ticket, clock.GetUtcNow().UtcDateTime));
         seed.Ticket.ResumeState = "HOLD";
@@ -668,9 +665,9 @@ public sealed class Wave1StabilizationRegressionTests
         var savedInc2 = await db.ExamRecoveryIncidents.AsNoTracking().SingleAsync(i => i.Id == inc2Id);
         savedInc2.CompensationSeconds.Should().Be(180);
         seed.Ticket.CompensatedSeconds.Should().Be(120 + 300);
-        seed.Ticket.ExamDeadlineUtc.Should().Be(end.AddSeconds(420));
+        seed.Ticket.ExamDeadlineUtc.Should().Be(shiftEnd);
 
-        // Incident 3: another 120s downtime -> cap exhausted -> 0s added, still resumes cleanly
+        // Incident 3: another 120s downtime -> Shift.EndTime ceiling reached -> 0s added beyond Shift.EndTime, still resumes cleanly
         clock.Advance(TimeSpan.FromSeconds(1));
         db.AuditLogs.Add(RecoveryEvidenceFixture.Fault(seed.Ticket, clock.GetUtcNow().UtcDateTime));
         seed.Ticket.ResumeState = "HOLD";
@@ -693,6 +690,7 @@ public sealed class Wave1StabilizationRegressionTests
         var savedInc3 = await db.ExamRecoveryIncidents.AsNoTracking().SingleAsync(i => i.Id == inc3Id);
         savedInc3.CompensationSeconds.Should().Be(0);
         seed.Ticket.CompensatedSeconds.Should().Be(420);
+        seed.Ticket.ExamDeadlineUtc.Should().Be(shiftEnd);
         seed.Ticket.ResumeState.Should().Be("ACTIVE");
     }
 
@@ -700,8 +698,115 @@ public sealed class Wave1StabilizationRegressionTests
     // D6: UnlockExamTicketDevice from HOLD -> DENY_RESUME (Locked + BLOCKED) -> Unlock + explicit RequireDeviceChange overrides
     // =========================================================================
 
-    [Fact(DisplayName = "D6: Mở khóa từ HOLD -> DENY_RESUME (LOCKED+BLOCKED) mặc định chặn máy cũ (409 DEVICE_MISMATCH), RequireDeviceChange=false cho vào lại máy cũ, RequireDeviceChange=true luôn chặn máy cũ")]
-    public async Task D6_UnlockExamTicketDevice_BlockedDefaultRevokesOldDevice_AndExplicitFlagOverridesBothDirections()
+    [Theory]
+    [InlineData(false, 7, 11)]
+    [InlineData(true, 10, 8)]
+    public async Task Eo05_Unlock_BindsCorrectDeviceAndFreezesOnceUntilContinue(bool change, int anchor, int delay)
+    {
+        var start = new DateTime(2027, 1, 2, 8, 0, 0, DateTimeKind.Utc);
+        await using var db = CreateDb();
+        var s = await SeedBasicTicketAsync(db, start, start.AddMinutes(40),
+            ticketStatus: change ? ExamTicketStatus.InProgress : ExamTicketStatus.Locked);
+        var clock = new MutableTimeProvider(start.AddMinutes(10));
+        s.Ticket.ExamDeadlineUtc = start.AddMinutes(35);
+        s.Ticket.PendingAnswerCount = change ? 0 : 2;
+        var section = new TicketSectionState
+        {
+            TicketId = s.Ticket.Id, SectionId = Guid.NewGuid(), Status = TicketSectionStatus.InProgress,
+            StartedAt = start, DeadlineUtc = start.AddMinutes(25), AllocatedSeconds = 1500
+        };
+        var slot = new TicketSlotState
+        {
+            TicketId = s.Ticket.Id, SectionStateId = section.Id, SlotId = Guid.NewGuid(),
+            Status = TicketSlotStatus.InProgress, StartedAt = start, DeadlineUtc = start.AddMinutes(15),
+            AllocatedSeconds = 900, AudioPlayCount = 1
+        };
+        db.AddRange(section, slot, new AuditLog
+        {
+            UserId = s.Student.Id, Action = "TICKET_AUTO_LOCKED_BLUR_VIOLATION",
+            EntityName = "student_exam_tickets", EntityId = s.Ticket.Id, CreatedAt = start.AddMinutes(7)
+        });
+        await db.SaveChangesAsync();
+        var handler = new UnlockExamTicketDeviceCommandHandler(db, clock);
+        var cmd = new UnlockExamTicketDeviceCommand(s.Officer.Id, s.Ticket.Id, "Giám thị xác minh tại phòng thi",
+            ReconciliationConfirmed: change, RequireDeviceChange: change);
+        if (!change)
+            (await handler.Handle(cmd with { RequireDeviceChange = true, ReconciliationConfirmed = true }, default))
+                .IsSuccess.Should().BeFalse();
+        var result = await handler.Handle(cmd, default);
+        result.IsSuccess.Should().BeTrue(result.Error);
+        (await handler.Handle(cmd, default)).IsSuccess.Should().BeFalse();
+        var incident = await db.ExamRecoveryIncidents.SingleAsync();
+        incident.DetectedAt.Should().Be(start.AddMinutes(anchor));
+        result.Value.RecoveryIncidentId.Should().Be(incident.Id);
+        s.Ticket.DeviceId.Should().Be(change ? null : LaptopA);
+        s.Ticket.DeviceSessionTokenHash.Should().BeNull();
+        s.Ticket.ResumeState.Should().Be("RESUME_READY");
+        var recover = new RecoveryHandler(db, clock);
+        var resume = new RecoveryRequest(s.Student.Id, s.Ticket.Id, new SyncReport(0, null),
+            DeviceId: LaptopA, SessionToken: s.Token, ResumeId: incident.Id);
+        (await recover.Handle(resume, default)).IsSuccess.Should().BeFalse();
+        var checkIn = new CheckInExamTicketCommandHandler(db, new CheckInExamTicketCommandValidator());
+        var wrong = new CheckInExamTicketCommand(s.Student.Id, s.Ticket.Id, "10.0.0.2", start.AddMinutes(11), change ? LaptopA : LaptopB);
+        (await checkIn.Handle(wrong, default)).IsSuccess.Should().BeFalse();
+        var right = wrong with { DeviceId = change ? LaptopB : LaptopA };
+        var bound = await checkIn.Handle(right, default);
+        bound.IsSuccess.Should().BeTrue(bound.Error);
+        s.Ticket.ResumeState.Should().Be("RESUME_READY");
+        clock.Advance(TimeSpan.FromMinutes(8));
+        resume = resume with { DeviceId = right.DeviceId, SessionToken = bound.Value.ActiveSessionToken };
+        var accepted = await recover.Handle(resume, default);
+        accepted.IsSuccess.Should().BeTrue(accepted.Error);
+        clock.Advance(TimeSpan.FromSeconds(30));
+        (await recover.Handle(resume, default)).IsSuccess.Should().BeTrue();
+        s.Ticket.PendingAnswerCount.Should().Be(change ? 0 : 2);
+        s.Ticket.ResumeState.Should().Be("ACTIVE");
+        s.Ticket.ExamDeadlineUtc.Should().Be(s.Shift.EndTime);
+        s.Ticket.CompensatedSeconds.Should().Be(300);
+        section.DeadlineUtc.Should().Be(start.AddMinutes(25 + delay));
+        slot.DeadlineUtc.Should().Be(start.AddMinutes(15 + delay));
+        slot.AudioPlayCount.Should().Be(1);
+        incident.Status.Should().Be("RESUMED");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Eo05_Unlock_OnlyFormalProposalBlocksDecision(bool change)
+    {
+        var start = new DateTime(2027, 1, 2, 8, 0, 0, DateTimeKind.Utc);
+        await using var db = CreateDb();
+        var s = await SeedBasicTicketAsync(db, start, start.AddMinutes(40), ticketStatus: ExamTicketStatus.Locked);
+        s.Ticket.CheckedInAt = start;
+        var log = new ExamAntiCheatLog
+        {
+            TicketId = s.Ticket.Id, ShiftId = s.Shift.Id, StudentId = s.Student.Id,
+            EventType = AntiCheatEventType.WindowBlur, Severity = AntiCheatSeverity.Critical, OccurredAt = start.AddMinutes(4)
+        };
+        db.AddRange(log, new AuditLog
+        {
+            EntityId = log.Id, EntityName = "exam_anti_cheat_logs", Action = "SUSPENSION_REQUESTED",
+            UserId = s.Proctor.Id, CreatedAt = start.AddMinutes(5)
+        });
+        await db.SaveChangesAsync();
+        var handler = new UnlockExamTicketDeviceCommandHandler(db, new MutableTimeProvider(start.AddMinutes(10)));
+        var cmd = new UnlockExamTicketDeviceCommand(s.Officer.Id, s.Ticket.Id, "Xác minh tại phòng thi",
+            ReconciliationConfirmed: change, RequireDeviceChange: change);
+        (await handler.Handle(cmd, default)).Error.Should().Contain("đình chỉ");
+        s.Ticket.DeviceId.Should().Be(LaptopA);
+        s.Ticket.DeviceUnlockCount.Should().Be(0);
+        db.Add(new AuditLog
+        {
+            EntityId = log.Id, EntityName = "exam_anti_cheat_logs", Action = "SUSPENSION_DISMISSED",
+            UserId = s.Officer.Id, CreatedAt = start.AddMinutes(9)
+        });
+        await db.SaveChangesAsync();
+        var unlocked = await handler.Handle(cmd, default);
+        unlocked.IsSuccess.Should().BeTrue(unlocked.Error);
+    }
+
+    [Fact]
+    public async Task D6_UnlockExamTicketDevice_DeniedResumeCannotBeOverriddenBySameDeviceUnlock()
     {
         var start = new DateTime(2026, 12, 22, 9, 0, 0, DateTimeKind.Utc);
         var end = start.AddMinutes(40);
@@ -747,9 +852,10 @@ public sealed class Wave1StabilizationRegressionTests
                 CancellationToken.None);
             newDeviceAttempt.IsSuccess.Should().BeTrue(newDeviceAttempt.Error);
             newDeviceAttempt.Value.DeviceId.Should().Be(LaptopB);
+            s1.Ticket.ResumeState.Should().Be("HOLD");
         }
 
-        // Case 2: HOLD -> DENY_RESUME (LOCKED+BLOCKED) -> Unlock with explicit RequireDeviceChange = false allows same LaptopA re-entry
+        // A denial is not a temporary kiosk lock.
         await using (var db2 = CreateDb())
         {
             var s2 = await SeedBasicTicketAsync(db2, start, end, resumeState: "BLOCKED", ticketStatus: ExamTicketStatus.Locked, deviceId: LaptopA);
@@ -757,14 +863,14 @@ public sealed class Wave1StabilizationRegressionTests
             var unlockSame = await new UnlockExamTicketDeviceCommandHandler(db2, clock2).Handle(
                 new UnlockExamTicketDeviceCommand(s2.Officer.Id, s2.Ticket.Id, "Xác minh máy cũ an toàn, cho phép vào lại chính máy này.", ReconciliationConfirmed: true, RequireDeviceChange: false),
                 CancellationToken.None);
-            unlockSame.IsSuccess.Should().BeTrue(unlockSame.Error);
+            unlockSame.IsSuccess.Should().BeFalse();
+            s2.Ticket.ResumeState.Should().Be("BLOCKED");
 
             var checkIn = new CheckInExamTicketCommandHandler(db2, new CheckInExamTicketCommandValidator());
             var sameDeviceRes = await checkIn.Handle(
                 new CheckInExamTicketCommand(s2.Student.Id, s2.Ticket.Id, "10.0.0.1", now.AddMinutes(1), LaptopA),
                 CancellationToken.None);
-            sameDeviceRes.IsSuccess.Should().BeTrue(sameDeviceRes.Error);
-            sameDeviceRes.Value.DeviceId.Should().Be(LaptopA);
+            sameDeviceRes.IsSuccess.Should().BeFalse();
         }
 
         // Case 3: Anti-cheat LOCKED (ResumeState = null, default false) -> Unlock with explicit RequireDeviceChange = true blocks LaptopA
@@ -881,7 +987,18 @@ public sealed class Wave1StabilizationRegressionTests
 
             var checkInHandler = new CheckInExamTicketCommandHandler(dbMedia, new CheckInExamTicketCommandValidator(), storageMock.Object);
 
-            // Active ticket after shift StartTime with ResumeState == "ACTIVE" -> MUST include MediaPreCache
+            // Pre-start Lobby (ExamStartedAt == null) -> MediaPreCache MUST be empty (Gói 1 P0-1 anti-leak)
+            var preStartLobbyCheckIn = await checkInHandler.Handle(
+                new CheckInExamTicketCommand(s.Student.Id, s.Ticket.Id, "10.0.0.1", start.AddMinutes(1), LaptopA),
+                CancellationToken.None);
+            preStartLobbyCheckIn.IsSuccess.Should().BeTrue(preStartLobbyCheckIn.Error);
+            preStartLobbyCheckIn.Value.MediaPreCache.Should().BeEmpty();
+
+            // Started ticket (ExamStartedAt != null, non-recovery ResumeState == null) after shift StartTime -> includes MediaPreCache
+            s.Ticket.ExamStartedAt = start;
+            s.Ticket.ExamDeadlineUtc = end;
+            s.Ticket.ResumeState = null;
+            await dbMedia.SaveChangesAsync();
             var activeCheckIn = await checkInHandler.Handle(
                 new CheckInExamTicketCommand(s.Student.Id, s.Ticket.Id, "10.0.0.1", start.AddMinutes(2), LaptopA),
                 CancellationToken.None);

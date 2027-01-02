@@ -45,6 +45,7 @@ public sealed class GetBankCurationCandidatesQueryHandler(IApplicationDbContext 
 
         var poolQuestions = await context.ExamQuestions
             .AsNoTracking()
+            .AsSplitQuery()
             .Where(q =>
                 q.CourseId == request.CourseId
                 && !q.IsPaperCopy
@@ -60,6 +61,7 @@ public sealed class GetBankCurationCandidatesQueryHandler(IApplicationDbContext 
                 q.OriginQuestionId,
                 q.Title,
                 q.Content,
+                q.AudioObjectKey,
                 q.Difficulty,
                 q.BloomLevel,
                 q.CloId,
@@ -69,7 +71,20 @@ public sealed class GetBankCurationCandidatesQueryHandler(IApplicationDbContext 
                 q.IsActive,
                 q.SubmittedBy,
                 SubmittedByName = q.SubmittedByUser != null ? q.SubmittedByUser.FullName : null,
-                q.CreatedAt
+                q.CreatedAt,
+                Items = q.Items
+                    .OrderBy(i => i.OrderIndex)
+                    .ThenBy(i => i.Id)
+                    .Select(i => new
+                    {
+                        i.Id,
+                        i.OrderIndex,
+                        i.PromptText,
+                        i.ExpectedAnswer,
+                        i.ScoringNotes,
+                        i.InternalWeight
+                    })
+                    .ToList()
             })
             .ToListAsync(cancellationToken);
 
@@ -101,8 +116,7 @@ public sealed class GetBankCurationCandidatesQueryHandler(IApplicationDbContext 
             .AsNoTracking()
             .Where(esq =>
                 esq.ExamSet.CourseId == request.CourseId
-                && esq.ExamSet.IsActive
-                && !esq.ExamSet.IsSampleSet)
+                && esq.ExamSet.IsActive)
             .Select(esq => new
             {
                 esq.ExamQuestionId,
@@ -140,10 +154,18 @@ public sealed class GetBankCurationCandidatesQueryHandler(IApplicationDbContext 
             kvp => kvp.Key,
             kvp => kvp.Value.OrderBy(c => c, StringComparer.OrdinalIgnoreCase).ToList());
 
+        var normalizedAudioKeyByQuestion = poolQuestions.ToDictionary(
+            q => q.Id,
+            q => ExamSimilarityRules.NormalizeAudioObjectKey(q.AudioObjectKey));
+
         var trigramsByQuestion = poolQuestions.ToDictionary(
             q => q.Id,
             q => TrigramSimilarityCalculator.ExtractTrigrams(
-                TrigramSimilarityCalculator.ComposeQuestionText(q.Title, q.Content)));
+                ExamSimilarityRules.BuildComparisonText(
+                    q.Title,
+                    q.Content,
+                    q.Items.Select(i => ((string?)i.PromptText, i.ExpectedAnswer)),
+                    normalizedAudioKeyByQuestion[q.Id])));
 
         var promotedOriginIds = poolQuestions
             .Where(q => q.OriginQuestionId.HasValue)
@@ -162,15 +184,20 @@ public sealed class GetBankCurationCandidatesQueryHandler(IApplicationDbContext 
         foreach (var candidate in pendingCandidates)
         {
             var candidateTrigrams = trigramsByQuestion[candidate.Id];
+            var candidateAudioKey = normalizedAudioKeyByQuestion[candidate.Id];
             var matches = new List<BankCurationSimilarityMatchDto>();
             var maxSimilarity = 0m;
 
             // 1. Đối chiếu với toàn bộ câu hỏi đã có trong kho chọn chung (BANK_READY / CURATED_INTO_BANK)
             foreach (var bankQuestion in existingBankQuestions)
             {
-                var similarity = TrigramSimilarityCalculator.CalculateSimilarity(
-                    candidateTrigrams,
-                    trigramsByQuestion[bankQuestion.Id]);
+                var bankAudioKey = normalizedAudioKeyByQuestion[bankQuestion.Id];
+                var similarity = candidateAudioKey is not null
+                    && string.Equals(candidateAudioKey, bankAudioKey, StringComparison.Ordinal)
+                    ? 1.0m
+                    : TrigramSimilarityCalculator.CalculateSimilarity(
+                        candidateTrigrams,
+                        trigramsByQuestion[bankQuestion.Id]);
                 if (similarity > maxSimilarity)
                 {
                     maxSimilarity = similarity;
@@ -180,6 +207,9 @@ public sealed class GetBankCurationCandidatesQueryHandler(IApplicationDbContext 
                 var band = TrigramSimilarityCalculator.ClassifyBand(similarity);
                 if (band != TrigramSimilarityCalculator.BandClear)
                 {
+                    var trimmedBankAudioKey = string.IsNullOrWhiteSpace(bankQuestion.AudioObjectKey)
+                        ? null
+                        : bankQuestion.AudioObjectKey.Trim();
                     matches.Add(new BankCurationSimilarityMatchDto
                     {
                         ComparedQuestionId = bankQuestion.Id,
@@ -190,6 +220,19 @@ public sealed class GetBankCurationCandidatesQueryHandler(IApplicationDbContext 
                         BankCurationStatus = bankQuestion.BankCurationStatus,
                         IsFromExistingBank = true,
                         SourceSetCodes = setCodesByQuestion.TryGetValue(bankQuestion.Id, out var bankSets) ? bankSets : [],
+                        HasAudio = trimmedBankAudioKey is not null,
+                        AudioObjectKey = trimmedBankAudioKey,
+                        Items = bankQuestion.Items
+                            .Select(i => new BankCurationItemSummaryDto
+                            {
+                                Id = i.Id,
+                                OrderIndex = i.OrderIndex,
+                                PromptText = i.PromptText,
+                                ExpectedAnswer = i.ExpectedAnswer,
+                                ScoringNotes = i.ScoringNotes,
+                                InternalWeight = i.InternalWeight
+                            })
+                            .ToList(),
                         SimilarityScore = similarity,
                         SimilarityPercent = similarityPercent,
                         Band = band
@@ -205,9 +248,13 @@ public sealed class GetBankCurationCandidatesQueryHandler(IApplicationDbContext 
                     continue;
                 }
 
-                var similarity = TrigramSimilarityCalculator.CalculateSimilarity(
-                    candidateTrigrams,
-                    trigramsByQuestion[otherCandidate.Id]);
+                var otherAudioKey = normalizedAudioKeyByQuestion[otherCandidate.Id];
+                var similarity = candidateAudioKey is not null
+                    && string.Equals(candidateAudioKey, otherAudioKey, StringComparison.Ordinal)
+                    ? 1.0m
+                    : TrigramSimilarityCalculator.CalculateSimilarity(
+                        candidateTrigrams,
+                        trigramsByQuestion[otherCandidate.Id]);
                 if (similarity > maxSimilarity)
                 {
                     maxSimilarity = similarity;
@@ -217,6 +264,9 @@ public sealed class GetBankCurationCandidatesQueryHandler(IApplicationDbContext 
                 var band = TrigramSimilarityCalculator.ClassifyBand(similarity);
                 if (band != TrigramSimilarityCalculator.BandClear)
                 {
+                    var trimmedPeerAudioKey = string.IsNullOrWhiteSpace(otherCandidate.AudioObjectKey)
+                        ? null
+                        : otherCandidate.AudioObjectKey.Trim();
                     matches.Add(new BankCurationSimilarityMatchDto
                     {
                         ComparedQuestionId = otherCandidate.Id,
@@ -227,6 +277,19 @@ public sealed class GetBankCurationCandidatesQueryHandler(IApplicationDbContext 
                         BankCurationStatus = otherCandidate.BankCurationStatus,
                         IsFromExistingBank = false,
                         SourceSetCodes = setCodesByQuestion.TryGetValue(otherCandidate.Id, out var peerSets) ? peerSets : [],
+                        HasAudio = trimmedPeerAudioKey is not null,
+                        AudioObjectKey = trimmedPeerAudioKey,
+                        Items = otherCandidate.Items
+                            .Select(i => new BankCurationItemSummaryDto
+                            {
+                                Id = i.Id,
+                                OrderIndex = i.OrderIndex,
+                                PromptText = i.PromptText,
+                                ExpectedAnswer = i.ExpectedAnswer,
+                                ScoringNotes = i.ScoringNotes,
+                                InternalWeight = i.InternalWeight
+                            })
+                            .ToList(),
                         SimilarityScore = similarity,
                         SimilarityPercent = similarityPercent,
                         Band = band
@@ -240,6 +303,9 @@ public sealed class GetBankCurationCandidatesQueryHandler(IApplicationDbContext 
                 .ToList();
 
             var highestBand = TrigramSimilarityCalculator.ClassifyBand(maxSimilarity);
+            var trimmedAudioKey = string.IsNullOrWhiteSpace(candidate.AudioObjectKey)
+                ? null
+                : candidate.AudioObjectKey.Trim();
 
             allCandidateDtos.Add(new BankCurationCandidateDto
             {
@@ -256,6 +322,19 @@ public sealed class GetBankCurationCandidatesQueryHandler(IApplicationDbContext 
                 SubmittedByName = candidate.SubmittedByName,
                 SourceSetCodes = setCodesByQuestion.TryGetValue(candidate.Id, out var ownSets) ? ownSets : [],
                 CreatedAt = candidate.CreatedAt,
+                HasAudio = trimmedAudioKey is not null,
+                AudioObjectKey = trimmedAudioKey,
+                Items = candidate.Items
+                    .Select(i => new BankCurationItemSummaryDto
+                    {
+                        Id = i.Id,
+                        OrderIndex = i.OrderIndex,
+                        PromptText = i.PromptText,
+                        ExpectedAnswer = i.ExpectedAnswer,
+                        ScoringNotes = i.ScoringNotes,
+                        InternalWeight = i.InternalWeight
+                    })
+                    .ToList(),
                 MaxSimilarityScore = maxSimilarity,
                 MaxSimilarityPercent = TrigramSimilarityCalculator.ToSimilarityPercent(maxSimilarity),
                 HighestBand = highestBand,

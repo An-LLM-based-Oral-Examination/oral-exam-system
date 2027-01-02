@@ -15,5 +15,7 @@ public class GradingTask
     public string ConnectionId { get; set; } = string.Empty; // For SignalR realtime callback
     public Guid? InClassSubmissionId { get; set; }
     public string TaskType { get; set; } = "Practice";
+    public Guid? QuestionItemId { get; set; }
+    public string? InputModality { get; set; }
 }
 

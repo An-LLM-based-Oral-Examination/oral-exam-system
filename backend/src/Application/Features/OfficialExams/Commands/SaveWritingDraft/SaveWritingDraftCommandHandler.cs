@@ -115,8 +115,12 @@ public sealed class SaveWritingDraftCommandHandler(
 
         var nowUtc = TicketSectionClockHelper.AsUtc(_clock.GetUtcNow().UtcDateTime);
         var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc, ticket);
+        if (await RecoveryGate.BlocksUpload(context, ticket.Id, request.QuestionId, request.QuestionItemId, 0,
+                normalizedText.Length == 0 ? RecoveryGate.WritingHash(string.Empty) : null, cancellationToken))
+            return Result<SaveWritingDraftResponse>.Failure(ticket.ResumeState == "SYNC_ONLY"
+                ? "CONFLICT: SESSION_SYNC_ONLY" : "CONFLICT: DELIVERY_LOCKED");
         // Only a verified deletion may clear an old essay after the writing window.
-        var emptyApproval = normalizedText.Length == 0 && ExamShiftWindow.IsOpenStatus(ticket.Shift.Status)
+        var emptyApproval = normalizedText.Length == 0 && ticket.Shift.IsExamPublished && ticket.Shift.Status == ExamShiftWindow.InProgress
             ? await OfflineDelivery.Check(context, ticket, request.QuestionId, request.QuestionItemId,
                 RecoveryGate.WritingHash(string.Empty), request.Seal, nowUtc, cancellationToken)
             : null;
@@ -127,6 +131,14 @@ public sealed class SaveWritingDraftCommandHandler(
         if (shiftWindowError is not null && emptyApproval == null)
         {
             return Result<SaveWritingDraftResponse>.Failure(shiftWindowError);
+        }
+
+        var shiftEndUtc = ticket.Shift.EndTime != default
+            ? TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime)
+            : (DateTime?)null;
+        if (shiftEndUtc.HasValue && nowUtc > shiftEndUtc.Value && emptyApproval == null)
+        {
+            return Result<SaveWritingDraftResponse>.Failure(OfficialExamErrors.SectionLocked);
         }
 
         if (!ticket.SessionSetId.HasValue || ticket.SessionSet is null)
@@ -185,7 +197,11 @@ public sealed class SaveWritingDraftCommandHandler(
             return Result<SaveWritingDraftResponse>.Failure(OfficialExamErrors.QuestionItemRequired);
         }
 
-        // Kiểm tra đồng hồ 2 tầng + grace 5s
+        var deadlineError = RecoveryGate.AnswerDeadlineError(ticket,
+            ticket.SectionStates.FirstOrDefault(s => s.SectionId == slotConfig.SectionId),
+            ticket.SlotStates.FirstOrDefault(s => s.SlotId == slotConfig.StructureSlotId), nowUtc);
+        if (deadlineError != null && emptyApproval == null)
+            return Result<SaveWritingDraftResponse>.Failure(deadlineError);
         var effectiveExamDeadline = ticket.ExamDeadlineUtc.HasValue
             ? TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, ticket.Shift)
             : null;

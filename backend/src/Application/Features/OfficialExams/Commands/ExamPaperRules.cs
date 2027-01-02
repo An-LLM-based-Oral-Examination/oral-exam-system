@@ -19,6 +19,55 @@ public sealed record ExamSetSlotAssignmentInput(Guid StructureSlotId, Guid Quest
 
 public static class ExamPaperRules
 {
+    // A returned paper can later become a draft or be archived. Keep the decision tied
+    // to its original assignment, even when the draft is subsequently reassigned.
+    public static async Task<HashSet<Guid>> ReturnedAssignmentsAsync(
+        IApplicationDbContext db, List<Guid> assignmentIds, CancellationToken ct)
+    {
+        if (assignmentIds.Count == 0) return [];
+        var papers = db.ExamSets.AsNoTracking().Where(p =>
+            p.AssignmentId.HasValue && assignmentIds.Contains(p.AssignmentId.Value));
+        var returned = (await papers.Where(p => p.Status == ExamSetStatus.NeedsRevision ||
+                p.Status == ExamSetStatus.Rejected)
+            .Select(p => p.AssignmentId!.Value).Distinct().ToListAsync(ct)).ToHashSet();
+
+        var snapshots = await db.AuditLogs.AsNoTracking()
+            .Where(log => log.EntityName == "ExamSet" && log.EntityId.HasValue &&
+                (log.Action == "EXAM_SET_NEEDS_REVISION" || log.Action == "EXAM_SET_RETURNED_FOR_REVISION")
+                && log.NewValues != null && papers.Any(p => p.Id == log.EntityId.Value &&
+                    p.Status == ExamSetStatus.Draft))
+            .Select(log => log.NewValues).ToListAsync(ct);
+        foreach (var snapshot in snapshots)
+        {
+            try
+            {
+                using var json = JsonDocument.Parse(snapshot!);
+                if (json.RootElement.ValueKind == JsonValueKind.Object &&
+                    json.RootElement.TryGetProperty("AssignmentId", out var key) &&
+                    key.ValueKind == JsonValueKind.String && key.TryGetGuid(out var id) &&
+                    assignmentIds.Contains(id))
+                    returned.Add(id);
+            }
+            catch (JsonException) { /* Legacy entries may not contain a JSON snapshot. */ }
+        }
+        return returned;
+    }
+
+    public static async Task<string?> ValidateSubmissionCountAsync(
+        IApplicationDbContext db, ExamAuthoringAssignment assignment, int count, CancellationToken ct)
+    {
+        var submitted = await db.ExamSets.AsNoTracking().CountAsync(p =>
+            p.AssignmentId == assignment.Id && p.IsActive &&
+            (p.Status == ExamSetStatus.SubmittedForReview || p.Status == ExamSetStatus.Official ||
+             p.Status == ExamSetStatus.HandedOver), ct);
+        var remaining = assignment.SetCount - submitted;
+        if (remaining <= 0) return "CONFLICT: Yêu cầu đã nhận đủ bộ đề.";
+        if (count > remaining)
+            return $"VALIDATION: Số bộ đề đã chọn ({count}) vượt giới hạn còn được gửi ({remaining}). Hãy bỏ bớt {count - remaining} bộ đề.";
+        return count == remaining ? null
+            : $"VALIDATION: Yêu cầu còn thiếu {remaining} bộ đề. Hãy chọn đúng số bộ còn thiếu trước khi gửi duyệt.";
+    }
+
     public static async Task<bool> CanAuthor(IApplicationDbContext db, ExamSet set, Guid actor, string? role, CancellationToken ct, bool allowInactive = false)
     {
         if (role != UserRole.Lecturer || !await OfficialExamAuthorization.IsActiveClaimedActorAsync(db, actor, role, role, ct)) return false;
@@ -38,7 +87,7 @@ public static class ExamPaperRules
             && a.LecturerId == actor
             && a.StructureId == set.StructureId
             && a.CourseId == set.CourseId
-            && (a.SessionId == null || (a.Session != null && a.Session.Status == "scheduled")), ct);
+            && (a.SessionId == null || (a.Session != null && (a.Session.Status == "scheduled" || a.Session.Status == "in_progress"))), ct);
     }
 
     private static bool IsEnglishCourse(Course? course) =>
@@ -47,7 +96,7 @@ public static class ExamPaperRules
 
     public static async Task<string?> Validate(IApplicationDbContext db, ExamSet set, CancellationToken ct)
     {
-        if (!set.IsActive || set.IsSampleSet)
+        if (!set.IsActive)
             return "VALIDATION: Bộ đề không hợp lệ hoặc đã bị lưu trữ.";
 
         var structure = await db.ExamStructures
@@ -111,10 +160,10 @@ public static class ExamPaperRules
             var q = item.ExamQuestion;
             if (q is null || !q.IsPaperCopy || !q.IsActive || q.IsDeleted || q.CourseId != set.CourseId
                 || string.IsNullOrWhiteSpace(q.Title) || string.IsNullOrWhiteSpace(q.Content)
-                || string.IsNullOrWhiteSpace(q.SampleAnswer) || q.SampleAnswer.Trim().Length < 50
+                || string.IsNullOrWhiteSpace(q.SampleAnswer)
                 || !BloomLevel.All.Contains(q.BloomLevel))
             {
-                return "VALIDATION: Mỗi câu phải đủ nội dung, đáp án mẫu tối thiểu 50 ký tự và mức độ Bloom hợp lệ.";
+                return "VALIDATION: Mỗi câu phải đủ nội dung, đáp án mẫu và mức độ Bloom hợp lệ.";
             }
 
             var (_, audioErrCode, audioErrMsg) = QuestionAuthoringV4Validator.ValidateAudioObjectKey(q.AudioObjectKey, set.CourseId);
@@ -204,17 +253,6 @@ public static class ExamPaperRules
             return "VALIDATION: Bộ đề chưa điền đủ tất cả các Slot của Khung đề.";
         }
 
-        var itemSourceIds = items.Select(x => x.SourceQuestionId ?? x.ExamQuestionId).Distinct().ToList();
-        if (itemSourceIds.Count > 0 && await db.ExamSetQuestions.AsNoTracking().AnyAsync(esq =>
-                esq.ExamSet.CourseId == set.CourseId &&
-                esq.ExamSet.IsSampleSet &&
-                esq.ExamSet.IsActive &&
-                esq.ExamSet.Status != ExamSetStatus.Rejected &&
-                itemSourceIds.Contains(esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId), ct))
-        {
-            return "VALIDATION: Bộ đề chứa câu hỏi thuộc Đề mẫu đang hoạt động. Vui lòng thay thế.";
-        }
-
         if (slots.Count == 0 && (items.Count(x => x.ExamQuestion.Difficulty == "easy") != structure.EasyCount
                 || items.Count(x => x.ExamQuestion.Difficulty == "medium") != structure.MediumCount
                 || items.Count(x => x.ExamQuestion.Difficulty == "hard") != structure.HardCount))
@@ -232,11 +270,6 @@ public static class ExamPaperRules
         if (expectedCount > 0 && set.ExamSetQuestions.Count > expectedCount)
         {
             return $"UNPROCESSABLE: Bộ đề chứa {set.ExamSetQuestions.Count} câu, vượt quá số lượng tối đa của cấu trúc đề ({expectedCount} câu).";
-        }
-
-        if (set.IsSampleSet)
-        {
-            return null;
         }
 
         if (slotCount == 0 && expectedCount > 0 && set.ExamSetQuestions.Count == expectedCount)
@@ -422,30 +455,8 @@ public static class ExamPaperRules
         if (origins.Distinct().Count() != origins.Count)
             return "VALIDATION: Không được lặp câu hỏi nguồn trong cùng đề.";
 
-        if (set.IsSampleSet)
+        if (origins.Count > 0)
         {
-            if (origins.Count > 0 && await db.ExamSetQuestions.AsNoTracking().AnyAsync(esq =>
-                    esq.ExamSet.CourseId == set.CourseId &&
-                    !esq.ExamSet.IsSampleSet &&
-                    esq.ExamSet.IsActive &&
-                    esq.ExamSet.Status != ExamSetStatus.Rejected &&
-                    origins.Contains(esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId), ct))
-            {
-                return "UNPROCESSABLE: Không thể đưa câu hỏi đã thuộc bộ đề thi thật vào Bộ Đề Mẫu.";
-            }
-        }
-        else if (origins.Count > 0)
-        {
-            if (await db.ExamSetQuestions.AsNoTracking().AnyAsync(esq =>
-                    esq.ExamSet.CourseId == set.CourseId &&
-                    esq.ExamSet.IsSampleSet &&
-                    esq.ExamSet.IsActive &&
-                    esq.ExamSet.Status != ExamSetStatus.Rejected &&
-                    origins.Contains(esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId), ct))
-            {
-                return "VALIDATION: Không thể đưa câu hỏi thuộc Đề mẫu vào bộ đề thi thật.";
-            }
-
             var isBankAuthoringMode = !set.AssignmentId.HasValue;
             if (set.AssignmentId.HasValue)
             {
@@ -461,7 +472,6 @@ public static class ExamPaperRules
                 if (await db.ExamSetQuestions.AsNoTracking().AnyAsync(esq =>
                         esq.ExamSet.StructureId == set.StructureId &&
                         esq.ExamSetId != set.Id &&
-                        !esq.ExamSet.IsSampleSet &&
                         esq.ExamSet.IsActive &&
                         esq.ExamSet.Status != ExamSetStatus.Rejected &&
                         esq.ExamSet.CreatedBy == actor &&
@@ -473,7 +483,6 @@ public static class ExamPaperRules
                 if (await db.ExamSetQuestions.AsNoTracking().AnyAsync(esq =>
                         esq.ExamSet.StructureId == set.StructureId &&
                         esq.ExamSetId != set.Id &&
-                        !esq.ExamSet.IsSampleSet &&
                         esq.ExamSet.IsActive &&
                         esq.ExamSet.Status == ExamSetStatus.Official &&
                         origins.Contains(esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId), ct))
@@ -548,74 +557,20 @@ public static class ExamPaperRules
         if (structure is not null)
         {
             var expectedCount = structureSlots.Count > 0 ? structureSlots.Count : structure.TotalQuestions;
-            if (set.IsSampleSet)
+            if (expectedCount > 0 && desired.Count > expectedCount)
             {
-                if (desired.Count == 0)
-                {
-                    return "VALIDATION: Đề mẫu phải có ít nhất 1 câu hỏi.";
-                }
-
-                if (structureSlots.Count > 0)
-                {
-                    var coveredSampleSlotIds = desired
-                        .Where(d => d.SlotId.HasValue && structureSlotById.ContainsKey(d.SlotId.Value))
-                        .Select(d => d.SlotId!.Value)
-                        .Distinct()
-                        .Count();
-                    if (desired.Count != structureSlots.Count || coveredSampleSlotIds != structureSlots.Count)
-                    {
-                        return $"VALIDATION: Đề mẫu phải gán đủ chính xác {structureSlots.Count} câu hỏi tương ứng với từng Vị trí (Slot) của Khung đề thi thật.";
-                    }
-
-                    foreach (var (slotId, questionId, _) in desired)
-                    {
-                        var targetSlot = structureSlotById[slotId!.Value];
-                        var q = refreshedDirectSourceByPaperId.GetValueOrDefault(questionId) ?? sourceById[questionId];
-                        if (q.QuestionTypeId != targetSlot.QuestionTypeId)
-                        {
-                            return $"VALIDATION: Câu hỏi mẫu ở vị trí #{targetSlot.GlobalOrderIndex} không khớp Loại câu hỏi của Khung đề.";
-                        }
-
-                        if (!isEnglishCourse && !string.Equals(q.Difficulty, targetSlot.Difficulty, StringComparison.OrdinalIgnoreCase))
-                        {
-                            return $"VALIDATION: Câu hỏi mẫu ở vị trí #{targetSlot.GlobalOrderIndex} không khớp độ khó ({targetSlot.Difficulty}) của Khung đề.";
-                        }
-
-                        if (targetSlot.CloId.HasValue && q.CloId != targetSlot.CloId)
-                        {
-                            return $"VALIDATION: Câu hỏi mẫu ở vị trí #{targetSlot.GlobalOrderIndex} không khớp CLO mục tiêu của Khung đề.";
-                        }
-
-                        if (!isEnglishCourse
-                            && !string.IsNullOrWhiteSpace(targetSlot.BloomLevel)
-                            && !string.Equals(q.BloomLevel, targetSlot.BloomLevel, StringComparison.OrdinalIgnoreCase))
-                        {
-                            return $"VALIDATION: Câu hỏi mẫu ở vị trí #{targetSlot.GlobalOrderIndex} không khớp mức độ Bloom ({targetSlot.BloomLevel}) của Khung đề.";
-                        }
-                    }
-                }
-                else if (expectedCount > 0 && desired.Count > expectedCount)
-                {
-                    return $"UNPROCESSABLE: Bộ đề mẫu chứa {desired.Count} câu, vượt quá số lượng tối đa của cấu trúc đề ({expectedCount} câu).";
-                }
+                return $"UNPROCESSABLE: Bộ đề chứa {desired.Count} câu, vượt quá số lượng tối đa của cấu trúc đề ({expectedCount} câu).";
             }
-            else
-            {
-                if (expectedCount > 0 && desired.Count > expectedCount)
-                {
-                    return $"UNPROCESSABLE: Bộ đề chứa {desired.Count} câu, vượt quá số lượng tối đa của cấu trúc đề ({expectedCount} câu).";
-                }
 
-                if (structureSlots.Count == 0 && expectedCount > 0 && desired.Count == expectedCount)
+            if (structureSlots.Count == 0 && expectedCount > 0 && desired.Count == expectedCount)
+            {
+                var effectiveBloomLevels = desired
+                    .Select(d => (refreshedDirectSourceByPaperId.GetValueOrDefault(d.QuestionId) ?? sourceById[d.QuestionId]).BloomLevel)
+                    .ToList();
+                var bloomErr = ValidateBloomDistribution(structure, effectiveBloomLevels);
+                if (bloomErr is not null)
                 {
-                    var effectiveBloomLevels = desired
-                        .Select(d => (refreshedDirectSourceByPaperId.GetValueOrDefault(d.QuestionId) ?? sourceById[d.QuestionId]).BloomLevel)
-                        .ToList();
-                    var bloomErr = ValidateBloomDistribution(structure, effectiveBloomLevels);
-                    if (bloomErr is not null)
-                    {
-                        return bloomErr;
-                    }
+                    return bloomErr;
                 }
             }
         }
@@ -731,6 +686,12 @@ public static class ExamPaperRules
                     set.ExamSetQuestions.Remove(rem);
                 }
                 await RetireUnreferencedPaperCopiesAsync(db, set.Id, removedLinks, ct);
+                var keepSourceIds = retainedPlan.Select(p => p.ResolvedSourceId)
+                    .Concat(retainedPlan.Select(p => p.Link.ExamQuestionId))
+                    .Concat(newPlan.Select(p => p.ResolvedSourceId))
+                    .Concat(newPlan.Select(p => p.Source.Id))
+                    .ToHashSet();
+                await RetireOrphanedInlineDraftSourcesAsync(db, set.Id, removedLinks, ct, keepSourceIds);
             }
 
             var tempOrder = 100_000;
@@ -1002,6 +963,108 @@ public static class ExamPaperRules
         }
     }
 
+    public static async Task RetireOrphanedInlineDraftSourcesAsync(
+        IApplicationDbContext db,
+        Guid examSetId,
+        IReadOnlyCollection<ExamSetQuestion> removedLinks,
+        CancellationToken ct,
+        IReadOnlySet<Guid>? keepQuestionIds = null,
+        IReadOnlySet<Guid>? excludeExamSetIds = null)
+    {
+        if (removedLinks.Count == 0)
+        {
+            return;
+        }
+
+        var candidateIds = removedLinks
+            .Where(x => x.SourceQuestionId.HasValue)
+            .Select(x => x.SourceQuestionId!.Value)
+            .Concat(removedLinks.Select(x => x.ExamQuestionId))
+            .Where(id => id != Guid.Empty && (keepQuestionIds is null || !keepQuestionIds.Contains(id)))
+            .Distinct()
+            .ToList();
+
+        if (candidateIds.Count == 0)
+        {
+            return;
+        }
+
+        var eligibleDrafts = await db.ExamQuestions
+            .Where(q => candidateIds.Contains(q.Id)
+                && !q.IsPaperCopy
+                && !q.IsDeleted
+                && (q.ApprovalStatus == ApprovalStatus.Draft
+                    || q.ApprovalStatus == ApprovalStatus.NeedsRevision
+                    || q.ApprovalStatus == ApprovalStatus.Rejected)
+                && q.BankCurationStatus == BankCurationStatus.PendingCuration
+                && q.OriginQuestionId == null)
+            .ToListAsync(ct);
+
+        if (eligibleDrafts.Count == 0)
+        {
+            return;
+        }
+
+        var eligibleIds = eligibleDrafts.Select(q => q.Id).ToHashSet();
+        var removedExamQuestionIds = removedLinks
+            .Select(x => x.ExamQuestionId)
+            .Where(id => id != Guid.Empty)
+            .ToHashSet();
+
+        var excludedSetList = excludeExamSetIds is { Count: > 0 }
+            ? excludeExamSetIds.ToList()
+            : [];
+        var referencedInOtherSets = (await db.ExamSetQuestions.AsNoTracking()
+            .Where(x => x.ExamSetId != examSetId
+                && (excludedSetList.Count == 0 || !excludedSetList.Contains(x.ExamSetId))
+                && ((x.SourceQuestionId.HasValue && eligibleIds.Contains(x.SourceQuestionId.Value))
+                    || eligibleIds.Contains(x.ExamQuestionId)))
+            .Select(x => new { x.ExamQuestionId, x.SourceQuestionId })
+            .ToListAsync(ct))
+            .SelectMany(x => x.SourceQuestionId.HasValue
+                ? new[] { x.ExamQuestionId, x.SourceQuestionId.Value }
+                : new[] { x.ExamQuestionId })
+            .ToHashSet();
+
+        var referencedInReviews = (await db.QuestionReviewRequestItems.AsNoTracking()
+            .Where(r => eligibleIds.Contains(r.QuestionId))
+            .Select(r => r.QuestionId)
+            .Distinct()
+            .ToListAsync(ct))
+            .ToHashSet();
+
+        var referencedInSubmissions = (await db.ExamQuestionSubmissions.AsNoTracking()
+            .Where(s => eligibleIds.Contains(s.ExamQuestionId))
+            .Select(s => s.ExamQuestionId)
+            .Distinct()
+            .ToListAsync(ct))
+            .ToHashSet();
+
+        var referencedAsOrigin = (await db.ExamQuestions.AsNoTracking()
+            .Where(q => !q.IsDeleted
+                && !removedExamQuestionIds.Contains(q.Id)
+                && q.OriginQuestionId.HasValue
+                && eligibleIds.Contains(q.OriginQuestionId.Value))
+            .Select(q => q.OriginQuestionId!.Value)
+            .Distinct()
+            .ToListAsync(ct))
+            .ToHashSet();
+
+        foreach (var draft in eligibleDrafts)
+        {
+            if (referencedInOtherSets.Contains(draft.Id)
+                || referencedInReviews.Contains(draft.Id)
+                || referencedInSubmissions.Contains(draft.Id)
+                || referencedAsOrigin.Contains(draft.Id))
+            {
+                continue;
+            }
+
+            draft.IsActive = false;
+            draft.IsDeleted = true;
+        }
+    }
+
     /// <summary>
     /// Ghi lịch sử sửa/duyệt/bàn giao Bộ đề hợp nhất vào bảng audit_logs (xóa bảng thừa exam_set_revisions).
     /// </summary>
@@ -1073,7 +1136,6 @@ public static class ExamPaperRules
                 && x.ExamSetId != set.Id
                 && x.ExamSet.CourseId == set.CourseId
                 && x.ExamSet.IsActive
-                && !x.ExamSet.IsSampleSet
                 && x.ExamSet.Status == ExamSetStatus.Official)
             .Select(x => new
             {
@@ -1177,5 +1239,168 @@ public static class ExamPaperRules
         return candidateCount > totalRoomSeats
             ? slotPeakCapacitySum + (candidateCount - totalRoomSeats)
             : slotPeakCapacitySum;
+    }
+
+    internal static async Task<int?> ResolveBlueprintDurationMinutesAsync(
+        IApplicationDbContext db,
+        Guid sessionId,
+        Guid? examStructureId,
+        CancellationToken ct)
+    {
+        if (examStructureId.HasValue)
+        {
+            var structureDuration = await db.ExamStructures.AsNoTracking()
+                .Where(s => s.Id == examStructureId.Value)
+                .Select(s => (int?)s.DurationMinutes)
+                .FirstOrDefaultAsync(ct);
+            if (structureDuration is > 0)
+            {
+                return structureDuration.Value;
+            }
+        }
+
+        var maxHandedOverDuration = await db.OfficialExamSessionSets.AsNoTracking()
+            .Where(ss => ss.SessionId == sessionId && ss.RevokedAt == null && ss.Structure != null)
+            .Select(ss => (int?)ss.Structure!.DurationMinutes)
+            .MaxAsync(ct);
+
+        return maxHandedOverDuration is > 0 ? maxHandedOverDuration.Value : null;
+    }
+
+    internal static string BuildShortShiftDurationHumanMessage(double shiftDurationMinutes, int blueprintMinutes)
+    {
+        var shiftMinutes = (int)Math.Floor(shiftDurationMinutes);
+        return $"Thời lượng ca thi ({shiftMinutes} phút) ngắn hơn tổng thời lượng khung đề ({blueprintMinutes} phút).";
+    }
+
+    internal static string BuildShortShiftDurationIssue(double shiftDurationMinutes, int blueprintMinutes)
+        => $"SHIFT_DURATION_SHORTER_THAN_BLUEPRINT: {BuildShortShiftDurationHumanMessage(shiftDurationMinutes, blueprintMinutes)}";
+
+    internal static string BuildShortShiftDurationError(double shiftDurationMinutes, int blueprintMinutes)
+        => $"UNPROCESSABLE: {BuildShortShiftDurationIssue(shiftDurationMinutes, blueprintMinutes)}";
+
+    internal static string? BuildBufferWarning(double shiftDurationMinutes, int blueprintMinutes)
+    {
+        var diff = shiftDurationMinutes - blueprintMinutes;
+        if (diff < 0 || diff >= 15)
+        {
+            return null;
+        }
+
+        var buffer = Math.Max(0, (int)Math.Floor(shiftDurationMinutes) - blueprintMinutes);
+        return $"Thời lượng ca thi chỉ dư {buffer} phút so với khung đề ({blueprintMinutes} phút); khuyến nghị đệm tối thiểu 15–30 phút để tránh thiếu giờ nộp bài/sự cố.";
+    }
+
+    internal static string? BuildAdvisoryBufferWarning(double shiftDurationMinutes, int advisoryBlueprintMinutes)
+    {
+        if (shiftDurationMinutes < advisoryBlueprintMinutes)
+        {
+            var shiftMinutes = (int)Math.Floor(shiftDurationMinutes);
+            return $"Khung đề chính thức hiện hành của môn là {advisoryBlueprintMinutes} phút (dài hơn thời lượng ca {shiftMinutes} phút); hãy nới thời lượng ca hoặc cập nhật khung đề trước khi bàn giao đề.";
+        }
+
+        return BuildBufferWarning(shiftDurationMinutes, advisoryBlueprintMinutes);
+    }
+
+    internal static string? BuildTightBufferWarning(IEnumerable<double> shiftDurationsMinutes, int blueprintMinutes)
+    {
+        double? tightestDuration = null;
+        foreach (var duration in shiftDurationsMinutes)
+        {
+            var diff = duration - blueprintMinutes;
+            if (diff >= 0 && diff < 15 && (!tightestDuration.HasValue || duration < tightestDuration.Value))
+            {
+                tightestDuration = duration;
+            }
+        }
+
+        return tightestDuration.HasValue
+            ? BuildBufferWarning(tightestDuration.Value, blueprintMinutes)
+            : null;
+    }
+
+    internal static string? BuildAdvisoryTightBufferWarning(IEnumerable<double> shiftDurationsMinutes, int advisoryBlueprintMinutes)
+    {
+        double? tightestDuration = null;
+        foreach (var duration in shiftDurationsMinutes)
+        {
+            if (duration < advisoryBlueprintMinutes + 15 && (!tightestDuration.HasValue || duration < tightestDuration.Value))
+            {
+                tightestDuration = duration;
+            }
+        }
+
+        return tightestDuration.HasValue
+            ? BuildAdvisoryBufferWarning(tightestDuration.Value, advisoryBlueprintMinutes)
+            : null;
+    }
+
+    internal static async Task<int?> ResolveAdvisoryCourseBlueprintDurationMinutesAsync(
+        IApplicationDbContext db,
+        Guid sessionId,
+        Guid? courseId,
+        CancellationToken ct)
+    {
+        var resolvedCourseId = courseId;
+        if (!resolvedCourseId.HasValue || resolvedCourseId.Value == Guid.Empty)
+        {
+            resolvedCourseId = await db.OfficialExamSessions.AsNoTracking()
+                .Where(s => s.Id == sessionId)
+                .Select(s => (Guid?)s.CourseId)
+                .FirstOrDefaultAsync(ct);
+        }
+
+        if (!resolvedCourseId.HasValue || resolvedCourseId.Value == Guid.Empty)
+        {
+            return null;
+        }
+
+        var activeBlueprintDuration = await db.ExamStructures.AsNoTracking()
+            .Where(s => s.CourseId == resolvedCourseId.Value
+                && s.StructureKind == ExamStructureKind.Official
+                && s.IsActive)
+            .OrderByDescending(s => s.Version)
+            .Select(s => (int?)s.DurationMinutes)
+            .FirstOrDefaultAsync(ct);
+
+        return activeBlueprintDuration is > 0 ? activeBlueprintDuration.Value : null;
+    }
+
+    internal static async Task<string?> ResolveShiftBufferWarningAsync(
+        IApplicationDbContext db,
+        Guid sessionId,
+        int? boundBlueprintMinutes,
+        Guid? courseId,
+        double shiftDurationMinutes,
+        CancellationToken ct)
+    {
+        if (boundBlueprintMinutes.HasValue)
+        {
+            return BuildBufferWarning(shiftDurationMinutes, boundBlueprintMinutes.Value);
+        }
+
+        var advisoryMinutes = await ResolveAdvisoryCourseBlueprintDurationMinutesAsync(db, sessionId, courseId, ct);
+        return advisoryMinutes.HasValue
+            ? BuildAdvisoryBufferWarning(shiftDurationMinutes, advisoryMinutes.Value)
+            : null;
+    }
+
+    internal static async Task<string?> ResolveTightShiftBufferWarningAsync(
+        IApplicationDbContext db,
+        Guid sessionId,
+        int? boundBlueprintMinutes,
+        Guid? courseId,
+        IEnumerable<double> shiftDurationsMinutes,
+        CancellationToken ct)
+    {
+        if (boundBlueprintMinutes.HasValue)
+        {
+            return BuildTightBufferWarning(shiftDurationsMinutes, boundBlueprintMinutes.Value);
+        }
+
+        var advisoryMinutes = await ResolveAdvisoryCourseBlueprintDurationMinutesAsync(db, sessionId, courseId, ct);
+        return advisoryMinutes.HasValue
+            ? BuildAdvisoryTightBufferWarning(shiftDurationsMinutes, advisoryMinutes.Value)
+            : null;
     }
 }

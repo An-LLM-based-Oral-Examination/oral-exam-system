@@ -28,6 +28,21 @@ public sealed record QuestionAudioPreviewUrlResponseDto(
     DateTime ExpiresAt
 );
 
+public sealed record TranscribeStimulusAudioRequestDto(
+    Guid CourseId,
+    string AudioObjectKey
+);
+
+public sealed record TranscribeStimulusAudioResponseDto(
+    Guid CourseId,
+    string AudioObjectKey,
+    string Transcript,
+    string RawTranscript,
+    string Provider,
+    bool UsedFallback,
+    double? ConfidenceScore
+);
+
 public sealed record ExamQuestionItemInput(
     int OrderIndex,
     string PromptText,
@@ -85,7 +100,13 @@ public sealed record GeneratedQuestionDraftDto(
     string? FollowUpPrompt,
     RubricDraftDto Rubric,
     bool IsFlagged = false,
-    string? FlagReason = null
+    string? FlagReason = null,
+    Guid? QuestionTypeId = null,
+    string? ArchetypeCode = null,
+    string? CefrLevel = null,
+    string? AudioObjectKey = null,
+    string? AuthoringConfigJson = null,
+    List<ExamQuestionItemInput>? Items = null
 );
 
 public sealed record GenerateQuestionsFromCloResponseDto(
@@ -141,7 +162,10 @@ public sealed record QuestionSummaryDto(
     string? QuestionTypeName = null,
     string ArchetypeCode = QuestionArchetype.OralStandard,
     bool HasAudio = false,
-    int ItemCount = 0
+    int ItemCount = 0,
+    string? QuestionTypeCode = null,
+    string? AudioObjectKey = null,
+    string? AuthoringConfigJson = null
 );
 
 public sealed record QuestionDetailDto(
@@ -180,7 +204,9 @@ public sealed record QuestionDetailDto(
     string? AuthoringConfigJson = null,
     int ItemCount = 0,
     List<ExamQuestionItemDto>? Items = null,
-    string? AcademicProgramCode = null
+    string? AcademicProgramCode = null,
+    string? QuestionTypeCode = null,
+    string? AudioPreviewUrl = null
 );
 
 public sealed record RubricDetailDto(
@@ -212,13 +238,22 @@ public sealed record PagedResult<T>(
 
 public sealed record GenerateQuestionsFromCloRequestDto(
     Guid CourseId,
-    List<string> SelectedCloCodes,
-    List<string>? Topics,
-    int NumberOfQuestions,
-    string UsageScope,
-    List<string> TargetBloomLevels,
-    DifficultyDistributionDto DifficultyDistribution,
-    Guid? RequesterUserId = null
+    List<string>? SelectedCloCodes = null,
+    List<string>? Topics = null,
+    int NumberOfQuestions = 1,
+    string? UsageScope = null,
+    List<string>? TargetBloomLevels = null,
+    DifficultyDistributionDto? DifficultyDistribution = null,
+    Guid? RequesterUserId = null,
+    string? TargetBank = null,
+    Guid? QuestionTypeId = null,
+    string? CefrLevel = null,
+    string? Topic = null,
+    int? SubItemCount = null,
+    string? SourcePassage = null,
+    string? AudioObjectKey = null,
+    string? VerifiedTranscript = null,
+    string? ImageObjectKey = null
 );
 
 public sealed record CreateDraftQuestionRequestDto(

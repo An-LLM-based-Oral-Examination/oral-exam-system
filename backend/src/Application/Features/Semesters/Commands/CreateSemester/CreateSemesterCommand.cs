@@ -35,13 +35,13 @@ public sealed class CreateSemesterCommandHandler
         if (string.IsNullOrWhiteSpace(request.Code) || string.IsNullOrWhiteSpace(request.Name))
         {
             return Result<SemesterItemDto>.Failure(
-                "VALIDATION: Mã học kỳ (Code) và tên học kỳ (Name) không được để trống.");
+                "VALIDATION: Mã học kỳ và tên học kỳ không được để trống.");
         }
 
         if (request.EndDate <= request.StartDate)
         {
             return Result<SemesterItemDto>.Failure(
-                "VALIDATION: Ngày kết thúc học kỳ (EndDate) bắt buộc phải sau ngày bắt đầu (StartDate).");
+                "VALIDATION: Ngày kết thúc học kỳ bắt buộc phải sau ngày bắt đầu.");
         }
 
         var normalizedCode = request.Code.Trim().ToUpperInvariant();
@@ -49,13 +49,13 @@ public sealed class CreateSemesterCommandHandler
         if (normalizedCode.Length > 20)
         {
             return Result<SemesterItemDto>.Failure(
-                "VALIDATION: Mã học kỳ (Code) không được vượt quá 20 ký tự.");
+                "VALIDATION: Mã học kỳ không được vượt quá 20 ký tự.");
         }
 
         if (trimmedName.Length > 100)
         {
             return Result<SemesterItemDto>.Failure(
-                "VALIDATION: Tên học kỳ (Name) không được vượt quá 100 ký tự.");
+                "VALIDATION: Tên học kỳ không được vượt quá 100 ký tự.");
         }
 
         var exists = await _context.Semesters

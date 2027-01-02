@@ -111,8 +111,8 @@ public sealed class KioskHeartbeatCommandHandler(
         var currentShiftStatus = ticket.Shift.Status;
         var currentIsLocked = ticket.IsLocked;
         var currentExamDeadlineField = ticket.ExamDeadlineUtc;
-        var currentCompensatedSeconds = ticket.CompensatedSeconds;
         var currentLastSyncAt = ticket.LastSyncAt;
+        var currentResumeState = ticket.ResumeState;
         IReadOnlyList<TicketSectionState> currentSectionStates = ticket.SectionStates.ToList();
         IReadOnlyList<TicketSlotState> currentSlotStates = ticket.SlotStates.ToList();
 
@@ -130,8 +130,13 @@ public sealed class KioskHeartbeatCommandHandler(
         var needsExamDeadlineAutoSubmit = preEffectiveDeadline.HasValue
             && nowUtc > preEffectiveDeadline.Value.AddSeconds(OfficialExamRules.SectionSubmissionGraceSeconds);
 
+        var isWithinShiftGrace = ticket.Shift.EndTime == default
+            || nowUtc <= AsUtc(ticket.Shift.EndTime).AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
+        var isFrozenInGrace = currentResumeState is "HOLD" or "RESUME_READY" && isWithinShiftGrace;
+
         var isPublishedInProgressTicket = !currentIsLocked
-            && ticket.ResumeState != "SEALED_SYNC"
+            && currentResumeState != "SEALED_SYNC"
+            && !isFrozenInGrace
             && string.Equals(currentStatus, ExamTicketStatus.InProgress, StringComparison.Ordinal)
             && ticket.ExamStartedAt.HasValue
             && ticket.Shift.IsExamPublished
@@ -164,14 +169,19 @@ public sealed class KioskHeartbeatCommandHandler(
                             string ShiftStatus,
                             bool IsLocked,
                             DateTime? ExamDeadlineUtc,
-                            int CompensatedSeconds,
                             DateTime? LastSyncAt,
+                            string? ResumeState,
                             IReadOnlyList<TicketSectionState> SectionStates,
                             IReadOnlyList<TicketSlotState> SlotStates)?)null;
                     }
 
+                    var trackedWithinShiftGrace = tracked.Shift.EndTime == default
+                        || nowUtc <= AsUtc(tracked.Shift.EndTime).AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
+                    var trackedFrozenInGrace = tracked.ResumeState is "HOLD" or "RESUME_READY" && trackedWithinShiftGrace;
+
                     if (tracked.IsLocked
                         || tracked.ResumeState == "SEALED_SYNC"
+                        || trackedFrozenInGrace
                         || !string.Equals(tracked.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal)
                         || !tracked.Shift.IsExamPublished
                         || !string.Equals(tracked.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase))
@@ -192,8 +202,8 @@ public sealed class KioskHeartbeatCommandHandler(
                             tracked.Shift.Status,
                             tracked.IsLocked,
                             tracked.ExamDeadlineUtc,
-                            tracked.CompensatedSeconds,
                             tracked.LastSyncAt,
+                            tracked.ResumeState,
                             (IReadOnlyList<TicketSectionState>)latestSections,
                             (IReadOnlyList<TicketSlotState>)latestSlots);
                     }
@@ -210,8 +220,8 @@ public sealed class KioskHeartbeatCommandHandler(
                         tracked.Shift.Status,
                         tracked.IsLocked,
                         tracked.ExamDeadlineUtc,
-                        tracked.CompensatedSeconds,
                         tracked.LastSyncAt,
+                        tracked.ResumeState,
                         outcome.States,
                         outcome.SlotStates ?? []);
                 },
@@ -223,26 +233,21 @@ public sealed class KioskHeartbeatCommandHandler(
                 currentShiftStatus = synced.Value.ShiftStatus;
                 currentIsLocked = synced.Value.IsLocked;
                 currentExamDeadlineField = synced.Value.ExamDeadlineUtc;
-                currentCompensatedSeconds = synced.Value.CompensatedSeconds;
                 currentLastSyncAt = synced.Value.LastSyncAt;
+                currentResumeState = synced.Value.ResumeState;
                 currentSectionStates = synced.Value.SectionStates;
                 currentSlotStates = synced.Value.SlotStates;
             }
         }
 
-        var shiftEndUtc = AsUtc(
-            currentCompensatedSeconds > 0
-            && currentExamDeadlineField is DateTime compensatedDeadline
-            && compensatedDeadline > ticket.Shift.EndTime
-                ? compensatedDeadline
-                : ticket.Shift.EndTime);
+        var shiftEndUtc = AsUtc(ticket.Shift.EndTime);
         var rawRemainingSeconds = Math.Floor((shiftEndUtc - nowUtc).TotalSeconds);
         var remainingShiftSeconds = rawRemainingSeconds <= 0
             ? 0
             : (rawRemainingSeconds >= int.MaxValue ? int.MaxValue : (int)rawRemainingSeconds);
 
         var examDeadlineUtc = currentExamDeadlineField.HasValue && ticket.Shift.EndTime != default
-            ? (currentCompensatedSeconds > 0 ? AsUtc(currentExamDeadlineField.Value) : TicketSectionClockHelper.MinUtc(currentExamDeadlineField.Value, shiftEndUtc))
+            ? TicketSectionClockHelper.MinUtc(currentExamDeadlineField.Value, shiftEndUtc)
             : (currentExamDeadlineField.HasValue ? AsUtc(currentExamDeadlineField.Value) : (ticket.Shift.EndTime != default ? shiftEndUtc : (DateTime?)null));
         var remainingExamSeconds = TicketSectionClockHelper.ComputeRemainingSeconds(examDeadlineUtc, nowUtc);
         var sectionStateDtos = TicketSectionClockHelper.ToDtos(currentSectionStates, nowUtc);
@@ -260,18 +265,24 @@ public sealed class KioskHeartbeatCommandHandler(
         var graceSeconds = OfficialExamRules.SectionSubmissionGraceSeconds;
         var shiftExpired = ticket.Shift.EndTime != default && nowUtc > shiftEndUtc.AddSeconds(graceSeconds);
         var examExpired = currentExamDeadlineField.HasValue && examDeadlineUtc.HasValue && nowUtc > examDeadlineUtc.Value.AddSeconds(graceSeconds);
+        var currentFrozenInGrace = currentResumeState is "HOLD" or "RESUME_READY"
+            && (ticket.Shift.EndTime == default
+                || nowUtc <= shiftEndUtc.AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds));
         var shouldTerminateExam = isLocked
             || currentStatus is ExamTicketStatus.Locked
                 or ExamTicketStatus.Submitted
                 or ExamTicketStatus.AiGraded
                 or ExamTicketStatus.Audited
                 or ExamTicketStatus.Published
-            || ((shiftExpired || examExpired) && !currentLastSyncAt.HasValue)
+            || (!currentFrozenInGrace && (shiftExpired || examExpired) && !currentLastSyncAt.HasValue)
             || !ExamShiftWindow.IsOpenStatus(currentShiftStatus);
 
         var allowMultipleDisplays = ticket.Shift.AllowMultipleDisplays;
 
-        var notice = BuildNotice(
+        var isSuspended = currentStatus == ExamTicketStatus.Audited &&
+            OfficialExamTicketScoreHelper.IsSuspended(await context.StudentExamTickets.AsNoTracking()
+                .Include(t => t.LecturerAudit).SingleAsync(t => t.Id == ticket.Id, cancellationToken));
+        var notice = isSuspended ? "Phiên thi đã bị đình chỉ. Vui lòng liên hệ Giám thị." : BuildNotice(
             isLocked,
             shouldTerminateExam,
             request.DisplayCount,
@@ -300,7 +311,8 @@ public sealed class KioskHeartbeatCommandHandler(
             ActiveSlotDeadlineUtc: activeSlot?.DeadlineUtc,
             ActiveSlotRemainingSeconds: activeSlotRemainingSeconds,
             SlotStates: slotStateDtos,
-            AllowMultipleDisplays: allowMultipleDisplays, EnableFocusMonitoring: ticket.Shift.EnableFocusMonitoring));
+            AllowMultipleDisplays: allowMultipleDisplays, EnableFocusMonitoring: ticket.Shift.EnableFocusMonitoring,
+            IsSuspended: isSuspended));
     }
 
     private static string? BuildNotice(

@@ -253,8 +253,8 @@ public sealed class OfficialExamShiftStaffTests
         {
             Code = "FA26",
             Name = "Fall 2026",
-            StartDate = new DateOnly(2026, 9, 1),
-            EndDate = new DateOnly(2026, 12, 31),
+            StartDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-1)),
+            EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1)),
             IsActive = true
         };
         var course = new Course { Code = "SWD392", Name = "SWD", SemesterId = semester.Id, DepartmentHeadUserId = deptHead.Id, IsActive = true };

@@ -39,7 +39,8 @@ internal static class AuditEvidenceItemBuilder
         IStorageService? storageService,
         CancellationToken cancellationToken,
         IEnumerable<AppealRequest>? approvedMissing = null,
-        bool pronunciationServiceEnabled = false)
+        bool pronunciationServiceEnabled = false,
+        bool useEffectiveAnswerScores = false)
     {
         var orderedSubmissions = ticket.Submissions
             .Where(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
@@ -135,7 +136,13 @@ internal static class AuditEvidenceItemBuilder
                 ?? new Dictionary<Guid, LecturerAuditDetail>();
 
             question ??= (questionMap.TryGetValue(sub.ExamQuestionId, out var mappedQ) ? mappedQ : sub.ExamQuestion);
-            var questionCriteria = question?.Rubric?.Criteria?
+            // One rubric on the first answer of the conversation, even if the grading job failed.
+            if (sub.IsFollowUp && RoleplayRules.IsConversationMode(sub.RoleplayResponseMode))
+                return null;
+            var blueprintRubric = slot?.Rubric ?? slot?.Section?.Rubric;
+            var gradingRubric = RoleplayRules.IsConversationMode(sub.RoleplayResponseMode)
+                ? blueprintRubric ?? question?.Rubric : question?.Rubric;
+            var questionCriteria = gradingRubric?.Criteria?
                 .OrderBy(c => c.OrderIndex)
                 .ToList() ?? [];
 
@@ -144,7 +151,6 @@ internal static class AuditEvidenceItemBuilder
                 .ThenBy(d => d.CriterionId)
                 .ToList() ?? [];
 
-            var blueprintRubric = slot?.Rubric ?? slot?.Section?.Rubric;
             var orderedBlueprintCriteria = blueprintRubric?.Criteria?
                 .OrderBy(c => c.OrderIndex)
                 .ToList() ?? [];
@@ -265,6 +271,7 @@ internal static class AuditEvidenceItemBuilder
                     AiScore = d.Score,
                     AuditedScore = overrideDetail?.AuditedScore,
                     Comment = overrideDetail?.LecturerComment ?? d.Comment,
+                    AiComment = RoleplayRules.IsConversationMode(sub.RoleplayResponseMode) ? d.Comment : null,
                     BandDescriptors = ResolveBands(resolvedCriterion, idx)
                 });
             }
@@ -359,6 +366,25 @@ internal static class AuditEvidenceItemBuilder
             .OrderBy(q => q.OrderIndex)
             .ToList();
         // Match ComputeWeightedTicketScore, including unanswered questions in a flat set.
+        async Task PopulateReviewAsync(AuditMainSubmissionEvidenceItemDto row, ExamQuestion? question,
+            ExamStructureSlot? slot, ExamQuestionItem? item)
+        {
+            if (question is null) return;
+            row.ReviewConfigJson = KioskQuestionPresentation.ReviewConfig(question, slot, row.ArchetypeCode);
+            row.QuestionAudioUrl = await ResolveAudioUrlAsync(question.AudioObjectKey);
+            row.ItemAudioUrl = await ResolveAudioUrlAsync(item?.PromptTtsAudioKey);
+            row.SampleAnswer = question.SampleAnswer;
+            row.KeyPoints = question.KeyPoints;
+            row.ScoringGuidance = string.IsNullOrWhiteSpace(slot?.ScoringRuleNotes)
+                ? slot?.Section?.ScoringRuleNotes : slot.ScoringRuleNotes;
+            if (slot?.ContextSourceSlotId is not Guid sourceId) return;
+            var source = examSetQuestions?.FirstOrDefault(q => q.StructureSlotId == sourceId);
+            if (source is null) return;
+            row.SourcePrompt = questionMap.GetValueOrDefault(source.ExamQuestionId)?.Content ?? source.ExamQuestion?.Content;
+            row.SourceWriting = mainSubmissions.LastOrDefault(s => s.ExamQuestionId == source.ExamQuestionId
+                && !string.IsNullOrWhiteSpace(s.WrittenAnswerText))?.WrittenAnswerText;
+        }
+
         var questionCount = Math.Max(examSetQuestions?.Count ?? 0,
             orderedSubmissions.Select(s => s.ExamQuestionId).Distinct().Count());
         decimal? equalPoints = questionCount > 0 &&
@@ -697,6 +723,12 @@ internal static class AuditEvidenceItemBuilder
                     ? "PROCESSING"
                     : OfficialExamTicketScoreHelper.HasSubstantiveSubmissionContent(main) || allowMasterFallback
                         ? "RECORDED" : "UNRECORDED",
+                GradingStatus = main.GradingStatus,
+                FollowUpGenerationStatus = main.FollowUpGenerationStatus,
+                RoleplayResponseMode = main.RoleplayResponseMode,
+                RoleplayReplyText = main.RoleplayResponseMode is null ? null : main.GeneratedFollowUpPrompt,
+                RoleplayHasOriginalAudio = !string.IsNullOrWhiteSpace(main.GeneratedFollowUpAudioObjectKey),
+                GradingFailureCode = ExtractSafeMachineFailureCode(main.GradingStatus, main.GradingJob?.LastError),
                 ExamQuestionId = main.ExamQuestionId,
                 OrderIndex = esq?.OrderIndex ?? (idx + 1),
                 QuestionTitle = mainQuestion?.Title,
@@ -714,7 +746,7 @@ internal static class AuditEvidenceItemBuilder
                 SuspiciousReason = legacyBlank
                     ? null
                     : SanitizeDisplayedSuspiciousReason(main.SuspiciousReason),
-                FinalScore = rawMainFinal,
+                FinalScore = useEffectiveAnswerScores ? effectiveMainFinal : rawMainFinal,
                 CotTrace = mainEval?.CotTrace,
                 DualModelGrading = DualModelGradingTraceParser.TryParse(mainEval?.CotTrace),
                 SectionId = slot?.SectionId,
@@ -743,6 +775,7 @@ internal static class AuditEvidenceItemBuilder
                 ClozeMissingEndingScorePercent = clozeRule?.MissingEndingScorePercent,
                 ClozeFullCreditAccuracyThreshold = clozeRule?.FullCreditAccuracyThreshold
             });
+            await PopulateReviewAsync(mainSubmissionItems[^1], mainQuestion, slot, resolvedItem);
         }
 
         // Keep assigned questions separate from real submissions, so missing rows cannot be edited as evidence.
@@ -752,6 +785,7 @@ internal static class AuditEvidenceItemBuilder
         if (ticket.SubmittedAt.HasValue || ticket.Status is ExamTicketStatus.Submitted or ExamTicketStatus.AiGraded
             or ExamTicketStatus.Audited or ExamTicketStatus.Published || ticket.IsLocked)
         {
+            approvedMissing = MissingAnswerScores.Expand(approvedMissing ?? []).ToArray();
             foreach (var esq in setQuestionByQuestionId.Values)
             {
                 var id = esq.ExamQuestionId;
@@ -783,6 +817,7 @@ internal static class AuditEvidenceItemBuilder
                         MaxPoints = points, EffectiveMaxPoints = maximum.HasValue ? Math.Round(maximum.Value, 2, MidpointRounding.AwayFromZero) : null,
                         FinalScore = final, WeightedFinalScore = OfficialExamScoreAggregator.ComputeWeightedQuestionScore(final, maximum)
                     });
+                    await PopulateReviewAsync(missing[^1], question, slot, part);
                 }
             }
         }
@@ -790,7 +825,8 @@ internal static class AuditEvidenceItemBuilder
         var followUpItems = new List<AuditFollowUpEvidenceItemDto>(followUpSubmissions.Count);
         foreach (var fu in followUpSubmissions)
         {
-            var fuEval = fu.AiEvaluations.OrderByDescending(e => e.EvaluatedAt).FirstOrDefault();
+            var fuLegacyBlank = IsLegacyBlank(fu);
+            var fuEval = fuLegacyBlank ? null : fu.AiEvaluations.OrderByDescending(e => e.EvaluatedAt).FirstOrDefault();
             questionMap.TryGetValue(fu.ExamQuestionId, out var fuQuestion);
             setQuestionByQuestionId.TryGetValue(fu.ExamQuestionId, out var fuEsq);
             fuQuestion ??= fuEsq?.ExamQuestion;
@@ -823,6 +859,16 @@ internal static class AuditEvidenceItemBuilder
                 QuestionItemId = fu.QuestionItemId,
                 FollowUpIndex = fu.FollowUpIndex,
                 FollowUpPrompt = fu.FollowUpPrompt,
+                GradingStatus = fu.GradingStatus,
+                FollowUpGenerationStatus = fu.FollowUpGenerationStatus,
+                RoleplayResponseMode = fu.RoleplayResponseMode,
+                RoleplayReplyText = fu.RoleplayResponseMode is null ? null : fu.GeneratedFollowUpPrompt,
+                RoleplayHasOriginalAudio = !string.IsNullOrWhiteSpace(fu.GeneratedFollowUpAudioObjectKey),
+                GradingFailureCode = ExtractSafeMachineFailureCode(fu.GradingStatus, fu.GradingJob?.LastError),
+                IsSuspicious = !fuLegacyBlank && fu.IsSuspicious,
+                SuspiciousReason = fuLegacyBlank
+                    ? null
+                    : SanitizeDisplayedSuspiciousReason(fu.SuspiciousReason),
                 TranscriptWhisper = fu.TranscriptWhisper,
                 TimestampsWhisper = fu.TimestampsWhisper,
                 AudioR2Url = fuAudio,
@@ -857,19 +903,28 @@ internal static class AuditEvidenceItemBuilder
         bool isSuspicious = false;
         string? suspiciousReason = null;
 
-        if (confidenceScore.HasValue && confidenceScore.Value < 0.70m)
+        var submissionSuspiciousReason = orderedSubmissions
+            .Where(s => s.IsSuspicious && !IsLegacyBlank(s))
+            .Select(s => SanitizeDisplayedSuspiciousReason(s.SuspiciousReason))
+            .FirstOrDefault(r => !string.IsNullOrWhiteSpace(r));
+        var hasLowConfidence = confidenceScore.HasValue && confidenceScore.Value < 0.70m;
+        var lowConfidenceReason = hasLowConfidence
+            ? $"Độ tin cậy AI thấp ({(int)Math.Round(confidenceScore!.Value * 100, MidpointRounding.AwayFromZero)}% < 70%). Cần đối soát lại phát âm hoặc chất lượng ghi âm."
+            : null;
+
+        if (orderedSubmissions.Any(s => s.IsSuspicious && !IsLegacyBlank(s)))
         {
             isSuspicious = true;
-            suspiciousReason = $"Độ tin cậy AI thấp ({(int)Math.Round(confidenceScore.Value * 100, MidpointRounding.AwayFromZero)}% < 70%). Cần đối soát lại phát âm hoặc chất lượng ghi âm.";
+            var primaryReason = submissionSuspiciousReason ?? "Bài nộp bị đánh dấu nghi ngờ trong quá trình chấm.";
+            suspiciousReason = lowConfidenceReason is not null
+                && !primaryReason.Contains(lowConfidenceReason, StringComparison.OrdinalIgnoreCase)
+                ? $"{primaryReason}; {lowConfidenceReason}"
+                : primaryReason;
         }
-        else if (orderedSubmissions.Any(s => s.IsSuspicious && !IsLegacyBlank(s)))
+        else if (lowConfidenceReason is not null)
         {
             isSuspicious = true;
-            suspiciousReason = orderedSubmissions
-                .Where(s => s.IsSuspicious && !IsLegacyBlank(s))
-                .Select(s => SanitizeDisplayedSuspiciousReason(s.SuspiciousReason))
-                .FirstOrDefault(r => !string.IsNullOrWhiteSpace(r))
-                ?? "Bài nộp bị đánh dấu nghi ngờ trong quá trình chấm.";
+            suspiciousReason = lowConfidenceReason;
         }
         else if (ticket.LecturerAudit != null && Math.Abs(ticket.LecturerAudit.AuditedScore - ticket.LecturerAudit.OriginalAiScore) >= 2.0m)
         {
@@ -986,6 +1041,34 @@ internal static class AuditEvidenceItemBuilder
     {
         PropertyNameCaseInsensitive = true
     };
+
+    internal static string? ExtractSafeMachineFailureCode(string? gradingStatus, string? lastError)
+    {
+        if (!string.Equals(gradingStatus, "failed", StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrWhiteSpace(lastError))
+        {
+            return null;
+        }
+
+        var trimmed = lastError.Trim();
+        if (trimmed.Length is < 3 or > 100
+            || !char.IsAsciiLetterUpper(trimmed[0])
+            || !trimmed.Contains('_'))
+        {
+            return null;
+        }
+
+        for (var i = 0; i < trimmed.Length; i++)
+        {
+            var ch = trimmed[i];
+            if (!char.IsAsciiLetterUpper(ch) && !char.IsAsciiDigit(ch) && ch != '_')
+            {
+                return null;
+            }
+        }
+
+        return trimmed;
+    }
 
     internal static PronunciationAssessmentEvidenceDto? BuildPronunciationAssessmentDto(PronunciationAssessment? entity)
     {

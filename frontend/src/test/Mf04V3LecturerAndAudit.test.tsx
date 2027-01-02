@@ -56,6 +56,7 @@ vi.mock('@/services/officialExam.service', () => ({
     getAuditEvidence: vi.fn(),
     overrideScore: vi.fn(),
     lockTicket: vi.fn(),
+    confirmTicketAudit: vi.fn(),
     exportShiftExcel: vi.fn(),
     exportShiftPdf: vi.fn(),
   },
@@ -1118,7 +1119,7 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
     expect(screen.getAllByText('Đã soạn 3/4 bộ').length).toBeGreaterThan(0)
     expect(screen.queryByRole('button', { name: 'Lọc theo môn học' })).not.toBeInTheDocument()
     fireEvent.click(within(screen.getByRole('tablist', { name: 'Trạng thái yêu cầu soạn đề' }))
-      .getByRole('tab', { name: /Còn thiếu/ }))
+      .getByRole('tab', { name: /Đang chuẩn bị/ }))
     expect(screen.queryByRole('checkbox', { name: 'Chọn bộ đề ASSIGN-3' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('checkbox', { name: 'Chọn bộ đề ASSIGN-2' }))
     fireEvent.click(screen.getByRole('button', { name: 'Gửi duyệt (1)' }))
@@ -1148,7 +1149,7 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
     fireEvent.click(await screen.findByRole('option', { name: 'Tất cả môn' }))
     expect(screen.getByRole('checkbox', { name: 'Chọn bộ đề PRO-ME-01' })).toBeInTheDocument()
     const paperStatusTabs = screen.getByRole('tablist', { name: 'Trạng thái bộ đề chủ động' })
-    expect(within(paperStatusTabs).queryByRole('tab', { name: /Tất cả/ })).not.toBeInTheDocument()
+    expect(within(paperStatusTabs).getAllByRole('tab').at(-1)).toHaveTextContent('Tất cả')
     fireEvent.click(within(paperStatusTabs).getByRole('tab', { name: /Cần chỉnh sửa/ }))
     const incompletePaper = screen.getByRole('group', { name: 'Bộ đề PRO-ME-02' })
     expect(within(incompletePaper).queryByRole('checkbox')).not.toBeInTheDocument()
@@ -1313,7 +1314,7 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
     expect(within(slotTablist).getByText(/Phần 2: Thiết kế hệ thống/)).toBeInTheDocument()
   })
 
-  it('6. Wave 1B: AuditEvidencePage distinguishes Kiosk auto-locked ticket (status=LOCKED & isLocked=false), blocks premature lock, and requires ConfirmDialog before One-Way Lock', async () => {
+  it.each([false, true])('6. Wave 1B: AuditEvidencePage (pending word: %s) distinguishes Kiosk auto-locked ticket (status=LOCKED & isLocked=false), blocks premature lock, and requires ConfirmDialog before One-Way Lock', async (pendingWord) => {
     const kioskLockedTicket: AuditEvidenceItem = {
       ticketId: 'ticket-kiosk-locked',
       studentCode: 'SE180701',
@@ -1349,14 +1350,21 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
       cotTrace: 'Phân tích AI',
     }
 
+    if (pendingWord) {
+      readyTicket.mainSubmissions = [{
+        ...readyTicket, submissionId: 'word-to-check', examQuestionId: 'q1',
+        questionItemId: 'item1', questionItemPrompt: 'customs', orderIndex: 1,
+        archetypeCode: 'ORAL_CLOZE_READ_ALOUD', requiresPronunciationReview: true,
+      }] as AuditEvidenceItem['mainSubmissions']
+    }
     vi.mocked(officialExamService.getAuditEvidence).mockResolvedValue([
       kioskLockedTicket,
       readyTicket,
     ])
-    vi.mocked(officialExamService.lockTicket).mockResolvedValue({
+    vi.mocked(officialExamService.confirmTicketAudit).mockResolvedValue({
       ticketId: 'ticket-ready-lock',
-      status: 'LOCKED',
-      isLocked: true,
+      ticketStatus: 'AUDITED',
+      isLocked: false,
     } as never)
 
     render(
@@ -1367,29 +1375,110 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
       </MemoryRouter>,
     )
 
-    // Vé Kiosk tự khóa hiển thị nhãn riêng và KHÓA nút Khóa điểm vé thi
+    // Vé Kiosk tự khóa hiển thị nhãn riêng và khóa nút lưu xác nhận hậu kiểm
     expect((await screen.findAllByText('Kiosk tự khóa (chờ xử lý)')).length).toBeGreaterThanOrEqual(
       1,
     )
-    const lockBtn = screen.getByRole('button', { name: /^Xác nhận$/i })
+    const lockBtn = screen.getByRole('button', { name: 'Lưu xác nhận hậu kiểm' })
     expect(lockBtn).toBeDisabled()
 
-    // Chọn vé AUDITED đủ điều kiện -> bấm Khóa điểm phải hiện ConfirmDialog trước khi gọi lockTicket
+    // Chọn vé AUDITED đủ điều kiện -> xác nhận hậu kiểm nhưng vẫn để điểm mở tới khi khóa sổ toàn ca
     fireEvent.click(screen.getByRole('button', { name: /SE180702/ }))
-    const enabledLockBtn = screen.getByRole('button', { name: /^Xác nhận$/i })
+    const enabledLockBtn = screen.getByRole('button', { name: 'Lưu xác nhận hậu kiểm' })
     expect(enabledLockBtn).toBeEnabled()
     fireEvent.click(enabledLockBtn)
 
     expect(officialExamService.lockTicket).not.toHaveBeenCalled()
-    expect(await screen.findByText('Xác nhận hậu kiểm bài thi?')).toBeInTheDocument()
-    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Xác nhận' }))
+    if (pendingWord) {
+      const dialog = within(await screen.findByRole('alertdialog'))
+      expect(dialog.getByRole('heading').textContent).toMatch(/cần xác nhận/)
+      fireEvent.click(dialog.getByRole('button', { name: 'Kiểm tra lại' }))
+      expect(officialExamService.lockTicket).not.toHaveBeenCalled()
+      fireEvent.click(enabledLockBtn)
+      const confirmation = within(await screen.findByRole('alertdialog'))
+      fireEvent.click(confirmation.getByRole('button', { name: 'Lưu xác nhận hậu kiểm' }))
+      await waitFor(() => expect(officialExamService.confirmTicketAudit).toHaveBeenCalledWith(
+        'ticket-ready-lock',
+        { acceptedPronunciationIds: ['word-to-check'] },
+      ))
+      return
+    }
+    expect(await screen.findByText('Lưu xác nhận hậu kiểm?')).toBeInTheDocument()
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Lưu xác nhận hậu kiểm' }))
 
     await waitFor(() =>
-      expect(officialExamService.lockTicket).toHaveBeenCalledWith('ticket-ready-lock'),
+      expect(officialExamService.confirmTicketAudit).toHaveBeenCalledWith('ticket-ready-lock', {}),
     )
+    expect(officialExamService.lockTicket).not.toHaveBeenCalled()
   })
 
-  it('7. Wave 2C: ExamAuthoringPage lists TBM bank authoring assignments (sessionId=null), opens authoring dialog bound to assignmentId, and enables Chỉnh sửa for REJECTED proactive papers', async () => {
+  it.each([
+    [0, 0, 2, 1, 'Chờ gửi duyệt'],
+    [1, 0, 1, 1, 'Chờ gửi duyệt'],
+    [1, 0, 0, 1, 'Còn thiếu'],
+    [1, 1, 0, 1, 'Chờ duyệt'],
+    [2, 0, 0, -1, 'Hoàn thành'],
+    [0, 0, 2, -1, 'Quá hạn'],
+  ] as const)('syncs request status for approved=%i pending=%i drafts=%i days=%i (%s)', async (approved, pending, draft, days, label) => {
+    const bp = buildOfficialBlueprintV3()
+    vi.mocked(examPreparationService.list).mockResolvedValue([])
+    vi.mocked(classService.listSemesters).mockResolvedValue([
+      {
+        id: 'sem-1',
+        code: 'FA26',
+        name: 'Fall 2026',
+        startDate: '2026-09-01',
+        endDate: '2026-12-31',
+        isActive: true,
+      },
+    ])
+    vi.mocked(courseService.getLecturerCourses).mockResolvedValue([
+      { id: 'course-1', code: 'SWP391', name: 'Software Development Project' },
+    ])
+    vi.mocked(examSetBankService.listAuthoringAssignments).mockResolvedValue([
+      {
+        id: 'bank-assign-1',
+        courseId: 'course-1',
+        sessionId: null,
+        sessionTitle: null,
+        isBankAssignment: true,
+        structureId: bp.id,
+        structureName: 'Khung đề thi thật v3',
+        structureVersion: 3,
+        lecturerId: 'lec-me',
+        lecturerName: 'Giảng viên Kiểm thử',
+        assignedBy: 'tbm-1',
+        setCount: 2,
+        deadline: new Date(Date.now() + days * 86400000).toISOString(),
+        notes: 'Nạp trước vào kho môn cho học kỳ FA26',
+        assignedAt: '2026-12-01T00:00:00Z',
+        draft,
+        pending,
+        needsRevision: 0,
+        rejected: 0,
+        approved,
+      },
+    ])
+    vi.mocked(officialBlueprintService.getActive).mockResolvedValue({ hasBlueprint: true, blueprint: bp })
+    vi.mocked(examSetBankService.list).mockResolvedValue({
+      items: [0, 1].map(index => buildBankItem({
+        id: 'paper-' + index, assignmentId: 'bank-assign-1', structureId: bp.id,
+        expectedQuestionCount: 2, questionCount: index < draft ? 2 : 1,
+      })),
+      totalCount: 2, pageNumber: 1, pageSize: 100, totalPages: 1,
+    })
+    render(<MemoryRouter><ExamAuthoringPage /></MemoryRouter>)
+    const requests = await screen.findByRole('region', { name: 'Yêu cầu soạn đề' })
+    await waitFor(() => expect(within(requests).getAllByText(label).length).toBeGreaterThan(0))
+    const group = label === 'Quá hạn' ? 'Đã đóng'
+      : label === 'Chờ gửi duyệt' || label === 'Còn thiếu' ? 'Đang chuẩn bị' : label
+    expect(await screen.findByRole('tab', { name: new RegExp(group), selected: true })).toBeVisible()
+    expect(await screen.findByRole('button', { name: new RegExp(label + '.*Đã (soạn|nộp)') })).toBeVisible()
+  })
+
+  it('7. Wave 2C: ExamAuthoringPage lists TBM bank authoring assignments (sessionId=null), opens authoring dialog bound to assignmentId, and only enables withdrawal for REJECTED proactive papers', async ({ onTestFinished }) => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-15T00:00:00Z'))
+    onTestFinished(() => { clock.mockRestore() })
     const bp = buildOfficialBlueprintV3()
     vi.mocked(examPreparationService.list).mockResolvedValue([])
     vi.mocked(classService.listSemesters).mockResolvedValue([
@@ -1419,7 +1508,7 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
         lecturerName: 'Giảng viên Kiểm thử',
         assignedBy: 'tbm-1',
         setCount: 4,
-        deadline: '2026-12-30T00:00:00Z',
+        deadline: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString(),
         notes: 'Nạp trước vào kho môn cho học kỳ FA26',
         assignedAt: '2026-12-01T00:00:00Z',
         draft: 1,
@@ -1477,7 +1566,7 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
     const requestToggle = await screen.findByRole('button', { name: 'Xem tất cả yêu cầu' })
     expect(requestToggle).toHaveAttribute('aria-expanded', 'false')
     fireEvent.click(requestToggle)
-    expect(await screen.findByRole('progressbar', { name: 'Tiến độ soạn bộ đề' })).toHaveAttribute('aria-valuenow', '0')
+    expect(await screen.findByRole('progressbar', { name: 'Tiến độ soạn bộ đề' })).toHaveAttribute('aria-valuenow', '3')
     fireEvent.click(screen.getByRole('button', { name: 'Xem khung đề' }))
     const blueprintDialog = await screen.findByRole('dialog', { name: 'Xem khung đề' })
     expect(await within(blueprintDialog).findByRole('heading', { name: bp.name })).toBeInTheDocument()
@@ -1500,8 +1589,8 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
     expect(within(createDialog).getByRole('button', { name: 'Chọn khung đề' })).toBeDisabled()
     expect(within(createDialog).getByRole('button', { name: 'Tiếp tục' })).toBeDisabled()
     fireEvent.click(within(createDialog).getByRole('button', { name: /yêu cầu soạn đề/i }))
-    fireEvent.click(await screen.findByRole('option', { name: /Cần soạn thêm 4 bộ/ }))
-    expect(within(createDialog).getByText('Cần soạn thêm 4 bộ')).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('option', { name: /Cần soạn thêm 1 bộ/ }))
+    expect(within(createDialog).getByText('Cần soạn thêm 1 bộ')).toBeInTheDocument()
     expect(within(createDialog).queryByRole('button', { name: 'Chọn môn học' })).not.toBeInTheDocument()
     fireEvent.click(within(createDialog).getByRole('button', { name: 'Tiếp tục' }))
     expect(await screen.findByLabelText('Mã bộ đề nội bộ')).toHaveTextContent(
@@ -1525,7 +1614,8 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
     fireEvent.click(await screen.findByRole('tab', { name: /Đề chủ động/ }))
     fireEvent.click(screen.getByRole('tab', { name: /Từ chối/ }))
     expect(await screen.findByText('PRO-REJ-01')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Chỉnh sửa' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Chỉnh sửa' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Thu hồi' })).toBeEnabled()
     expect(screen.queryByRole('button', { name: 'Gửi duyệt' })).toBeNull()
   })
 

@@ -46,7 +46,7 @@ public sealed class RegradeAppealCommandHandler(
     {
         var lecturer = await _context.Users.AsNoTracking()
             .FirstOrDefaultAsync(u => u.Id == request.LecturerId, cancellationToken);
-        if (lecturer is null || !lecturer.IsActive || lecturer.Role != UserRole.Lecturer)
+        if (lecturer is null || !lecturer.IsActive || lecturer.Role is not (UserRole.Lecturer or UserRole.DepartmentHead))
         {
             return Result<AppealResponseDto>.Failure("FORBIDDEN: Chỉ giảng viên đang hoạt động mới được gửi kết quả chấm lại.");
         }
@@ -97,18 +97,40 @@ public sealed class RegradeAppealCommandHandler(
         // Luồng 3 bước chốt điểm trực tiếp bởi Giảng viên độc lập:
         // ASSIGNED_TO_LECTURER -> APPROVED, cập nhật điểm bài nộp + LecturerAudit + CertificateHash
         // dưới kiểm soát chặt của OneWayLockInterceptor.
+        var scoped = appeal.SubmissionId.HasValue || appeal.TargetQuestionId.HasValue;
+        var hasAssignedPaperQuestions = !scoped
+            && appeal.Ticket?.SessionSetId != null
+            && await _context.StudentExamTickets
+                .AsNoTracking()
+                .Where(t => t.Id == appeal.TicketId && t.SessionSetId.HasValue)
+                .SelectMany(t => t.SessionSet!.ExamSet.ExamSetQuestions)
+                .AnyAsync(cancellationToken);
+
+        if (scoped)
+        {
+            if (request.AnswerScores != null)
+            {
+                return Result<AppealResponseDto>.Failure("VALIDATION: Hãy nhập điểm từng câu hoặc ý đúng phạm vi phúc khảo.");
+            }
+        }
+        else if (hasAssignedPaperQuestions)
+        {
+            if (request.AnswerScores == null || request.NewScore != 0m)
+            {
+                return Result<AppealResponseDto>.Failure("VALIDATION: Hãy nhập điểm từng câu hoặc ý đúng phạm vi phúc khảo.");
+            }
+        }
+        else if (request.AnswerScores != null)
+        {
+            return Result<AppealResponseDto>.Failure("CONFLICT: Chưa có đề thi để xác định từng câu hoặc ý.");
+        }
+
         var previousStatus = appeal.Status;
         var normalizedScore = Math.Round(request.NewScore, 2, MidpointRounding.AwayFromZero);
         var normalizedNotes = request.ReviewNotes.Trim();
         var nowUtc = DateTime.UtcNow;
 
-        appeal.ProposedScore = normalizedScore;
-        appeal.ReviewNotes = normalizedNotes;
-        appeal.Decision = AppealStatus.Approved;
-        appeal.ReviewedBy = lecturer.Id;
-        appeal.Status = AppealStatus.Approved;
-        appeal.ResolvedAt = nowUtc;
-        appeal.UpdatedAt = nowUtc;
+        if (scoped || request.AnswerScores == null) appeal.ProposedScore = normalizedScore;
 
         var applied = await AppealGradeApplicationHelper.ApplyApprovedAppealGradeAndRehashAsync(
             _context,
@@ -117,14 +139,22 @@ public sealed class RegradeAppealCommandHandler(
             lecturer.Id,
             normalizedNotes,
             _pdfSigner,
-            cancellationToken);
+            cancellationToken, request.AnswerScores);
         if (!applied.IsSuccess)
         {
             return Result<AppealResponseDto>.Failure(applied.Error);
         }
 
+        appeal.ReviewNotes = normalizedNotes;
+        appeal.Decision = AppealStatus.Approved;
+        appeal.ReviewedBy = lecturer.Id;
+        appeal.Status = AppealStatus.Approved;
+        appeal.ResolvedAt = nowUtc;
+        appeal.UpdatedAt = nowUtc;
+
         AppealWorkflowEffects.AddTransitionAudit(_context, lecturer.Id, appeal, previousStatus, appeal.Status, normalizedNotes);
 
+        normalizedScore = appeal.ProposedScore!.Value;
         var isScoreUnchanged = appeal.OriginalScore.HasValue
             && Math.Abs(normalizedScore - appeal.OriginalScore.Value) < 0.005m;
         var studentNotificationMessage = isScoreUnchanged

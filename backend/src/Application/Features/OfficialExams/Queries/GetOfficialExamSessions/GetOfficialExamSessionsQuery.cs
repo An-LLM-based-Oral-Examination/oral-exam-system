@@ -15,4 +15,5 @@ public sealed record GetOfficialExamSessionsQuery(
     Guid? SemesterId = null,
     string? ExamAttemptType = null,
     Guid ActorUserId = default,
-    string? ActorRole = null) : IRequest<Result<List<OfficialExamSessionResponse>>>;
+    string? ActorRole = null,
+    Guid? AcademicProgramId = null) : IRequest<Result<List<OfficialExamSessionResponse>>>;

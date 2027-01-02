@@ -193,6 +193,36 @@ describe('RoomStudentsModal', () => {
     expect(onChanged).toHaveBeenCalledTimes(1)
   })
 
+  it('locks every ticket action once the source room is opened, matching the server rule', async () => {
+    const openedSource = { ...shiftRoom1, isExamPublished: true }
+    vi.mocked(officialExamService.updateTicket).mockResolvedValue({
+      id: 'ticket-1',
+      shiftId: 'shift-2',
+      studentId: 'student-1',
+      studentCode: 'SE181313',
+      seatNumber: 3,
+      ipAddress: null,
+      status: 'SCHEDULED',
+      checkedInAt: '2099-11-20T07:00:00Z',
+      examSetId: null,
+    })
+
+    render(
+      <RoomStudentsModal
+        open
+        sessionId="session-1"
+        shift={openedSource}
+        shifts={[openedSource, shiftRoom2]}
+        onClose={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    )
+
+    expect(await screen.findByText('SE181313')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Chuyển ca|Sửa|Gỡ/i })).not.toBeInTheDocument()
+    expect(officialExamService.updateTicket).not.toHaveBeenCalled()
+  })
+
   it('transfers student to another room with auto seat and warns when exam set is cleared', async () => {
     const infoSpy = vi.spyOn(toast, 'info')
     const onChanged = vi.fn()
@@ -233,13 +263,18 @@ describe('RoomStudentsModal', () => {
     expect(screen.getByText('PRN231-FA26-01')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Sửa/i }))
 
-    const select = screen.getByLabelText(/Chuyển phòng/i)
+    const select = screen.getByRole('button', { name: /Chuyển phòng cho sinh viên SE181313/i })
     // Only scheduled & unpublished same-session shifts appear; full room is disabled
-    const options = Array.from(select.querySelectorAll('option'))
-    expect(options.map((opt) => opt.value)).toEqual(['shift-1', 'shift-2', 'shift-full'])
-    expect(options.find((opt) => opt.value === 'shift-full')?.disabled).toBe(true)
+    fireEvent.click(select)
+    const options = screen.getAllByRole('option')
+    expect(options.map((option) => option.textContent?.trim())).toEqual([
+      expect.stringContaining('Lab 301 · Ca 1'),
+      expect.stringContaining('Lab 302 · Ca 1'),
+      expect.stringContaining('Lab Full · Ca 1'),
+    ])
+    expect(screen.getByRole('option', { name: /Lab Full · Ca 1/ })).toBeDisabled()
 
-    fireEvent.change(select, { target: { value: 'shift-2' } })
+    fireEvent.click(screen.getByRole('option', { name: /Lab 302 · Ca 1/ }))
     fireEvent.click(screen.getByRole('button', { name: /Lưu thay đổi/i }))
 
     await waitFor(() => {
@@ -291,7 +326,8 @@ describe('RoomStudentsModal', () => {
     expect(screen.getByRole('button', { name: /Lưu thay đổi/i })).toBeInTheDocument()
 
     // Select shift-2, then shift-2 becomes published via props update -> must reject instead of falling back to shift-1
-    fireEvent.change(screen.getByLabelText(/Chuyển phòng/i), { target: { value: 'shift-2' } })
+    fireEvent.click(screen.getByRole('button', { name: /Chuyển phòng cho sinh viên SE181313/i }))
+    fireEvent.click(await screen.findByRole('option', { name: /Lab 302 · Ca 1/ }))
     rerender(
       <RoomStudentsModal
         open
@@ -344,7 +380,7 @@ describe('RoomStudentsModal', () => {
     expect(await screen.findByRole('alert')).toBeInTheDocument()
   })
 
-  it('hides edit and remove buttons when shift is published, in_progress, or ticket is in-progress/device-bound, without locking scheduled shifts by client clock', async () => {
+  it('hides edit and remove buttons when shift is published, in_progress, or ticket is in-progress/device-bound, or the room has reached its start time', async () => {
     // 1. Published shift
     const { rerender } = render(
       <RoomStudentsModal
@@ -375,7 +411,7 @@ describe('RoomStudentsModal', () => {
     expect(screen.queryByRole('button', { name: /^Sửa$/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Gỡ$/i })).not.toBeInTheDocument()
 
-    // 3. Scheduled & unpublished shift with past client startTime -> STILL editable (server status governs)
+    // 3. Phòng chưa mở đề nhưng đã tới giờ bắt đầu -> khóa danh sách (KT-03)
     rerender(
       <RoomStudentsModal
         open
@@ -387,8 +423,8 @@ describe('RoomStudentsModal', () => {
       />,
     )
     expect(await screen.findByText('SE181313')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^Sửa$/i })).toBeEnabled()
-    expect(screen.getByRole('button', { name: /^Gỡ$/i })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: /^Sửa$/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Gỡ$/i })).not.toBeInTheDocument()
 
     // 4. Scheduled shift, but tickets are IN_PROGRESS or device-bound
     mockAttendance([

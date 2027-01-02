@@ -329,8 +329,8 @@ public sealed class Wave1Mf04ProductionReadinessTests
     // -------------------------------------------------------------------------
     // [P0-1] Suspend × Recovery Deadlock
     // -------------------------------------------------------------------------
-    [Fact(DisplayName = "P0-1: Đình chỉ vé tự động đóng mọi ExamRecoveryIncident mở + ghi AuditLog và BlocksClose chỉ chặn vé InProgress")]
-    public async Task P0_1_SuspendExamTicket_ClosesOpenRecoveryIncidents_AndUnblocksShiftClose()
+    [Fact(DisplayName = "EO-02: Đình chỉ đóng yêu cầu thi tiếp, giữ sự cố đồng bộ độc lập và không chặn đóng ca")]
+    public async Task P0_1_SuspendExamTicket_ClosesResumeOnly_AndUnblocksShiftClose()
     {
         await using var db = CreateDb();
         var now = DateTime.UtcNow;
@@ -361,16 +361,20 @@ public sealed class Wave1Mf04ProductionReadinessTests
             .Where(i => i.TicketId == s.Ticket.Id)
             .ToListAsync();
         reloadedIncidents.Should().HaveCount(2);
-        reloadedIncidents.Should().OnlyContain(i =>
+        reloadedIncidents.Single(i => i.Id == incLate.Id).Status.Should().Be("LATE_ALLOWED");
+        reloadedIncidents.Should().ContainSingle(i =>
+            i.Id == incOpen.Id &&
             i.Status == "RESOLVED"
             && i.ResolvedBy == s.Officer.Id
             && i.ResolvedAt.HasValue
             && i.Reason == "Tự động đóng do đình chỉ vé thi");
+        s.Ticket.ResumeState.Should().Be("ACTIVE");
+        reloadedIncidents.Single(i => i.Id == incOpen.Id).DetectedAt.Should().Be(now.AddMinutes(-5));
 
         var incidentAudits = await db.AuditLogs.AsNoTracking()
             .Where(a => a.EntityName == "exam_recovery_incidents" && a.Action == "RESOLVE")
             .ToListAsync();
-        incidentAudits.Should().HaveCount(2);
+        incidentAudits.Should().ContainSingle(a => a.EntityId == incOpen.Id);
 
         // Sau khi đình chỉ -> BlocksClose = false
         (await RecoveryGate.BlocksClose(db, s.Shift.Id, default, now)).Should().BeFalse();
@@ -510,7 +514,7 @@ public sealed class Wave1Mf04ProductionReadinessTests
             default);
         earlyAllowedRes.IsSuccess.Should().BeTrue(earlyAllowedRes.Error);
 
-        // 4. Outside 15-minute early pre-shift window (16m before StartTime) -> rejected with SHIFT_NOT_OPEN
+        // 4. Outside 15-minute early pre-shift window (16m before StartTime) -> rejected with ATTENDANCE_WINDOW_NOT_OPEN
         s.Shift.StartTime = now.AddMinutes(16);
         await db.SaveChangesAsync();
         using var earlyStream = new MemoryStream(ValidJpegBytes);
@@ -518,7 +522,7 @@ public sealed class Wave1Mf04ProductionReadinessTests
             new UploadTicketCheckInPhotoCommand(s.Student.Id, s.Ticket.Id, earlyStream, ValidJpegBytes.Length, "BYOD-PRECHECK-UNPUB-01"),
             default);
         earlyRes.IsSuccess.Should().BeFalse();
-        earlyRes.Error.Should().Contain("SHIFT_NOT_OPEN");
+        earlyRes.Error.Should().Contain("ATTENDANCE_WINDOW_NOT_OPEN");
     }
 
     // -------------------------------------------------------------------------
@@ -658,10 +662,46 @@ public sealed class Wave1Mf04ProductionReadinessTests
     }
 
     // -------------------------------------------------------------------------
-    // [P0-8 BE] Preserve Unresolved DISCIPLINE Requests After Shift completed
+    [Fact]
+    public async Task RoomSummary_MatchesForwardedAndUnforwardedQueueTimes()
+    {
+        await using var db = CreateDb();
+        var now = DateTime.UtcNow;
+        var s = await SeedRichScenarioAsync(db, now.AddMinutes(-30), now.AddMinutes(10));
+        var id = Guid.NewGuid();
+        db.ExamRecoveryIncidents.AddRange(
+            new ExamRecoveryIncident {
+                Id = id, TicketId = s.Ticket.Id, Kind = "SESSION_INTERRUPTED", Status = "FORWARDED",
+                DetectedAt = now.AddMinutes(-5), ReportedAt = now.AddMinutes(-4)
+            },
+            new ExamRecoveryIncident {
+                Id = Guid.NewGuid(), TicketId = s.Ticket.Id, Kind = "STORAGE_ERROR", Status = "OPEN",
+                DetectedAt = now.AddMinutes(-2), ReportedAt = now.AddMinutes(-2)
+            });
+        db.AuditLogs.Add(new AuditLog {
+            Id = Guid.NewGuid(), EntityName = "exam_recovery_incidents", EntityId = id,
+            Action = "FORWARD", UserId = s.Proctor.Id, CreatedAt = now.AddMinutes(-1)
+        });
+        await db.SaveChangesAsync();
+        var handler = new RecoveryHandler(db);
+        var result = await handler.Handle(new IncidentInbox(s.Officer.Id, Summary: true), default);
+        var items = JsonSerializer.SerializeToElement(result.Value).EnumerateArray().ToArray();
+        items.Should().HaveCount(2);
+        foreach (var item in items)
+        {
+            item.GetProperty("ShiftId").GetGuid().Should().Be(s.Shift.Id);
+            var queued = item.GetProperty("Id").GetGuid() == id ? now.AddMinutes(-1) : now.AddMinutes(-2);
+            item.GetProperty("queuedAt").GetDateTime().Should().Be(queued);
+        }
+    }
+
+    // EO-02: preserve evidence, expire the right to suspend.
     // -------------------------------------------------------------------------
-    [Fact(DisplayName = "P0-8: Yêu cầu kỷ luật DISCIPLINE chưa xử lý vẫn hiển thị ở Inbox/Summary/History khi ca đã completed và cho phép Khảo thí chốt trước công bố điểm")]
-    public async Task P0_8_UnresolvedDiscipline_PersistsAfterShiftCompleted_AndCanBeDecided()
+    [Theory]
+    [InlineData("submitted")]
+    [InlineData("completed")]
+    [InlineData("end-time")]
+    public async Task P0_8_UnresolvedDiscipline_ExpiresWithoutOverwritingEvidence(string cutoff)
     {
         await using var db = CreateDb();
         var now = DateTime.UtcNow;
@@ -677,35 +717,54 @@ public sealed class Wave1Mf04ProductionReadinessTests
         recRes.IsSuccess.Should().BeTrue(recRes.Error);
         var logId = (await DisciplineReview.Pending(db).SingleAsync()).Id;
 
-        // Shift transitions to completed, ticket becomes Submitted (grades NOT published yet)
-        s.Shift.Status = ExamShiftWindow.Completed;
-        s.Ticket.Status = ExamTicketStatus.Submitted;
-        s.Ticket.SubmittedAt = now;
+        var live = new RecoveryHandler(db);
+        var liveInbox = await live.Handle(new IncidentInbox(s.Officer.Id), default);
+        var liveRow = JsonSerializer.SerializeToElement(liveInbox.Value)[0];
+        liveRow.GetProperty("canSuspend").GetBoolean().Should().BeTrue();
+        liveRow.GetProperty("pendingDisciplineId").GetGuid().Should().Be(logId);
+        var summary = await live.Handle(new IncidentInbox(s.Officer.Id, Summary: true), default);
+        var proposal = JsonSerializer.SerializeToElement(summary.Value)[0];
+        proposal.GetProperty("ShiftId").GetGuid().Should().Be(s.Shift.Id);
+        proposal.GetProperty("queuedAt").GetDateTime().Should().Be(liveRow.GetProperty("queuedAt").GetDateTime());
+        if (cutoff == "completed") s.Shift.Status = ExamShiftWindow.Completed;
+        if (cutoff == "submitted")
+        {
+            s.Ticket.Status = ExamTicketStatus.Submitted;
+            s.Ticket.SubmittedAt = now;
+        }
         await db.SaveChangesAsync();
 
-        var inboxHandler = new RecoveryHandler(db);
+        var clock = new FixedTimeProvider(cutoff == "end-time" ? s.Shift.EndTime : now);
+        var inboxHandler = new RecoveryHandler(db, clock);
         var summaryRes = await inboxHandler.Handle(new IncidentInbox(s.Officer.Id, Summary: true), default);
         summaryRes.IsSuccess.Should().BeTrue(summaryRes.Error);
-        JsonSerializer.Serialize(summaryRes.Value).Should().Contain(logId.ToString());
-
-        var inboxRes = await inboxHandler.Handle(new IncidentInbox(s.Officer.Id, History: false), default);
-        inboxRes.IsSuccess.Should().BeTrue(inboxRes.Error);
-        JsonSerializer.Serialize(inboxRes.Value).Should().Contain(logId.ToString());
+        JsonSerializer.Serialize(summaryRes.Value).Should().NotContain(logId.ToString());
 
         var historyRes = await inboxHandler.Handle(new IncidentInbox(s.Officer.Id, History: true), default);
         historyRes.IsSuccess.Should().BeTrue(historyRes.Error);
-        JsonSerializer.Serialize(historyRes.Value).Should().Contain(logId.ToString());
+        var row = JsonSerializer.SerializeToElement(historyRes.Value)[0];
+        row.GetProperty("Id").GetGuid().Should().Be(logId);
+        row.GetProperty("Status").GetString().Should().Be("EXPIRED");
+        row.GetProperty("canSuspend").GetBoolean().Should().BeFalse();
+        row.GetProperty("pendingDisciplineId").ValueKind.Should().Be(JsonValueKind.Null);
 
-        // EO suspends via ReviewViolationCommand while shift is completed (before grade publish)
-        var suspendHandler = new SuspendExamTicketCommandHandler(db);
+        var suspendHandler = new SuspendExamTicketCommandHandler(db, clock);
         var sender = new Mock<ISender>();
         sender.Setup(m => m.Send(It.IsAny<SuspendExamTicketCommand>(), It.IsAny<CancellationToken>()))
             .Returns((SuspendExamTicketCommand cmd, CancellationToken ct) => suspendHandler.Handle(cmd, ct));
-        var decisionRes = await new ReviewViolationCommandHandler(db, sender.Object).Handle(
-            new ReviewViolationCommand(s.Officer.Id, logId, Suspend: true, "Xác minh biên bản vi phạm quy chế phòng thi"),
-            default);
-        decisionRes.IsSuccess.Should().BeTrue(decisionRes.Error);
-        (await db.StudentExamTickets.AsNoTracking().SingleAsync(t => t.Id == s.Ticket.Id)).Status.Should().Be(ExamTicketStatus.Audited);
+        var reviewer = new ReviewViolationCommandHandler(db, sender.Object, clock);
+        var decision = new ReviewViolationCommand(s.Officer.Id, logId, true, "Xác minh biên bản vi phạm quy chế phòng thi");
+        (await reviewer.Handle(decision, default)).IsSuccess.Should().BeFalse();
+        (await reviewer.Handle(decision with { Suspend = false }, default)).IsSuccess.Should().BeFalse();
+        (await suspendHandler.Handle(new(s.Officer.Id, s.Ticket.Id, decision.Reason), default)).IsSuccess.Should().BeFalse();
+        var lateProposal = await new RecordProctorViolationCommandHandler(db, clock: clock).Handle(
+            new(s.Proctor.Id, s.Shift.Id, s.Ticket.Id, null, AntiCheatEventType.ProctorReportedViolation,
+                AntiCheatSeverity.Critical, "Đề nghị sau hạn", "late", RequestSuspension: true), default);
+        lateProposal.IsSuccess.Should().BeFalse();
+        (await db.LecturerAudits.CountAsync()).Should().Be(0);
+        (await db.ExamAntiCheatLogs.CountAsync()).Should().Be(1);
+        (await db.StudentExamTickets.AsNoTracking().SingleAsync(t => t.Id == s.Ticket.Id)).Status
+            .Should().Be(cutoff == "submitted" ? ExamTicketStatus.Submitted : ExamTicketStatus.InProgress);
     }
 
     // -------------------------------------------------------------------------
@@ -960,8 +1019,19 @@ public sealed class Wave1Mf04ProductionReadinessTests
         unpubRes.IsSuccess.Should().BeFalse();
         unpubRes.Error.Should().Be(OfficialExamErrors.ShiftNotOpen);
 
-        // 4. IN_PROGRESS ticket + published in_progress shift within window -> SUCCEEDS
+        // 4. IN_PROGRESS ticket at Lobby (ExamStartedAt == null) -> returns empty MediaPreCache (no pre-start leak)
         s.Shift.IsExamPublished = true;
+        await db.SaveChangesAsync();
+        var preStartLobbyRes = await handler.Handle(
+            new RefreshTicketMediaUrlsCommand(s.Student.Id, s.Ticket.Id, s.DeviceId, s.SessionToken),
+            default);
+        preStartLobbyRes.IsSuccess.Should().BeTrue(preStartLobbyRes.Error);
+        preStartLobbyRes.Value.MediaPreCache.Should().BeEmpty();
+
+        // 5. Once started (ExamStartedAt != null) + published in_progress shift within window -> SUCCEEDS with presigned URLs
+        s.Ticket.ExamStartedAt = now;
+        s.Ticket.ExamDeadlineUtc = now.AddMinutes(30);
+        s.Ticket.ResumeState = "ACTIVE";
         await db.SaveChangesAsync();
         var activeRes = await handler.Handle(
             new RefreshTicketMediaUrlsCommand(s.Student.Id, s.Ticket.Id, s.DeviceId, s.SessionToken),
@@ -1062,16 +1132,17 @@ public sealed class Wave1Mf04ProductionReadinessTests
     // -------------------------------------------------------------------------
     // [P1-13] UnsuspendExamTicket uses ExamShiftWindow.EndFor(ticket)
     // -------------------------------------------------------------------------
-    [Fact(DisplayName = "P1-13: UnsuspendExamTicket(ReopenForExam=true) dùng hạn bù ExamShiftWindow.EndFor(ticket) thay vì Shift.EndTime thô")]
+    [Fact(DisplayName = "P1-13: UnsuspendExamTicket(ReopenForExam=true) cho mở lại trong đệm ca thi và chặn cứng khi đã qua Shift.EndTime cố định")]
     public async Task P1_13_UnsuspendExamTicket_ReopenForExam_RespectsCompensatedEndForTicket()
     {
         await using var db = CreateDb();
         var start = new DateTime(2026, 12, 22, 8, 0, 0, DateTimeKind.Utc);
-        var shiftEnd = start.AddMinutes(30);
-        var compensatedDeadline = shiftEnd.AddMinutes(8);
+        var examBaseEnd = start.AddMinutes(30);
+        var shiftEnd = start.AddMinutes(45); // 30m blueprint + 15m in-shift buffer
+        var frozenDeadline = examBaseEnd.AddMinutes(8); // 08:38 <= Shift.EndTime (08:45)
         var s = await SeedRichScenarioAsync(db, start, shiftEnd, ticketStatus: ExamTicketStatus.Audited, resumeState: "ACTIVE");
         s.Ticket.CompensatedSeconds = 480;
-        s.Ticket.ExamDeadlineUtc = compensatedDeadline;
+        s.Ticket.ExamDeadlineUtc = frozenDeadline;
         s.Ticket.SubmittedAt = start.AddMinutes(25);
         db.LecturerAudits.Add(new LecturerAudit
         {
@@ -1091,18 +1162,18 @@ public sealed class Wave1Mf04ProductionReadinessTests
             SectionOrderIndex = 1,
             AllocatedSeconds = 1800,
             StartedAt = start,
-            DeadlineUtc = compensatedDeadline,
+            DeadlineUtc = frozenDeadline,
             Status = TicketSectionStatus.Completed,
             CompletedAt = start.AddMinutes(26),
             CompletionReason = SectionCompletionReason.TicketLocked
         });
         await db.SaveChangesAsync();
 
-        // Now is 08:33 — past raw Shift.EndTime (08:30), but BEFORE compensated EndFor(ticket) (08:38)!
-        var nowAfterShiftEnd = shiftEnd.AddMinutes(3);
-        var res = await new UnsuspendExamTicketCommandHandler(db, new FixedTimeProvider(new DateTimeOffset(nowAfterShiftEnd, TimeSpan.Zero)))
+        // Now is 08:33 — past base 30m exam end (08:30), inside frozen deadline (08:38) and fixed Shift.EndTime (08:45)!
+        var nowInsideBuffer = examBaseEnd.AddMinutes(3);
+        var res = await new UnsuspendExamTicketCommandHandler(db, new FixedTimeProvider(new DateTimeOffset(nowInsideBuffer, TimeSpan.Zero)))
             .Handle(new UnsuspendExamTicketCommand(
-                s.Officer.Id, s.Ticket.Id, "Xác minh nhầm đối tượng, mở lại phiên thi trong hạn bù giờ", ReopenForExam: true),
+                s.Officer.Id, s.Ticket.Id, "Xác minh nhầm đối tượng, mở lại phiên thi trong hạn đóng băng của ca", ReopenForExam: true),
                 default);
 
         res.IsSuccess.Should().BeTrue(res.Error);
@@ -1228,15 +1299,15 @@ public sealed class Wave1Mf04ProductionReadinessTests
                 TicketId = s.Ticket.Id, SectionId = s.Section2.Id, SectionOrderIndex = 2,
                 AllocatedSeconds = 600, Status = TicketSectionStatus.NotStarted
             });
-        // At +150s WITHOUT LATE_ALLOWED -> sealed offline replay is blocked
-        var clock = new FixedTimeProvider(new DateTimeOffset(end.AddSeconds(150), TimeSpan.Zero));
-        var blockedWithoutLateRes = await new CompleteTicketSectionCommandHandler(db, clock).Handle(
+        // At +150s past Shift.EndTime, Gói 3 (04-A) hard cutoff rejects even with LATE_ALLOWED;
+        // whereas mid-shift (before Shift.EndTime + 120s), LATE_ALLOWED permits sealed offline section replay.
+        var atShiftGraceCutoff = new FixedTimeProvider(new DateTimeOffset(end.AddSeconds(150), TimeSpan.Zero));
+        var blockedWithoutLateRes = await new CompleteTicketSectionCommandHandler(db, atShiftGraceCutoff).Handle(
             new CompleteTicketSectionCommand(s.Student.Id, s.Ticket.Id, s.Section1.Id, "MANUAL_NEXT", true, s.DeviceId, s.SessionToken, start.AddMinutes(5)),
             default);
         blockedWithoutLateRes.IsSuccess.Should().BeFalse();
         blockedWithoutLateRes.Error.Should().Contain("2 phút ân hạn");
 
-        // Now add SYNC_TIMEOUT LATE_ALLOWED -> sealed offline replay succeeds at +150s!
         db.ExamRecoveryIncidents.Add(new ExamRecoveryIncident
         {
             Id = Guid.NewGuid(), TicketId = s.Ticket.Id, Kind = "SYNC_TIMEOUT",
@@ -1244,7 +1315,14 @@ public sealed class Wave1Mf04ProductionReadinessTests
         });
         await db.SaveChangesAsync();
 
-        var replayRes = await new CompleteTicketSectionCommandHandler(db, clock).Handle(
+        var blockedPastCutoffEvenWithLate = await new CompleteTicketSectionCommandHandler(db, atShiftGraceCutoff).Handle(
+            new CompleteTicketSectionCommand(s.Student.Id, s.Ticket.Id, s.Section1.Id, "MANUAL_NEXT", true, s.DeviceId, s.SessionToken, start.AddMinutes(5)),
+            default);
+        blockedPastCutoffEvenWithLate.IsSuccess.Should().BeFalse();
+        blockedPastCutoffEvenWithLate.Error.Should().Contain("2 phút ân hạn");
+
+        var midShiftClock = new FixedTimeProvider(new DateTimeOffset(start.AddMinutes(15), TimeSpan.Zero));
+        var replayRes = await new CompleteTicketSectionCommandHandler(db, midShiftClock).Handle(
             new CompleteTicketSectionCommand(s.Student.Id, s.Ticket.Id, s.Section1.Id, "MANUAL_NEXT", true, s.DeviceId, s.SessionToken, start.AddMinutes(5)),
             default);
         replayRes.IsSuccess.Should().BeTrue(replayRes.Error);

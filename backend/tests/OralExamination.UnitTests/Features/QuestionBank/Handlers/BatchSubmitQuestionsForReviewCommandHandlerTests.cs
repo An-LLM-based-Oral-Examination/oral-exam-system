@@ -130,6 +130,30 @@ public class BatchSubmitQuestionsForReviewCommandHandlerTests
         };
     }
 
+    [Fact]
+    public async Task IncompleteRoleplay_BlocksWholeSubmissionBeforeCreatingRequest()
+    {
+        using var context = CreateDbContext();
+        var (lecturer, course) = await SeedUserAndCourseAsync(context);
+        var valid = CreateExamQuestion(course.Id, lecturer.Id);
+        var incomplete = CreateExamQuestion(course.Id, lecturer.Id);
+        valid.QuestionType = incomplete.QuestionType = new CourseQuestionType
+        {
+            CourseId = course.Id, Name = "Roleplay", CreatedBy = lecturer.Id, ArchetypeCode = QuestionArchetype.AiRoleplay
+        };
+        valid.AuthoringConfigJson = """{"presentation":{"version":1,"studentRole":"Guest","examinerRole":"Host","cues":["Book a room"]}}""";
+        context.ExamQuestions.AddRange(valid, incomplete);
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        var result = await new BatchSubmitQuestionsForReviewCommandHandler(context).Handle(
+            new(course.Id, lecturer.Id, [valid.Id, incomplete.Id], null), default);
+
+        result.Error.Should().Contain(incomplete.Id.ToString()).And.NotContain(valid.Id.ToString());
+        context.ChangeTracker.HasChanges().Should().BeFalse();
+        (await context.QuestionReviewRequests.AnyAsync()).Should().BeFalse();
+    }
+
     [Fact(DisplayName = "1. Handle cập nhật trạng thái mẻ câu hỏi sang SUBMITTED_FOR_REVIEW thành công")]
     public async Task Handle_Should_Submit_Questions_Successfully_When_Valid()
     {
@@ -139,6 +163,7 @@ public class BatchSubmitQuestionsForReviewCommandHandlerTests
 
         var q1 = CreateExamQuestion(course.Id, lecturer.Id);
         var q2 = CreateExamQuestion(course.Id, lecturer.Id);
+        q1.QuestionType = q2.QuestionType = new CourseQuestionType { CourseId = course.Id, Name = "Oral", CreatedBy = lecturer.Id };
         context.ExamQuestions.AddRange(q1, q2);
         await context.SaveChangesAsync();
 
@@ -246,7 +271,7 @@ public class BatchSubmitQuestionsForReviewCommandHandlerTests
         result.Error.Should().Contain("Một số câu hỏi không tồn tại hoặc không thuộc môn học đã chọn.");
     }
 
-    [Fact(DisplayName = "5. HARD VERIFICATION GATE: Chặn khi có bất kỳ câu hỏi nào có Model Answer < 50 ký tự")]
+    [Fact(DisplayName = "5. HARD VERIFICATION GATE: Chặn khi có bất kỳ câu hỏi nào có Model Answer trống")]
     public async Task Handle_Should_Return_Failure_When_Any_Question_Has_Short_Model_Answer()
     {
         using var context = CreateDbContext();
@@ -254,7 +279,7 @@ public class BatchSubmitQuestionsForReviewCommandHandlerTests
         var handler = new BatchSubmitQuestionsForReviewCommandHandler(context);
 
         var qValid = CreateExamQuestion(course.Id, lecturer.Id);
-        var qShortAnswer = CreateExamQuestion(course.Id, lecturer.Id, sampleAnswer: "Câu trả lời quá ngắn dưới 50 ký tự.");
+        var qShortAnswer = CreateExamQuestion(course.Id, lecturer.Id, sampleAnswer: "   ");
         context.ExamQuestions.AddRange(qValid, qShortAnswer);
         await context.SaveChangesAsync();
 
@@ -268,7 +293,7 @@ public class BatchSubmitQuestionsForReviewCommandHandlerTests
         var result = await handler.Handle(command, CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Contain("Model Answer ngắn hơn 50 ký tự");
+        result.Error.Should().Contain("thiếu câu trả lời mẫu");
     }
 
     [Fact(DisplayName = "6. HARD VERIFICATION GATE: Chặn khi có bất kỳ câu hỏi nào có Barem Rubric lệch 10.00 điểm")]

@@ -40,14 +40,14 @@ public sealed partial class CreateUserCommandValidator : AbstractValidator<Creat
             .WithMessage($"Mật khẩu không được vượt quá {AuthTokenDefaults.PasswordMaximumLength} ký tự.");
 
         RuleFor(x => x.Role)
-            .NotEmpty().WithMessage("Vai trò (Role) không được để trống.")
+            .NotEmpty().WithMessage("Vai trò không được để trống.")
             .Must(role => !string.IsNullOrWhiteSpace(role) && AllowedRoles.Contains(role.Trim().ToLowerInvariant()))
-            .WithMessage($"Vai trò không hợp lệ. Chỉ chấp nhận một trong 6 roles: {string.Join(", ", AllowedRoles)}.");
+            .WithMessage("Vai trò được chọn không hợp lệ.");
 
         RuleFor(x => x.StudentCode)
             .NotEmpty()
             .When(x => !string.IsNullOrWhiteSpace(x.Role) && string.Equals(x.Role.Trim(), UserRole.Student, StringComparison.OrdinalIgnoreCase))
-            .WithMessage("Mã sinh viên (StudentCode) là bắt buộc đối với vai trò student.");
+            .WithMessage("Mã sinh viên là bắt buộc đối với vai trò Sinh viên.");
 
         RuleFor(x => x.StudentCode)
             .Must(code => string.IsNullOrWhiteSpace(code) || code.Trim().Length <= 20)
@@ -66,7 +66,7 @@ public sealed partial class CreateUserCommandValidator : AbstractValidator<Creat
         RuleFor(x => x.Username)
             .Must(username => string.IsNullOrWhiteSpace(username))
             .When(x => !string.IsNullOrWhiteSpace(x.Role) && string.Equals(x.Role.Trim(), UserRole.Student, StringComparison.OrdinalIgnoreCase))
-            .WithMessage("Tài khoản sinh viên tự động sinh tên đăng nhập từ họ tên và MSSV, không được nhập Username thủ công.");
+            .WithMessage("Tài khoản sinh viên tự động tạo tên đăng nhập từ họ tên và MSSV, không cần nhập tên đăng nhập thủ công.");
 
         When(x =>
             !string.IsNullOrWhiteSpace(x.Username) &&

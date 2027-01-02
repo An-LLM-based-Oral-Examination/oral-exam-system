@@ -113,7 +113,6 @@ public sealed class GetStudentDashboardQueryHandler(
                 .AsNoTracking()
                 .Where(ms => ms.StudentId == request.StudentId &&
                              ms.Status == "in_progress" &&
-                             ms.PausedAt == null &&
                              nowUtc > ms.ExpiresAt.AddSeconds(10))
                 .Select(ms => ms.Id)
                 .ToListAsync(cancellationToken);
@@ -133,7 +132,6 @@ public sealed class GetStudentDashboardQueryHandler(
                     var lockNowUtc = DateTime.UtcNow;
                     if (expired is null ||
                         !string.Equals(expired.Status, "in_progress", StringComparison.OrdinalIgnoreCase) ||
-                        expired.PausedAt.HasValue ||
                         lockNowUtc <= expired.ExpiresAt.AddSeconds(10))
                     {
                         return false;
@@ -156,7 +154,7 @@ public sealed class GetStudentDashboardQueryHandler(
                                  (!hasAnsweredFollowUps || string.Equals(a.Status, "graded", StringComparison.OrdinalIgnoreCase))))
                     {
                         int totalMainCount = Math.Max(1, mainAnswers.Count);
-                        decimal sumMainScores = 0.0m;
+                        var scoresByOrder = new List<(int, decimal)>();
                         foreach (var mainAns in answeredMains)
                         {
                             var mainEval = mainAns.AiEvaluations!.OrderByDescending(e => e.EvaluatedAt).FirstOrDefault();
@@ -175,11 +173,11 @@ public sealed class GetStudentDashboardQueryHandler(
                                 mainEval.TotalScore = effectiveQuestionScore;
                             }
 
-                            sumMainScores += effectiveQuestionScore;
+                            scoresByOrder.Add((mainAns.OrderIndex, effectiveQuestionScore));
                         }
 
                         expired.TotalScore = Math.Clamp(
-                            Math.Round(sumMainScores / totalMainCount, 2, MidpointRounding.AwayFromZero),
+                            OralExamination.Application.Features.MockExams.Common.MockExamPoints.Total(expired.ResultSectionsJson, totalMainCount, scoresByOrder),
                             0.0m,
                             10.0m);
                         foreach (var ans in allAnswered)

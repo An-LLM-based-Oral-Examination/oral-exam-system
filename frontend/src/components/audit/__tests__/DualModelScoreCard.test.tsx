@@ -9,6 +9,32 @@ import { normalizeAuditEvidence } from '@/services/officialExam.service'
 import type { DualModelGradingSummary } from '@/types/officialExam.types'
 
 describe('DualModelScoreCard & dual-model helpers', () => {
+  it('renders Gemini verification without assigning it to OpenAI in either drawer', () => {
+    const trace = 'Nhận xét\n[GEMINI_PASS] Model=gemini-first Score=5.50\n[DUAL_PASS] Lượt 1: 5.50, Lượt 2: 6.00, Δ=0.50. Model=gemini-check'
+    expect(stripDualModelHeaderFromCotTrace(trace)).toBe('Nhận xét')
+    const summary = parseDualModelGradingFromCotTrace(trace)!
+    const { rerender } = render(<JudgeScoreSummary summary={summary} maxPoints={3} />)
+    expect(screen.queryByText(/gemini-first|gemini-check/)).toBeNull()
+    expect(screen.getByText('Gemini · Lượt 1')).toBeVisible()
+    expect(screen.getByText('Gemini · Lượt kiểm chứng')).toBeVisible()
+    expect(screen.queryByText(/OpenAI/)).toBeNull()
+    expect(screen.getByText(/Chênh lệch 0.50/)).toBeVisible()
+    rerender(<DualModelScoreCard summary={summary} compact />)
+    expect(screen.getByText(/Lượt kiểm chứng/)).toBeVisible()
+    expect(screen.queryByText(/OpenAI/)).toBeNull()
+  })
+
+  it('supports old scores and a skipped verification without exposing technical markers', () => {
+    const legacy = 'Feedback\r\n[DUAL_PASS] Lượt 1: 5,50, Lượt 2: 5,50, Δ=0,00.'
+    const { rerender } = render(<DualModelScoreCard cotTrace={legacy} />)
+    expect(screen.getAllByText('5.50 / 10')).toHaveLength(2)
+    expect(stripDualModelHeaderFromCotTrace(legacy)).toBe('Feedback')
+    const skipped = 'Feedback\n[DUAL_PASS_SKIPPED] Lỗi'
+    rerender(<DualModelScoreCard cotTrace={skipped} />)
+    expect(screen.getByText(/Không thể kiểm chứng/)).toBeVisible()
+    expect(stripDualModelHeaderFromCotTrace(skipped)).toBe('Feedback')
+  })
+
   afterEach(() => {
     cleanup()
   })
@@ -41,8 +67,13 @@ describe('DualModelScoreCard & dual-model helpers', () => {
     const view = render(<JudgeScoreSummary summary={{ ...summary, judgeAFinalScore: 8, judgeBFinalScore: null }} maxPoints={2.5} />)
     expect(screen.getByText('Gemini · 2.00 / 2.50 đ')).toBeVisible()
     expect(screen.getByText('OpenAI · —')).toBeVisible()
-    expect(screen.getByText('Chi tiết').closest('details')).not.toHaveAttribute('open')
-    fireEvent.click(screen.getByText('Chi tiết'))
+    const toggle = screen.getByRole('button', { name: 'Chi tiết' })
+    fireEvent.click(screen.getByText('Gemini · 2.00 / 2.50 đ'))
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(screen.getByText('OpenAI · —'))
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByText(/Chỉ có điểm của Gemini/)).toBeVisible()
     view.rerender(<JudgeScoreSummary summary={summary} maxPoints={2.5} />)
     expect(screen.getByText('Điểm AI tổng hợp · 1.93 / 2.50 đ')).toBeVisible()

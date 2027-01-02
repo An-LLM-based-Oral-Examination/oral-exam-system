@@ -34,7 +34,7 @@ export function SeatIdentity({
         <Name className="text-base leading-snug font-bold break-words text-[#0F2854]">
           {seat.fullName || seat.studentCode || 'Thí sinh'}
         </Name>
-        {seat.studentCode && seat.studentCode !== seat.fullName ? (
+        {seat.studentCode && seat.fullName && seat.studentCode !== seat.fullName ? (
           <p className="mt-0.5 font-mono text-xs font-semibold break-all text-[#1E3A5F]">
             {seat.studentCode}
           </p>
@@ -64,11 +64,13 @@ export function StudentInspector({
   return (
     <aside
       aria-label={label}
+      tabIndex={fitContent ? -1 : undefined}
       className={cn(
         ds.section,
+        'exam-scroll scroll-mt-20 focus-visible:outline-2 focus-visible:outline-[#1C4D8D]',
         fitContent
           ? 'overflow-hidden lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:self-start lg:overflow-y-auto'
-          : 'overflow-hidden lg:sticky lg:top-20 lg:flex lg:h-[clamp(26rem,calc(100dvh-16.5rem),44rem)] lg:flex-col',
+          : 'overflow-hidden lg:sticky lg:top-20 lg:flex lg:max-h-[calc(100dvh-6rem)] lg:flex-col',
         desktopOnly && 'hidden',
       )}
     >
@@ -89,7 +91,7 @@ export function StudentHeader({
   return (
     <div
       className={cn(
-        'flex shrink-0 flex-wrap items-center justify-between gap-3',
+        'exam-enter flex shrink-0 flex-wrap items-center justify-between gap-2',
         showSeatSheet ? 'border-b border-[#CBD8E6] bg-[#F4FBFD] p-3.5' : proctorDetailHeader,
       )}
     >
@@ -114,8 +116,14 @@ export function StudentTimes({
   selectedSeat: ProctorSeatItem
   received: boolean
 }) {
+  if (
+    !selectedSeat.checkedInAt &&
+    !selectedSeat.examStartedAt &&
+    !(received && selectedSeat.submittedAt)
+  )
+    return null
   return (
-    <dl className="grid grid-cols-3 rounded-xl bg-slate-50 py-2 text-center text-xs text-slate-600">
+    <dl className="grid grid-cols-3 divide-x divide-slate-200 rounded-xl border border-slate-200 bg-slate-50 py-2 text-center text-xs text-slate-600">
       {[
         ['Điểm danh', selectedSeat.checkedInAt],
         ['Bắt đầu', selectedSeat.examStartedAt],
@@ -132,7 +140,7 @@ export function StudentTimes({
 export function MonitoringEventList({ logs }: { logs: ExamAntiCheatLog[] }) {
   const groups = groupAlerts(logs)
   return (
-    <section aria-label="Nhật ký giám sát" className="space-y-2">
+    <section aria-label="Nhật ký giám sát" className="space-y-2 empty:hidden">
       <h3 className="text-sm font-bold text-blue-950">Nhật ký giám sát</h3>
       {!groups.length && <p className="text-sm text-slate-500">Chưa có cảnh báo hoặc biên bản.</p>}
       {groups.map((group) => {
@@ -140,10 +148,10 @@ export function MonitoringEventList({ logs }: { logs: ExamAntiCheatLog[] }) {
         return (
           <details
             key={alertKey(first)}
-            className="rounded-lg border border-slate-200 p-2 text-xs"
+            className="rounded-xl border border-slate-200 bg-white px-3 text-xs leading-5"
             open={priority(first) >= 2}
           >
-            <summary className="cursor-pointer font-semibold text-blue-950">
+            <summary className="cursor-pointer py-2 font-semibold text-blue-950">
               {alertSource(first)} · {formatEventTypeLabel(first.eventType)}{' '}
               {group.length > 1 ? '× ' + group.length : ''}{' '}
               <span
@@ -154,16 +162,24 @@ export function MonitoringEventList({ logs }: { logs: ExamAntiCheatLog[] }) {
               >
                 {formatSeverityLabel(first.severity)}
               </span>{' '}
-              · {formatClock(first.occurredAt)}
+              {group.length === 1 && (
+                <time className="font-medium text-slate-600 tabular-nums">
+                  {formatClock(first.occurredAt)}
+                </time>
+              )}
             </summary>
-            <ul className="mt-1 divide-y divide-slate-200">
+            <ul className="divide-y divide-slate-200 border-t border-slate-200 pb-1">
               {group.map((alert) => (
                 <li
                   data-severity={alert.severity}
                   key={alertKey(alert)}
-                  className="py-1 break-words text-slate-700"
+                  className="py-1.5 break-words text-slate-700"
                 >
-                  {group.length > 1 && <time>{formatClock(alert.occurredAt)} </time>}{' '}
+                  {group.length > 1 && (
+                    <time className="mr-1.5 font-semibold text-[#1C4D8D] tabular-nums">
+                      {formatClock(alert.occurredAt)}
+                    </time>
+                  )}{' '}
                   {alert.details}
                 </li>
               ))}

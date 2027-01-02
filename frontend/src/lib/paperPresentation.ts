@@ -1,4 +1,4 @@
-import type { ItemGroupRule, RoleplayRules } from '@/types/mf04V3.types'
+import type { ExamQuestionItemInput, ItemGroupRule, QuestionArchetype, RoleplayRules } from '@/types/mf04V3.types'
 
 interface Presentation {
   studentRole?: string
@@ -7,9 +7,20 @@ interface Presentation {
   textFormat?: string
   groups?: { label: string; count: number }[]
 }
+export interface PresentationQuestionItem {
+  orderIndex: number
+  promptText: string
+  expectedAnswer?: string | null
+  internalWeight?: number
+  promptTtsAudioKey?: string | null
+}
+
 function config(raw?: string | null): Record<string, unknown> {
   try {
-    return JSON.parse(raw || '{}') ?? {}
+    const parsed: unknown = JSON.parse(raw || '{}')
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : {}
   } catch {
     return {}
   }
@@ -40,10 +51,30 @@ export function mergePresentation(raw: string | null | undefined, changes: Prese
   const data = config(raw)
   const card = data.presentation
   const existing = card && typeof card === 'object' && !Array.isArray(card) ? card : {}
+  const cues = changes.cues ?? (existing as Presentation).cues
   return JSON.stringify({
     ...data,
-    presentation: { ...existing, ...changes, version: 1 },
+    presentation: {
+      ...existing,
+      ...changes,
+      ...(Array.isArray(cues)
+        ? {
+            cues: cues
+              .filter((cue): cue is string => typeof cue === 'string')
+              .map((cue) => cue.trim())
+              .filter(Boolean),
+          }
+        : {}),
+      version: 1,
+    },
   })
+}
+export function normalizePresentationConfig(raw: string | null | undefined) {
+  const trimmed = raw?.trim() ?? ''
+  const presentation = config(raw).presentation
+  if (!presentation || typeof presentation !== 'object' || Array.isArray(presentation))
+    return trimmed || null
+  return mergePresentation(raw, {})
 }
 export function paperConfig(raw: string | null | undefined, groups?: ItemGroupRule[] | null) {
   const card = readPresentation(raw)
@@ -54,17 +85,143 @@ export function paperConfig(raw: string | null | undefined, groups?: ItemGroupRu
     cues: card.cues?.map((s) => s.trim()).filter(Boolean),
   })
 }
-export function roleError(raw?: string | null, rules?: RoleplayRules | null) {
+export function roleError(
+  raw?: string | null,
+  rules?: RoleplayRules | null,
+  required = Boolean(rules),
+) {
   const card = readPresentation(raw)
-  if (rules && (!card.studentRole?.trim() || !card.examinerRole?.trim()))
+  if ((card.studentRole?.length ?? 0) > 150 || (card.examinerRole?.length ?? 0) > 150)
+    return 'Mỗi vai tối đa 150 ký tự.'
+  if (required && (!card.studentRole?.trim() || !card.examinerRole?.trim()))
     return 'Điền vai sinh viên và vai giám khảo AI.'
-  const cues = card.cues?.filter((x) => x.trim()) ?? []
+  const rawPresentation = config(raw).presentation
+  const presentation =
+    rawPresentation && typeof rawPresentation === 'object' && !Array.isArray(rawPresentation)
+      ? (rawPresentation as Record<string, unknown>)
+      : undefined
+  const rawCues = presentation?.cues
+  if (
+    rawCues !== undefined &&
+    (!Array.isArray(rawCues) || rawCues.some((cue) => typeof cue !== 'string'))
+  )
+    return 'Danh sách gợi ý hội thoại không hợp lệ.'
+  const cues = ((rawCues as string[] | undefined) ?? []).map((cue) => cue.trim()).filter(Boolean)
   if (
     cues.length < (rules?.minCues ?? 0) ||
     cues.length > (rules?.maxCues ?? 10) ||
-    cues.some((x) => x.length > 300)
+    cues.some((cue) => !cue.trim() || cue.length > 300)
   )
     return 'Kiểm tra số gợi ý và độ dài tối đa 300 ký tự mỗi ý.'
+}
+
+/** Checks question-bank content without assuming a particular blueprint slot. */
+export function questionPresentationError(
+  archetype: QuestionArchetype,
+  raw: string | null | undefined,
+  content: string,
+  items: readonly ExamQuestionItemInput[],
+  complete = true,
+) {
+  if (archetype === 'AI_ROLEPLAY')
+    return roleError(raw, { minCues: 0, maxCues: 10 }, complete)
+  if (archetype === 'STIMULUS_MULTI_ORAL') {
+    const presentation = config(raw).presentation
+    if (
+      presentation &&
+      typeof presentation === 'object' &&
+      !Array.isArray(presentation) &&
+      'groups' in presentation &&
+      presentation.groups != null
+    )
+      return presentationGroupsError(raw, items, complete)
+  }
+  if (archetype !== 'ORAL_CLOZE_READ_ALOUD') return
+  return clozeQuestionError(content, items, complete)
+}
+
+export function presentationGroupsError(
+  raw: string | null | undefined,
+  items: readonly PresentationQuestionItem[],
+  complete = true,
+) {
+  const rawPresentation = config(raw).presentation
+  if (!rawPresentation || typeof rawPresentation !== 'object' || Array.isArray(rawPresentation))
+    return
+  const groupsValue = (rawPresentation as Record<string, unknown>).groups
+  if (groupsValue === undefined) return
+  if (!Array.isArray(groupsValue)) return 'Danh sách nhóm câu hỏi không hợp lệ.'
+
+  const labels = new Set<string>()
+  let totalItems = 0
+  for (const groupValue of groupsValue) {
+    if (!groupValue || typeof groupValue !== 'object' || Array.isArray(groupValue))
+      return 'Mỗi nhóm cần tên và số câu hợp lệ.'
+    const group = groupValue as Record<string, unknown>
+    const label = group.label
+    const count = group.count
+    if (typeof label !== 'string' || !label.trim() || label !== label.trim())
+      return 'Mỗi nhóm cần tên không rỗng, không có khoảng trắng thừa.'
+    if (label.length > 100) return 'Tên nhóm tối đa 100 ký tự.'
+    const normalizedLabel = label.toLocaleLowerCase()
+    if (labels.has(normalizedLabel)) return 'Tên nhóm câu hỏi phải duy nhất.'
+    labels.add(normalizedLabel)
+    if (typeof count !== 'number' || !Number.isInteger(count) || count < 1)
+      return 'Số câu trong mỗi nhóm phải là số nguyên dương.'
+    totalItems += count
+    if (totalItems > 20) return 'Mỗi câu hỏi chỉ được tối đa 20 câu hỏi con.'
+  }
+
+  if ((totalItems > items.length && complete) || items.length > totalItems)
+    return `Tổng số câu con trong nhóm (${totalItems}) phải khớp với danh sách câu hỏi (${items.length}).`
+  const orderedItems = [...items].sort((left, right) => left.orderIndex - right.orderIndex)
+  if (orderedItems.some((item, index) => item.orderIndex !== index + 1))
+    return 'Thứ tự câu hỏi con phải liên tục từ 1.'
+}
+
+export function clozeQuestionError(
+  content: string,
+  items: readonly PresentationQuestionItem[],
+  complete = true,
+) {
+  const trimmedContent = content.trim()
+  const paragraphs = trimmedContent.split(/\r?\n[ \t]*\r?\n/)
+  const markers = [...trimmedContent.matchAll(/\[([1-9]\d?):([A-Za-z'-]*_+)\]/g)]
+  const openingBracketCount = (trimmedContent.match(/\[/g) ?? []).length
+  const closingBracketCount = (trimmedContent.match(/\]/g) ?? []).length
+  const malformedMarkers =
+    openingBracketCount !== markers.length ||
+    closingBracketCount !== markers.length ||
+    markers.length > 20 ||
+    markers.some((marker, index) => Number(marker[1]) !== index + 1)
+  const incompletePassages =
+    complete &&
+    (paragraphs.some((paragraph) => !/\[([1-9]\d*):([A-Za-z'-]*_+)\]/.test(paragraph)) ||
+      markers.length !== items.length)
+  if (malformedMarkers || incompletePassages)
+    return 'Mỗi đoạn cần ít nhất một marker hợp lệ và số marker phải khớp với danh sách từ khuyết.'
+
+  const orderedItems = [...items].sort((left, right) => left.orderIndex - right.orderIndex)
+  if (
+    orderedItems.some((item, index) => {
+      const marker = markers[index]
+      const target = item.promptText.trim()
+      const expectedAnswer = item.expectedAnswer?.trim() ?? ''
+      const hint = marker?.[2] ?? ''
+      const prefix = hint.replace(/_+$/, '')
+      return (
+        item.orderIndex !== index + 1 ||
+        (marker !== undefined && Number(marker[1]) !== index + 1) ||
+        !/^[A-Za-z'-]+$/.test(target) ||
+        item.internalWeight !== 1 ||
+        (marker !== undefined &&
+          (!target.toLowerCase().startsWith(prefix.toLowerCase()) || target.length !== hint.length)) ||
+        ((complete || expectedAnswer.length > 0) && target.toLowerCase() !== expectedAnswer.toLowerCase()) ||
+        Boolean(item.promptTtsAudioKey?.trim())
+      )
+    })
+  )
+    return 'Kiểm tra thứ tự marker, từ khuyết, đáp án chuẩn và độ dài gợi ý.'
 }
 export function groupRows(groups?: ItemGroupRule[] | null) {
   return groups?.flatMap((g) => Array.from({ length: g.count }, () => g)) ?? []
@@ -107,4 +264,13 @@ export function rulesError(groups: ItemGroupRule[], roles?: RoleplayRules | null
   )
     return 'Mỗi nhóm cần số câu nguyên dương và trọng số từ 0,01 đến 100 với tối đa hai chữ số thập phân.'
   if (groups.reduce((sum, g) => sum + g.count, 0) > 20) return 'Mỗi bài có tối đa 20 câu con.'
+}
+
+export function groupLabel(config?: string | null, order?: number | null) {
+  if (!order || order < 1) return null
+  let end = 0
+  return readPresentation(config).groups?.find(group => {
+    end += group.count
+    return order <= end
+  })?.label
 }

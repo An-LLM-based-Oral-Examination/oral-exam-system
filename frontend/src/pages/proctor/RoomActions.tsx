@@ -79,13 +79,14 @@ export function ReportIssue({
       <FormDialog
         open={open}
         title="Báo cáo sự cố"
+        variant="calm"
         icon={LifeBuoy}
         size="sm"
         nested={nested}
         busy={pending}
         onClose={close}
         footer={
-          <DialogFooter>
+          <DialogFooter variant="calm">
             <Button variant="outline" disabled={pending} onClick={close}>
               Hủy
             </Button>
@@ -96,12 +97,11 @@ export function ReportIssue({
         }
       >
         <div className="space-y-4 text-sm">
-          <strong>
+          <strong className="block rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-[#0F2854]">
             Ghế {seat.seatNumber} · {seat.fullName} · {seat.studentCode}
           </strong>
           <p className="rounded-lg bg-amber-50 p-3 text-amber-900">
-            Chỉ gửi khi đã xác minh sinh viên bị gián đoạn. Phiên thi sẽ tạm khóa để chờ Khảo thí
-            quyết định.
+            Sau khi chuyển, phiên thi sẽ tạm khóa để chờ Khảo thí xử lý.
           </p>
           <label className="block">
             Loại sự cố

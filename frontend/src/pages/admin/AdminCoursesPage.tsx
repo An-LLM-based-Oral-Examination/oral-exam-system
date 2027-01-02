@@ -1,3 +1,4 @@
+import { toast } from '@/components/common/toastStore'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
@@ -21,6 +22,7 @@ import { useUrlQueryState } from '@/hooks/useUrlQueryState'
 import {
   extractProblemDetails,
   mapProblemFieldErrors,
+  omitRedundantFieldProblem,
   type NormalizedProblem,
 } from '@/lib/problemDetails'
 import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
@@ -100,7 +102,6 @@ export function AdminCoursesPage() {
   const [listProblem, setListProblem] = useState<NormalizedProblem | null>(null)
   const [auxiliaryProblem, setAuxiliaryProblem] = useState<NormalizedProblem | null>(null)
   const [programsProblem, setProgramsProblem] = useState<NormalizedProblem | null>(null)
-  const [statusMessage, setStatusMessage] = useState('')
   const requestIdRef = useRef(0)
 
   // Create / Edit Course modal
@@ -422,24 +423,23 @@ export function AdminCoursesPage() {
       if (editingProgram) {
         await adminService.updateAcademicProgram(editingProgram.id, payload)
         const msg = `Đã cập nhật chương trình đào tạo [${payload.code}] thành công.`
-        setStatusMessage(msg)
+        toast.success(msg)
       } else {
         await adminService.createAcademicProgram(payload)
         const msg = `Đã tạo chương trình đào tạo [${payload.code}] thành công.`
-        setStatusMessage(msg)
+        toast.success(msg)
       }
       setShowProgramModal(false)
       await loadData()
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Lưu chương trình đào tạo thất bại.')
-      setProgramFieldErrors(
-        mapProblemFieldErrors(err, PROGRAM_FIELDS, {
-          code: 'code',
-          name: 'name',
-          departmentHeadUserId: 'departmentHeadUserId',
-        }),
-      )
-      setProgramDialogProblem(parsed)
+      const mapped = mapProblemFieldErrors(err, PROGRAM_FIELDS, {
+        code: 'code',
+        name: 'name',
+        departmentHeadUserId: 'departmentHeadUserId',
+      })
+      setProgramFieldErrors(mapped)
+      setProgramDialogProblem(omitRedundantFieldProblem(parsed, mapped))
     } finally {
       mutationPendingRef.current = false
       setIsSavingProgram(false)
@@ -577,30 +577,29 @@ export function AdminCoursesPage() {
       if (editingCourse) {
         await adminService.updateCourse(editingCourse.id, payload)
         const msg = `Đã cập nhật môn học [${payload.code}] thành công.`
-        setStatusMessage(msg)
+        toast.success(msg)
       } else {
         await adminService.createCourse(payload)
         const msg = `Đã tạo môn học [${payload.code}] thành công.`
-        setStatusMessage(msg)
+        toast.success(msg)
       }
       setShowCourseModal(false)
       await loadData()
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Lưu môn học thất bại.')
-      setCourseFieldErrors(
-        mapProblemFieldErrors(err, COURSE_FIELDS, {
-          code: 'code',
-          name: 'name',
-          credits: 'credits',
-          maxMockExamsPerDay: 'maxMockExamsPerDay',
-          maxLivePracticePerDay: 'maxLivePracticePerDay',
-          clearMaxLivePracticePerDay: 'maxLivePracticePerDay',
-          academicProgramId: 'academicProgramId',
-          semesterId: 'semesterId',
-          departmentHeadUserId: 'departmentHeadUserId',
-        }),
-      )
-      setCourseDialogProblem(parsed)
+      const mapped = mapProblemFieldErrors(err, COURSE_FIELDS, {
+        code: 'code',
+        name: 'name',
+        credits: 'credits',
+        maxMockExamsPerDay: 'maxMockExamsPerDay',
+        maxLivePracticePerDay: 'maxLivePracticePerDay',
+        clearMaxLivePracticePerDay: 'maxLivePracticePerDay',
+        academicProgramId: 'academicProgramId',
+        semesterId: 'semesterId',
+        departmentHeadUserId: 'departmentHeadUserId',
+      })
+      setCourseFieldErrors(mapped)
+      setCourseDialogProblem(omitRedundantFieldProblem(parsed, mapped))
     } finally {
       mutationPendingRef.current = false
       setIsSavingCourse(false)
@@ -629,7 +628,7 @@ export function AdminCoursesPage() {
     try {
       await adminService.assignDepartmentHead(assignHeadCourse.id, selectedHeadUserId)
       const msg = `Đã gán Trưởng bộ môn cho môn [${assignHeadCourse.code}] thành công.`
-      setStatusMessage(msg)
+      toast.success(msg)
       setAssignHeadCourse(null)
       await loadData()
     } catch (err: unknown) {
@@ -663,7 +662,7 @@ export function AdminCoursesPage() {
     try {
       await adminService.assignProgramDepartmentHead(assignProgram.id, selectedProgramHeadId)
       const msg = `Đã gán Trưởng bộ môn cho chương trình [${assignProgram.code}] thành công.`
-      setStatusMessage(msg)
+      toast.success(msg)
       setAssignProgram(null)
       await loadData()
     } catch (err: unknown) {
@@ -710,12 +709,10 @@ export function AdminCoursesPage() {
 
       <AdminStateBanner
         problem={topProblem}
-        statusMessage={statusMessage}
         onRetry={topProblem ? () => void loadData() : undefined}
         onDismiss={() => {
           setListProblem(null)
           setAuxiliaryProblem(null)
-          setStatusMessage('')
         }}
       />
 

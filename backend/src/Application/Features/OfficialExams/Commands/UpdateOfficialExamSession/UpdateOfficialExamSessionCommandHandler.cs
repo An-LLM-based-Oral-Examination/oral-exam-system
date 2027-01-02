@@ -8,6 +8,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
@@ -16,11 +17,13 @@ namespace OralExamination.Application.Features.OfficialExams.Commands.UpdateOffi
 
 public sealed class UpdateOfficialExamSessionCommandHandler(
     IApplicationDbContext context,
-    IValidator<UpdateOfficialExamSessionCommand>? validator = null)
+    IValidator<UpdateOfficialExamSessionCommand>? validator = null,
+    TimeProvider? clock = null)
     : IRequestHandler<UpdateOfficialExamSessionCommand, Result<OfficialExamSessionResponse>>
 {
     private readonly IValidator<UpdateOfficialExamSessionCommand> _validator =
         validator ?? new UpdateOfficialExamSessionCommandValidator();
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public async Task<Result<OfficialExamSessionResponse>> Handle(
         UpdateOfficialExamSessionCommand request,
@@ -54,11 +57,19 @@ public sealed class UpdateOfficialExamSessionCommandHandler(
     {
         var session = await context.OfficialExamSessions
             .Include(s => s.Course)
+                .ThenInclude(c => c.AcademicProgram)
             .FirstOrDefaultAsync(s => s.Id == request.SessionId, cancellationToken);
 
         if (session is null)
         {
             return Result<OfficialExamSessionResponse>.Failure($"NOT_FOUND: {OfficialExamErrors.SessionNotFound}");
+        }
+
+        if (string.Equals(session.Status, "concluded", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(session.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+        {
+            return Result<OfficialExamSessionResponse>.Failure(
+                "CONFLICT: SESSION_CONCLUDED_OR_CANCELLED: Kỳ thi đã kết thúc hoặc đã hủy, không thể chỉnh sửa thông tin kỳ thi.");
         }
 
         if (!string.Equals(session.Status, "scheduled", StringComparison.OrdinalIgnoreCase))
@@ -67,26 +78,36 @@ public sealed class UpdateOfficialExamSessionCommandHandler(
                 "CONFLICT: Chỉ có thể chỉnh sửa đợt thi đang ở trạng thái Đã lên lịch.");
         }
 
-        var hasNonCancelledShifts = await context.RealExamSessionShifts
+        var hasPublishedOrStartedShift = await context.RealExamSessionShifts
             .AsNoTracking()
             .AnyAsync(
-                sh => sh.SessionId == session.Id && sh.Status.ToLower() != ExamShiftWindow.Cancelled,
+                sh => sh.SessionId == session.Id
+                    && sh.Status.ToLower() != ExamShiftWindow.Cancelled
+                    && (sh.IsExamPublished
+                        || sh.PublishedAt != null
+                        || sh.Status.ToLower() != ExamShiftWindow.Scheduled),
                 cancellationToken);
 
-        if (hasNonCancelledShifts)
+        if (hasPublishedOrStartedShift)
         {
             return Result<OfficialExamSessionResponse>.Failure(
-                "CONFLICT: Kỳ thi đã có ca thi phòng Lab đang hoạt động, không thể chỉnh sửa thông tin kỳ thi.");
+                "CONFLICT: Kỳ thi đã có ca thi mở đề hoặc đã bắt đầu diễn ra, không thể chỉnh sửa thông tin kỳ thi.");
         }
 
-        var hasTickets = await context.StudentExamTickets
-            .AsNoTracking()
-            .AnyAsync(t => t.Shift.SessionId == session.Id, cancellationToken);
+        var sessionTicketsQuery = context.StudentExamTickets.Where(t => t.Shift.SessionId == session.Id);
+        var hasProtectedActivity = await context.ExamQuestionSubmissions.AsNoTracking()
+                .AnyAsync(sub => sessionTicketsQuery.Any(t => t.Id == sub.TicketId), cancellationToken)
+            || await context.ExamAntiCheatLogs.AsNoTracking()
+                .AnyAsync(log => sessionTicketsQuery.Any(t => t.Id == log.TicketId), cancellationToken)
+            || await ShiftMutationGuard.HasProtectedTicketActivityAsync(
+                context,
+                sessionTicketsQuery,
+                cancellationToken);
 
-        if (hasTickets)
+        if (hasProtectedActivity)
         {
             return Result<OfficialExamSessionResponse>.Failure(
-                "CONFLICT: Kỳ thi đã có vé thi được cấp, không thể chỉnh sửa thông tin kỳ thi.");
+                "CONFLICT: Kỳ thi đã có thí sinh điểm danh, gắn thiết bị hoặc làm bài, không thể chỉnh sửa thông tin kỳ thi.");
         }
 
         var effectiveSemesterId = session.SemesterId != Guid.Empty
@@ -94,6 +115,17 @@ public sealed class UpdateOfficialExamSessionCommandHandler(
             : (session.Course?.SemesterId ?? Guid.Empty);
         if (effectiveSemesterId != Guid.Empty)
         {
+            var semesterOpenError = await OfficialExamSchedulingHelper.ValidateSemesterOpenForSetupAsync(
+                context,
+                effectiveSemesterId,
+                session.CourseId,
+                cancellationToken,
+                _clock);
+            if (semesterOpenError is not null)
+            {
+                return Result<OfficialExamSessionResponse>.Failure(semesterOpenError);
+            }
+
             var semester = await context.Semesters
                 .AsNoTracking()
                 .Where(s => s.Id == effectiveSemesterId)
@@ -107,6 +139,31 @@ public sealed class UpdateOfficialExamSessionCommandHandler(
             {
                 return Result<OfficialExamSessionResponse>.Failure(
                     $"UNPROCESSABLE: Ngày thi ({request.ExamDate:dd/MM/yyyy}) phải nằm trong khoảng thời gian học kỳ {semester.Code} ({semester.StartDate:dd/MM/yyyy} – {semester.EndDate:dd/MM/yyyy}).");
+            }
+        }
+
+        if (request.ExamDate != session.ExamDate)
+        {
+            var nowUtc = _clock.GetUtcNow().UtcDateTime;
+            var startedOrPastShiftStartTimes = await context.RealExamSessionShifts
+                .AsNoTracking()
+                .Where(sh => sh.SessionId == session.Id
+                    && sh.Status.ToLower() != ExamShiftWindow.Cancelled
+                    && sh.StartTime != default
+                    && sh.StartTime <= nowUtc)
+                .Select(sh => sh.StartTime)
+                .ToListAsync(cancellationToken);
+
+            if (startedOrPastShiftStartTimes.Count > 0)
+            {
+                var earliestShiftDateVn = startedOrPastShiftStartTimes
+                    .Select(st => DateOnly.FromDateTime(OfficialExamSchedulingHelper.NormalizeUtc(st) + OfficialExamSchedulingHelper.VietnamUtcOffset))
+                    .Min();
+                if (request.ExamDate > earliestShiftDateVn)
+                {
+                    return Result<OfficialExamSessionResponse>.Failure(
+                        $"CONFLICT: EXAM_DATE_CONFLICTS_WITH_SHIFTS: Ngày bắt đầu đợt thi mới ({request.ExamDate:dd/MM/yyyy}) không được muộn hơn ca thi đã tới giờ bắt đầu trong đợt ({earliestShiftDateVn:dd/MM/yyyy}). Vui lòng dời lịch ca thi sang tương lai trước.");
+                }
             }
         }
 
@@ -213,6 +270,9 @@ public sealed class UpdateOfficialExamSessionCommandHandler(
             session.RequiredSetCount,
             session.ReusePercent,
             session.PreparationDeadline,
-            ExamDistributionMode: session.ExamDistributionMode));
+            ExamDistributionMode: session.ExamDistributionMode,
+            AcademicProgramId: session.Course?.AcademicProgramId,
+            AcademicProgramCode: session.Course?.AcademicProgram?.Code,
+            AcademicProgramName: session.Course?.AcademicProgram?.Name));
     }
 }

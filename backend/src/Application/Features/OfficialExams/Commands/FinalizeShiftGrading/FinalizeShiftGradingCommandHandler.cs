@@ -128,6 +128,30 @@ public sealed class FinalizeShiftGradingCommandHandler(
                         "CONFLICT: Ca thi đã được công bố điểm trước đó.");
                 }
 
+                var shiftTicketIds = tickets.Select(t => t.Id).ToList();
+                var pending05ATicketIds = await OfficialExamReconciliation05AHelper
+                    .GetPendingTicketIdsAsync(context, shiftTicketIds, ct);
+
+                if (pending05ATicketIds.Count > 0)
+                {
+                    var affected = tickets
+                        .Where(t => pending05ATicketIds.Contains(t.Id))
+                        .Select(t => t.Id.ToString("D"))
+                        .ToList();
+                    return Result<FinalizeShiftGradingResponseDto>.Failure(
+                        $"CONFLICT: UNRESOLVED_05A_RECONCILIATION — Còn {pending05ATicketIds.Count} vé thi có hồ sơ bất thường 05-A chưa đối soát ({string.Join(", ", affected)}). Vui lòng xử lý đối soát trước khi khóa sổ toàn ca.");
+                }
+
+                var denyResumeTicketIds = (await context.OperationalIncidents()
+                    .AsNoTracking()
+                    .Where(i => shiftTicketIds.Contains(i.TicketId)
+                        && i.Kind == "SESSION_INTERRUPTED"
+                        && i.Status == "DENIED")
+                    .Select(i => i.TicketId)
+                    .Distinct()
+                    .ToListAsync(ct))
+                    .ToHashSet();
+
                 // Only scheduled tickets with no submission qualify as absent.
                 // Record them in the same mutation as finalization.
                 var absentTickets = tickets.Where(OfficialExamTicketScoreHelper.IsEligibleForAbsentMarking).ToList();
@@ -150,13 +174,15 @@ public sealed class FinalizeShiftGradingCommandHandler(
                 }
 
                 // Vé bị Kiosk tự khóa (Status == LOCKED && !IsLocked) nhưng không có bài nộp non-draft,
-                // không có master audio và chưa bị đình chỉ: tự động chốt 0đ [KIOSK_LOCKED] sau khi ca thi kết thúc
-                // để tránh kẹt khóa vé và hoàn tất hậu kiểm; giữ nguyên CONFLICT cho vé đã có bài nộp hoặc audio.
+                // không có master audio, không phải vé bị từ chối khôi phục (DENY_RESUME), không vướng 05-A và chưa bị đình chỉ:
+                // tự động chốt 0đ [KIOSK_LOCKED] sau khi ca thi kết thúc; giữ nguyên CONFLICT cho DENY_RESUME hoặc vé đã có bài nộp/audio.
                 var kioskLockedZeroTickets = tickets
                     .Where(t =>
                         t.Status == ExamTicketStatus.Locked
                         && !t.IsLocked
                         && t.LecturerAudit is null
+                        && !denyResumeTicketIds.Contains(t.Id)
+                        && !pending05ATicketIds.Contains(t.Id)
                         && !OfficialExamTicketScoreHelper.IsSuspended(t)
                         && !t.Submissions.Any(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
                         && string.IsNullOrWhiteSpace(t.AudioObjectKey)
@@ -186,6 +212,13 @@ public sealed class FinalizeShiftGradingCommandHandler(
                 {
                     return Result<FinalizeShiftGradingResponseDto>.Failure(
                         $"CONFLICT: Còn {incompleteCount} thí sinh chưa có điểm hoàn chỉnh (hoặc vắng thi chưa chốt / vé bị khóa Kiosk chưa xử lý). Vui lòng hoàn tất trước khi chốt điểm toàn ca.");
+                }
+
+                var pendingOutageReviewCount = tickets.Count(OfficialExamTicketScoreHelper.HasPendingAiRoleplayOutageReview);
+                if (pendingOutageReviewCount > 0)
+                {
+                    return Result<FinalizeShiftGradingResponseDto>.Failure(
+                        $"CONFLICT: AI_ROLEPLAY_OUTAGE_REVIEW_REQUIRED: Còn {pendingOutageReviewCount} bài thi hội thoại AI gặp sự cố gián đoạn hệ thống chưa được Giám khảo chấm hoặc xác nhận điểm riêng trước khi chốt điểm toàn ca.");
                 }
 
                 var alreadyFinalizedCount = tickets.Count(t => t.IsLocked);

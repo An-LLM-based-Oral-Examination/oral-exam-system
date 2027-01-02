@@ -74,7 +74,7 @@ public sealed class OfficialExamByodDeviceLockTests
             SessionId = session.Id,
             ShiftName = "Ca 1",
             RoomLab = "Lab 301",
-            StartTime = InsideShift.AddMinutes(-30),
+            StartTime = InsideShift.AddMinutes(-5),
             EndTime = InsideShift.AddMinutes(90),
             ProctorUserId = proctor.Id,
             Status = ExamShiftWindow.InProgress,
@@ -349,7 +349,8 @@ public sealed class OfficialExamByodDeviceLockTests
         var unlock = await new UnlockExamTicketDeviceCommandHandler(context)
             .Handle(new(officer.Id, current.Id, "Khôi phục thiết bị sau khóa tạm."), default);
         unlock.IsSuccess.Should().BeTrue(unlock.Error);
-        current.DeviceId.Should().BeNull();
+        current.DeviceId.Should().Be(LaptopA);
+        current.DeviceSessionTokenHash.Should().BeNull();
 
         var rebound = await handler.Handle(new(student2.Id, current.Id, "10.0.0.2", InsideShift, LaptopA), default);
         rebound.IsSuccess.Should().BeTrue(rebound.Error);
@@ -438,9 +439,9 @@ public sealed class OfficialExamByodDeviceLockTests
         (await context.AuditLogs.AsNoTracking().AnyAsync(a => a.Action == "OFFICIAL_TICKET_DEVICE_UNLOCKED" && a.EntityId == ticket1.Id))
             .Should().BeTrue();
 
-        // Student rebinds on replacement LaptopB
+        // Student rebinds on replacement LaptopB (within [-15m, +10m] while ticket is still Scheduled)
         var rebind = await checkInHandler.Handle(
-            new CheckInExamTicketCommand(student1.Id, ticket1.Id, "10.0.0.22", InsideShift.AddMinutes(10), LaptopB),
+            new CheckInExamTicketCommand(student1.Id, ticket1.Id, "10.0.0.22", InsideShift.AddMinutes(3), LaptopB),
             CancellationToken.None);
         rebind.IsSuccess.Should().BeTrue();
         rebind.Value.DeviceId.Should().Be(LaptopB);
@@ -582,6 +583,11 @@ public sealed class OfficialExamByodDeviceLockTests
             CancellationToken.None);
         rebind.IsSuccess.Should().BeTrue();
         var newToken = rebind.Value.ActiveSessionToken!;
+
+        ticket1.ResumeState.Should().Be("RESUME_READY");
+        var proceed = await new RecoveryHandler(context).Handle(new RecoveryRequest(student1.Id, ticket1.Id,
+            new SyncReport(0), DeviceId: LaptopB, SessionToken: newToken, ResumeId: unlockResult.Value.RecoveryIncidentId), default);
+        proceed.IsSuccess.Should().BeTrue(proceed.Error);
 
         // Both GetMyWorkstationTicket and GetOfficialExamTicketState now return Questions + sealed main turn (FollowUpIndex = 0) for F5 recovery!
         var wsAfterRebind = await new GetMyWorkstationTicketQueryHandler(context, new GetMyWorkstationTicketQueryValidator())

@@ -19,7 +19,8 @@ namespace OralExamination.Application.Features.Proctor.Commands.RecordProctorVio
 public sealed class RecordProctorViolationCommandHandler(
     IApplicationDbContext context,
     IAntiCheatNotifier? notifier = null,
-    ILogger<RecordProctorViolationCommandHandler>? logger = null)
+    ILogger<RecordProctorViolationCommandHandler>? logger = null,
+    TimeProvider? clock = null)
     : IRequestHandler<RecordProctorViolationCommand, Result<ExamAntiCheatLogDto>>
 {
     public async Task<Result<ExamAntiCheatLogDto>> Handle(
@@ -211,8 +212,9 @@ public sealed class RecordProctorViolationCommandHandler(
 
                 var logId = Guid.NewGuid();
                 var resolvedClientEventId = normalizedClientEventId ?? logId.ToString("D");
+                var now = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
                 var occurredAtUtc = OfficialExamAntiCheatHelper.NormalizePostUnlockOccurredAtUtc(
-                    DateTime.UtcNow,
+                    now,
                     ticket.LastDeviceUnlockedAt);
 
                 var log = new ExamAntiCheatLog
@@ -231,11 +233,10 @@ public sealed class RecordProctorViolationCommandHandler(
 
                 if (request.RequestSuspension)
                 {
-                    if (ticket.Status == ExamTicketStatus.Scheduled || ticket.LecturerAudit?.IsLocked == true ||
-                        OfficialExamTicketScoreHelper.IsAbsentOrSuspended(ticket))
+                    if (!await DisciplineReview.EligibleTickets(context, now).AnyAsync(t => t.Id == ticket.Id, ct))
                         return (Result<ExamAntiCheatLogDto>.Failure("CONFLICT: Vé thi không đủ điều kiện đề nghị đình chỉ."), false);
 
-                    DisciplineReview.Record(context, log.Id, request.ActorUserId, DisciplineReview.Requested, null, DateTime.UtcNow);
+                    DisciplineReview.Record(context, log.Id, request.ActorUserId, DisciplineReview.Requested, null, now);
                 }
 
                 context.ExamAntiCheatLogs.Add(log);

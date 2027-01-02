@@ -15,7 +15,7 @@ public sealed record StartExamTicketCommand(
     string? DeviceId,
     string? KioskSessionToken,
     string? KioskVersion = null,
-    bool SupportsRecovery = false, bool RequireApproval = false) : IRequest<Result<StartExamTicketResponse>>;
+    bool SupportsRecovery = false, bool RequireApproval = false, bool SupportsRoleplay = false) : IRequest<Result<StartExamTicketResponse>>;
 
 public sealed record StartExamTicketResponse(
     Guid TicketId,
@@ -40,11 +40,10 @@ public sealed class StartExamTicketCommandHandler(
         StartExamTicketCommand request,
         CancellationToken cancellationToken)
     {
-        if (_kioskSecurityOptions.EnforceMinimumVersion
-            && !KioskVersionPolicy.IsSupported(request.KioskVersion, _kioskSecurityOptions.MinimumSupportedVersion))
+        if (_kioskSecurityOptions.ValidateEntry(request.KioskVersion) is { } entryError)
         {
             return Result<StartExamTicketResponse>.Failure(
-                KioskVersionPolicy.UpgradeRequiredError(_kioskSecurityOptions.MinimumSupportedVersion));
+                entryError);
         }
 
         var actorIsStudent = request.ActorUserId != Guid.Empty && await context.Users
@@ -61,6 +60,7 @@ public sealed class StartExamTicketCommandHandler(
             {
                 var ticket = await context.StudentExamTickets
                     .Include(item => item.Shift)
+                    .Include(item => item.SessionSet)
                     .FirstOrDefaultAsync(item => item.Id == request.TicketId, ct);
                 if (ticket is null)
                 {
@@ -70,10 +70,23 @@ public sealed class StartExamTicketCommandHandler(
                 {
                     return Result<StartExamTicketResponse>.Failure(OfficialExamErrors.Forbidden);
                 }
+                if (ticket.IsLocked || string.Equals(ticket.Status, ExamTicketStatus.Locked, StringComparison.OrdinalIgnoreCase))
+                {
+                    return Result<StartExamTicketResponse>.Failure(OfficialExamErrors.TicketLocked);
+                }
                 if (!string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
                 {
                     return Result<StartExamTicketResponse>.Failure(
                         "CONFLICT: PROCTOR_ATTENDANCE_REQUIRED — Giám thị chưa điểm danh cho vé thi này.");
+                }
+                if (!ticket.SessionSetId.HasValue)
+                {
+                    return Result<StartExamTicketResponse>.Failure(
+                        $"CONFLICT: {OfficialExamErrors.ExamSetNotAssigned}");
+                }
+                if (!ExamShiftWindow.IsOpenStatus(ticket.Shift.Status))
+                {
+                    return Result<StartExamTicketResponse>.Failure(OfficialExamErrors.ShiftClosed);
                 }
                 if (!ticket.Shift.IsExamPublished
                     || !string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase))
@@ -88,8 +101,7 @@ public sealed class StartExamTicketCommandHandler(
                 {
                     return Result<StartExamTicketResponse>.Failure(OfficialExamErrors.ShiftNotOpen);
                 }
-                if (!ticket.ExamStartedAt.HasValue
-                    && ticket.Shift.EndTime != default
+                if (ticket.Shift.EndTime != default
                     && nowUtc >= OfficialExamSchedulingHelper.NormalizeUtc(ticket.Shift.EndTime))
                 {
                     return Result<StartExamTicketResponse>.Failure(OfficialExamErrors.ShiftClosed);
@@ -114,6 +126,16 @@ public sealed class StartExamTicketCommandHandler(
                 }
 
                 // Protect the ticket even if connectivity is lost before the first recovery poll.
+                if (!request.SupportsRoleplay && ticket.SessionSet is not null)
+                {
+                    var questions = await context.ExamSetQuestions.AsNoTracking()
+                        .Include(x => x.StructureSlot).ThenInclude(x => x!.QuestionType)
+                        .Where(x => x.ExamSetId == ticket.SessionSet.ExamSetId && x.StructureSlot != null &&
+                            x.StructureSlot.RoleplayRulesJson != null).ToListAsync(ct);
+                    if (questions.Any(x => OfficialExamHandedOverSetResolver.ResolveSlotConfig(x).RoleplayResponseMode != null))
+                        return Result<StartExamTicketResponse>.Failure("CONFLICT: ROLEPLAY_CLIENT_REQUIRED");
+                }
+
                 if (request.RequireApproval && ticket.ResumeState is null) ticket.ResumeState = "ACTIVE";
                 if ((request.SupportsRecovery || request.RequireApproval) && ticket.LastSyncAt is null)
                 {

@@ -8,4 +8,6 @@ namespace OralExamination.Application.Features.InClassShifts.Commands.MarkInClas
 public sealed record MarkInClassParticipantAbsentCommand(
     Guid ActorUserId,
     Guid ShiftId,
-    Guid StudentId) : IRequest<Result<InClassShiftParticipantResponse>>;
+    Guid StudentId,
+    bool Suspend = false,
+    string? Reason = null) : IRequest<Result<InClassShiftParticipantResponse>>;

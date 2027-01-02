@@ -204,7 +204,7 @@ public sealed class Mf04PrepSetupAuditRegressionTests
         await using var db = CreateDb();
         var head = new User { Email = "head-a3@fpt.edu.vn", FullName = "TBM A3", Role = UserRole.DepartmentHead, IsActive = true };
         var lecturer = new User { Email = "lec-a3@fpt.edu.vn", FullName = "GV A3", Role = UserRole.Lecturer, IsActive = true };
-        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Code = "PRN231", Name = "API", SemesterId = semester.Id, DepartmentHeadUserId = head.Id, IsActive = true };
         var v1 = new ExamStructure { CourseId = course.Id, CreatedBy = head.Id, Name = "BP v1", Version = 1, StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 30, IsActive = false };
         var v2 = new ExamStructure { CourseId = course.Id, CreatedBy = head.Id, Name = "BP v2", Version = 2, StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 30, IsActive = true, ParentStructureId = v1.Id };
@@ -452,6 +452,17 @@ public sealed class Mf04PrepSetupAuditRegressionTests
         var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = DateOnly.FromDateTime(nowUtc.AddDays(-5)), EndDate = DateOnly.FromDateTime(nowUtc.AddDays(60)), IsActive = true };
         var course = new Course { Code = "PRN231", Name = "API", SemesterId = semester.Id, IsActive = true };
         var session = new OfficialExamSession { CourseId = course.Id, SemesterId = semester.Id, Title = "FE", ExamDate = DateOnly.FromDateTime(nowUtc), Status = "scheduled" };
+        var preStartShift = new RealExamSessionShift
+        {
+            SessionId = session.Id,
+            ShiftName = "PreStart",
+            RoomLab = "Lab 300",
+            StartTime = nowUtc.AddMinutes(30),
+            EndTime = nowUtc.AddMinutes(90),
+            MaxSeats = 24,
+            Status = "scheduled",
+            IsExamPublished = false
+        };
         var delayedShift = new RealExamSessionShift
         {
             SessionId = session.Id,
@@ -474,6 +485,8 @@ public sealed class Mf04PrepSetupAuditRegressionTests
             Status = "scheduled",
             IsExamPublished = false
         };
+        var ticketPreStart1 = new StudentExamTicket { ShiftId = preStartShift.Id, StudentId = student1.Id, SeatNumber = 1, Status = ExamTicketStatus.Scheduled };
+        var ticketPreStart2 = new StudentExamTicket { ShiftId = preStartShift.Id, StudentId = student2.Id, SeatNumber = 2, Status = ExamTicketStatus.Scheduled };
         var ticketDelayed1 = new StudentExamTicket { ShiftId = delayedShift.Id, StudentId = student1.Id, SeatNumber = 1, Status = ExamTicketStatus.Scheduled };
         var ticketDelayed2 = new StudentExamTicket { ShiftId = delayedShift.Id, StudentId = student2.Id, SeatNumber = 2, Status = ExamTicketStatus.Scheduled };
         var ticketEnded = new StudentExamTicket { ShiftId = endedShift.Id, StudentId = student1.Id, SeatNumber = 1, Status = ExamTicketStatus.Scheduled };
@@ -482,20 +495,29 @@ public sealed class Mf04PrepSetupAuditRegressionTests
         db.Semesters.Add(semester);
         db.Courses.Add(course);
         db.OfficialExamSessions.Add(session);
-        db.RealExamSessionShifts.AddRange(delayedShift, endedShift);
-        db.StudentExamTickets.AddRange(ticketDelayed1, ticketDelayed2, ticketEnded);
+        db.RealExamSessionShifts.AddRange(preStartShift, delayedShift, endedShift);
+        db.StudentExamTickets.AddRange(ticketPreStart1, ticketPreStart2, ticketDelayed1, ticketDelayed2, ticketEnded);
         await db.SaveChangesAsync();
 
         var updateHandler = new UpdateExamTicketCommandHandler(db);
         var deleteHandler = new DeleteExamTicketCommandHandler(db);
 
-        // Delayed unopened shift (StartTime < now < EndTime) -> allowed
-        var reseatRes = await updateHandler.Handle(new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, ticketDelayed1.Id, delayedShift.Id, 5), default);
-        reseatRes.IsSuccess.Should().BeTrue(reseatRes.Error);
-        reseatRes.Value!.SeatNumber.Should().Be(5);
+        // Pre-start unopened shift (StartTime > now) -> allowed
+        var reseatPreStartRes = await updateHandler.Handle(new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, ticketPreStart1.Id, preStartShift.Id, 5), default);
+        reseatPreStartRes.IsSuccess.Should().BeTrue(reseatPreStartRes.Error);
+        reseatPreStartRes.Value!.SeatNumber.Should().Be(5);
+
+        var deletePreStartRes = await deleteHandler.Handle(new DeleteExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, ticketPreStart2.Id), default);
+        deletePreStartRes.IsSuccess.Should().BeTrue(deletePreStartRes.Error);
+
+        // Delayed unopened shift (StartTime <= now < EndTime) -> locked until rescheduled to future
+        var reseatDelayedRes = await updateHandler.Handle(new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, ticketDelayed1.Id, delayedShift.Id, 5), default);
+        reseatDelayedRes.IsSuccess.Should().BeFalse();
+        reseatDelayedRes.Error.Should().Contain("SHIFT_LOCKED_AFTER_START_OR_PUBLISH");
 
         var deleteDelayedRes = await deleteHandler.Handle(new DeleteExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, ticketDelayed2.Id), default);
-        deleteDelayedRes.IsSuccess.Should().BeTrue(deleteDelayedRes.Error);
+        deleteDelayedRes.IsSuccess.Should().BeFalse();
+        deleteDelayedRes.Error.Should().Contain("SHIFT_LOCKED_AFTER_START_OR_PUBLISH");
 
         // Ended unopened shift (EndTime <= now) -> blocked
         var updateEndedRes = await updateHandler.Handle(new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, ticketEnded.Id, endedShift.Id, 3), default);
@@ -569,10 +591,14 @@ public sealed class Mf04PrepSetupAuditRegressionTests
         shortBatch.IsSuccess.Should().BeFalse();
         shortBatch.Error.Should().StartWith("UNPROCESSABLE: SHIFT_DURATION_TOO_SHORT:");
 
-        // Ca 45 phút vẫn được tạo dù Khung đề hiện hành đang là 60 phút (TBM có thể chỉnh khung đề trước khi bàn giao;
-        // cổng PublishExamShift vẫn kiểm tra khớp Khung đề khi mở đề thi).
-        var validOpen = await openHandler.Handle(new OpenExamShiftCommand(
+        // P1-5: Ca 45 phút bị chặn khi Khung đề hiện hành là 60 phút (< blueprintMinutes)
+        var shortBlueprintOpen = await openHandler.Handle(new OpenExamShiftCommand(
             officer.Id, session.Id, "Ca 45p", "Lab 101", startDate, startDate.AddMinutes(45), proctor.Id, examiner.Id), default);
+        shortBlueprintOpen.IsSuccess.Should().BeFalse();
+        shortBlueprintOpen.Error.Should().StartWith("UNPROCESSABLE: SHIFT_DURATION_SHORTER_THAN_BLUEPRINT");
+
+        var validOpen = await openHandler.Handle(new OpenExamShiftCommand(
+            officer.Id, session.Id, "Ca 60p", "Lab 101", startDate, startDate.AddMinutes(60), proctor.Id, examiner.Id), default);
         validOpen.IsSuccess.Should().BeTrue(validOpen.Error);
 
         var updateHandler = new UpdateExamShiftCommandHandler(db);
@@ -580,6 +606,11 @@ public sealed class Mf04PrepSetupAuditRegressionTests
             officer.Id, UserRole.ExaminationOfficer, validOpen.Value!.Id, "Ca rút ngắn", "Lab 101", startDate, startDate.AddMinutes(40), proctor.Id, examiner.Id), default);
         shortUpdate.IsSuccess.Should().BeFalse();
         shortUpdate.Error.Should().StartWith("UNPROCESSABLE: SHIFT_DURATION_TOO_SHORT:");
+
+        var shortBlueprintUpdate = await updateHandler.Handle(new UpdateExamShiftCommand(
+            officer.Id, UserRole.ExaminationOfficer, validOpen.Value!.Id, "Ca ngắn hơn blueprint", "Lab 101", startDate, startDate.AddMinutes(50), proctor.Id, examiner.Id), default);
+        shortBlueprintUpdate.IsSuccess.Should().BeFalse();
+        shortBlueprintUpdate.Error.Should().StartWith("UNPROCESSABLE: SHIFT_DURATION_SHORTER_THAN_BLUEPRINT");
     }
 
     [Fact]
@@ -588,7 +619,7 @@ public sealed class Mf04PrepSetupAuditRegressionTests
         await using var db = CreateDb();
         var officer = new User { Email = "eo-a9@fpt.edu.vn", FullName = "EO A9", Role = UserRole.ExaminationOfficer, IsActive = true };
         var student = new User { Email = "sv-a9@fpt.edu.vn", FullName = "SV A9", StudentCode = "SE189001", Role = UserRole.Student, IsActive = true };
-        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Code = "PRN231", Name = "API", SemesterId = semester.Id, IsActive = true };
         var inProgressSession = new OfficialExamSession { CourseId = course.Id, SemesterId = semester.Id, Title = "InProg", ExamDate = new(2026, 11, 1), Status = "in_progress" };
         var terminalStatuses = new[] { "concluded", "completed", "cancelled", "grading", "auditing" };

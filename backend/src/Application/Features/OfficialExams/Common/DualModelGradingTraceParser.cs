@@ -27,6 +27,9 @@ public static partial class DualModelGradingTraceParser
     [GeneratedRegex(@"^\[(?<tag>[A-Z0-9_]+)\]\s+JudgeA=(?<judgeA>[^,|]+),\s*JudgeB=(?<judgeB>[^|]+)", RegexOptions.CultureInvariant)]
     private static partial Regex HeaderRegex();
 
+    [GeneratedRegex(@"R1Models\(A=([^,|]+), B=([^)]+)\)", RegexOptions.CultureInvariant)]
+    private static partial Regex Round1ModelsRegex();
+
     [GeneratedRegex(@"R1\(\s*A=(?<aVal>N/A|\d+(?:[.,]\d+)?),\s*B=(?<bVal>N/A|\d+(?:[.,]\d+)?)(?:,\s*(?:Δ1|Delta1)=(?<delta1>\d+(?:[.,]\d+)?))?\s*\)", RegexOptions.CultureInvariant)]
     private static partial Regex Round1Regex();
 
@@ -42,6 +45,34 @@ public static partial class DualModelGradingTraceParser
     [GeneratedRegex(@"Confidence=(?<val>\d+(?:[.,]\d+)?)", RegexOptions.CultureInvariant)]
     private static partial Regex ConfidenceRegex();
 
+    [GeneratedRegex(@"^\[GEMINI_PASS\] Model=(\S+) Score=([\d.,]+)$", RegexOptions.Multiline)]
+    private static partial Regex FirstPassRegex();
+
+    [GeneratedRegex(@"^\[DUAL_PASS\] Lượt 1: ([\d.,]+), Lượt 2: ([\d.,]+), Δ=([\d.,]+)\.(?: Model=(\S+))?$", RegexOptions.Multiline)]
+    private static partial Regex VerificationRegex();
+
+    private static DualModelGradingSummaryDto? ParseGeminiPasses(string trace)
+    {
+        var first = FirstPassRegex().Match(trace);
+        var verification = VerificationRegex().Match(trace);
+        var skipped = trace.Split('\n').Any(line => line.StartsWith("[DUAL_PASS_SKIPPED]", StringComparison.Ordinal));
+        if (!first.Success && !verification.Success && !skipped) return null;
+        var score = ParseNullableDecimal(verification.Success ? verification.Groups[1].Value : first.Groups[2].Value);
+        var check = ParseNullableDecimal(verification.Groups[2].Value);
+        return new DualModelGradingSummaryDto
+        {
+            StatusCode = verification.Success ? "DUAL_PASS" : skipped ? "DUAL_PASS_SKIPPED" : "GEMINI_PASS",
+            JudgeAModel = NormalizeModelName(first.Groups[1].Value),
+            JudgeBModel = NormalizeModelName(verification.Groups[4].Value),
+            JudgeARound1Score = score,
+            JudgeBRound1Score = check,
+            JudgeAFinalScore = score,
+            JudgeBFinalScore = check,
+            Round1Delta = ParseNullableDecimal(verification.Groups[3].Value),
+            FinalScore = score
+        };
+    }
+
     public static DualModelGradingSummaryDto? TryParse(string? cotTrace)
     {
         if (string.IsNullOrWhiteSpace(cotTrace))
@@ -56,7 +87,7 @@ public static partial class DualModelGradingTraceParser
         var headerMatch = HeaderRegex().Match(headerLine);
         if (!headerMatch.Success)
         {
-            return null;
+            return ParseGeminiPasses(normalized);
         }
 
         var statusCode = headerMatch.Groups["tag"].Value.Trim().ToUpperInvariant();
@@ -65,6 +96,7 @@ public static partial class DualModelGradingTraceParser
             return null;
         }
 
+        var round1Models = Round1ModelsRegex().Match(headerLine);
         var judgeAModel = NormalizeModelName(headerMatch.Groups["judgeA"].Value);
         var judgeBModel = NormalizeModelName(headerMatch.Groups["judgeB"].Value);
 
@@ -129,6 +161,8 @@ public static partial class DualModelGradingTraceParser
         return new DualModelGradingSummaryDto
         {
             StatusCode = statusCode,
+            JudgeARound1Model = NormalizeModelName(round1Models.Groups[1].Value),
+            JudgeBRound1Model = NormalizeModelName(round1Models.Groups[2].Value),
             JudgeAModel = judgeAModel,
             JudgeBModel = judgeBModel,
             JudgeARound1Score = r1A,

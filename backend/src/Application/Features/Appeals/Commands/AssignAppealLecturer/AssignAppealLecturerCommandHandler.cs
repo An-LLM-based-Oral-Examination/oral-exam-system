@@ -60,7 +60,7 @@ public sealed class AssignAppealLecturerCommandHandler
             return Result<AppealResponseDto>.Failure("NOT_FOUND: Không tìm thấy giảng viên được phân công trong hệ thống.");
         }
 
-        if (!lecturer.IsActive || lecturer.Role != UserRole.Lecturer)
+        if (!lecturer.IsActive || lecturer.Role is not (UserRole.Lecturer or UserRole.DepartmentHead))
         {
             return Result<AppealResponseDto>.Failure("UNPROCESSABLE: Người dùng được phân công không hoạt động hoặc không có vai trò giảng viên.");
         }
@@ -113,8 +113,17 @@ public sealed class AssignAppealLecturerCommandHandler
                 semesterId = fallbackCourseSemesterId.Value;
             }
         }
+        var initialExaminerId = appeal.Ticket?.Shift?.ExaminerUserId;
+        var initialAuditorId = appeal.Ticket?.LecturerAudit?.LecturerId;
         if (courseId == Guid.Empty ||
-            !await OfficialExamAuthorization.CanLecturerAccessCourseAsync(_context, courseId, lecturer.Id, semesterId, cancellationToken))
+            !await AppealWorkflowEffects.CanAssignAppealReviewerAsync(
+                _context,
+                lecturer,
+                courseId,
+                semesterId,
+                initialExaminerId,
+                initialAuditorId,
+                cancellationToken))
         {
             return Result<AppealResponseDto>.Failure(
                 "UNPROCESSABLE: Giảng viên không được phân công giảng dạy môn học của đơn phúc khảo trong học kỳ này.");

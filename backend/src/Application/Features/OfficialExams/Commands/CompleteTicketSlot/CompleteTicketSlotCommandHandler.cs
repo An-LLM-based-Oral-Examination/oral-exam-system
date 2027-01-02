@@ -298,6 +298,10 @@ public sealed class CompleteTicketSlotCommandHandler(
             isTimedOut = serverTimedOut;
         }
 
+        if (!isTimedOut && ticket.SessionSet is not null &&
+            await RecoveryGate.HasUnfinishedDialogueAsync(context, ticket, ticket.SessionSet.ExamSetId, nowUtc, cancellationToken, slotId: request.SlotId))
+            return Result<CompleteTicketSlotResponse>.Failure("CONFLICT: ROLEPLAY_IN_PROGRESS");
+
         if (!isTimedOut && !request.ConfirmUnanswered && ticket.SessionSet is not null)
         {
             var slotQuestion = await context.ExamSetQuestions
@@ -459,7 +463,9 @@ public sealed class CompleteTicketSlotCommandHandler(
             closedSectionIds: null,
             closedSlotIds: closedSlotIds,
             nowUtc,
-            cancellationToken);
+            cancellationToken,
+            deferWriting: ticket.LastSyncAt.HasValue && targetSlotState.Status == TicketSlotStatus.TimedOut,
+            explicitSlot: ticket.LastSyncAt.HasValue ? targetSlotState.SlotId : null);
 
         await context.SaveChangesAsync(cancellationToken);
 

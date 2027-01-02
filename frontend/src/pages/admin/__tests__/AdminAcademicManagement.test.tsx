@@ -1,3 +1,4 @@
+import { ToastHost } from '@/components/common/toast'
 import { MemoryRouter } from 'react-router-dom'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -384,6 +385,7 @@ describe('Admin Academic Management — Semesters, Programs & Courses (M3)', () 
 
     render(
       <MemoryRouter>
+        <ToastHost />
         <AdminSemestersPage />
       </MemoryRouter>,
     )
@@ -419,7 +421,7 @@ describe('Admin Academic Management — Semesters, Programs & Courses (M3)', () 
         endDate: '2027-01-15',
         isActive: true,
       })
-      expect(screen.getByRole('status')).toHaveTextContent(
+      expect(screen.getAllByRole('status').at(-1)).toHaveTextContent(
         'Đã cập nhật học kỳ [FA26] thành công.',
       )
     })

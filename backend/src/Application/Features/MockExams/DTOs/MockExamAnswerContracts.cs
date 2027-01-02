@@ -18,5 +18,7 @@ public record SubmitMockExamAnswerResponse(
     string? FollowUpPrompt = null,
     Guid? FollowUpAnswerId = null,
     int FollowUpIndex = 0,
-    int MaxFollowUps = 0
+    int MaxFollowUps = 0,
+    Guid? QuestionItemId = null,
+    string InputModality = "VOICE"
 );

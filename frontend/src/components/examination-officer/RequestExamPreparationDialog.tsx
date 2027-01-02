@@ -26,6 +26,7 @@ interface RequestExamPreparationDialogProps {
   activeShiftCount?: number
   onGoToCreateShifts?: () => void
   onClose: () => void
+  checkSetupAccess?: () => Promise<boolean>
   onRequested: () => Promise<void> | void
 }
 
@@ -69,6 +70,7 @@ export function RequestExamPreparationDialog(props: RequestExamPreparationDialog
       activeShiftCount={props.activeShiftCount}
       onGoToCreateShifts={props.onGoToCreateShifts}
       onClose={props.onClose}
+      checkSetupAccess={props.checkSetupAccess}
       onRequested={props.onRequested}
     />
   )
@@ -86,6 +88,7 @@ function RequestExamPreparationDialogContent({
   activeShiftCount,
   onGoToCreateShifts,
   onClose,
+  checkSetupAccess,
   onRequested,
 }: {
   sessionId: string
@@ -99,6 +102,7 @@ function RequestExamPreparationDialogContent({
   activeShiftCount?: number
   onGoToCreateShifts?: () => void
   onClose: () => void
+  checkSetupAccess?: () => Promise<boolean>
   onRequested: () => Promise<void> | void
 }) {
   const [requiredSetCountDraft, setRequiredSetCountDraft] = useState<string | null>(null)
@@ -181,6 +185,7 @@ function RequestExamPreparationDialogContent({
     setBusy(true)
     setApiError('')
     try {
+      if (checkSetupAccess && !(await checkSetupAccess())) return
       if (existing) {
         await examPreparationService.updateCount(existing, parsedCount)
         toast.success('Đã cập nhật số bộ đề yêu cầu.')
@@ -322,11 +327,12 @@ function RequestExamPreparationDialogContent({
               }}
             />
             {isSharedCountLocked ? (
-              <span className="text-[11px] font-medium text-[#526781]">
-                {existing && existing.requiredSetCount !== maxRequiredSetCount
-                  ? `Hiện đang lưu ${existing.requiredSetCount} bộ đề — bấm "Lưu số bộ đề" để đồng bộ về đúng ${maxRequiredSetCount} bộ theo số ca hiện tại (1 ca = 1 bộ đề).`
-                  : 'Môn Tiếng Anh (SHARED_PER_SHIFT) dùng chung đúng 1 bộ đề cho mỗi ca thi — muốn tăng số bộ đề hãy tạo thêm ca thi ở khung giờ khác.'}
-              </span>
+              existing && existing.requiredSetCount !== maxRequiredSetCount ? (
+                <span className="text-[11px] font-medium text-[#526781]">
+                  Hiện đang lưu {existing.requiredSetCount} bộ đề — bấm "Lưu số bộ đề" để đồng bộ
+                  về đúng {maxRequiredSetCount} bộ theo số ca hiện tại (1 ca = 1 bộ đề).
+                </span>
+              ) : null
             ) : effectiveMaxCount !== undefined ? (
               <span className="text-[11px] font-medium text-[#526781]">
                 Phạm vi hợp lệ theo các ca hiện tại: {effectiveMinCount}–{effectiveMaxCount} bộ đề.

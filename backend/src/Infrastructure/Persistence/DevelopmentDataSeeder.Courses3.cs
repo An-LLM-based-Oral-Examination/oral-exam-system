@@ -422,7 +422,10 @@ public static partial class DevelopmentDataSeeder
             if (existingClasses.Any(c => c.Id == classId && c.IsActive) && (shift is null || !shift.IsLocked))
             {
                 var staticPwd = await context.InClassShiftPasswords
-                    .FirstOrDefaultAsync(p => p.ShiftId == shiftId && p.PlainCode == "123456", cancellationToken);
+                    .FirstOrDefaultAsync(
+                        p => p.ShiftId == shiftId &&
+                             (p.PlainCode == TotpPasswordHelper.RedactedPlainCode || p.PlainCode == "123456"),
+                        cancellationToken);
 
                 if (staticPwd == null)
                 {
@@ -430,7 +433,7 @@ public static partial class DevelopmentDataSeeder
                     {
                         Id = Guid.NewGuid(),
                         ShiftId = shiftId,
-                        PlainCode = "123456",
+                        PlainCode = TotpPasswordHelper.RedactedPlainCode,
                         PasswordHash = Pbkdf2PasswordHasher.HashForSeed("123456", "123456"),
                         ValidFrom = nowUtc.AddDays(-1),
                         ValidTo = nowUtc.AddYears(1),
@@ -439,6 +442,8 @@ public static partial class DevelopmentDataSeeder
                 }
                 else
                 {
+                    staticPwd.PlainCode = TotpPasswordHelper.RedactedPlainCode;
+                    staticPwd.PasswordHash = Pbkdf2PasswordHasher.HashForSeed("123456", "123456");
                     staticPwd.ValidFrom = nowUtc.AddDays(-1);
                     staticPwd.ValidTo = nowUtc.AddYears(1);
                 }

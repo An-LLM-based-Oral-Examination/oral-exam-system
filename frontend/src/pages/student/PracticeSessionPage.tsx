@@ -1,3 +1,5 @@
+import { isLanguageCourse } from '@/lib/courseLanguage'
+import { ENGLISH_STT_HINT } from '@/lib/speechCourseLanguage'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
@@ -28,6 +30,23 @@ import {
   VOICE_ONLY_MODE_ERROR_MESSAGE,
 } from '@/lib/examInputMode'
 import { renderTtsFormattedPrompt } from '@/lib/ttsPromptFormat'
+import { countWords } from '@/lib/mf04V4Archetypes'
+import {
+  acceptsPracticeText,
+  answerFields,
+  averagePracticeScore,
+  batchFields,
+  clozeBlankNumbers,
+  draftModality,
+  formatClozeAnswer,
+  minPracticeAnswerLength,
+  parseClozeAnswer,
+  practiceStepAnswer,
+  practiceSteps,
+  resolvePracticeMode,
+  safePracticeAudioUrl,
+  toPracticeQuestions,
+} from '@/lib/practiceEnglish'
 import { extractProblemErrorCode, userMessage } from '@/lib/userMessage'
 import { shouldIgnoreSpaceShortcut } from '@/lib/keyboardShortcuts'
 import {
@@ -44,6 +63,7 @@ import { ds } from '@/design/system'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { BufferScreen } from '@/components/practice/BufferScreen'
 import { ScorecardModal } from '@/components/practice/ScorecardModal'
+import { ExamPrompt } from '@/components/question/ExamPrompt'
 import { QuestionImage } from '@/components/question/QuestionImage'
 import { useAuth } from '@/hooks/useAuth'
 import { useAudioRecorder } from '@/hooks/useAudioRecorder'
@@ -319,13 +339,12 @@ function toFullSessionScorecard(
       (item): item is { questionNumber: number; result: PracticeAnswerDetail } =>
         Boolean(item.result && item.result.status === 'graded' && item.result.totalScore !== null),
     )
-  const totalMainQuestions = Math.max(1, questions.length)
-  const totalScore =
-    Math.round(
-      (gradedResults.reduce((sum, item) => sum + (item.result.totalScore ?? 0), 0) /
-        totalMainQuestions) *
-        100,
-    ) / 100
+  const totalScore = averagePracticeScore(
+    questions,
+    (question) =>
+      gradedResults.find((item) => item.result.questionId === question.questionId)?.result
+        .totalScore ?? 0,
+  )
 
   const criteriaScores = gradedResults.flatMap(({ questionNumber, result }) =>
     result.criteriaScores.map((criterion, criterionIndex) => ({
@@ -346,6 +365,12 @@ function toFullSessionScorecard(
       .map(({ questionNumber, result }) => `Câu ${questionNumber}: ${result.feedback ?? 'Không có nhận xét.'}`)
       .join('\n'),
   }
+}
+
+function minLengthOf(runtime: StoredPracticeRuntime, questionId: string) {
+  return minPracticeAnswerLength(
+    runtime.questions.find((question) => question.questionId === questionId),
+  )
 }
 
 function mergeResults(...collections: PracticeAnswerDetail[][]) {
@@ -433,11 +458,7 @@ export const PracticeSessionPage: React.FC = () => {
     Boolean(sessionId && !loadPracticeRuntime(sessionId)),
   )
   const hydratedSessionIdRef = useRef<string | null>(null)
-  const initialIsVoiceOnly =
-    normalizeExamInputMode(runtime?.examInputMode ?? runtime?.config.examInputMode) === 'VoiceOnly'
-  const initialDraftMode: AnswerInputMode = initialIsVoiceOnly
-    ? 'voice'
-    : (runtime?.draftAnswerMode ?? 'voice')
+  const initialDraftMode: AnswerInputMode = runtime?.draftAnswerMode ?? 'voice'
   const [answerInputMode, setAnswerInputMode] = useState<AnswerInputMode>(initialDraftMode)
   const [transcript, setTranscript] = useState(() =>
     initialDraftMode === 'voice' ? (runtime?.draftAnswerText ?? '') : '',
@@ -574,7 +595,7 @@ export const PracticeSessionPage: React.FC = () => {
   const {
     status: hubStatus,
     isConnected: isHubConnected,
-    gradingResults,
+    gradingResults: hubGradingResults,
     gradingErrors,
     reconnectVersion,
   } = useSignalR(sessionId)
@@ -615,9 +636,40 @@ export const PracticeSessionPage: React.FC = () => {
   const examInputMode = normalizeExamInputMode(
     runtime?.examInputMode ?? runtime?.config.examInputMode,
   )
-  const isVoiceOnly = examInputMode === 'VoiceOnly'
-  const effectiveAnswerInputMode: AnswerInputMode = isVoiceOnly ? 'voice' : answerInputMode
   const currentQuestion = runtime?.questions[runtime.currentQuestionIndex] ?? null
+  const englishPractice = isLanguageCourse(runtime?.config.courseCode, runtime?.config.academicProgramCode)
+  const isVoiceOnlyCourse = examInputMode === 'VoiceOnly'
+  const effectiveAnswerInputMode = resolvePracticeMode(
+    currentQuestion,
+    answerInputMode,
+    isVoiceOnlyCourse,
+  )
+  // Điền khuyết gõ từ và Viết luận vẫn nhập văn bản được dù môn cấu hình VoiceOnly.
+  const isVoiceOnly = isVoiceOnlyCourse && effectiveAnswerInputMode === 'voice'
+  const isClozeQuestion = currentQuestion?.archetypeCode === 'ORAL_CLOZE_READ_ALOUD'
+  const isWritingQuestion = currentQuestion?.archetypeCode === 'TEXT_WRITING'
+  const isStimulusQuestion = currentQuestion?.archetypeCode === 'STIMULUS_MULTI_ORAL'
+  const clozeBlanks = clozeBlankNumbers(currentQuestion)
+  const minAnswerLength = minPracticeAnswerLength(currentQuestion)
+  const stimulusAudioUrl = safePracticeAudioUrl(currentQuestion?.audioPreviewUrl)
+  const stimulusAudioRef = useRef<HTMLAudioElement | null>(null)
+  const contentScrollRef = useRef<HTMLDivElement | null>(null)
+  const activeFollowUpId = runtime?.activeFollowUp?.parentAnswerId
+  // Sang câu mới thì đưa khung về đầu để sinh viên thấy đề trước.
+  useEffect(() => {
+    if (contentScrollRef.current) contentScrollRef.current.scrollTop = 0
+  }, [currentQuestion?.questionId, activeFollowUpId])
+  const [failedAudioUrl, setFailedAudioUrl] = useState<string | null>(null)
+  const [isRefreshingAudio, setIsRefreshingAudio] = useState(false)
+  const runtimeQuestions = runtime?.questions
+  const gradingResults = useMemo(() => {
+    const stepIds = new Set(runtimeQuestions?.map((question) => question.questionId))
+    return hubGradingResults.map((result) =>
+      result.questionItemId && stepIds.has(result.questionItemId)
+        ? practiceStepAnswer(result)
+        : result,
+    )
+  }, [hubGradingResults, runtimeQuestions])
   const currentDifficulty = currentQuestion
     ? (runtime?.questionDifficulties[currentQuestion.questionId] ??
       currentQuestion.difficulty ??
@@ -629,6 +681,9 @@ export const PracticeSessionPage: React.FC = () => {
   const currentCloCode = currentQuestion?.cloCode?.trim() || null
   const activePrompt = runtime?.activeFollowUp?.prompt ?? currentQuestion?.content ?? ''
   const practiceVocabularyHint = useMemo(() => {
+    if (englishPractice) {
+      return ENGLISH_STT_HINT
+    }
     const parts = [
       runtime?.config.courseCode?.trim(),
       runtime?.config.courseName?.trim(),
@@ -654,6 +709,7 @@ export const PracticeSessionPage: React.FC = () => {
   }, [
     currentQuestion,
     runtime?.config.courseCode,
+    englishPractice,
     runtime?.config.courseName,
   ])
   useEffect(() => {
@@ -776,7 +832,7 @@ export const PracticeSessionPage: React.FC = () => {
             }
           }
         }
-        const session = await practiceService.getSession(sessionId)
+        const session = practiceSteps(await practiceService.getSession(sessionId))
         setSyncedResults(session.answers)
         if (session.examInputMode) {
           const serverInputMode = normalizeExamInputMode(session.examInputMode)
@@ -788,9 +844,16 @@ export const PracticeSessionPage: React.FC = () => {
               ...current,
               examInputMode: serverInputMode,
               config: { ...current.config, examInputMode: serverInputMode },
-              ...(serverInputMode === 'VoiceOnly' ? { draftAnswerMode: 'voice' } : {}),
+              draftAnswerMode: resolvePracticeMode(
+                current.questions[current.currentQuestionIndex],
+                current.draftAnswerMode ?? 'voice',
+                serverInputMode === 'VoiceOnly',
+              ),
             }))
-            if (serverInputMode === 'VoiceOnly') {
+            if (
+              serverInputMode === 'VoiceOnly' &&
+              !acceptsPracticeText(activeRuntime.questions[activeRuntime.currentQuestionIndex])
+            ) {
               setAnswerInputMode('voice')
               setTextAnswer('')
             }
@@ -816,7 +879,8 @@ export const PracticeSessionPage: React.FC = () => {
         }
         if (notifyUser) {
           setPageError('')
-          setSessionNotice('Đã đồng bộ trạng thái chấm mới nhất từ máy chủ.')
+          setSessionNotice('')
+          toast.info('Đã đồng bộ trạng thái chấm mới nhất từ máy chủ.')
         }
       } catch (syncError) {
         const problem = getErrorInfo(syncError)
@@ -863,12 +927,7 @@ export const PracticeSessionPage: React.FC = () => {
       const stored = loadPracticeRuntime(sessionId)
       if (stored && stored.studentId === user.id) {
         hydratedSessionIdRef.current = sessionId
-        const storedIsVoiceOnly =
-          normalizeExamInputMode(stored.examInputMode ?? stored.config.examInputMode) ===
-          'VoiceOnly'
-        const restoredMode: AnswerInputMode = storedIsVoiceOnly
-          ? 'voice'
-          : (stored.draftAnswerMode ?? 'voice')
+        const restoredMode: AnswerInputMode = stored.draftAnswerMode ?? 'voice'
         setRuntime(stored)
         setAnswerInputMode(restoredMode)
         setTranscript(restoredMode === 'voice' ? (stored.draftAnswerText ?? '') : '')
@@ -888,7 +947,7 @@ export const PracticeSessionPage: React.FC = () => {
       setPageError('')
 
       try {
-        const serverSession = await practiceService.getSession(sessionId)
+        const serverSession = practiceSteps(await practiceService.getSession(sessionId))
         if (cancelled) return
 
         if (serverSession.studentId && serverSession.studentId !== user.id) {
@@ -937,6 +996,7 @@ export const PracticeSessionPage: React.FC = () => {
           answerText: answer.answerText,
           isFollowUp: false,
           parentAnswerId: null,
+          ...(answer.inputModality ? { inputModality: answer.inputModality } : {}),
         }))
 
         const questions: PracticeQuestion[] = [...serverSession.questions]
@@ -1025,19 +1085,15 @@ export const PracticeSessionPage: React.FC = () => {
               const nextResponse = await practiceService.getNextQuestion(sessionId, user.id)
               if (cancelled) return
               if (nextResponse.hasMoreQuestions && nextResponse.question) {
-                const nextQuestion: PracticeQuestion = {
-                  questionId: nextResponse.question.id,
-                  content: nextResponse.question.content,
-                  imageUrl: nextResponse.question.imageUrl,
-                  imageAlt: nextResponse.question.imageAlt,
-                  rubricCriteria: nextResponse.question.rubricCriteria,
+                const nextQuestions = toPracticeQuestions(nextResponse.question)
+                for (const nextQuestion of nextQuestions) {
+                  if (!questions.some((q) => q.questionId === nextQuestion.questionId)) {
+                    questions.push(nextQuestion)
+                  }
+                  questionDifficulties[nextQuestion.questionId] = nextResponse.question.difficulty
                 }
-                if (!questions.some((q) => q.questionId === nextQuestion.questionId)) {
-                  questions.push(nextQuestion)
-                }
-                questionDifficulties[nextQuestion.questionId] = nextResponse.question.difficulty
                 currentQuestionIndex = questions.findIndex(
-                  (q) => q.questionId === nextQuestion.questionId,
+                  (q) => q.questionId === nextQuestions[0].questionId,
                 )
                 mainQuestionsCompleted = answeredMainQuestionIds.size
               } else if (questions.length > 0) {
@@ -1074,6 +1130,7 @@ export const PracticeSessionPage: React.FC = () => {
           config: {
             courseId: serverSession.courseId,
             courseCode: serverSession.courseCode,
+            academicProgramCode: serverSession.academicProgramCode,
             courseName: serverSession.courseName,
             mode: hydratedMode,
             selectedDifficulties: [],
@@ -1108,7 +1165,8 @@ export const PracticeSessionPage: React.FC = () => {
           setAnswerInputMode('voice')
           setTextAnswer('')
         }
-        setSessionNotice('Đã khôi phục phiên luyện tập đang làm dở từ máy chủ.')
+        setSessionNotice('')
+        toast.info('Đã khôi phục phiên luyện tập đang làm dở từ máy chủ.')
       } catch (hydrateError) {
         if (cancelled) return
         const problem = getErrorInfo(hydrateError)
@@ -1487,10 +1545,16 @@ export const PracticeSessionPage: React.FC = () => {
     }
 
     const requestId = ++speechRequestRef.current
+    stimulusAudioRef.current?.pause()
     setIsReadingQuestion(true)
     void playNaturalSpeech(
       activePrompt,
-      getTtsVoiceForCourse(runtime?.config.courseCode, runtime?.config.courseName, activePrompt),
+      getTtsVoiceForCourse(
+        runtime?.config.courseCode,
+        runtime?.config.courseName,
+        activePrompt,
+        runtime?.config.academicProgramCode,
+      ),
       0.95,
     ).catch((error: unknown) => {
       if (speechRequestRef.current !== requestId || isSpeechPlaybackCancellation(error)) return
@@ -1522,6 +1586,7 @@ export const PracticeSessionPage: React.FC = () => {
     if (!isRecording) {
       speechRequestRef.current += 1
       stopSpeechPlayback()
+      stimulusAudioRef.current?.pause()
       setIsReadingQuestion(false)
       setTranscript('')
       setVoiceBaselineTranscript('')
@@ -1553,8 +1618,8 @@ export const PracticeSessionPage: React.FC = () => {
           : 0
       recordingStartedAtRef.current = 0
       const echoTarget = {
-        title: activePrompt || currentQuestion?.content || '',
-        content: currentQuestion?.content || activePrompt || '',
+        title: currentQuestion?.itemPrompt || activePrompt || currentQuestion?.content || '',
+        content: currentQuestion?.itemPrompt || currentQuestion?.content || activePrompt || '',
       }
       const preTranscribedPromises = [...segmentPromisesRef.current]
       segmentPromisesRef.current = []
@@ -1631,7 +1696,8 @@ export const PracticeSessionPage: React.FC = () => {
       if (
         isLikelySilentOrInvalidTranscript(finalTranscript, recordedSeconds) ||
         PICTURE_HALLUCINATION_REGEX.test(finalTranscript) ||
-        looksLikeQuestionEcho(finalTranscript, echoTarget)
+        // Điền khuyết yêu cầu đọc to chính đoạn văn trong đề nên không lọc tiếng vọng.
+        (!isClozeQuestion && looksLikeQuestionEcho(finalTranscript, echoTarget))
       ) {
         throw {
           status: 422,
@@ -1752,6 +1818,10 @@ export const PracticeSessionPage: React.FC = () => {
           answerText: pendingSubmission.answerText,
           isFollowUp: false,
           parentAnswerId: null,
+          ...draftModality(
+            runtimeAtSubmission.questions[questionIndex],
+            runtimeAtSubmission.draftAnswerMode ?? 'voice',
+          ),
         }
         const drafts = [
           ...runtimeAtSubmission.drafts.filter(
@@ -1792,9 +1862,7 @@ export const PracticeSessionPage: React.FC = () => {
         setTextAnswer('')
 
         if (!isLastQuestion) {
-          setSessionNotice(
-            `Đã lưu an toàn câu ${questionIndex + 1}/${runtimeAtSubmission.questions.length} trên máy chủ. Tiếp tục câu kế tiếp.`,
-          )
+          setSessionNotice('')
           setIsSubmitting(false)
           return
         }
@@ -1811,7 +1879,9 @@ export const PracticeSessionPage: React.FC = () => {
         } catch (completeError) {
           let completedOnServer = false
           try {
-            const session = await practiceService.getSession(runtimeAtSubmission.sessionId)
+            const session = practiceSteps(
+              await practiceService.getSession(runtimeAtSubmission.sessionId),
+            )
             setSyncedResults(session.answers)
             completedOnServer =
               session.status === 'completed' ||
@@ -1878,7 +1948,9 @@ export const PracticeSessionPage: React.FC = () => {
         for (const delayMs of recoveryDelays) {
           if (delayMs > 0) await waitForRecovery(delayMs)
           try {
-            const session = await practiceService.getSession(runtimeAtSubmission.sessionId)
+            const session = practiceSteps(
+              await practiceService.getSession(runtimeAtSubmission.sessionId),
+            )
             latestAnswers = session.answers
             lastReadSucceeded = true
             lastReadError = null
@@ -1927,7 +1999,8 @@ export const PracticeSessionPage: React.FC = () => {
             'Máy chủ chưa ghi nhận câu trả lời. Nội dung đã được khôi phục để bạn nộp lại.'
           setBufferError(message)
           setPageError(message)
-          setSessionNotice('Đã xác minh không có bản ghi trùng cho lần nộp vừa rồi.')
+          setSessionNotice('')
+          toast.info('Đã xác minh không có bản ghi trùng cho lần nộp vừa rồi.')
           return 'not_found'
         }
 
@@ -1987,10 +2060,14 @@ export const PracticeSessionPage: React.FC = () => {
     const normalizedAnswer = answerText.trim()
     const answeredQuestionIds = new Set(
       runtime.drafts
-        .filter((answer) => answer.answerText.trim().length >= 10 && !answer.isFollowUp)
+        .filter(
+          (answer) =>
+            !answer.isFollowUp &&
+            answer.answerText.trim().length >= minLengthOf(runtime, answer.questionId),
+        )
         .map((answer) => answer.questionId),
     )
-    if (normalizedAnswer.length >= 10 && currentQuestion) {
+    if (normalizedAnswer.length >= minAnswerLength && currentQuestion) {
       answeredQuestionIds.add(currentQuestion.questionId)
     }
 
@@ -2048,23 +2125,33 @@ export const PracticeSessionPage: React.FC = () => {
         .map((answer) => [answer.questionId, answer.answerText.trim()]),
     )
     const finalAnswer = fullSessionSubmitConfirmation.answerText.trim()
-    if (finalAnswer.length >= 10 && currentQuestion) {
+    if (finalAnswer.length >= minAnswerLength && currentQuestion) {
       answersByQuestionId.set(currentQuestion.questionId, finalAnswer)
     }
 
     const alreadySubmittedMap = runtime.submittedAnswerIdsByQuestion ?? {}
     const drafts = runtime.questions.map((question) => {
       const rawText = answersByQuestionId.get(question.questionId) ?? ''
+      const savedModality = runtime.drafts.find(
+        (answer) => answer.questionId === question.questionId && !answer.isFollowUp,
+      )?.inputModality
+      const answerMode =
+        question.questionId === currentQuestion?.questionId && finalAnswer.length > 0
+          ? effectiveAnswerInputMode
+          : savedModality === 'TEXT'
+            ? 'text'
+            : 'voice'
       return {
         questionId: question.questionId,
-        answerText: rawText.length >= 10 ? rawText : '',
+        answerText: rawText.length >= minPracticeAnswerLength(question) ? rawText : '',
         isFollowUp: false,
         parentAnswerId: null,
+        ...draftModality(question, answerMode),
       }
     })
-    const remainingBatchAnswers = drafts.filter(
-      (answer) => !alreadySubmittedMap[answer.questionId],
-    )
+    const remainingBatchAnswers = drafts
+      .filter((answer) => !alreadySubmittedMap[answer.questionId])
+      .map((answer) => batchFields(runtime.questions, answer))
 
     try {
       if (remainingBatchAnswers.length > 0) {
@@ -2143,8 +2230,9 @@ export const PracticeSessionPage: React.FC = () => {
         .find((answer) => answer.questionId === currentQuestion.questionId && !answer.isFollowUp)
         ?.answerText.trim() ?? ''
     if (isVoiceOnly && !isFullSessionFinalBlankSkip) {
-      const verifiedVoiceText = voiceBaseline.length >= 10 ? voiceBaseline : savedVoiceDraft
-      if (verifiedVoiceText.length < 10) {
+      const verifiedVoiceText =
+        voiceBaseline.length >= minAnswerLength ? voiceBaseline : savedVoiceDraft
+      if (verifiedVoiceText.length < minAnswerLength) {
         const validationMessage =
           'Môn học áp dụng chế độ chỉ thu giọng nói (VoiceOnly). Vui lòng ghi âm câu trả lời trước khi nộp.'
         setBufferError(validationMessage)
@@ -2153,15 +2241,15 @@ export const PracticeSessionPage: React.FC = () => {
       }
     }
     const normalizedAnswer =
-      isVoiceOnly && !isFullSessionFinalBlankSkip && voiceBaseline.length >= 10
+      isVoiceOnly && !isFullSessionFinalBlankSkip && voiceBaseline.length >= minAnswerLength
         ? voiceBaseline
         : rawTrimmed
     if (
       mode === 'FULL_SESSION' &&
       runtime.currentQuestionIndex >= runtime.questions.length - 1
     ) {
-      if (normalizedAnswer.length > 0 && normalizedAnswer.length < 10) {
-        const validationMessage = 'Câu trả lời cần tối thiểu 10 ký tự trước khi xác nhận nộp.'
+      if (normalizedAnswer.length > 0 && normalizedAnswer.length < minAnswerLength) {
+        const validationMessage = `Câu trả lời cần tối thiểu ${minAnswerLength} ký tự trước khi xác nhận nộp.`
         setBufferError(validationMessage)
         if (effectiveAnswerInputMode === 'text') setPageError(validationMessage)
         return
@@ -2169,8 +2257,10 @@ export const PracticeSessionPage: React.FC = () => {
       requestFullSessionSubmitConfirmation(normalizedAnswer)
       return
     }
-    if (normalizedAnswer.length < 10) {
-      const validationMessage = 'Câu trả lời cần ít nhất 10 ký tự trước khi nộp.'
+    if (normalizedAnswer.length < minAnswerLength) {
+      const validationMessage = isClozeQuestion
+        ? 'Hãy điền ít nhất một ô trống trước khi nộp.'
+        : `Câu trả lời cần ít nhất ${minAnswerLength} ký tự trước khi nộp.`
       setBufferError(validationMessage)
       if (effectiveAnswerInputMode === 'text') setPageError(validationMessage)
       return
@@ -2194,6 +2284,7 @@ export const PracticeSessionPage: React.FC = () => {
         answerText: normalizedAnswer,
         isFollowUp: false,
         parentAnswerId: null,
+        ...draftModality(currentQuestion, effectiveAnswerInputMode),
       }
       const drafts = [
         ...runtime.drafts.filter((answer) => answer.questionId !== currentQuestion.questionId),
@@ -2207,7 +2298,7 @@ export const PracticeSessionPage: React.FC = () => {
       if (!persistedOnServer) {
         try {
           const savedResponse = await practiceService.submitAnswer(runtime.sessionId, {
-            questionId: currentQuestion.questionId,
+            ...answerFields(currentQuestion, effectiveAnswerInputMode),
             studentId: user.id,
             answerText: normalizedAnswer,
             isFollowUp: false,
@@ -2296,7 +2387,7 @@ export const PracticeSessionPage: React.FC = () => {
 
     try {
       const response = await practiceService.submitAnswer(runtime.sessionId, {
-        questionId: currentQuestion.questionId,
+        ...answerFields(currentQuestion, effectiveAnswerInputMode),
         studentId: user.id,
         answerText: normalizedAnswer,
         isFollowUp: pendingSubmission.isFollowUp,
@@ -2355,7 +2446,7 @@ export const PracticeSessionPage: React.FC = () => {
                   (answer) =>
                     !answer.isFollowUp &&
                     !alreadySubmittedMap[answer.questionId] &&
-                    answer.answerText.trim().length >= 10,
+                    answer.answerText.trim().length >= minLengthOf(runtime, answer.questionId),
                 )
                 .map((answer) => ({
                   ...answer,
@@ -2366,7 +2457,7 @@ export const PracticeSessionPage: React.FC = () => {
           try {
             await practiceService.submitBatchAnswers(runtime.sessionId, {
               studentId: user.id,
-              answers: validUnsentDrafts,
+              answers: validUnsentDrafts.map((answer) => batchFields(runtime.questions, answer)),
             })
           } catch {
             // Tiếp tục đóng phiên kể cả khi batch đã nộp hoặc phiên đã đóng.
@@ -2440,6 +2531,33 @@ export const PracticeSessionPage: React.FC = () => {
 
     const completedQuestions = runtime.mainQuestionsCompleted + 1
 
+    const nextItem = runtime.questions[runtime.currentQuestionIndex + 1]
+    if (nextItem?.parentQuestionId && nextItem.parentQuestionId === currentQuestion?.parentQuestionId) {
+      // Còn ý con của cùng ngữ liệu thì làm tiếp, chưa xin câu mới từ máy chủ.
+      pendingSkipFollowUpRef.current = false
+      scorecardDismissedRef.current = false
+      setScorecardDismissed(false)
+      activeResolvedAnswerIdRef.current = null
+      updateRuntime((current) => ({
+        ...current,
+        currentQuestionIndex: current.currentQuestionIndex + 1,
+        mainQuestionsCompleted: completedQuestions,
+        activeFollowUp: null,
+        pendingAnswerId: null,
+        resolvedAnswer: null,
+        draftAnswerText: '',
+        voiceBaselineTranscript: '',
+      }))
+      setScorecard(null)
+      setTranscript('')
+      setVoiceBaselineTranscript('')
+      setTextAnswer('')
+      setLatestResult(null)
+      setSessionNotice('')
+      isTransitioningRef.current = false
+      return
+    }
+
     setIsSubmitting(true)
     try {
       const response = await practiceService.getNextQuestion(runtime.sessionId, user?.id)
@@ -2451,23 +2569,14 @@ export const PracticeSessionPage: React.FC = () => {
         return
       }
 
-      const nextQuestion: PracticeQuestion = {
-        questionId: response.question.id,
-        content: response.question.content,
-        imageUrl: response.question.imageUrl,
-        imageAlt: response.question.imageAlt,
-        difficulty: response.question.difficulty,
-        cloCode: response.question.cloCode ?? null,
-        bloomLevel: response.question.bloomLevel ?? null,
-        rubricCriteria: response.question.rubricCriteria,
-      }
+      const nextQuestions = toPracticeQuestions(response.question)
       pendingSkipFollowUpRef.current = false
       scorecardDismissedRef.current = false
       setScorecardDismissed(false)
       activeResolvedAnswerIdRef.current = null
       updateRuntime((current) => ({
         ...current,
-        questions: [...current.questions, nextQuestion],
+        questions: [...current.questions, ...nextQuestions],
         currentQuestionIndex: current.questions.length,
         mainQuestionsCompleted: completedQuestions,
         activeFollowUp: null,
@@ -2477,7 +2586,9 @@ export const PracticeSessionPage: React.FC = () => {
         voiceBaselineTranscript: '',
         questionDifficulties: {
           ...current.questionDifficulties,
-          [nextQuestion.questionId]: response.question!.difficulty,
+          ...Object.fromEntries(
+            nextQuestions.map((question) => [question.questionId, response.question!.difficulty]),
+          ),
         },
       }))
       setScorecard(null)
@@ -2517,6 +2628,62 @@ export const PracticeSessionPage: React.FC = () => {
     setScorecardTitle(
       targetResult.isFollowUp ? 'Bảng điểm câu hỏi đào sâu' : 'Bảng điểm câu trả lời',
     )
+  }
+
+  /** Điền khuyết mở lại đúng cách đã trả lời; dạng khác theo quy tắc của loại câu. */
+  const storedAnswerMode = (
+    question: PracticeQuestion | undefined,
+    drafts: StoredPracticeRuntime['drafts'],
+  ): AnswerInputMode => {
+    const saved = drafts.find(
+      (answer) => answer.questionId === question?.questionId && !answer.isFollowUp,
+    )?.inputModality
+    const preferred =
+      question?.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' && saved
+        ? saved === 'TEXT'
+          ? 'text'
+          : 'voice'
+        : answerInputMode
+    return resolvePracticeMode(question, preferred, isVoiceOnlyCourse)
+  }
+
+  const switchAnswerMode = (nextMode: AnswerInputMode) => {
+    if (isInputModeLocked || nextMode === effectiveAnswerInputMode) return
+    stopSpeechPlayback()
+    if (isRecording) cancelRecording()
+    setHideRecognizedAnswerHeader(false)
+    setAnswerInputMode(nextMode)
+    setShowBuffer(false)
+    setBufferDeadlineTimestamp(null)
+    setPageError('')
+    setBufferError('')
+    persistAnswerDraft(nextMode === 'voice' ? transcript : textAnswer, nextMode, false, null)
+  }
+
+  const refreshStimulusAudio = async () => {
+    if (!runtime || !currentQuestion || isRefreshingAudio) return
+    const parentId = currentQuestion.parentQuestionId ?? currentQuestion.questionId
+    setIsRefreshingAudio(true)
+    try {
+      const session = await practiceService.getSession(runtime.sessionId)
+      const freshUrl = session.questions.find(
+        (question) => question.questionId === parentId,
+      )?.audioPreviewUrl
+      if (!freshUrl) throw new Error('Máy chủ chưa trả được audio của câu hỏi này. Vui lòng thử lại.')
+      updateRuntime((current) => ({
+        ...current,
+        questions: current.questions.map((question) =>
+          (question.parentQuestionId ?? question.questionId) === parentId
+            ? { ...question, audioPreviewUrl: freshUrl }
+            : question,
+        ),
+      }))
+      setFailedAudioUrl(null)
+    } catch (audioError) {
+      setPageError(getErrorInfo(audioError).message)
+    } finally {
+      setIsRefreshingAudio(false)
+    }
   }
 
   const handlePreviousQuestion = () => {
@@ -2559,9 +2726,11 @@ export const PracticeSessionPage: React.FC = () => {
               answerText: currentAnswerDraft,
               isFollowUp: false,
               parentAnswerId: null,
+              ...draftModality(runtime.questions[runtime.currentQuestionIndex], effectiveAnswerInputMode),
             },
           ]
         : runtime.drafts
+    const previousMode = storedAnswerMode(runtime.questions[previousIndex], nextDrafts)
     const previousAnswerText = findStoredQuestionAnswer(
       { ...runtime, drafts: nextDrafts },
       previousQuestionId,
@@ -2576,8 +2745,8 @@ export const PracticeSessionPage: React.FC = () => {
       pendingAnswerId: null,
       resolvedAnswer: null,
       draftAnswerText: previousAnswerText,
-      voiceBaselineTranscript: effectiveAnswerInputMode === 'voice' ? previousAnswerText : '',
-      draftAnswerMode: effectiveAnswerInputMode,
+      voiceBaselineTranscript: previousMode === 'voice' ? previousAnswerText : '',
+      draftAnswerMode: previousMode,
       showBuffer: false,
       bufferDeadlineTimestamp: null,
     }
@@ -2587,16 +2756,17 @@ export const PracticeSessionPage: React.FC = () => {
     setRuntime(nextRuntime)
     setShowBuffer(false)
     setBufferDeadlineTimestamp(null)
-    setTranscript(effectiveAnswerInputMode === 'voice' ? previousAnswerText : '')
-    setVoiceBaselineTranscript(effectiveAnswerInputMode === 'voice' ? previousAnswerText : '')
-    setTextAnswer(effectiveAnswerInputMode === 'text' ? previousAnswerText : '')
+    setAnswerInputMode(previousMode)
+    setTranscript(previousMode === 'voice' ? previousAnswerText : '')
+    setVoiceBaselineTranscript(previousMode === 'voice' ? previousAnswerText : '')
+    setTextAnswer(previousMode === 'text' ? previousAnswerText : '')
     setScorecard(null)
     setLatestResult(null)
     setPageError('')
     setBufferError('')
     setBufferWarning('')
     setHideRecognizedAnswerHeader(false)
-    setSessionNotice(`Đã quay lại câu ${previousIndex + 1}.`)
+    setSessionNotice('')
     isTransitioningRef.current = false
   }
 
@@ -2641,6 +2811,10 @@ export const PracticeSessionPage: React.FC = () => {
                 answerText: currentAnswerDraft,
                 isFollowUp: false,
                 parentAnswerId: null,
+                ...draftModality(
+                  runtime.questions[runtime.currentQuestionIndex],
+                  effectiveAnswerInputMode,
+                ),
               },
             ]
           : runtime.drafts
@@ -2652,6 +2826,7 @@ export const PracticeSessionPage: React.FC = () => {
       }
 
       const nextQuestionId = runtime.questions[nextIndex]?.questionId ?? ''
+      const nextMode = storedAnswerMode(runtime.questions[nextIndex], nextDrafts)
       const nextAnswerText = nextQuestionId
         ? findStoredQuestionAnswer(
             { ...runtime, drafts: nextDrafts },
@@ -2669,15 +2844,17 @@ export const PracticeSessionPage: React.FC = () => {
         pendingAnswerId: null,
         resolvedAnswer: null,
         draftAnswerText: nextAnswerText,
-        voiceBaselineTranscript: effectiveAnswerInputMode === 'voice' ? nextAnswerText : '',
+        voiceBaselineTranscript: nextMode === 'voice' ? nextAnswerText : '',
+        draftAnswerMode: nextMode,
         showBuffer: false,
         bufferDeadlineTimestamp: null,
       }))
 
       setScorecard(null)
-      setTranscript(effectiveAnswerInputMode === 'voice' ? nextAnswerText : '')
-      setVoiceBaselineTranscript(effectiveAnswerInputMode === 'voice' ? nextAnswerText : '')
-      setTextAnswer(effectiveAnswerInputMode === 'text' ? nextAnswerText : '')
+      setAnswerInputMode(nextMode)
+      setTranscript(nextMode === 'voice' ? nextAnswerText : '')
+      setVoiceBaselineTranscript(nextMode === 'voice' ? nextAnswerText : '')
+      setTextAnswer(nextMode === 'text' ? nextAnswerText : '')
       setHideRecognizedAnswerHeader(false)
       setLatestResult(null)
     } catch (skipError) {
@@ -2762,7 +2939,7 @@ export const PracticeSessionPage: React.FC = () => {
     showGradingCard
 
   const canSubmitCurrentAnswer =
-    currentAnswerDraft.trim().length >= 10 &&
+    currentAnswerDraft.trim().length >= minAnswerLength &&
     !isSubmitting &&
     !isAnswerLocked &&
     !isCurrentFullSessionQuestionPersisted &&
@@ -2783,10 +2960,10 @@ export const PracticeSessionPage: React.FC = () => {
     ? 'Chưa xác định được máy chủ đã nhận câu trả lời hay chưa. Không nộp lại để tránh trùng dữ liệu.'
     : isWaitingForGrade
       ? 'Vui lòng chờ hệ thống hoàn tất chấm điểm.'
-      : currentAnswerDraft.trim().length < 10
+      : currentAnswerDraft.trim().length < minAnswerLength
         ? effectiveAnswerInputMode === 'voice'
           ? 'Hãy ghi âm câu trả lời trước khi chuyển sang bước rà soát.'
-          : 'Câu trả lời cần ít nhất 10 ký tự trước khi chuyển sang bước rà soát.'
+          : `Câu trả lời cần ít nhất ${minAnswerLength} ký tự trước khi chuyển sang bước rà soát.`
         : effectiveAnswerInputMode === 'voice'
           ? isVoiceOnly
             ? 'Chế độ chỉ thu giọng nói — kiểm tra lại bản bóc băng rồi xác nhận nộp, hoặc ghi âm lại nếu cần.'
@@ -2948,6 +3125,7 @@ export const PracticeSessionPage: React.FC = () => {
       </section>
 
       <div
+        ref={contentScrollRef}
         className={cn(
           'flex min-h-0 flex-1 flex-col gap-2 overflow-x-hidden overflow-y-auto bg-white px-5 py-3.5 sm:px-7 sm:py-4',
           hasQuestionImage && 'gap-1 px-3 py-3 sm:px-6 sm:py-3.5',
@@ -3075,7 +3253,8 @@ export const PracticeSessionPage: React.FC = () => {
           </div>
         )}
 
-      <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-1">
+      {/* Không co lại khi thiếu chỗ: nội dung dài sẽ cuộn cùng cả khung thay vì bị cắt. */}
+      <div className="mx-auto flex w-full max-w-6xl shrink-0 grow flex-col gap-1">
         <div
           className={cn(
             isTextLayout
@@ -3122,12 +3301,17 @@ export const PracticeSessionPage: React.FC = () => {
                           ? 'Luyện tập'
                           : 'Câu hỏi luyện tập'}
                     </span>
-                    {currentCloCode && (
+                      {runtime.config.mode === 'FULL_SESSION' && runtime.drafts.length > 0 && (
+                        <span role="status" className="text-xs font-semibold text-emerald-800">
+                          Đã lưu {runtime.drafts.length}/{runtime.questions.length} câu
+                        </span>
+                      )}
+                    {!englishPractice && currentCloCode && (
                       <span className="rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2.5 py-0.5 text-xs font-bold text-[#1C4D8D]">
                         {currentCloCode}
                       </span>
                     )}
-                    {currentDifficulty && (
+                    {!englishPractice && currentDifficulty && (
                       <span
                         className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${DIFFICULTY_META[currentDifficulty].className}`}
                       >
@@ -3173,8 +3357,62 @@ export const PracticeSessionPage: React.FC = () => {
                       'font-semibold whitespace-pre-line text-[#0F2854]',
                     )}
                   >
-                    {renderTtsFormattedPrompt(formatPracticePrompt(activePrompt))}
+                    {!runtime.activeFollowUp &&
+                    (isClozeQuestion || isWritingQuestion || currentQuestion.itemPrompt) ? (
+                      <ExamPrompt
+                        type={currentQuestion.archetypeCode}
+                        text={currentQuestion.stimulusContent ?? currentQuestion.content}
+                        config={currentQuestion.authoringConfigJson}
+                      />
+                    ) : (
+                      renderTtsFormattedPrompt(formatPracticePrompt(activePrompt))
+                    )}
                   </h2>
+                  {stimulusAudioUrl && (
+                    <div className="mt-3 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] p-3">
+                      <p className="mb-1.5 text-xs font-bold text-[#1C4D8D]">Audio bài nghe</p>
+                      <audio
+                        ref={stimulusAudioRef}
+                        aria-label="Audio bài nghe"
+                        controls={!isRecording}
+                        controlsList="nodownload"
+                        preload="metadata"
+                        data-space-ignore="true"
+                        src={stimulusAudioUrl}
+                        className="w-full"
+                        onPlay={() => {
+                          speechRequestRef.current += 1
+                          stopSpeechPlayback()
+                          setIsReadingQuestion(false)
+                        }}
+                        onError={() => setFailedAudioUrl(stimulusAudioUrl)}
+                      />
+                      {failedAudioUrl === stimulusAudioUrl && (
+                        <div role="alert" className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-[#855209]">
+                          <span>Link nghe đã hết hạn hoặc chưa tải được.</span>
+                          <button
+                            type="button"
+                            onClick={() => void refreshStimulusAudio()}
+                            disabled={isRefreshingAudio}
+                            className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 font-bold text-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-wait disabled:opacity-60"
+                          >
+                            <RefreshCw className={cn('size-3.5', isRefreshingAudio && 'animate-spin motion-reduce:animate-none')} />
+                            {isRefreshingAudio ? 'Đang tải…' : 'Tải lại audio'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {currentQuestion.itemPrompt && currentQuestion.itemPosition && (
+                    <div className="mt-3 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-3.5 py-3">
+                      <p className="text-xs font-bold text-[#1C4D8D]">
+                        Ý {currentQuestion.itemPosition.number}/{currentQuestion.itemPosition.total}
+                      </p>
+                      <p className="mt-1 text-base leading-snug font-semibold text-[#0F2854]">
+                        {currentQuestion.itemPrompt}
+                      </p>
+                    </div>
+                  )}
                 </div>
 
               </div>
@@ -3183,7 +3421,7 @@ export const PracticeSessionPage: React.FC = () => {
 
           <section
             className={cn(
-              'min-h-0 flex-1 rounded-[22px] border-0 bg-white shadow-none',
+              'shrink-0 grow rounded-[22px] border-0 bg-white shadow-none',
               showGradingCard ? 'overflow-visible' : 'overflow-hidden',
               isTextLayout && 'flex flex-col overflow-visible',
             )}
@@ -3416,7 +3654,11 @@ export const PracticeSessionPage: React.FC = () => {
                       <p className="text-sm font-semibold text-[#0F2854]">
                         {effectiveAnswerInputMode === 'voice'
                           ? 'Bản trả lời nhận diện từ giọng nói'
-                          : 'Nhập câu trả lời bằng văn bản'}
+                          : isClozeQuestion
+                            ? 'Gõ từ vào ô trống'
+                            : isWritingQuestion
+                              ? 'Viết bài luận'
+                              : 'Nhập câu trả lời bằng văn bản'}
                       </p>
                     <p className="mt-0.5 text-xs text-[#1E3A5F]">
                       {effectiveAnswerInputMode === 'voice'
@@ -3432,11 +3674,45 @@ export const PracticeSessionPage: React.FC = () => {
                       <CheckCircle2 className="size-3" />
                       {effectiveAnswerInputMode === 'voice'
                         ? 'Đã nhận diện'
-                        : `${textAnswer.trim().length} ký tự`}
+                        : isWritingQuestion
+                          ? 'Đã lưu nháp'
+                          : isClozeQuestion
+                            ? 'Đã lưu nháp'
+                            : `${textAnswer.trim().length} ký tự`}
                     </span>
                   )}
                   </div>
                 )}
+                {effectiveAnswerInputMode === 'text' && clozeBlanks.length > 0 ? (
+                <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {clozeBlanks.map((number) => (
+                    <label key={number} className="flex items-center gap-2 text-sm font-bold text-[#0F2854]">
+                      <span className="shrink-0">({number})</span>
+                      <input
+                        type="text"
+                        aria-label={`Ô trống ${number}`}
+                        autoComplete="off"
+                        autoCapitalize="off"
+                        spellCheck={false}
+                        maxLength={120}
+                        value={parseClozeAnswer(textAnswer)[number] ?? ''}
+                        disabled={isInputModeLocked}
+                        onChange={(event) => {
+                          const nextAnswer = formatClozeAnswer({
+                            ...parseClozeAnswer(textAnswer),
+                            [number]: event.target.value,
+                          })
+                          setTextAnswer(nextAnswer)
+                          persistAnswerDraft(nextAnswer, 'text')
+                          setPageError('')
+                          setBufferError('')
+                        }}
+                        className="min-h-10 w-full rounded-xl border border-[#4988C4] bg-white px-3 text-sm font-medium outline-none focus:border-[#1C4D8D] focus:ring-3 focus:ring-[#1C4D8D]/10 disabled:cursor-not-allowed disabled:bg-[#f3f6fa]"
+                      />
+                    </label>
+                  ))}
+                </div>
+                ) : (
                 <textarea
                   aria-label={
                     effectiveAnswerInputMode === 'voice'
@@ -3481,9 +3757,14 @@ export const PracticeSessionPage: React.FC = () => {
                   placeholder={
                     effectiveAnswerInputMode === 'voice'
                       ? 'Nội dung câu trả lời sẽ xuất hiện tại đây sau khi bạn dừng ghi âm…'
-                      : 'Nhập câu trả lời của bạn tại đây…'
+                      : isWritingQuestion
+                        ? 'Nhập bài viết tiếng Anh của bạn tại đây…'
+                        : isClozeQuestion
+                          ? 'Nhập đáp án theo thứ tự, ví dụ: (1) routine; (2) focus'
+                          : 'Nhập câu trả lời của bạn tại đây…'
                   }
                 />
+                )}
                 {effectiveAnswerInputMode === 'text' && (
                   <div
                     className={cn(
@@ -3491,16 +3772,26 @@ export const PracticeSessionPage: React.FC = () => {
                       isTextLayout && 'mt-1 shrink-0',
                     )}
                   >
-                    <span className="text-[#1E3A5F]">Tối thiểu 10 ký tự để gửi câu trả lời.</span>
-                    <span
-                      className={
-                        textAnswer.trim().length >= 10
-                          ? 'font-bold text-[#14765e]'
-                          : 'font-semibold text-[#855209]'
-                      }
-                    >
-                      {textAnswer.trim().length}/10 ký tự tối thiểu
+                    <span className="text-[#1E3A5F]">
+                      {isClozeQuestion
+                        ? 'Ô bỏ trống sẽ không được tính điểm.'
+                        : `Tối thiểu ${minAnswerLength} ký tự để gửi câu trả lời.`}
                     </span>
+                    {(!isClozeQuestion || clozeBlanks.length > 0) && (
+                      <span
+                        className={
+                          textAnswer.trim().length >= minAnswerLength
+                            ? 'font-bold text-[#14765e]'
+                            : 'font-semibold text-[#855209]'
+                        }
+                      >
+                        {isWritingQuestion
+                          ? `${countWords(textAnswer)} từ`
+                          : isClozeQuestion
+                            ? `Đã điền ${Object.keys(parseClozeAnswer(textAnswer)).length}/${clozeBlanks.length} ô`
+                            : `${textAnswer.trim().length}/${minAnswerLength} ký tự tối thiểu`}
+                      </span>
+                    )}
                   </div>
                 )}
               </div>
@@ -3567,7 +3858,45 @@ export const PracticeSessionPage: React.FC = () => {
             )}
 
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
-            {isVoiceOnly ? (
+            {isClozeQuestion ? (
+              <div
+                role="group"
+                aria-label="Chọn cách trả lời điền khuyết"
+                className="inline-flex rounded-xl border border-[#9EB7D2] bg-white p-1"
+              >
+                {(
+                  [
+                    ['text', 'Gõ từ vào ô trống', Keyboard],
+                    ['voice', 'Bấm Mic đọc to', Mic],
+                  ] as const
+                ).map(([value, label, Icon]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={effectiveAnswerInputMode === value}
+                    disabled={isInputModeLocked}
+                    onClick={() => switchAnswerMode(value)}
+                    className={cn(
+                      'inline-flex min-h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-60',
+                      effectiveAnswerInputMode === value
+                        ? 'bg-[#1C4D8D] text-white'
+                        : 'text-[#1E3A5F] enabled:hover:bg-[#E7F3FB]',
+                    )}
+                  >
+                    <Icon className="size-3.5 shrink-0" aria-hidden="true" /> {label}
+                  </button>
+                ))}
+              </div>
+            ) : isWritingQuestion || isStimulusQuestion ? (
+              <span className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#9EB7D2] bg-[#E7F3FB] px-3 text-xs font-bold text-[#0F2854]">
+                {isWritingQuestion ? (
+                  <Keyboard className="size-3.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <Mic className="size-3.5 shrink-0" aria-hidden="true" />
+                )}
+                {isWritingQuestion ? 'Bài viết: nhập bằng văn bản' : 'Dạng bài trả lời bằng giọng nói'}
+              </span>
+            ) : isVoiceOnly ? (
               <span
                 role="status"
                 className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#9EB7D2] bg-[#E7F3FB] px-3 text-xs font-bold text-[#0F2854]"
@@ -3578,21 +3907,9 @@ export const PracticeSessionPage: React.FC = () => {
             ) : (
               <button
                 type="button"
-                onClick={() => {
-                  if (isInputModeLocked || isVoiceOnly) return
-                  const nextMode: AnswerInputMode =
-                    effectiveAnswerInputMode === 'voice' ? 'text' : 'voice'
-                  stopSpeechPlayback()
-                  if (isRecording) cancelRecording()
-                  setHideRecognizedAnswerHeader(false)
-                  setAnswerInputMode(nextMode)
-                  setShowBuffer(false)
-                  setBufferDeadlineTimestamp(null)
-                  setPageError('')
-                  setBufferError('')
-                  const nextDraft = nextMode === 'voice' ? transcript : textAnswer
-                  persistAnswerDraft(nextDraft, nextMode, false, null)
-                }}
+                onClick={() =>
+                  switchAnswerMode(effectiveAnswerInputMode === 'voice' ? 'text' : 'voice')
+                }
                 disabled={isInputModeLocked}
                 className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1C4D8D] shadow-[0_4px_12px_rgba(31,61,105,0.06)] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] enabled:hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none"
               >
@@ -3687,6 +4004,7 @@ export const PracticeSessionPage: React.FC = () => {
           durationSeconds={runtime.transcriptBufferSeconds}
           deadlineTimestamp={bufferDeadlineTimestamp}
           isVoiceOnly={isVoiceOnly}
+          minLength={minAnswerLength}
           onConfirmSubmit={(finalText) => void handleConfirmSubmit(finalText)}
           onTranscriptChange={(text) => {
             if (isVoiceOnly) return
@@ -3721,7 +4039,8 @@ export const PracticeSessionPage: React.FC = () => {
               persistAnswerDraft('', 'voice', false, null, '')
             }
             setHideRecognizedAnswerHeader(true)
-            setSessionNotice('Đã hủy bản ghi âm cũ. Hãy bấm phím Cách hoặc nút Micro để thu âm lại.')
+            setSessionNotice('')
+            toast.info('Đã hủy bản ghi âm cũ. Hãy bấm phím Cách hoặc nút Micro để thu âm lại.')
           }}
           isSubmitting={isSubmitting}
           errorMessage={bufferError}

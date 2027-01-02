@@ -55,7 +55,7 @@ public sealed class GetExamSetByIdQueryHandler(IApplicationDbContext context)
         var rawExamSet = await context.ExamSets
             .AsNoTracking()
             .AsSplitQuery()
-            .Where(es => !es.IsSampleSet && es.Id == request.ExamSetId)
+            .Where(es => es.Id == request.ExamSetId)
             .Select(es => new
             {
                 es.Id,
@@ -65,15 +65,13 @@ public sealed class GetExamSetByIdQueryHandler(IApplicationDbContext context)
                 es.CourseId,
                 CourseCode = es.Course.Code,
                 AcademicProgramCode = es.Course.AcademicProgram != null ? es.Course.AcademicProgram.Code : null,
-                SessionId = es.IsSampleSet
-                    ? (Guid?)null
-                    : (es.Assignment != null && es.Assignment.SessionId.HasValue
-                        ? es.Assignment.SessionId
-                        : es.SessionSets
-                            .Where(ss => ss.RevokedAt == null)
-                            .OrderByDescending(ss => ss.HandedOverAt)
-                            .Select(ss => (Guid?)ss.SessionId)
-                            .FirstOrDefault()),
+                SessionId = es.Assignment != null && es.Assignment.SessionId.HasValue
+                    ? es.Assignment.SessionId
+                    : es.SessionSets
+                        .Where(ss => ss.RevokedAt == null)
+                        .OrderByDescending(ss => ss.HandedOverAt)
+                        .Select(ss => (Guid?)ss.SessionId)
+                        .FirstOrDefault(),
                 es.CreatedBy,
                 es.SetCode,
                 es.Status,
@@ -87,7 +85,6 @@ public sealed class GetExamSetByIdQueryHandler(IApplicationDbContext context)
                     .Select(ss => (DateTime?)ss.HandedOverAt)
                     .FirstOrDefault(),
                 es.GeneratedAt,
-                es.IsSampleSet,
                 es.IsActive,
                 Questions = es.ExamSetQuestions
                     .OrderBy(esq => esq.OrderIndex)
@@ -96,6 +93,7 @@ public sealed class GetExamSetByIdQueryHandler(IApplicationDbContext context)
                         QuestionId = esq.ExamQuestionId,
                         SourceQuestionId = esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId,
                         esq.StructureSlotId,
+                        ContextSourceSlotId = esq.StructureSlot == null ? (Guid?)null : esq.StructureSlot.ContextSourceSlotId,
                         SectionId = esq.StructureSlot != null ? (Guid?)esq.StructureSlot.SectionId : null,
                         SectionOrderIndex = esq.StructureSlot != null ? (int?)esq.StructureSlot.Section.OrderIndex : null,
                         SectionTitle = esq.StructureSlot != null ? esq.StructureSlot.Section.Title : null,
@@ -179,7 +177,7 @@ public sealed class GetExamSetByIdQueryHandler(IApplicationDbContext context)
             ApprovedAt = rawExamSet.ApprovedAt,
             HandedOverAt = rawExamSet.HandedOverAt,
             GeneratedAt = rawExamSet.GeneratedAt,
-            IsSampleSet = rawExamSet.IsSampleSet,
+            IsSampleSet = false,
             IsActive = rawExamSet.IsActive,
             OverlapSeverity = "NONE",
             YellowOverlapRatio = 0m,
@@ -189,6 +187,7 @@ public sealed class GetExamSetByIdQueryHandler(IApplicationDbContext context)
                     QuestionId = q.QuestionId,
                     SourceQuestionId = q.SourceQuestionId,
                     StructureSlotId = q.StructureSlotId,
+                    ContextSourceSlotId = q.ContextSourceSlotId,
                     SectionId = q.SectionId,
                     SectionOrderIndex = q.SectionOrderIndex,
                     SectionTitle = q.SectionTitle,
@@ -301,7 +300,7 @@ public sealed class GetExamSetByIdQueryHandler(IApplicationDbContext context)
 
         if (isExamOfficer)
         {
-            if (!examSet.HandedOverAt.HasValue || examSet.IsSampleSet)
+            if (!examSet.HandedOverAt.HasValue)
             {
                 return Result<ExamSetDto>.Failure(OfficialExamErrors.Forbidden);
             }
@@ -313,10 +312,7 @@ public sealed class GetExamSetByIdQueryHandler(IApplicationDbContext context)
         }
         else if (isLecturer)
         {
-            // GV xem được mọi bộ đề do mình tạo (cả theo phân công lẫn chủ động assignmentId == null) + Đề mẫu đang hoạt động
-            var canLecturerSee = examSet.CreatedBy == actor.Id
-                || (examSet.IsSampleSet && examSet.IsActive && examSet.Status != ExamSetStatus.Rejected);
-            if (!canLecturerSee)
+            if (examSet.CreatedBy != actor.Id)
             {
                 return Result<ExamSetDto>.Failure(OfficialExamErrors.Forbidden);
             }
@@ -331,7 +327,7 @@ public sealed class GetExamSetByIdQueryHandler(IApplicationDbContext context)
             return Result<ExamSetDto>.Failure(OfficialExamErrors.ExamSetNotFound);
         }
 
-        if (isDeptHead && !examSet.IsSampleSet && examSet.Status == ExamSetStatus.Draft && examSet.CreatedBy != actor.Id)
+        if (isDeptHead && examSet.Status == ExamSetStatus.Draft && examSet.CreatedBy != actor.Id)
         {
             return Result<ExamSetDto>.Failure(OfficialExamErrors.Forbidden);
         }
@@ -344,10 +340,10 @@ public sealed class GetExamSetByIdQueryHandler(IApplicationDbContext context)
             isLecturer,
             cancellationToken);
 
-        if (isDeptHead && !examSet.IsSampleSet)
+        if (isDeptHead)
             examSet.Similarity = await ExamSimilarityRules.Report(context, examSet.Id, cancellationToken);
 
-        else if (isLecturer && examSet.CreatedBy == actor.Id && !examSet.IsSampleSet && examSet.Status != ExamSetStatus.Draft)
+        else if (isLecturer && examSet.CreatedBy == actor.Id && examSet.Status != ExamSetStatus.Draft)
         {
             // Only expose the aggregate to the author, never the reference paper or its questions.
             var report = await ExamSimilarityRules.Report(context, examSet.Id, cancellationToken);

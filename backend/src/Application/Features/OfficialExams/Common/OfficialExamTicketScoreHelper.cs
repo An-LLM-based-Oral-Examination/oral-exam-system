@@ -7,6 +7,9 @@ namespace OralExamination.Application.Features.OfficialExams.Common;
 
 internal static class OfficialExamTicketScoreHelper
 {
+    public static bool IsScoreTarget(ExamQuestionSubmission submission) =>
+        !submission.IsFollowUp || submission.RoleplayResponseMode is null;
+
     public static bool IsSuspended(StudentExamTicket ticket) =>
         ticket.LecturerAudit?.OverrideReason?.StartsWith("[SUSPENDED", StringComparison.OrdinalIgnoreCase) == true;
 
@@ -15,6 +18,20 @@ internal static class OfficialExamTicketScoreHelper
 
     public static bool HasPendingPronunciationReview(StudentExamTicket ticket) =>
         !IsAbsentOrSuspended(ticket) && ticket.Submissions.Any(s => s.RequiresPronunciationReview);
+
+    public static bool IsUnconfirmedAiRoleplayOutageSubmission(ExamQuestionSubmission submission) =>
+        !string.Equals(submission.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase)
+        && string.Equals(
+            submission.FollowUpGenerationStatus,
+            OfficialExamRules.FollowUpStatusSkippedSystemError,
+            StringComparison.OrdinalIgnoreCase)
+        && !string.Equals(submission.GradingStatus, "audited", StringComparison.OrdinalIgnoreCase);
+
+    public static bool HasPendingAiRoleplayOutageReview(StudentExamTicket ticket) =>
+        !ticket.IsLocked
+        && !IsAbsentOrSuspended(ticket)
+        && (ticket.Submissions ?? Array.Empty<ExamQuestionSubmission>())
+            .Any(IsUnconfirmedAiRoleplayOutageSubmission);
 
     public static bool IsAbsentOrSuspended(StudentExamTicket ticket) =>
         IsAbsent(ticket) || IsSuspended(ticket);
@@ -162,6 +179,7 @@ internal static class OfficialExamTicketScoreHelper
         }
 
         var nonDraftSubmissions = ticket.Submissions
+            .Where(IsScoreTarget)
             .Where(submission => !string.Equals(submission.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
             .ToList();
 

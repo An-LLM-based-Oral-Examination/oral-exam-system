@@ -10,7 +10,7 @@ using Microsoft.EntityFrameworkCore;
 namespace OralExamination.Infrastructure.Persistence;
 
 /// <summary>
-/// Bộ đối soát và kiểm định fail-closed lược đồ PostgreSQL 16 cho 57 bảng 3NF (MF-04 v4.1 + Kiosk Security + Azure Speech PA).
+/// Bộ đối soát và kiểm định fail-closed lược đồ PostgreSQL 16 cho 60 bảng 3NF (MF-04 v4.1 + Kiosk Security + Azure Speech PA + CT-1 English Practice Bank).
 /// Giữ phần SQL bổ sung cho các extension/functional index đặc thù PostgreSQL (pgcrypto, pg_trgm, lower(btrim))
 /// và các probe fail-closed khi khởi động API.
 /// </summary>
@@ -84,6 +84,164 @@ $reconcile_post$;
         await VerifyPracticeAnswersUniqueConstraintsAsync(context, cancellationToken);
         await VerifyPracticeLiveVoiceSchemaInvariantsAsync(context, cancellationToken);
         await VerifyOfficialExamSchemaInvariantsAsync(context, cancellationToken);
+        await VerifyEnglishPracticeBankSchemaInvariantsAsync(context, cancellationToken);
+        await VerifyWave4AndRoleplaySchemaInvariantsAsync(context, cancellationToken);
+    }
+
+    public static async Task VerifyWave4AndRoleplaySchemaInvariantsAsync(
+        OralExamDbContext context,
+        CancellationToken cancellationToken = default)
+    {
+        if (!context.Database.IsRelational())
+        {
+            return;
+        }
+
+        var conn = context.Database.GetDbConnection();
+        var wasClosed = conn.State != ConnectionState.Open;
+        if (wasClosed)
+        {
+            await conn.OpenAsync(cancellationToken);
+        }
+
+        try
+        {
+            using var cmd = conn.CreateCommand();
+            var requiredColumns = new (string Table, string Column)[]
+            {
+                ("in_class_shift_participants", "suspension_reason"),
+                ("in_class_shift_participants", "suspended_by"),
+                ("in_class_shift_participants", "suspended_at"),
+                ("in_class_shift_participants", "closed_part_count"),
+                ("in_class_shift_participants", "part_clock_start"),
+                ("in_class_shift_participants", "writing_drafts"),
+                ("in_class_exam_submissions", "cloze_audio"),
+                ("mock_exam_sessions", "grading_claimed_at"),
+                ("mock_exam_sessions", "closed_part_count"),
+                ("mock_exam_answers", "cloze_audio"),
+                ("student_exam_tickets", "finished_roleplay_question_ids"),
+                ("exam_question_submissions", "roleplay_response_mode"),
+                ("exam_question_submissions", "generated_follow_up_audio_object_key"),
+                ("exam_question_submissions", "roleplay_speak_slowly"),
+                ("exam_question_submissions", "roleplay_playback_state"),
+                ("exam_question_submissions", "roleplay_audio_attempted_at"),
+                ("exam_question_submissions", "roleplay_retry_attempts"),
+                ("exam_question_submissions", "pending_roleplay_prompt")
+            };
+            var columnNamesSql = string.Join(", ", requiredColumns.Select(c => $"'{c.Table}.{c.Column}'"));
+            cmd.CommandText = $"""
+                SELECT table_name || '.' || column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name || '.' || column_name IN ({columnNamesSql});
+                """;
+            var foundColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    foundColumns.Add(reader.GetString(0));
+                }
+            }
+
+            foreach (var (table, column) in requiredColumns)
+            {
+                if (!foundColumns.Contains($"{table}.{column}"))
+                {
+                    throw new InvalidOperationException(
+                        $"[FAIL CLOSED] Startup Verification Probe: Thiếu cột bắt buộc '{column}' trên bảng '{table}' (Migrations #35-#41)!");
+                }
+            }
+
+            var requiredChecks = new[]
+            {
+                "ck_in_class_suspension",
+                "ck_in_class_shift_participants_status",
+                "ck_exam_question_submissions_roleplay",
+                "ck_exam_question_submissions_follow_up_index",
+                "ck_exam_question_submissions_follow_up_compensated_seconds",
+                "ck_exam_question_submissions_follow_up_consistency"
+            };
+            var checkNamesSql = string.Join(", ", requiredChecks.Select(c => $"'{c}'"));
+            cmd.CommandText = $"""
+                SELECT conname, pg_get_constraintdef(oid)
+                FROM pg_constraint
+                WHERE contype = 'c'
+                  AND connamespace = 'public'::regnamespace
+                  AND conrelid IN (
+                      'public.in_class_shift_participants'::regclass,
+                      'public.exam_question_submissions'::regclass)
+                  AND convalidated = true
+                  AND conname IN ({checkNamesSql});
+                """;
+            var foundChecks = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    foundChecks[reader.GetString(0)] = reader.GetString(1);
+                }
+            }
+
+            foreach (var check in requiredChecks)
+            {
+                if (!foundChecks.ContainsKey(check))
+                {
+                    throw new InvalidOperationException(
+                        $"[FAIL CLOSED] Startup Verification Probe: Thiếu CHECK constraint '{check}' (Migrations #35-#37)!");
+                }
+            }
+
+            if (!foundChecks["ck_in_class_shift_participants_status"].Contains("SUSPENDED", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    "[FAIL CLOSED] Startup Verification Probe: CHECK constraint 'ck_in_class_shift_participants_status' chưa cho phép trạng thái 'SUSPENDED'!");
+            }
+
+            if (!foundChecks["ck_exam_question_submissions_follow_up_index"].Contains("roleplay_response_mode", StringComparison.OrdinalIgnoreCase)
+                || !foundChecks["ck_exam_question_submissions_follow_up_compensated_seconds"].Contains("roleplay_response_mode", StringComparison.OrdinalIgnoreCase)
+                || foundChecks["ck_exam_question_submissions_follow_up_consistency"].Contains("<= 5", StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    "[FAIL CLOSED] Startup Verification Probe: Các CHECK constraint hội thoại theo thời gian trên 'exam_question_submissions' chưa được nâng cấp theo Migration TimeBasedRoleplay (#36)!");
+            }
+
+            cmd.CommandText = """
+                SELECT pg_get_constraintdef(oid)
+                FROM pg_constraint
+                WHERE contype = 'c'
+                  AND conrelid = 'public.exam_question_submissions'::regclass
+                  AND convalidated = true;
+                """;
+            var hasRoleplayRetryRangeCheck = false;
+            using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    var def = reader.GetString(0);
+                    if (def.Contains("roleplay_retry_attempts", StringComparison.OrdinalIgnoreCase)
+                        && def.Contains("0", StringComparison.Ordinal)
+                        && def.Contains("2", StringComparison.Ordinal))
+                    {
+                        hasRoleplayRetryRangeCheck = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!hasRoleplayRetryRangeCheck)
+            {
+                throw new InvalidOperationException(
+                    "[FAIL CLOSED] Startup Verification Probe: Thiếu CHECK constraint giới hạn 'roleplay_retry_attempts' (0..2) trên bảng 'exam_question_submissions'!");
+            }
+        }
+        finally
+        {
+            if (wasClosed && conn.State == ConnectionState.Open)
+            {
+                await conn.CloseAsync();
+            }
+        }
     }
 
     public static async Task ValidateOfficialExamSessionsUniquePreflightAsync(
@@ -188,16 +346,34 @@ $reconcile_post$;
             }
 
             cmd.CommandText = """
-                SELECT session_id, question_id FROM practice_answers
-                WHERE is_follow_up = false AND parent_answer_id IS NULL
-                GROUP BY session_id, question_id HAVING COUNT(*) > 1 LIMIT 5;
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public'
+                      AND table_name = 'practice_answers'
+                      AND column_name = 'question_item_id'
+                );
                 """;
+            var hasPracticeQuestionItemId = (bool)(await cmd.ExecuteScalarAsync(cancellationToken))!;
+
+            cmd.CommandText = hasPracticeQuestionItemId
+                ? """
+                    SELECT session_id, question_id, question_item_id FROM practice_answers
+                    WHERE is_follow_up = false AND parent_answer_id IS NULL
+                    GROUP BY session_id, question_id, question_item_id HAVING COUNT(*) > 1 LIMIT 5;
+                    """
+                : """
+                    SELECT session_id, question_id FROM practice_answers
+                    WHERE is_follow_up = false AND parent_answer_id IS NULL
+                    GROUP BY session_id, question_id HAVING COUNT(*) > 1 LIMIT 5;
+                    """;
             using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
             {
                 if (await reader.ReadAsync(cancellationToken))
                 {
+                    var itemSuffix = hasPracticeQuestionItemId ? $", Item={reader[2]}" : string.Empty;
                     throw new InvalidOperationException(
-                        $"[FAIL CLOSED] Phát hiện trùng lặp câu trả lời chính trong practice_answers (Session={reader[0]}, Question={reader[1]}).");
+                        $"[FAIL CLOSED] Phát hiện trùng lặp câu trả lời chính trong practice_answers (Session={reader[0]}, Question={reader[1]}{itemSuffix}).");
                 }
             }
 
@@ -212,6 +388,79 @@ $reconcile_post$;
                 {
                     throw new InvalidOperationException(
                         $"[FAIL CLOSED] Phát hiện trùng lặp câu trả lời phụ trong practice_answers (Session={reader[0]}, Parent={reader[1]}).");
+                }
+            }
+
+            cmd.CommandText = "SELECT to_regclass('public.mock_exam_answers') IS NOT NULL;";
+            if ((bool)(await cmd.ExecuteScalarAsync(cancellationToken))!)
+            {
+                cmd.CommandText = """
+                    SELECT EXISTS (
+                        SELECT 1
+                        FROM information_schema.columns
+                        WHERE table_schema = 'public'
+                          AND table_name = 'mock_exam_answers'
+                          AND column_name = 'question_item_id'
+                    );
+                    """;
+                var hasMockQuestionItemId = (bool)(await cmd.ExecuteScalarAsync(cancellationToken))!;
+
+                cmd.CommandText = hasMockQuestionItemId
+                    ? """
+                        SELECT session_id, question_id, question_item_id FROM mock_exam_answers
+                        WHERE is_follow_up = false AND parent_answer_id IS NULL
+                        GROUP BY session_id, question_id, question_item_id HAVING COUNT(*) > 1 LIMIT 5;
+                        """
+                    : """
+                        SELECT session_id, question_id FROM mock_exam_answers
+                        WHERE is_follow_up = false AND parent_answer_id IS NULL
+                        GROUP BY session_id, question_id HAVING COUNT(*) > 1 LIMIT 5;
+                        """;
+                using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+                {
+                    if (await reader.ReadAsync(cancellationToken))
+                    {
+                        var itemSuffix = hasMockQuestionItemId ? $", Item={reader[2]}" : string.Empty;
+                        throw new InvalidOperationException(
+                            $"[FAIL CLOSED] Phát hiện trùng lặp câu trả lời chính trong mock_exam_answers (Session={reader[0]}, Question={reader[1]}{itemSuffix}).");
+                    }
+                }
+            }
+
+            cmd.CommandText = "SELECT to_regclass('public.in_class_exam_submissions') IS NOT NULL;";
+            if ((bool)(await cmd.ExecuteScalarAsync(cancellationToken))!)
+            {
+                cmd.CommandText = """
+                    SELECT EXISTS (
+                        SELECT 1
+                        FROM information_schema.columns
+                        WHERE table_schema = 'public'
+                          AND table_name = 'in_class_exam_submissions'
+                          AND column_name = 'question_item_id'
+                    );
+                    """;
+                var hasInClassQuestionItemId = (bool)(await cmd.ExecuteScalarAsync(cancellationToken))!;
+
+                cmd.CommandText = hasInClassQuestionItemId
+                    ? """
+                        SELECT shift_id, student_id, question_id, question_item_id, follow_up_index
+                        FROM in_class_exam_submissions
+                        GROUP BY shift_id, student_id, question_id, question_item_id, follow_up_index
+                        HAVING COUNT(*) > 1 LIMIT 5;
+                        """
+                    : """
+                        SELECT shift_id, student_id, question_id, follow_up_index
+                        FROM in_class_exam_submissions
+                        GROUP BY shift_id, student_id, question_id, follow_up_index
+                        HAVING COUNT(*) > 1 LIMIT 5;
+                        """;
+                using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+                {
+                    if (await reader.ReadAsync(cancellationToken))
+                    {
+                        throw new InvalidOperationException(
+                            $"[FAIL CLOSED] Phát hiện trùng lặp bài nộp trong in_class_exam_submissions (Shift={reader[0]}, Student={reader[1]}, Question={reader[2]}).");
+                    }
                 }
             }
         }
@@ -283,16 +532,18 @@ $reconcile_post$;
                     "[FAIL CLOSED] Startup Verification Probe: Thiếu check constraint ck_practice_answers_follow_up_parent trên bảng practice_answers!");
             }
 
-            // 3. T8A-F013 / T8A-F015 / T8A-F018: Xác nhận 2 partial unique index hợp lệ (indisvalid, indisunique, đúng 2 cột, đúng predicate filter)
+            // 3. T8A-F013 / T8A-F015 / T8A-F018 / CT-1: Xác nhận 2 partial unique index hợp lệ (indisvalid, indisunique, đúng số cột + PG16 NULLS NOT DISTINCT, đúng predicate filter)
             cmd.CommandText = """
                 SELECT
                     i.relname AS indexname,
                     ix.indisunique AS is_unique,
                     ix.indisvalid AS is_valid,
                     ix.indnatts AS key_count,
+                    ix.indnullsnotdistinct AS nulls_not_distinct,
                     COALESCE(pg_get_expr(ix.indpred, ix.indrelid), '') AS predicate_expr,
                     COALESCE(pg_get_indexdef(ix.indexrelid, 1, false), '') AS col1,
-                    COALESCE(pg_get_indexdef(ix.indexrelid, 2, false), '') AS col2
+                    COALESCE(pg_get_indexdef(ix.indexrelid, 2, false), '') AS col2,
+                    COALESCE(pg_get_indexdef(ix.indexrelid, 3, false), '') AS col3
                 FROM pg_class t
                 JOIN pg_index ix ON t.oid = ix.indrelid
                 JOIN pg_class i ON i.oid = ix.indexrelid
@@ -302,7 +553,7 @@ $reconcile_post$;
                   AND i.relname IN ('uq_practice_answers_session_question_main', 'uq_practice_answers_session_parent');
                 """;
 
-            var indexDict = new Dictionary<string, (bool IsUnique, bool IsValid, short KeyCount, string PredicateExpr, string Col1, string Col2)>(StringComparer.OrdinalIgnoreCase);
+            var indexDict = new Dictionary<string, (bool IsUnique, bool IsValid, short KeyCount, bool NullsNotDistinct, string PredicateExpr, string Col1, string Col2, string Col3)>(StringComparer.OrdinalIgnoreCase);
             using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
             {
                 while (await reader.ReadAsync(cancellationToken))
@@ -311,10 +562,12 @@ $reconcile_post$;
                     var isUnique = reader.GetBoolean(1);
                     var isValid = reader.GetBoolean(2);
                     var keyCount = reader.GetInt16(3);
-                    var predicateExpr = reader.GetString(4);
-                    var col1 = reader.GetString(5).Trim().Trim('"').ToLowerInvariant();
-                    var col2 = reader.GetString(6).Trim().Trim('"').ToLowerInvariant();
-                    indexDict[indexName] = (isUnique, isValid, keyCount, predicateExpr, col1, col2);
+                    var nullsNotDistinct = reader.GetBoolean(4);
+                    var predicateExpr = reader.GetString(5);
+                    var col1 = reader.GetString(6).Trim().Trim('"').ToLowerInvariant();
+                    var col2 = reader.GetString(7).Trim().Trim('"').ToLowerInvariant();
+                    var col3 = reader.GetString(8).Trim().Trim('"').ToLowerInvariant();
+                    indexDict[indexName] = (isUnique, isValid, keyCount, nullsNotDistinct, predicateExpr, col1, col2, col3);
                 }
             }
 
@@ -333,15 +586,20 @@ $reconcile_post$;
                 throw new InvalidOperationException(
                     "[FAIL CLOSED] Startup Verification Probe: Index uq_practice_answers_session_question_main không phải unique (indisunique = false)!");
             }
-            if (mainIdx.KeyCount != 2)
+            if (mainIdx.KeyCount != 3)
             {
                 throw new InvalidOperationException(
-                    $"[FAIL CLOSED] Startup Verification Probe: Index uq_practice_answers_session_question_main phải có đúng 2 key columns! Hiện tại có {mainIdx.KeyCount} columns.");
+                    $"[FAIL CLOSED] Startup Verification Probe: Index uq_practice_answers_session_question_main phải có đúng 3 key columns! Hiện tại có {mainIdx.KeyCount} columns.");
             }
-            if (mainIdx.Col1 != "session_id" || mainIdx.Col2 != "question_id")
+            if (mainIdx.Col1 != "session_id" || mainIdx.Col2 != "question_id" || mainIdx.Col3 != "question_item_id")
             {
                 throw new InvalidOperationException(
-                    $"[FAIL CLOSED] Startup Verification Probe: Index uq_practice_answers_session_question_main sai thứ tự hoặc danh sách cột! Cần 'session_id, question_id', tìm thấy: '{mainIdx.Col1}, {mainIdx.Col2}'.");
+                    $"[FAIL CLOSED] Startup Verification Probe: Index uq_practice_answers_session_question_main sai thứ tự hoặc danh sách cột! Cần 'session_id, question_id, question_item_id', tìm thấy: '{mainIdx.Col1}, {mainIdx.Col2}, {mainIdx.Col3}'.");
+            }
+            if (!mainIdx.NullsNotDistinct)
+            {
+                throw new InvalidOperationException(
+                    "[FAIL CLOSED] Startup Verification Probe: Index uq_practice_answers_session_question_main bắt buộc phải cấu hình PG 16 NULLS NOT DISTINCT!");
             }
 
             ValidatePracticeAnswersIndexPredicate("uq_practice_answers_session_question_main", mainIdx.PredicateExpr, isMainAnswerIndex: true);
@@ -1335,6 +1593,266 @@ $reconcile_post$;
                     throw new InvalidOperationException(
                         $"[FAIL CLOSED] Startup Verification Probe: Index 'ix_practice_sessions_student_course_mode_started' sai thứ tự hoặc danh sách cột! Cần 'student_id, course_id, practice_mode, started_at', tìm thấy ({keyCount} keys): '{col1}, {col2}, {col3}, {col4}'.");
                 }
+            }
+        }
+        finally
+        {
+            if (wasClosed && conn.State == ConnectionState.Open)
+            {
+                await conn.CloseAsync();
+            }
+        }
+    }
+
+    public static async Task VerifyEnglishPracticeBankSchemaInvariantsAsync(
+        OralExamDbContext context,
+        CancellationToken cancellationToken = default)
+    {
+        if (!context.Database.IsRelational())
+        {
+            return;
+        }
+
+        var conn = context.Database.GetDbConnection();
+        var wasClosed = conn.State != ConnectionState.Open;
+        if (wasClosed)
+        {
+            await conn.OpenAsync(cancellationToken);
+        }
+
+        try
+        {
+            using var cmd = conn.CreateCommand();
+
+            var requiredTables = new[]
+            {
+                "practice_question_items",
+                "in_class_shift_type_allocations",
+                "in_class_shift_selected_questions"
+            };
+            var tableNamesSql = string.Join(", ", requiredTables.Select(t => $"'{t}'"));
+            cmd.CommandText = $"""
+                SELECT table_name
+                FROM information_schema.tables
+                WHERE table_schema = 'public'
+                  AND table_name IN ({tableNamesSql});
+                """;
+            var foundTables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    foundTables.Add(reader.GetString(0));
+                }
+            }
+
+            foreach (var table in requiredTables)
+            {
+                if (!foundTables.Contains(table))
+                {
+                    throw new InvalidOperationException(
+                        $"[FAIL CLOSED] Startup Verification Probe: Thiếu bảng 3NF CT-1 bắt buộc '{table}'!");
+                }
+            }
+
+            var requiredColumns = new (string Table, string Column)[]
+            {
+                ("practice_questions", "question_type_id"),
+                ("practice_questions", "audio_object_key"),
+                ("practice_questions", "authoring_config_json"),
+                ("practice_sessions", "selected_question_type_ids"),
+                ("practice_answers", "question_item_id"),
+                ("practice_answers", "input_modality"),
+                ("mock_exam_answers", "question_item_id"),
+                ("mock_exam_answers", "input_modality"),
+                ("in_class_exam_submissions", "question_item_id"),
+                ("in_class_exam_submissions", "input_modality")
+            };
+            var colNamesSql = string.Join(", ", requiredColumns.Select(c => $"'{c.Table}.{c.Column}'"));
+            cmd.CommandText = $"""
+                SELECT table_name || '.' || column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name || '.' || column_name IN ({colNamesSql});
+                """;
+            var foundCols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    foundCols.Add(reader.GetString(0));
+                }
+            }
+
+            foreach (var (table, column) in requiredColumns)
+            {
+                if (!foundCols.Contains($"{table}.{column}"))
+                {
+                    throw new InvalidOperationException(
+                        $"[FAIL CLOSED] Startup Verification Probe: Thiếu cột 3NF CT-1 bắt buộc '{column}' trên bảng '{table}'!");
+                }
+            }
+
+            var requiredChecks = new[]
+            {
+                "ck_practice_question_items_order",
+                "ck_practice_question_items_weight",
+                "ck_practice_questions_authoring_config_size",
+                "ck_practice_answers_input_modality",
+                "ck_mock_answers_input_modality",
+                "ck_in_class_exam_submissions_input_modality",
+                "ck_in_class_shift_type_allocations_count",
+                "ck_in_class_exam_shifts_pool_mode"
+            };
+            var checkNamesSql = string.Join(", ", requiredChecks.Select(c => $"'{c}'"));
+            cmd.CommandText = $"""
+                SELECT conname, pg_get_constraintdef(oid)
+                FROM pg_constraint
+                WHERE contype = 'c'
+                  AND connamespace = 'public'::regnamespace
+                  AND convalidated = true
+                  AND conname IN ({checkNamesSql});
+                """;
+            var foundChecks = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    foundChecks[reader.GetString(0)] = reader.GetString(1);
+                }
+            }
+
+            foreach (var check in requiredChecks)
+            {
+                if (!foundChecks.ContainsKey(check))
+                {
+                    throw new InvalidOperationException(
+                        $"[FAIL CLOSED] Startup Verification Probe: Thiếu CHECK constraint CT-1 '{check}'!");
+                }
+            }
+
+            if (!foundChecks["ck_in_class_exam_shifts_pool_mode"].Contains("QUESTION_TYPES", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    $"[FAIL CLOSED] Startup Verification Probe: Constraint ck_in_class_exam_shifts_pool_mode chưa cho phép 'QUESTION_TYPES': '{foundChecks["ck_in_class_exam_shifts_pool_mode"]}'.");
+            }
+
+            var requiredForeignKeys = new[]
+            {
+                "fk_practice_questions_question_type_course",
+                "fk_practice_question_items_question",
+                "fk_practice_answers_question_item_question",
+                "fk_mock_exam_answers_question_item_question",
+                "fk_in_class_submissions_question_item_question",
+                "fk_in_class_shift_type_allocations_shift",
+                "fk_in_class_shift_type_allocations_question_type",
+                "fk_in_class_shift_selected_questions_shift",
+                "fk_in_class_shift_selected_questions_question"
+            };
+            var fkNamesSql = string.Join(", ", requiredForeignKeys.Select(fk => $"'{fk}'"));
+            cmd.CommandText = $"""
+                SELECT conname
+                FROM pg_constraint
+                WHERE contype = 'f'
+                  AND connamespace = 'public'::regnamespace
+                  AND convalidated = true
+                  AND conname IN ({fkNamesSql});
+                """;
+            var foundFks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    foundFks.Add(reader.GetString(0));
+                }
+            }
+
+            foreach (var fk in requiredForeignKeys)
+            {
+                if (!foundFks.Contains(fk))
+                {
+                    throw new InvalidOperationException(
+                        $"[FAIL CLOSED] Startup Verification Probe: Thiếu Foreign Key CT-1 '{fk}'!");
+                }
+            }
+
+            var requiredIndexes = new (string Table, string Index, bool MustBeUnique, bool MustBeNullsNotDistinct)[]
+            {
+                ("practice_question_items", "uq_practice_question_items_question_order", true, false),
+                ("practice_questions", "ix_practice_questions_course_type_diff_active", false, false),
+                ("practice_answers", "ix_practice_answers_question_item", false, false),
+                ("mock_exam_answers", "uq_mock_exam_answers_session_question_item", true, true),
+                ("mock_exam_answers", "ix_mock_exam_answers_question_item", false, false),
+                ("in_class_shift_type_allocations", "uq_in_class_shift_type_allocations_shift_type", true, false),
+                ("in_class_shift_type_allocations", "ix_in_class_shift_type_allocations_question_type", false, false),
+                ("in_class_shift_selected_questions", "ix_in_class_shift_selected_questions_question", false, false),
+                ("in_class_exam_submissions", "uq_in_class_exam_submissions_shift_student", true, true),
+                ("in_class_exam_submissions", "ix_in_class_exam_submissions_question_item", false, false)
+            };
+            var idxNamesSql = string.Join(", ", requiredIndexes.Select(i => $"'{i.Index}'"));
+            cmd.CommandText = $"""
+                SELECT
+                    t.relname AS tbl,
+                    i.relname AS idx,
+                    ix.indisunique,
+                    ix.indnullsnotdistinct,
+                    ix.indnatts,
+                    COALESCE(pg_get_expr(ix.indpred, ix.indrelid), '') AS pred
+                FROM pg_class t
+                JOIN pg_index ix ON t.oid = ix.indrelid
+                JOIN pg_class i ON i.oid = ix.indexrelid
+                JOIN pg_namespace n ON n.oid = t.relnamespace
+                WHERE n.nspname = 'public'
+                  AND ix.indisvalid = true
+                  AND i.relname IN ({idxNamesSql});
+                """;
+            var foundIndexes = new Dictionary<string, (string Table, bool IsUnique, bool NullsNotDistinct, short KeyCount, string Pred)>(StringComparer.OrdinalIgnoreCase);
+            using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    foundIndexes[reader.GetString(1)] = (
+                        reader.GetString(0),
+                        reader.GetBoolean(2),
+                        reader.GetBoolean(3),
+                        reader.GetInt16(4),
+                        reader.GetString(5));
+                }
+            }
+
+            foreach (var (table, index, mustBeUnique, mustBeNullsNotDistinct) in requiredIndexes)
+            {
+                if (!foundIndexes.TryGetValue(index, out var info) || !string.Equals(info.Table, table, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidOperationException(
+                        $"[FAIL CLOSED] Startup Verification Probe: Thiếu index CT-1 '{index}' trên bảng '{table}'!");
+                }
+                if (mustBeUnique && !info.IsUnique)
+                {
+                    throw new InvalidOperationException(
+                        $"[FAIL CLOSED] Startup Verification Probe: Index CT-1 '{index}' trên bảng '{table}' phải là UNIQUE!");
+                }
+                if (mustBeNullsNotDistinct && !info.NullsNotDistinct)
+                {
+                    throw new InvalidOperationException(
+                        $"[FAIL CLOSED] Startup Verification Probe: Index CT-1 '{index}' trên bảng '{table}' bắt buộc phải cấu hình PG 16 NULLS NOT DISTINCT!");
+                }
+            }
+
+            if (foundIndexes["uq_mock_exam_answers_session_question_item"].KeyCount != 3)
+            {
+                throw new InvalidOperationException(
+                    "[FAIL CLOSED] Startup Verification Probe: Index 'uq_mock_exam_answers_session_question_item' phải có đúng 3 key columns!");
+            }
+            ValidatePracticeAnswersIndexPredicate(
+                "uq_mock_exam_answers_session_question_item",
+                foundIndexes["uq_mock_exam_answers_session_question_item"].Pred,
+                isMainAnswerIndex: true);
+
+            if (foundIndexes["uq_in_class_exam_submissions_shift_student"].KeyCount != 5)
+            {
+                throw new InvalidOperationException(
+                    "[FAIL CLOSED] Startup Verification Probe: Index 'uq_in_class_exam_submissions_shift_student' phải có đúng 5 key columns!");
             }
         }
         finally

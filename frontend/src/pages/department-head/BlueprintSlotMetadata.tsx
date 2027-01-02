@@ -1,4 +1,5 @@
 import { ds } from '@/design/system'
+import { roleplayResponseLabels } from '@/lib/roleplayResponse'
 import { DIFFICULTY_LABELS } from '@/lib/examPreparation'
 import type { OfficialBlueprintDto, OfficialBlueprintSlotDto } from '@/types/mf04V3.types'
 import {
@@ -74,7 +75,7 @@ export function BlueprintSlotMetadata({
             Hai vai · {slot.roleplayRules.minCues}–{slot.roleplayRules.maxCues} gợi ý
           </span>
         )}
-        {slotArch !== 'TEXT_WRITING' && (
+        {slotArch !== 'TEXT_WRITING' && !slot.roleplayRules?.responseMode && (
           <span className={ds.mutedChip}>
             Ghi lại {slot.maxReRecordings ?? 1} lần · {slot.allowRecordingPlayback === false ? 'Không nghe lại' : 'Được nghe lại'}
           </span>
@@ -102,7 +103,10 @@ export function BlueprintSlotMetadata({
                 : `Sửa nhận diện ${slot.transcriptBufferSeconds ?? 60}s`}
           </span>
         )}
-        {slotArch !== 'TEXT_WRITING' && slot.hasFollowUp && (
+        {slot.roleplayRules?.responseMode && (
+          <span className={ds.infoChip}>AI · {roleplayResponseLabels[slot.roleplayRules.responseMode]}</span>
+        )}
+        {slotArch !== 'TEXT_WRITING' && !slot.roleplayRules?.responseMode && slot.hasFollowUp && (
           <span className={ds.infoChip}>Câu hỏi phụ tối đa {slot.maxFollowUpQuestions}</span>
         )}
       </div>

@@ -1,4 +1,5 @@
 import { formatViDateTime } from '@/lib/formatViDateTime'
+import { canSuspendTicket, useDisciplineWindow } from '@/hooks/useDisciplineWindow'
 import { RefreshCw } from 'lucide-react'
 import { DialogScope } from '@/design/DialogContext'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -13,6 +14,7 @@ import {
   FileBarChart2,
   LockKeyhole,
   RotateCcw,
+  Copy,
   ShieldCheck,
   UserX,
 } from 'lucide-react'
@@ -29,8 +31,10 @@ import type {
   PublishGradesResponse,
   ShiftOverview,
   ShiftOverviewStudent,
+  TicketReconciliationDecision,
 } from '@/types/officialExam.types'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
+import { DialogFooter, FormDialog } from '@/design/overlays'
 import { cn } from '@/lib/utils'
 import { EmptyState } from '@/components/common/EmptyState'
 import { toast } from '@/components/common/toastStore'
@@ -65,6 +69,15 @@ const REVIEWED_TICKET_STATUSES = new Set(['AUDITED', 'PUBLISHED'])
 const INCOMPLETE_TICKET_STATUSES = new Set(['SCHEDULED', 'IN_PROGRESS', 'SUBMITTED'])
 const SUBMISSION_GRACE_PERIOD_MS = 2 * 60 * 1000
 const REASON_PREVIEW_LINE_COUNT = 2
+const FOLLOW_UP_SKIPPED_SYSTEM_ERROR_STATUS = 'SKIPPED_SYSTEM_ERROR'
+const AI_ROLEPLAY_ZERO_TURNS_FAILURE_CODE = 'AI_ROLEPLAY_ZERO_TURNS_REQUIRES_RESCHEDULE'
+const GRADING_IN_PROGRESS_STATUSES = new Set([
+  'PENDING',
+  'TRANSCRIBING',
+  'TRANSCRIBED',
+  'PROCESSING',
+])
+const GRADING_TERMINAL_STATUSES = new Set(['AI_GRADED', 'FAILED'])
 
 function ExpandableReasonText({ text }: { text: string }) {
   const [expanded, setExpanded] = useState(false)
@@ -167,6 +180,101 @@ function getPendingPronunciationReviewCount(item: AuditEvidenceItem): number {
   return subs.filter((sub) => Boolean(sub.requiresPronunciationReview)).length
 }
 
+interface AiRoleplayGradingInterruption {
+  state: 'processing' | 'examiner-review'
+  spokenTurnCount: number | null
+}
+
+function hasSpokenTurnEvidence(
+  submission: Pick<
+    NonNullable<AuditEvidenceItem['mainSubmissions']>[number],
+    'transcriptWhisper' | 'audioHashSha256' | 'audioR2Url'
+  >,
+): boolean {
+  return [submission.transcriptWhisper, submission.audioHashSha256, submission.audioR2Url].some(
+    (value) => Boolean(value?.trim()),
+  )
+}
+
+function getAiRoleplayGradingInterruption(
+  item: AuditEvidenceItem,
+): AiRoleplayGradingInterruption | null {
+  if (REVIEWED_TICKET_STATUSES.has(item.status.toUpperCase())) return null
+
+  const mainSubmissions = item.mainSubmissions ?? []
+  const followUpItems = item.followUpItems ?? []
+  let spokenTurnCount = 0
+  let spokenTurnCountIsKnown = true
+  let hasPendingRoleplayGrading = false
+  let hasCompletedRoleplayGrading = false
+
+  for (const mainSubmission of mainSubmissions) {
+    if (mainSubmission.archetypeCode?.toUpperCase() !== 'AI_ROLEPLAY') continue
+    const followUpGenerationStatus = mainSubmission.followUpGenerationStatus?.trim().toUpperCase()
+    const gradingFailureCode = mainSubmission.gradingFailureCode?.trim().toUpperCase()
+    const relatedFollowUps = followUpItems.filter(
+      (followUp) =>
+        Boolean(followUp.parentSubmissionId) &&
+        followUp.parentSubmissionId?.toLowerCase() === mainSubmission.submissionId.toLowerCase(),
+    )
+    const requiresMakeupAfterZeroTurns =
+      gradingFailureCode === AI_ROLEPLAY_ZERO_TURNS_FAILURE_CODE ||
+      relatedFollowUps.some(
+        (followUp) =>
+          followUp.gradingFailureCode?.trim().toUpperCase() ===
+          AI_ROLEPLAY_ZERO_TURNS_FAILURE_CODE,
+      )
+    const hasSystemInterruption =
+      followUpGenerationStatus === FOLLOW_UP_SKIPPED_SYSTEM_ERROR_STATUS ||
+      requiresMakeupAfterZeroTurns ||
+      relatedFollowUps.some(
+        (followUp) =>
+          followUp.followUpGenerationStatus?.trim().toUpperCase() ===
+          FOLLOW_UP_SKIPPED_SYSTEM_ERROR_STATUS,
+      )
+    if (!hasSystemInterruption) continue
+
+    const relatedSubmissions = [mainSubmission, ...relatedFollowUps]
+    if (
+      relatedSubmissions.some((submission) => {
+        const gradingStatus = submission.gradingStatus?.trim().toUpperCase() ?? ''
+        return (
+          GRADING_IN_PROGRESS_STATUSES.has(gradingStatus) ||
+          ('answerStatus' in submission &&
+            submission.answerStatus?.trim().toUpperCase() === 'PROCESSING')
+        )
+      })
+    ) {
+      hasPendingRoleplayGrading = true
+      continue
+    }
+
+    const gradingStatus = mainSubmission.gradingStatus?.trim().toUpperCase() ?? ''
+    if (gradingStatus === 'AUDITED') continue
+
+    const hasTerminalGradingStatus = relatedSubmissions.some((submission) =>
+      GRADING_TERMINAL_STATUSES.has(submission.gradingStatus?.trim().toUpperCase() ?? ''),
+    )
+    const ticketShowsTerminalGrade =
+      !gradingStatus && ['AI_GRADED', 'LOCKED'].includes(item.status.toUpperCase())
+    if (!hasTerminalGradingStatus && !ticketShowsTerminalGrade) continue
+
+    const spokenTurnsForRoleplay = relatedSubmissions.filter(hasSpokenTurnEvidence).length
+    if (spokenTurnsForRoleplay === 0 && !requiresMakeupAfterZeroTurns) {
+      spokenTurnCountIsKnown = false
+    }
+    hasCompletedRoleplayGrading = true
+    spokenTurnCount += spokenTurnsForRoleplay
+  }
+
+  if (hasPendingRoleplayGrading) return { state: 'processing', spokenTurnCount }
+  if (!hasCompletedRoleplayGrading) return null
+  return {
+    state: 'examiner-review',
+    spokenTurnCount: spokenTurnCountIsKnown ? spokenTurnCount : null,
+  }
+}
+
 function hasCompleteTicketScore(item: AuditEvidenceItem): boolean {
   const effectiveAi = item.ticketTotalAiScore ?? item.aiScore
   const effectiveFinal = item.ticketTotalFinalScore ?? item.finalScore
@@ -184,6 +292,18 @@ function formatScoreCell(value: number | null | undefined): string {
   return typeof value === 'number' && Number.isFinite(value) ? value.toFixed(2) : '—'
 }
 
+function triggerDownload(blob: Blob, fileName: string) {
+  const objectUrl = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = objectUrl
+  anchor.download = fileName
+  anchor.style.display = 'none'
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  URL.revokeObjectURL(objectUrl)
+}
+
 export function ExaminationOfficerGradePublicationPage() {
   const { shiftId = '' } = useParams<{ shiftId: string }>()
   const [shift, setShift] = useState<ExamShift | null>(null)
@@ -195,7 +315,15 @@ export function ExaminationOfficerGradePublicationPage() {
   const [error, setError] = useState('')
   const [published, setPublished] = useState<PublishGradesResponse | null>(null)
   const [confirmPublishOpen, setConfirmPublishOpen] = useState(false)
+  const [confirmSessionPublishOpen, setConfirmSessionPublishOpen] = useState(false)
+  const [earlyPartialPublishAcknowledged, setEarlyPartialPublishAcknowledged] = useState(false)
+  const [earlyPartialPublishError, setEarlyPartialPublishError] = useState('')
   const [confirmMarkAbsentOpen, setConfirmMarkAbsentOpen] = useState(false)
+  const [reconciliationTarget, setReconciliationTarget] = useState<ShiftOverviewStudent | null>(null)
+  const [reconciliationDecision, setReconciliationDecision] = useState<TicketReconciliationDecision | ''>('')
+  const [reconciliationReason, setReconciliationReason] = useState('')
+  const [reconciliationBusy, setReconciliationBusy] = useState(false)
+  const [reconciliationError, setReconciliationError] = useState('')
   const [reassignTarget, setReassignTarget] = useState<ReassignShiftStaffTarget | null>(null)
   const [unsuspendTarget, setUnsuspendTarget] = useState<UnsuspendTicketTarget | null>(null)
   const [suspendTarget, setSuspendTarget] = useState<SuspendTicketTarget | null>(null)
@@ -210,6 +338,7 @@ export function ExaminationOfficerGradePublicationPage() {
   const loadEpochRef = useRef(0)
   const prevShiftIdRef = useRef(shiftId)
   const actionPendingRef = useRef(false)
+  const reconciliationPendingRef = useRef(false)
 
   const load = useCallback(async () => {
     const epoch = ++loadEpochRef.current
@@ -268,16 +397,13 @@ export function ExaminationOfficerGradePublicationPage() {
       void listIncidents(false)
         .then((rows) => {
           if (epoch !== loadEpochRef.current) return
-          setPendingDisciplineIncidents(
-            Array.isArray(rows)
-              ? rows.filter(
-                  (row) =>
-                    row.shiftId === shiftId &&
-                    row.kind === 'DISCIPLINE' &&
-                    row.status === 'FORWARDED',
-                )
-              : [],
-          )
+          const shiftIncidentRows = Array.isArray(rows)
+            ? rows.filter((row) => row.shiftId === shiftId)
+            : []
+          setPendingDisciplineIncidents(shiftIncidentRows.filter(
+            (row) => row.kind.trim().toUpperCase() === 'DISCIPLINE' &&
+              row.status.trim().toUpperCase() === 'FORWARDED',
+          ))
         })
         .catch(() => {
           if (epoch === loadEpochRef.current) {
@@ -399,6 +525,8 @@ export function ExaminationOfficerGradePublicationPage() {
         setPublished(null)
         setCertificateHash(null)
         setConfirmPublishOpen(false)
+        setEarlyPartialPublishAcknowledged(false)
+        setEarlyPartialPublishError('')
         setConfirmMarkAbsentOpen(false)
         setReassignTarget(null)
         setUnsuspendTarget(null)
@@ -423,19 +551,77 @@ export function ExaminationOfficerGradePublicationPage() {
 
   const executePublish = async () => {
     if (actionPendingRef.current || !canPublish || !shiftId) return
+    if (hasUnfinishedOtherShift && !earlyPartialPublishAcknowledged) {
+      setEarlyPartialPublishError('Hãy xác nhận rõ việc công bố riêng ca này trước khi các ca khác trong đợt kết thúc.')
+      return
+    }
     actionPendingRef.current = true
     setBusy(true)
     setError('')
     try {
-      const result = await officialExamService.publishGrades(shiftId)
+      const result = await officialExamService.publishGrades(
+        shiftId,
+        hasUnfinishedOtherShift ? { confirmEarlyPartialPublish: true } : {},
+      )
       setPublished(result)
       setConfirmPublishOpen(false)
       toast.success(result.message || 'Đã công bố điểm.')
       await load()
     } catch (publishError) {
+      if (prevShiftIdRef.current !== shiftId) return
       const message = userMessage(publishError, 'Không thể công bố điểm.')
       setError(message)
       setConfirmPublishOpen(false)
+    } finally {
+      actionPendingRef.current = false
+      setBusy(false)
+    }
+  }
+
+  const executePublishSession = async () => {
+    if (
+      actionPendingRef.current ||
+      !canPublishSession ||
+      !effectiveSessionId ||
+      typeof officialExamService.publishSessionGrades !== 'function'
+    ) {
+      return
+    }
+    actionPendingRef.current = true
+    setBusy(true)
+    setError('')
+    try {
+      const result = await officialExamService.publishSessionGrades(effectiveSessionId)
+      setConfirmSessionPublishOpen(false)
+      toast.success(result.message || `Đã công bố ${result.publishedShiftCount} ca trong đợt thi.`)
+      await load()
+    } catch (publishError) {
+      setConfirmSessionPublishOpen(false)
+      setError(userMessage(publishError, 'Không thể công bố điểm toàn đợt thi.'))
+    } finally {
+      actionPendingRef.current = false
+      setBusy(false)
+    }
+  }
+
+  const exportSessionExcel = async () => {
+    if (
+      actionPendingRef.current ||
+      busy ||
+      !canExportSession ||
+      !effectiveSessionId ||
+      typeof officialExamService.exportSessionExcel !== 'function'
+    ) {
+      return
+    }
+    actionPendingRef.current = true
+    setBusy(true)
+    setError('')
+    try {
+      const file = await officialExamService.exportSessionExcel(effectiveSessionId)
+      triggerDownload(file.blob, file.fileName)
+    } catch (exportError) {
+      setError(userMessage(exportError, 'Không thể xuất bảng điểm toàn đợt thi.'))
     } finally {
       actionPendingRef.current = false
       setBusy(false)
@@ -471,6 +657,52 @@ export function ExaminationOfficerGradePublicationPage() {
     }
   }
 
+  const closeReconciliationDialog = () => {
+    if (reconciliationPendingRef.current) return
+    setReconciliationTarget(null)
+    setReconciliationDecision('')
+    setReconciliationReason('')
+    setReconciliationError('')
+  }
+
+  const executeReconciliation = async () => {
+    if (
+      !reconciliationTarget ||
+      !reconciliationDecision ||
+      reconciliationReason.trim().length < 15 ||
+      reconciliationReason.trim().length > 500 ||
+      reconciliationPendingRef.current ||
+      typeof officialExamService.resolveTicketReconciliation !== 'function'
+    ) {
+      return
+    }
+    reconciliationPendingRef.current = true
+    setReconciliationBusy(true)
+    setReconciliationError('')
+    try {
+      const result = await officialExamService.resolveTicketReconciliation(
+        reconciliationTarget.ticketId,
+        { resolutionDecision: reconciliationDecision, reason: reconciliationReason.trim() },
+      )
+      toast.success(
+        result.resolutionDecision === 'FORCE_ZERO'
+          ? `Đã đối soát ${reconciliationTarget.studentCode} và ghi nhận 0 điểm.`
+          : `Đã xác nhận giữ nguyên điểm của ${reconciliationTarget.studentCode}.`,
+      )
+      setReconciliationTarget(null)
+      setReconciliationDecision('')
+      setReconciliationReason('')
+      await load()
+    } catch (resolveError) {
+      setReconciliationError(
+        userMessage(resolveError, 'Không thể hoàn tất đối soát hồ sơ 05-A.'),
+      )
+    } finally {
+      reconciliationPendingRef.current = false
+      setReconciliationBusy(false)
+    }
+  }
+
   const download = async (kind: 'excel' | 'pdf') => {
     if (actionPendingRef.current || busy || !shiftId) return
     actionPendingRef.current = true
@@ -484,15 +716,7 @@ export function ExaminationOfficerGradePublicationPage() {
       if (file.certificateHash) {
         setCertificateHash(file.certificateHash)
       }
-      const objectUrl = URL.createObjectURL(file.blob)
-      const anchor = document.createElement('a')
-      anchor.href = objectUrl
-      anchor.download = file.fileName
-      anchor.style.display = 'none'
-      document.body.appendChild(anchor)
-      anchor.click()
-      anchor.remove()
-      URL.revokeObjectURL(objectUrl)
+      triggerDownload(file.blob, file.fileName)
       toast.success(`Đã tải báo cáo ${kind.toUpperCase()}.`)
     } catch (downloadError) {
       setError(userMessage(downloadError, 'Không tải được báo cáo.'))
@@ -502,15 +726,20 @@ export function ExaminationOfficerGradePublicationPage() {
     }
   }
 
+  const disciplineOpen = useDisciplineWindow(
+    overview?.status ?? shift?.status,
+    overview?.startTime ?? shift?.startTime,
+    overview?.endTime ?? shift?.endTime,
+  )
   const pendingDisciplineByTicket = useMemo(() => {
     const map = new Map<string, IncidentRow>()
     for (const row of pendingDisciplineIncidents) {
-      if (!map.has(row.ticketId)) {
+      if (disciplineOpen && row.canSuspend && !map.has(row.ticketId)) {
         map.set(row.ticketId, row)
       }
     }
     return map
-  }, [pendingDisciplineIncidents])
+  }, [pendingDisciplineIncidents, disciplineOpen])
 
   const overviewStudentByTicket = useMemo(() => {
     const map = new Map<string, ShiftOverviewStudent>()
@@ -597,6 +826,14 @@ export function ExaminationOfficerGradePublicationPage() {
     return evidence.some((item) => item.status.toUpperCase() === 'PUBLISHED')
   }, [evidence, overview, published, shift])
 
+  const pending05AStudents = (overview?.students ?? []).filter(
+    (student) => student.hasPending05AReconciliation,
+  )
+  const pending05ACount = Math.max(
+    overview?.summary.pending05AReconciliationCount ?? 0,
+    pending05AStudents.length,
+  )
+
   const gradingFinalized = isAlreadyPublished || Boolean(overview?.gradingFinalizedAt ?? shift?.gradingFinalizedAt)
   const effectiveShiftStatus = (overview?.status ?? shift?.status ?? '').trim().toLowerCase()
   const effectiveEndTime = overview?.endTime ?? shift?.endTime ?? null
@@ -616,10 +853,9 @@ export function ExaminationOfficerGradePublicationPage() {
   )
 
   const canUnsuspendAny =
-    !isAlreadyPublished && typeof officialExamService.unsuspendTicket === 'function'
+    !gradingFinalized && effectiveShiftStatus !== 'cancelled' && typeof officialExamService.unsuspendTicket === 'function'
   const canSuspendAny =
-    !isAlreadyPublished && typeof proctorService.suspendTicket === 'function'
-  const showRowActionColumn = canUnsuspendAny || canSuspendAny
+    !gradingFinalized && disciplineOpen && overview?.isExamPublished !== false && typeof proctorService.suspendTicket === 'function'
 
   const publishedTimestamp =
     published?.publishedAt ?? overview?.gradesPublishedAt ?? shift?.gradesPublishedAt ?? null
@@ -727,6 +963,48 @@ export function ExaminationOfficerGradePublicationPage() {
     unlockedCount === 0 &&
     publishBlockedReasons.length === 0
 
+  const effectiveSessionId = overview?.sessionId ?? shift?.sessionId ?? ''
+  const hasUnfinishedOtherShift = allShifts.some((candidate) => {
+    if (
+      !effectiveSessionId ||
+      candidate.sessionId !== effectiveSessionId ||
+      candidate.id === shiftId
+    ) {
+      return false
+    }
+    const status = candidate.status.trim().toLowerCase()
+    if (status === 'cancelled' || status === 'completed' || status === 'closed') return false
+    if (status !== 'in_progress') return true
+    const endMilliseconds = Date.parse(candidate.endTime)
+    return !Number.isFinite(endMilliseconds) || referenceNowMs < endMilliseconds + SUBMISSION_GRACE_PERIOD_MS
+  })
+  const activeSessionShifts = effectiveSessionId
+    ? allShifts.filter(
+        (candidate) =>
+          candidate.sessionId === effectiveSessionId &&
+          candidate.status.trim().toLowerCase() !== 'cancelled',
+      )
+    : []
+  const unpublishedSessionShiftCount = activeSessionShifts.filter(
+    (candidate) => !candidate.isGradesPublished && !candidate.gradesPublishedAt,
+  ).length
+  const canPublishSession = Boolean(
+    effectiveSessionId &&
+      unpublishedSessionShiftCount > 0 &&
+      !busy &&
+      !loading &&
+      typeof officialExamService.publishSessionGrades === 'function',
+  )
+  const canExportSession = Boolean(
+    effectiveSessionId &&
+      activeSessionShifts.length > 0 &&
+      activeSessionShifts.every((candidate) => candidate.isGradesPublished || candidate.gradesPublishedAt) &&
+      !busy &&
+      !loading &&
+      typeof officialExamService.exportSessionExcel === 'function',
+  )
+  const showRowActionColumn = canUnsuspendAny || canSuspendAny
+
   const preflightSteps = useMemo(
     () => [
       {
@@ -799,75 +1077,89 @@ export function ExaminationOfficerGradePublicationPage() {
     ],
   )
 
+  const exportButtonClass = cn(
+    eoUi.contentPageActionOutline,
+    'disabled:opacity-100! disabled:border-slate-400 disabled:bg-slate-100 disabled:text-slate-600',
+  )
+
   return (
     <DialogScope name={shift?.shiftName}>
       <div className={eoUi.page}>
-      <header className={cn(eoUi.pageHeader, 'items-start')}>
-        <div className="flex min-w-0 flex-1 items-start gap-3">
+      <header className={cn(eoUi.contentPageHeader, 'block!')}>
+        <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 lg:grid-cols-[auto_minmax(0,calc(56%-3rem))_1fr]">
           <Link
             to="/examination-officer/grades"
             aria-label="Quay lại danh sách ca"
             title="Quay lại danh sách ca"
-            className={cn(eoUi.bannerBtnOutline, 'size-9 shrink-0 justify-center px-0')}
+            className={cn(eoUi.contentPageActionOutline, 'size-9 shrink-0 justify-center px-0')}
           >
             <ArrowLeft className="size-4" />
           </Link>
-          <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className={eoUi.pageTitle}>
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className={eoUi.contentPageIconWrap}>
+              <FileBarChart2 className={eoUi.contentPageIcon} aria-hidden="true" />
+            </span>
+            <h2 className={cn(eoUi.contentPageTitle, 'min-w-0 break-words')}>
               {shift
                 ? `${isAlreadyPublished ? 'Bảng điểm đã công bố' : 'Hậu kiểm & khóa điểm'} · ${shift.shiftName}`
                 : 'Hậu kiểm và khóa điểm'}
             </h2>
-            {shift ? (
-              <span className={eoUi.bannerPill}>
-                {getShiftStatusMeta(shift.status).label}
-              </span>
-            ) : null}
           </div>
-          <p className={cn(eoUi.pageSubtitle, 'tabular-nums')}>
+          {shift ? (
+            <span className={cn(eoUi.contentPagePill, 'justify-self-end')}>
+              {getShiftStatusMeta(shift.status).label}
+            </span>
+          ) : null}
+        </div>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 sm:pl-12">
+          <p className={cn(eoUi.contentPageSubtitle, 'tabular-nums')}>
             {shift
               ? `${formatRoomLabLabel(shift.roomLab)} · ${formatEoTimeRange(shift.startTime, shift.endTime)}`
               : 'Công bố và khóa cố định bảng điểm sau khi hoàn tất chấm & hậu kiểm.'}
           </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {effectiveSessionId && typeof officialExamService.exportSessionExcel === 'function' ? (
+              <button
+                type="button"
+                onClick={() => void exportSessionExcel()}
+                disabled={!canExportSession}
+                title={
+                  canExportSession
+                    ? 'Xuất bảng điểm đã công bố của toàn bộ ca hoạt động trong đợt thi.'
+                    : 'Chỉ xuất được sau khi toàn bộ ca hoạt động trong đợt đã công bố và khóa điểm.'
+                }
+                className={exportButtonClass}
+              >
+                <Download className="size-4" /> Xuất Excel toàn đợt
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => void download('excel')}
+              disabled={busy || loading || !isAlreadyPublished}
+              title={
+                !isAlreadyPublished
+                  ? 'Chỉ xuất được biên bản Excel sau khi đã công bố điểm ca thi.'
+                  : undefined
+              }
+              className={exportButtonClass}
+            >
+              <Download className="size-4" /> Xuất Excel
+            </button>
+            <button
+              type="button"
+              onClick={() => void download('pdf')}
+              disabled={busy || loading || !isAlreadyPublished}
+              title={
+                !isAlreadyPublished
+                  ? 'Chỉ xuất được biên bản PDF ký số sau khi đã công bố điểm ca thi.'
+                  : undefined
+              }
+              className={exportButtonClass}
+            >
+              <Download className="size-4" /> Xuất PDF
+            </button>
           </div>
-        </div>
-
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void load()}
-            disabled={loading}
-            className={eoUi.bannerBtnOutline}
-          >
-            <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới
-          </button>
-          <button
-            type="button"
-            onClick={() => void download('excel')}
-            disabled={busy || loading || !isAlreadyPublished}
-            title={
-              !isAlreadyPublished
-                ? 'Chỉ xuất được biên bản Excel sau khi đã công bố điểm ca thi.'
-                : undefined
-            }
-            className={eoUi.bannerBtnOutline}
-          >
-            <Download className="size-4" /> Xuất Excel
-          </button>
-          <button
-            type="button"
-            onClick={() => void download('pdf')}
-            disabled={busy || loading || !isAlreadyPublished}
-            title={
-              !isAlreadyPublished
-                ? 'Chỉ xuất được biên bản PDF ký số sau khi đã công bố điểm ca thi.'
-                : undefined
-            }
-            className={eoUi.bannerBtnOutline}
-          >
-            <Download className="size-4" /> Xuất PDF
-          </button>
         </div>
       </header>
 
@@ -880,21 +1172,47 @@ export function ExaminationOfficerGradePublicationPage() {
         </div>
       ) : null}
       {certificateHash ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-600/28 bg-[#EBF9F2] px-4 py-3 text-xs font-medium text-[#126E57]">
-          <div className="flex flex-wrap items-center gap-2">
-            <ShieldCheck className="size-4 shrink-0" aria-hidden="true" />
-            <span>Mã xác thực biên bản:</span>
-            <code className="rounded-lg bg-white/80 px-2 py-0.5 font-mono break-all text-[#0F2854]">
+        <div className="flex flex-wrap items-start gap-2 rounded-2xl border border-emerald-600/28 bg-[#EBF9F2] px-4 py-2 text-xs font-medium text-[#126E57]">
+          <details key={certificateHash} className="group min-w-0 flex-auto">
+            <summary className="flex min-h-8 cursor-pointer list-none flex-wrap items-center gap-2 [&::-webkit-details-marker]:hidden">
+              <ShieldCheck className="size-4 shrink-0" aria-hidden="true" />
+              <span>Biên bản đã phát hành</span>
+              <code className="text-[#0F2854]">
+                {certificateHash.length > 15
+                  ? `${certificateHash.slice(0, 8)}…${certificateHash.slice(-6)}`
+                  : certificateHash}
+              </code>
+              <span className="sr-only">Chi tiết mã xác thực biên bản</span>
+              <ChevronDown className="size-4 group-open:rotate-180" aria-hidden="true" />
+            </summary>
+            <code className="mt-1 block select-all break-all rounded-lg bg-white/80 px-2 py-1 text-[#0F2854]">
               {certificateHash}
             </code>
-          </div>
+          </details>
+          <button
+            type="button"
+            aria-label="Sao chép mã xác thực biên bản"
+            title="Sao chép mã xác thực biên bản"
+            className="grid size-8 place-items-center rounded-lg hover:bg-white"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(certificateHash)
+                toast.success('Đã sao chép mã xác thực biên bản.')
+              } catch {
+                toast.warning('Không thể sao chép tự động. Hãy mở chi tiết mã để sao chép thủ công.')
+              }
+            }}
+          >
+            <Copy className="size-4" aria-hidden="true" />
+          </button>
           <Link
+            aria-label="Xác thực chứng thư QR"
             to={`/verify/grades/${encodeURIComponent(certificateHash)}`}
             target="_blank"
             rel="noopener noreferrer"
             className="rounded-xl border border-emerald-600/40 bg-white px-3 py-1.5 text-xs font-semibold text-[#126E57] transition hover:bg-[#F3FCF8]"
           >
-            Xác thực chứng thư QR →
+            Xác thực QR →
           </Link>
         </div>
       ) : null}
@@ -975,6 +1293,63 @@ export function ExaminationOfficerGradePublicationPage() {
           </Link>
         </div>
       ) : null}
+      {pending05ACount > 0 && !isAlreadyPublished ? (
+        <section
+          aria-labelledby="grade-05a-heading"
+          className={cn(eoUi.focusDanger, 'space-y-3 rounded-2xl border px-4 py-4 text-sm text-[#8B1E35]')}
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h2 id="grade-05a-heading" className="font-bold">
+                Đối soát hồ sơ bài làm 05-A · {pending05ACount} vé đang chờ
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed">
+                Chọn giữ nguyên điểm hiện tại hoặc ghi nhận 0 điểm cho từng vé. Cần hoàn tất đối soát trước khi công bố điểm.
+              </p>
+            </div>
+            {pending05AStudents.length === 0 ? (
+              <button
+                type="button"
+                className={cn(eoUi.btnOutline, 'h-8 shrink-0 px-3 text-xs')}
+                onClick={() => void load()}
+                disabled={loading}
+              >
+                <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} /> Làm mới hồ sơ
+              </button>
+            ) : null}
+          </div>
+          {pending05AStudents.length > 0 ? (
+            <ul className="divide-y divide-rose-200 overflow-hidden rounded-xl border border-rose-200 bg-white">
+              {pending05AStudents.map((student) => (
+                <li key={student.ticketId} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-[#0F2854]">
+                      Ghế {student.seatNumber} · {student.studentCode}
+                    </p>
+                    <p className="truncate text-xs text-[#526D8F]">{student.fullName}</p>
+                  </div>
+                  <button
+                    type="button"
+                    className={cn(eoUi.btnOutline, 'h-8 shrink-0 px-3 text-xs')}
+                    onClick={() => {
+                      setReconciliationTarget(student)
+                      setReconciliationDecision('')
+                      setReconciliationReason('')
+                      setReconciliationError('')
+                    }}
+                  >
+                    Đối soát 05-A
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p role="status" className="text-xs">
+              Hồ sơ chưa trả chi tiết từng vé. Làm mới để lấy danh sách mới nhất trước khi tiếp tục.
+            </p>
+          )}
+        </section>
+      ) : null}
       {overview ? (
         <details className="group space-y-2">
           <summary
@@ -1029,7 +1404,7 @@ export function ExaminationOfficerGradePublicationPage() {
                       fullName: student.fullName,
                       seatNumber: student.seatNumber,
                       suspensionReason: student.overrideReason,
-                      canReopenForExam: false,
+                      canReopenForExam: disciplineOpen,
                     })
                 : undefined
             }
@@ -1256,6 +1631,16 @@ export function ExaminationOfficerGradePublicationPage() {
                 <UserX className="size-4" /> Chốt vắng thi (0đ) cho {unmarkedScheduledCount} thí sinh
               </button>
             ) : null}
+            {canPublishSession ? (
+              <button
+                type="button"
+                onClick={() => setConfirmSessionPublishOpen(true)}
+                disabled={busy || loading}
+                className={cn(eoUi.btnOutline, 'border-[#1C4D8D] text-[#1C4D8D]')}
+              >
+                <LockKeyhole className="size-4" /> Công bố toàn đợt ({unpublishedSessionShiftCount} ca)
+              </button>
+            ) : null}
             {isAlreadyPublished ? (
               <span className={cn(eoUi.pillSuccess, 'inline-flex items-center gap-1.5 px-3 py-2')}>
                 <LockKeyhole className="size-4" aria-hidden="true" /> Đã công bố
@@ -1263,7 +1648,11 @@ export function ExaminationOfficerGradePublicationPage() {
             ) : (
               <button
                 type="button"
-                onClick={() => setConfirmPublishOpen(true)}
+                onClick={() => {
+                  setEarlyPartialPublishAcknowledged(false)
+                  setEarlyPartialPublishError('')
+                  setConfirmPublishOpen(true)
+                }}
                 disabled={!canPublish}
                 className={eoUi.btnPrimary}
               >
@@ -1311,11 +1700,11 @@ export function ExaminationOfficerGradePublicationPage() {
                 const ticketStatusMeta = getTicketStatusMeta(item.status)
                 const progress = getSubmissionGradingProgress(item)
                 const pendingPronunciationCount = getPendingPronunciationReviewCount(item)
+                const roleplayGradingInterruption = getAiRoleplayGradingInterruption(item)
                 const displayedAiScore = item.ticketTotalAiScore ?? item.aiScore
                 const displayedFinalScore = item.ticketTotalFinalScore ?? item.finalScore
                 const pendingDiscipline = pendingDisciplineByTicket.get(item.ticketId) ?? null
                 const overviewStudent = overviewStudentByTicket.get(item.ticketId)
-                const normalizedItemStatus = item.status.trim().toUpperCase()
                 const hasPendingDiscipline = Boolean(
                   pendingDiscipline && !isSuspended && !item.isLocked,
                 )
@@ -1324,12 +1713,10 @@ export function ExaminationOfficerGradePublicationPage() {
                   Boolean(item.isSuspicious) ||
                   (overviewStudent?.violationCount ?? 0) > 0
                 const isEligibleForSuspend =
-                  effectiveShiftStatus !== 'cancelled' &&
-                  effectiveShiftStatus !== 'scheduled' &&
                   !isSuspended &&
                   !isAbsent &&
-                  normalizedItemStatus !== 'SCHEDULED' &&
-                  normalizedItemStatus !== 'PUBLISHED'
+                  canSuspendTicket(item) &&
+                  canSuspendTicket(overviewStudent)
                 const canUnsuspendRow = Boolean(
                   canUnsuspendAny && isSuspended && !item.isLocked,
                 )
@@ -1375,6 +1762,22 @@ export function ExaminationOfficerGradePublicationPage() {
                       {pendingPronunciationCount > 0 ? (
                         <span className="mt-0.5 block text-[11px] font-semibold text-[#8A5307]">
                           Chờ GV duyệt phát âm ({pendingPronunciationCount} câu)
+                        </span>
+                      ) : null}
+                      {roleplayGradingInterruption ? (
+                        <span
+                          className={cn(
+                            'mt-1 block text-[11px] font-semibold',
+                            'text-[#8A5307]',
+                          )}
+                        >
+                          {roleplayGradingInterruption.state === 'processing'
+                            ? 'Đang xử lý các lượt nói đã ghi nhận sau sự cố AI.'
+                            : roleplayGradingInterruption.spokenTurnCount === 0
+                              ? 'AI gặp sự cố trước lượt nói · chờ Giám khảo xác nhận'
+                              : roleplayGradingInterruption.spokenTurnCount === null
+                                ? 'AI gián đoạn · Giám khảo cần xác nhận bài Roleplay'
+                                : `AI gián đoạn · Giám khảo cần xác nhận ${roleplayGradingInterruption.spokenTurnCount} lượt nói đã ghi nhận`}
                         </span>
                       ) : null}
                     </td>
@@ -1438,7 +1841,7 @@ export function ExaminationOfficerGradePublicationPage() {
                                 fullName: item.fullName,
                                 seatNumber: item.seatNumber,
                                 suspensionReason: item.overrideReason,
-                                canReopenForExam: false,
+                                canReopenForExam: disciplineOpen,
                               })
                             }
                             className={cn(eoUi.btnOutline, 'h-8 px-3 text-xs')}
@@ -1493,13 +1896,48 @@ export function ExaminationOfficerGradePublicationPage() {
           variant="calm"
           tone="danger"
           eyebrow="KHÓA ĐIỂM CHÍNH THỨC · KHÔNG THỂ HOÀN TÁC"
-          title="Xác nhận công bố điểm toàn ca thi?"
+          title="Xác nhận công bố điểm cho phòng thi này?"
           message={`Hệ thống sẽ công bố điểm cho ${evidence.length} bài thi và khóa bảng điểm cố định. Mọi điều chỉnh về sau chỉ được thực hiện qua quy trình Phúc khảo.`}
           confirmLabel="Xác nhận công bố điểm"
           cancelLabel="Hủy"
           pending={busy}
           onConfirm={() => void executePublish()}
-          onCancel={() => !busy && setConfirmPublishOpen(false)}
+          onCancel={() => {
+            if (busy) return
+            setConfirmPublishOpen(false)
+            setEarlyPartialPublishAcknowledged(false)
+            setEarlyPartialPublishError('')
+          }}
+        >
+          {hasUnfinishedOtherShift ? (
+            <label className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs font-medium text-amber-900">
+              <input
+                type="checkbox"
+                checked={earlyPartialPublishAcknowledged}
+                onChange={(event) => {
+                  setEarlyPartialPublishAcknowledged(event.target.checked)
+                  setEarlyPartialPublishError('')
+                }}
+                className="mt-0.5 size-4 shrink-0 accent-[#1C4D8D]"
+              />
+              <span>Tôi xác nhận công bố riêng phòng này khi vẫn còn ca khác trong đợt chưa kết thúc.</span>
+            </label>
+          ) : null}
+          {earlyPartialPublishError ? <p role="alert" className="text-xs font-semibold text-rose-700">{earlyPartialPublishError}</p> : null}
+        </ConfirmDialog>
+      ) : null}
+      {confirmSessionPublishOpen ? (
+        <ConfirmDialog
+          variant="calm"
+          tone="danger"
+          eyebrow="CÔNG BỐ BẢNG ĐIỂM TOÀN ĐỢT"
+          title={`Công bố điểm cho ${unpublishedSessionShiftCount} ca còn lại?`}
+          message="Hệ thống sẽ kiểm tra toàn bộ ca hoạt động trong đợt rồi công bố theo cơ chế tất cả hoặc không ca nào. Mỗi ca phải kết thúc, đủ điểm và hoàn tất hậu kiểm; các ca đã công bố trước đó được giữ nguyên."
+          confirmLabel="Xác nhận công bố toàn đợt"
+          cancelLabel="Hủy"
+          pending={busy}
+          onConfirm={() => void executePublishSession()}
+          onCancel={() => !busy && setConfirmSessionPublishOpen(false)}
         />
       ) : null}
 
@@ -1519,6 +1957,103 @@ export function ExaminationOfficerGradePublicationPage() {
         />
       ) : null}
 
+      <FormDialog
+        open={Boolean(reconciliationTarget)}
+        title="Đối soát hồ sơ 05-A"
+        icon={ShieldCheck}
+        variant="calm"
+        align="center"
+        size="md"
+        busy={reconciliationBusy}
+        onClose={closeReconciliationDialog}
+        footer={
+          <DialogFooter variant="calm">
+            <button
+              type="button"
+              className={eoUi.btnOutline}
+              onClick={closeReconciliationDialog}
+              disabled={reconciliationBusy}
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              form="eo-resolve-05a-form"
+              className={eoUi.btnPrimary}
+              disabled={
+                reconciliationBusy ||
+                !reconciliationDecision ||
+                reconciliationReason.trim().length < 15 ||
+                reconciliationReason.trim().length > 500
+              }
+            >
+              {reconciliationBusy ? 'Đang lưu…' : 'Xác nhận đối soát'}
+            </button>
+          </DialogFooter>
+        }
+      >
+        {reconciliationTarget ? (
+          <form
+            id="eo-resolve-05a-form"
+            noValidate
+            onSubmit={(event) => {
+              event.preventDefault()
+              void executeReconciliation()
+            }}
+            className="space-y-4"
+          >
+            <div className="rounded-xl border border-[#BBD3EC] bg-[#F4F9FD] px-3 py-2.5 text-sm text-[#0F2854]">
+              <strong>{reconciliationTarget.studentCode}</strong> · {reconciliationTarget.fullName} · Ghế {reconciliationTarget.seatNumber}
+            </div>
+            <fieldset className="space-y-2" disabled={reconciliationBusy}>
+              <legend className="mb-2 text-sm font-semibold text-[#0F2854]">Kết quả đối soát *</legend>
+              <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-[#BBD3EC] bg-white p-3 text-sm text-[#1E3A5F]">
+                <input
+                  type="radio"
+                  name="ticket-reconciliation-decision"
+                  value="GRADE_AS_IS"
+                  checked={reconciliationDecision === 'GRADE_AS_IS'}
+                  onChange={() => setReconciliationDecision('GRADE_AS_IS')}
+                  className="mt-0.5 size-4 accent-[#1C4D8D]"
+                />
+                <span><strong>Giữ nguyên điểm hiện tại</strong><span className="mt-0.5 block text-xs text-[#526D8F]">Xác nhận kết quả đã có sau khi kiểm tra hồ sơ.</span></span>
+              </label>
+              <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-[#7F1D1D]">
+                <input
+                  type="radio"
+                  name="ticket-reconciliation-decision"
+                  value="FORCE_ZERO"
+                  checked={reconciliationDecision === 'FORCE_ZERO'}
+                  onChange={() => setReconciliationDecision('FORCE_ZERO')}
+                  className="mt-0.5 size-4 accent-rose-700"
+                />
+                <span><strong>Ghi nhận 0 điểm</strong><span className="mt-0.5 block text-xs">Chỉ chọn sau khi đã xác minh hồ sơ và căn cứ xử lý.</span></span>
+              </label>
+            </fieldset>
+            <label htmlFor="eo-05a-reason" className="grid gap-1.5 text-sm font-semibold text-[#0F2854]">
+              <span className="flex items-center justify-between gap-2">
+                <span>Lý do đối soát (15–500 ký tự) *</span>
+                <span className="font-mono text-xs text-[#526D8F]">{reconciliationReason.trim().length}/500</span>
+              </span>
+              <textarea
+                id="eo-05a-reason"
+                rows={4}
+                maxLength={500}
+                value={reconciliationReason}
+                disabled={reconciliationBusy}
+                onChange={(event) => {
+                  setReconciliationReason(event.target.value)
+                  setReconciliationError('')
+                }}
+                className={cn(eoUi.textareaField, 'min-h-24 resize-y py-2')}
+                placeholder="Ghi rõ nội dung đã đối chiếu và căn cứ quyết định."
+              />
+            </label>
+            {reconciliationError ? <p role="alert" className="text-sm font-semibold text-rose-700">{reconciliationError}</p> : null}
+          </form>
+        ) : null}
+      </FormDialog>
+
       <ReassignShiftStaffDialog
         open={Boolean(reassignTarget)}
         target={reassignTarget}
@@ -1528,7 +2063,7 @@ export function ExaminationOfficerGradePublicationPage() {
       />
 
       <UnsuspendTicketDialog
-        open={Boolean(unsuspendTarget)}
+        open={Boolean(unsuspendTarget && canUnsuspendAny && (!unsuspendTarget.canReopenForExam || disciplineOpen))}
         target={unsuspendTarget}
         onClose={() => setUnsuspendTarget(null)}
         onUnsuspended={() => void load()}
@@ -1536,7 +2071,7 @@ export function ExaminationOfficerGradePublicationPage() {
 
       <SuspendTicketDialog
         key={suspendTarget?.ticketId ?? 'suspend-closed'}
-        open={Boolean(suspendTarget)}
+        open={Boolean(suspendTarget && canSuspendAny && canSuspendTicket(overviewStudentByTicket.get(suspendTarget.ticketId)))}
         target={suspendTarget}
         onClose={() => setSuspendTarget(null)}
         onSuspended={() => void load()}

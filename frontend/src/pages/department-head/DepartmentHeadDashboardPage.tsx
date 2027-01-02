@@ -1,3 +1,4 @@
+import { usePageLoadFailure } from '@/components/common/usePageRefresh'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
@@ -16,8 +17,6 @@ import {
   GraduationCap,
 } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
-import { ErrorState } from '@/components/common/ErrorState'
-import { RefreshButton } from '@/components/common/RefreshButton'
 import { CompactPagination } from '@/components/common/CompactPagination'
 import { BannerFact, PageBanner, SectionHeader } from '@/design/ui'
 import { ds } from '@/design/system'
@@ -89,9 +88,11 @@ function RecentActivity({ items, failed }: { items?: DepartmentActivity[]; faile
         hint="Các quyết định duyệt câu hỏi, bổ sung kho đề và bàn giao đề thi mới nhất của bộ môn."
       />
       <div className={cn(ds.sectionBody, 'pt-1 pb-3 sm:pb-3')}>
-        {!items ? (
+        {failed && !items ? (
+          <EmptyState compact title="Chưa thể hiển thị dữ liệu" />
+        ) : !items ? (
           <p role="status" className="py-4 text-sm">
-            {failed ? 'Không tải được hoạt động gần đây.' : 'Đang tải hoạt động…'}
+            Đang tải hoạt động…
           </p>
         ) : !items.length ? (
           <EmptyState compact icon={History} title="Chưa có hoạt động" className="mt-3" />
@@ -176,6 +177,7 @@ function RecentActivity({ items, failed }: { items?: DepartmentActivity[]; faile
 export function DepartmentHeadDashboardPage() {
   const { user } = useAuth()
   const { data, errors, reload, busy } = useDepartmentOverview()
+  usePageLoadFailure(!busy && errors.length > 0, reload)
   const [page, setPage] = useState(1)
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
@@ -195,7 +197,7 @@ export function DepartmentHeadDashboardPage() {
   ].sort((a, b) => timestamp(a.submittedAt) - timestamp(b.submittedAt))
   const pageCount = Math.ceil(rows.length / tasksPerPage)
   const currentPage = Math.min(page, pageCount || 1)
-  const failed = errors.includes('questions') || errors.includes('papers')
+  const failed = (errors.includes('questions') && !data.questions) || (errors.includes('papers') && !data.papers)
   const active = data.preparations?.filter((r) => r.status !== 'HANDED_OVER')
   const overdue = active?.filter((r) => timestamp(r.deadline) < now).length ?? 0
   const soon = (deadline: string) =>
@@ -291,16 +293,10 @@ export function DepartmentHeadDashboardPage() {
         }
         scene={<DepartmentOverviewScene />}
       />
-      {errors.length > 0 && (
-        <ErrorState
-          compact
-          title="Không tải được một số dữ liệu"
-          description="Các mục đã tải vẫn có thể sử dụng."
-          onRetry={reload}
-        />
-      )}
       <section aria-label="Tóm tắt bộ môn" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {cards.map(({ title, value, help, to, icon: Icon, tone, card }) => (
+        {cards.map(({ title, value, help, to, icon: Icon, tone, card }) => to === routes.courses && errors.includes('courses') && data.courses == null ? (
+          <EmptyState key={title} compact title="Chưa thể hiển thị dữ liệu" />
+        ) : (
           <Link
             key={title}
             to={to}
@@ -336,12 +332,9 @@ export function DepartmentHeadDashboardPage() {
             title="Công việc cần xử lý"
             badge={pending}
             hint="Yêu cầu duyệt câu hỏi và bộ đề, ưu tiên yêu cầu gửi trước."
-            action={<RefreshButton label="Làm mới số liệu" onClick={reload} busy={busy} />}
           />
           {failed && (
-            <p className="p-4 text-sm text-rose-700" role="status">
-              Không tải được danh sách.
-            </p>
+            <EmptyState className="m-4" title="Chưa thể hiển thị dữ liệu" />
           )}
           {rows.length ? (
             <div className={cn(ds.sectionBody, 'flex flex-1 flex-col gap-3 pt-1 pb-3 sm:pb-3')}>

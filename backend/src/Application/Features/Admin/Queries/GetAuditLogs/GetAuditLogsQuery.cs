@@ -42,7 +42,10 @@ public sealed class GetAuditLogsQueryHandler
         if (!string.IsNullOrWhiteSpace(request.EntityName))
         {
             var entity = request.EntityName.Trim().ToLowerInvariant();
-            query = query.Where(a => a.EntityName.ToLower() == entity);
+            var aliases = ResolveEntityAliases(entity);
+            query = entity is "course_offerings" or "courseoffering" or "course_offering"
+                ? query.Where(a => aliases.Contains(a.EntityName.ToLower()) || a.Action == "SEMESTER_COURSE_OFFERINGS_SYNCED")
+                : query.Where(a => aliases.Contains(a.EntityName.ToLower()));
         }
 
         if (!string.IsNullOrWhiteSpace(request.Action))
@@ -87,4 +90,28 @@ public sealed class GetAuditLogsQueryHandler
             TotalPages = totalCount == 0 ? 1 : (int)Math.Ceiling(totalCount / (double)pageSize)
         });
     }
+
+    private static string[] ResolveEntityAliases(string entity) =>
+        entity switch
+        {
+            "users" or "user" => ["users", "user"],
+            "semesters" or "semester" => ["semesters", "semester"],
+            "course_offerings" or "courseoffering" or "course_offering" => ["course_offerings", "courseoffering", "course_offering"],
+            "academic_programs" or "academicprogram" or "academic_program" => ["academic_programs", "academicprogram", "academic_program"],
+            "courses" or "course" => ["courses", "course"],
+            "course_clos" or "courseclo" or "course_clo" => ["course_clos", "courseclo", "course_clo"],
+            "classes" or "class" => ["classes", "class"],
+            "class_enrollments" or "classenrollment" or "class_enrollment" => ["class_enrollments", "classenrollment", "class_enrollment"],
+            "system_configs" or "systemconfig" or "system_config" => ["system_configs", "systemconfig", "system_config"],
+            "notifications" or "notification" => ["notifications", "notification"],
+            "dead_letter_queues" or "deadletterqueue" or "dead_letter_queue" => ["dead_letter_queues", "deadletterqueue", "dead_letter_queue"],
+            "official_exam_sessions" or "officialexamsession" or "official_exam_session" => ["official_exam_sessions", "officialexamsession", "official_exam_session"],
+            "real_exam_session_shifts" or "realexamsessionshift" or "real_exam_session_shift" => ["real_exam_session_shifts", "realexamsessionshift", "real_exam_session_shift"],
+            "student_exam_tickets" or "studentexamticket" or "student_exam_ticket" => ["student_exam_tickets", "studentexamticket", "student_exam_ticket"],
+            "appeal_requests" or "appealrequest" or "appeal_request" => ["appeal_requests", "appealrequest", "appeal_request"],
+            "exam_sets" or "examset" or "exam_set" => ["exam_sets", "examset", "exam_set"],
+            "exam_structures" or "examstructure" or "exam_structure" => ["exam_structures", "examstructure", "exam_structure"],
+            "exam_questions" or "examquestion" or "exam_question" => ["exam_questions", "examquestion", "exam_question"],
+            _ => [entity]
+        };
 }

@@ -672,7 +672,7 @@ describe('InClassExamSessionPage M3 UX hardening', () => {
     const manualSubmitBtn = screen.getByRole('button', { name: /^Nộp bài$/i })
     expect(manualSubmitBtn).toBeEnabled()
     fireEvent.click(manualSubmitBtn)
-    const confirmDialog = await screen.findByRole('alertdialog')
+    const confirmDialog = await screen.findByRole('dialog', { name: /Xác nhận nộp bài/i })
     fireEvent.click(within(confirmDialog).getByRole('button', { name: /^Nộp bài$/i }))
 
     await waitFor(() => {

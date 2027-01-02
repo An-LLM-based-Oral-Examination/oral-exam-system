@@ -39,7 +39,8 @@ describe('Blueprint Rubric & English Authoring Clean UI', () => {
       />,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: /Mẫu Speaking 4 tiêu chí/i }))
+    fireEvent.click(screen.getByLabelText('Chọn mẫu'))
+    fireEvent.click(screen.getByText(/Speaking – Monologue/))
     expect(captured).not.toBeNull()
     expect(captured!.criteria).toHaveLength(4)
     expect(captured!.criteria.reduce((sum, c) => sum + c.maxScore, 0)).toBeCloseTo(10, 2)
@@ -56,7 +57,17 @@ describe('Blueprint Rubric & English Authoring Clean UI', () => {
       />,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: /Mẫu Speaking 5 tiêu chí/i }))
+    expect(screen.getByRole('table')).toBeVisible()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    fireEvent.click(screen.getByText('Xem chi tiết'))
+    expect(screen.getByText('Chi tiết Rubric')).toBeVisible()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    fireEvent.click(screen.getByText('Đóng'))
+    fireEvent.click(screen.getByLabelText('Tùy chọn tiêu chí'))
+    fireEvent.click(screen.getByLabelText('Đổi mẫu'))
+    fireEvent.click(screen.getByText(/Speaking – Interactive/))
+    expect(captured!.criteria).toHaveLength(4)
+    fireEvent.click(screen.getByText('Áp dụng thay đổi'))
     expect(captured!.criteria).toHaveLength(5)
     expect(captured!.criteria.map((c) => c.criterionName)).toContain('Interaction')
     expect(captured!.criteria.reduce((sum, c) => sum + c.maxScore, 0)).toBeCloseTo(10, 2)
@@ -124,7 +135,15 @@ describe('Blueprint Rubric & English Authoring Clean UI', () => {
       />,
     )
 
-    expect(screen.getByText(/Barem chấm điểm theo Khung đề TBM/i)).toBeInTheDocument()
+    const heading = screen.getByText('Tiêu chí chấm chung của phần')
+    const panel = heading.closest('details')!
+    expect(panel.open).toBe(false)
+    fireEvent.click(heading)
+    expect(panel.open).toBe(true)
+    expect(screen.getByText(/Tiêu chí do trưởng bộ môn thiết lập/)).toBeVisible()
+    expect(screen.queryByRole('button', { name: /Thêm tiêu chí/ })).not.toBeInTheDocument()
+    fireEvent.click(heading)
+    expect(panel.open).toBe(false)
     expect(screen.queryByRole('button', { name: /^Barem$/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Thêm ảnh/i })).not.toBeInTheDocument()
     expect(screen.getByText('Range')).toBeInTheDocument()
@@ -215,12 +234,11 @@ describe('Blueprint Rubric & English Authoring Clean UI', () => {
         selected={wordSub}
         onSelect={vi.fn()}
         onEdit={vi.fn()}
-        onQuickScore={vi.fn()}
         enableKeyboardShortcuts={false}
       />,
     )
 
-    expect(screen.getByRole('button', { name: /25% \(0\.10đ\)/i })).toBeInTheDocument()
+    expect(screen.getByText(/Nếu thiếu âm cuối/)).toHaveTextContent('25% (0.10 đ)')
 
     const speakingSub: AuditMainSubmissionItem = {
       ...wordSub,
@@ -292,9 +310,14 @@ describe('Blueprint Rubric & English Authoring Clean UI', () => {
         onChange={handleChange}
       />,
     )
-    const clearButtons = screen.getAllByRole('button', { name: /Xóa bảng Band/i })
-    expect(clearButtons.length).toBe(4)
-    fireEvent.click(clearButtons[0])
+    fireEvent.click(screen.getByText('Chỉnh sửa'))
+    fireEvent.change(screen.getByLabelText('Tên tiêu chí'), { target: { value: 'Test' } })
+    fireEvent.click(screen.getByText('Hủy'))
+    expect(handleChange).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('Chỉnh sửa'))
+    expect(screen.getByLabelText('Tên tiêu chí')).toHaveValue('Range')
+    fireEvent.click(screen.getByRole('button', { name: /Xóa các mức điểm/i }))
+    fireEvent.click(screen.getByText('Áp dụng thay đổi'))
     expect(currentRubric!.criteria[0].bandDescriptors).toBeNull()
   })
 

@@ -1,3 +1,4 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, BookOpenCheck, ChevronDown, ChevronUp, RefreshCw, Search, TriangleAlert } from 'lucide-react'
 import { Link } from 'react-router-dom'
@@ -5,6 +6,7 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { ExamCardsSkeleton } from '@/components/examination-officer/PortalVipPrimitives'
 import { StatusTabs } from '@/components/common/StatusTabs'
 import { eoUi } from '@/components/examination-officer/eoUi'
+import { OverdueSlaBadge } from '@/components/examination-officer/OverdueSlaBadge'
 import { stripVietnameseDiacritics } from '@/components/examination-officer/eoMotion'
 import { appealsService } from '@/services/appeals.service'
 import { classService } from '@/services/class.service'
@@ -17,6 +19,10 @@ import { pickCurrentSemester, sortSemestersNewestFirst } from '@/lib/semester'
 import { courseCodeTone } from '@/lib/courseCodeTone'
 import { userMessage } from '@/lib/userMessage'
 import { cn } from '@/lib/utils'
+import {
+  getAcademicProgramFilterOptions,
+  matchesAcademicProgram,
+} from '@/components/examination-officer/academicProgramFilters'
 import { groupAppealsByCourse, isCancelledAppeal, normalizeAppealStatus } from './eoAppealHelpers'
 
 type CourseStatusFilter = 'ALL' | 'ASSIGNMENT' | 'IN_GRADING' | 'LEGACY' | 'DONE'
@@ -74,6 +80,7 @@ function getAppealCounts(appeals: Appeal[]) {
 }
 
 function CourseCard({ group }: { group: ReturnType<typeof groupAppealsByCourse>['groups'][number] }) {
+  const overdueAppeals = group.appeals.filter((appeal) => appeal.isOverdueSla)
   const counts = getAppealCounts(group.appeals)
   const progress = counts.activeCount > 0 ? Math.round((counts.completed / counts.activeCount) * 100) : 0
   const badge =
@@ -116,6 +123,15 @@ function CourseCard({ group }: { group: ReturnType<typeof groupAppealsByCourse>[
         <h3 className="mt-3 line-clamp-2 min-h-[2.75rem] text-base leading-snug font-bold text-[#0F2854]">
           {group.courseName}
         </h3>
+        {overdueAppeals.length > 0 ? (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs font-semibold text-[#B8344B]">
+            <OverdueSlaBadge
+              isOverdue
+              pendingHours={Math.max(...overdueAppeals.map((appeal) => appeal.pendingHours ?? 48))}
+            />
+            <span>{overdueAppeals.length} đơn</span>
+          </div>
+        ) : null}
         <div className="mt-auto pt-3">
           <p className="text-xs font-medium text-[#314D70]">
             {counts.activeCount === 0
@@ -153,6 +169,7 @@ export function ExaminationOfficerAppealCoursesPage() {
   const [semesters, setSemesters] = useState<SemesterOption[]>([])
   const [search, setSearch] = useState('')
   const [semesterFilter, setSemesterFilter] = useState('ALL')
+  const [academicProgramFilter, setAcademicProgramFilter] = useState('ALL')
   const userPickedSemesterRef = useRef(false)
   const [statusFilter, setStatusFilter] = useState<CourseStatusFilter>('ALL')
   const [showUnmatchedDetails, setShowUnmatchedDetails] = useState(false)
@@ -213,7 +230,20 @@ export function ExaminationOfficerAppealCoursesPage() {
     }
   }, [load])
 
-  const grouped = useMemo(() => groupAppealsByCourse(appeals, sessions, semesters), [appeals, sessions, semesters])
+  const academicProgramOptions = useMemo(
+    () => getAcademicProgramFilterOptions(appeals),
+    [appeals],
+  )
+
+  const programScopedAppeals = useMemo(
+    () => appeals.filter((appeal) => matchesAcademicProgram(appeal, academicProgramFilter)),
+    [academicProgramFilter, appeals],
+  )
+
+  const grouped = useMemo(
+    () => groupAppealsByCourse(programScopedAppeals, sessions, semesters),
+    [programScopedAppeals, sessions, semesters],
+  )
 
   const semesterScopedGroups = useMemo(
     () =>
@@ -302,30 +332,8 @@ export function ExaminationOfficerAppealCoursesPage() {
 
   return (
     <div className={eoUi.page}>
-      <header className={eoUi.pageHeader}>
-        <div className="min-w-0">
-          <h2 className={eoUi.pageTitle}>Phúc khảo theo môn học</h2>
-          <p className={eoUi.pageSubtitle}>Chọn môn để xem danh sách sinh viên và phân công giảng viên chấm lại.</p>
-        </div>
-        <div className="flex items-center gap-2 self-start sm:self-auto">
-          <span className={eoUi.bannerPill}>
-            {statusCounts.all} môn · {semesterWaitingAssignmentCount} đơn chờ phân công
-          </span>
-          <button type="button" className={eoUi.bannerBtnOutline} onClick={() => void load()} disabled={loading}>
-            <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} aria-hidden="true" />
-            <span className="hidden sm:inline">Làm mới</span>
-            <span className="sr-only sm:hidden">Làm mới danh sách</span>
-          </button>
-        </div>
-      </header>
-
       {error ? (
-        <div role="alert" className="flex flex-col gap-3 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-900 sm:flex-row sm:items-center sm:justify-between">
-          <span>{error}</span>
-          <button type="button" className={eoUi.btnOutline} onClick={() => void load()}>
-            Thử lại
-          </button>
-        </div>
+        <ErrorState hasRefresh title={error} onRetry={() => void load()} />
       ) : null}
 
       {grouped.unmatchedAppeals.length > 0 ? (
@@ -400,92 +408,143 @@ export function ExaminationOfficerAppealCoursesPage() {
         </section>
       ) : null}
 
-      <section aria-label="Tìm và lọc môn học" className="flex flex-col gap-3 rounded-2xl border-[1.5px] border-[#6392C4] bg-white p-3.5 shadow-[0_4px_14px_-6px_rgba(15,40,84,0.12)] sm:p-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <label className="relative min-w-0 flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#314D70]" aria-hidden="true" />
-            <span className="sr-only">Tìm mã môn hoặc tên môn</span>
-            <input
-              className={cn(eoUi.inputField, 'pl-9')}
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Tìm mã môn hoặc tên môn..."
-            />
-          </label>
-          <FilterDropMenu
-            label="Lọc theo học kỳ"
-            value={semesterFilter}
-            options={semesterOptions}
-            onChange={(nextSemester) => {
-              userPickedSemesterRef.current = true
-              setSemesterFilter(nextSemester)
-              setStatusFilter('ALL')
-            }}
-            className="w-full shrink-0 sm:w-56"
-            menuMinWidth={240}
-            wrapOptions
-            buttonClassName={eoUi.filterButton}
-          />
-        </div>
-        <StatusTabs
-          label="Lọc trạng thái phúc khảo"
-          value={statusFilter}
-          onChange={setStatusFilter}
-          variant="tabs"
-          options={[
-            {
-              value: 'ALL',
-              label: 'Tất cả',
-              count: statusCounts.all,
-              dotClass: COURSE_STATUS_TAB_DOT_CLASSES.ALL,
-            },
-            {
-              value: 'ASSIGNMENT',
-              label: 'Chờ phân công',
-              count: statusCounts.assignment,
-              dotClass: COURSE_STATUS_TAB_DOT_CLASSES.ASSIGNMENT,
-            },
-            {
-              value: 'IN_GRADING',
-              label: 'Đang chấm lại',
-              count: statusCounts.inGrading,
-              dotClass: COURSE_STATUS_TAB_DOT_CLASSES.IN_GRADING,
-            },
-            ...(statusCounts.legacy > 0 || statusFilter === 'LEGACY'
-              ? [
-                  {
-                    value: 'LEGACY' as const,
-                    label: 'Đơn cũ chờ cập nhật',
-                    count: statusCounts.legacy,
-                    dotClass: COURSE_STATUS_TAB_DOT_CLASSES.LEGACY,
-                  },
-                ]
-              : []),
-            {
-              value: 'DONE',
-              label: 'Đã hoàn tất',
-              count: statusCounts.done,
-              dotClass: COURSE_STATUS_TAB_DOT_CLASSES.DONE,
-            },
-          ]}
-        />
-        <p className="text-xs text-[#526D8F]">Số đếm là số môn; một môn có thể xuất hiện ở nhiều trạng thái.</p>
-        {otherSemesterPendingGroups > 0 ? (
-          <p role="status" className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-[#526D8F]">
-            Còn {otherSemesterPendingGroups} môn có đơn cần xử lý ở học kỳ khác.
+      <section className={eoUi.card} aria-label="Tìm và lọc môn học có đơn phúc khảo">
+        <div className={cn(eoUi.cardHeader, 'space-y-3')}>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0 space-y-1">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className={eoUi.contentPageIconWrap}>
+                  <BookOpenCheck className={eoUi.contentPageIcon} aria-hidden="true" />
+                </span>
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <h2 className={eoUi.contentPageTitle}>Phúc khảo theo môn học</h2>
+                  <span className={eoUi.contentPagePill}>
+                    {statusCounts.all} môn · {semesterWaitingAssignmentCount} đơn chờ phân công
+                  </span>
+                </div>
+              </div>
+              <p className={eoUi.contentPageSubtitle}>
+                Chọn môn để xem danh sách sinh viên và phân công giảng viên chấm lại.
+              </p>
+            </div>
             <button
               type="button"
-              onClick={() => {
+              className={cn(eoUi.contentPageActionOutline, 'shrink-0 self-start sm:self-auto')}
+              onClick={() => void load()}
+              disabled={loading}
+            >
+              <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} aria-hidden="true" />
+              <span className="hidden sm:inline">Làm mới</span>
+              <span className="sr-only sm:hidden">Làm mới danh sách</span>
+            </button>
+          </div>
+          <div className="flex flex-col gap-3 xl:flex-row xl:items-center">
+            <label className="relative min-w-0 flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#314D70]" aria-hidden="true" />
+              <span className="sr-only">Tìm mã môn hoặc tên môn</span>
+              <input
+                className={cn(eoUi.inputField, 'pl-9')}
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Tìm mã môn hoặc tên môn..."
+              />
+            </label>
+            <FilterDropMenu
+              label="Lọc theo học kỳ"
+              value={semesterFilter}
+              options={semesterOptions}
+              onChange={(nextSemester) => {
                 userPickedSemesterRef.current = true
-                setSemesterFilter('ALL')
+                setSemesterFilter(nextSemester)
                 setStatusFilter('ALL')
               }}
-              className="font-semibold text-[#1C4D8D] underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]"
-            >
-              Xem tất cả học kỳ
-            </button>
+              className="w-full shrink-0 sm:w-56"
+              matchTriggerWidth
+              followTrigger
+              wrapOptions
+              buttonClassName={eoUi.filterButton}
+            />
+            {academicProgramOptions.length > 1 ? (
+              <FilterDropMenu
+                label="Lọc theo ngành"
+                value={academicProgramFilter}
+                options={academicProgramOptions}
+                onChange={(nextProgramId) => {
+                  setAcademicProgramFilter(nextProgramId)
+                  setStatusFilter('ALL')
+                }}
+                className="w-full shrink-0 sm:w-60"
+                matchTriggerWidth
+                followTrigger
+                wrapOptions
+                buttonClassName={eoUi.filterButton}
+              />
+            ) : null}
+          </div>
+        </div>
+        <div className="space-y-2 border-b border-[#CBD8E6] bg-white px-4 py-3 sm:px-5">
+          <StatusTabs
+            label="Lọc trạng thái phúc khảo"
+            value={statusFilter}
+            onChange={setStatusFilter}
+            variant="tabs"
+            options={[
+              {
+                value: 'ALL',
+                label: 'Tất cả',
+                count: statusCounts.all,
+                dotClass: COURSE_STATUS_TAB_DOT_CLASSES.ALL,
+              },
+              {
+                value: 'ASSIGNMENT',
+                label: 'Chờ phân công',
+                count: statusCounts.assignment,
+                dotClass: COURSE_STATUS_TAB_DOT_CLASSES.ASSIGNMENT,
+              },
+              {
+                value: 'IN_GRADING',
+                label: 'Đang chấm lại',
+                count: statusCounts.inGrading,
+                dotClass: COURSE_STATUS_TAB_DOT_CLASSES.IN_GRADING,
+              },
+              ...(statusCounts.legacy > 0 || statusFilter === 'LEGACY'
+                ? [
+                    {
+                      value: 'LEGACY' as const,
+                      label: 'Đơn cũ chờ cập nhật',
+                      count: statusCounts.legacy,
+                      dotClass: COURSE_STATUS_TAB_DOT_CLASSES.LEGACY,
+                    },
+                  ]
+                : []),
+              {
+                value: 'DONE',
+                label: 'Đã hoàn tất',
+                count: statusCounts.done,
+                dotClass: COURSE_STATUS_TAB_DOT_CLASSES.DONE,
+              },
+            ]}
+          />
+          <p className="text-xs text-[#526D8F]">
+            Số đếm là số môn; một môn có thể xuất hiện ở nhiều trạng thái.
           </p>
-        ) : null}
+          {otherSemesterPendingGroups > 0 ? (
+            <p role="status" className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-[#526D8F]">
+              Còn {otherSemesterPendingGroups} môn có đơn cần xử lý ở học kỳ khác.
+              <button
+                type="button"
+                onClick={() => {
+                  userPickedSemesterRef.current = true
+                  setSemesterFilter('ALL')
+                  setStatusFilter('ALL')
+                }}
+                className="font-semibold text-[#1C4D8D] underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]"
+              >
+                Xem tất cả học kỳ
+              </button>
+            </p>
+          ) : null}
+        </div>
       </section>
 
       {loading ? <ExamCardsSkeleton count={4} label="Đang tải danh sách môn học" /> : null}

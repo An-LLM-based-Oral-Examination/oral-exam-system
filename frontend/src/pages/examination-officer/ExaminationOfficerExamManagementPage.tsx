@@ -1,12 +1,7 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import {
-  ArrowRight,
-  CalendarDays,
-  Plus,
-  RefreshCw,
-  Send,
-} from 'lucide-react'
+import { ArrowRight, CalendarDays, Plus, Send } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { apiClient } from '@/services/api.client'
 import { authService } from '@/services/auth.service'
@@ -42,6 +37,10 @@ import { pickCurrentSemester, sortSemestersNewestFirst } from '@/lib/semester'
 import { courseCodeTone } from '@/lib/courseCodeTone'
 import { userMessage } from '@/lib/userMessage'
 import {
+  getAcademicProgramFilterOptions,
+  matchesAcademicProgram,
+} from '@/components/examination-officer/academicProgramFilters'
+import {
   DEFAULT_SHIFT_CAPACITY,
   MAX_SHIFT_CAPACITY,
   validateShiftCapacityInput,
@@ -55,7 +54,9 @@ import {
   computeDefaultRequiredExamSets,
   formatAttemptTypeLabel,
   formatEoDate,
+  getOperationalStageMeta,
   getSessionStatusMeta,
+  isSemesterOpenForSetup,
   MAX_MANUAL_CANDIDATES,
   parseManualStudentCodes,
   resolveDefaultExamDate,
@@ -90,6 +91,16 @@ function withDefaultRoomNames(form: CreateShiftFormState): CreateShiftFormState 
       })),
     })),
   }
+}
+
+function normalizeExamSearchText(value: string) {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, 'd')
+    .toLocaleLowerCase('vi-VN')
+    .trim()
+    .replace(/\s+/g, ' ')
 }
 
 function isDateInsideSemester(date: string, semester: SemesterOption | undefined) {
@@ -197,7 +208,7 @@ interface CourseWorkspaceSummary {
   reSessions: OfficialExamSession[]
 }
 
-type SessionStatusFilter = 'ALL' | 'SCHEDULED' | 'IN_PROGRESS' | 'COMPLETED' | 'OVERDUE' | 'CANCELLED'
+type SessionStatusFilter = 'ALL' | 'SCHEDULED' | 'IN_PROGRESS' | 'AWAITING_AUDIT' | 'AWAITING_PUBLISH' | 'COMPLETED' | 'OVERDUE' | 'CANCELLED'
 
 const SESSION_STATUS_TABS: ReadonlyArray<{
   value: SessionStatusFilter
@@ -207,6 +218,8 @@ const SESSION_STATUS_TABS: ReadonlyArray<{
   { value: 'ALL', label: 'Tất cả', dotClass: 'bg-[#1C4D8D]' },
   { value: 'SCHEDULED', label: 'Đã lên lịch', dotClass: 'bg-sky-600' },
   { value: 'IN_PROGRESS', label: 'Đang diễn ra', dotClass: 'bg-emerald-600' },
+  { value: 'AWAITING_AUDIT', label: 'Chờ hậu kiểm', dotClass: 'bg-amber-600' },
+  { value: 'AWAITING_PUBLISH', label: 'Chờ công bố', dotClass: 'bg-orange-600' },
   { value: 'COMPLETED', label: 'Đã kết thúc', dotClass: 'bg-slate-500' },
   { value: 'OVERDUE', label: 'Quá lịch', dotClass: 'bg-amber-500' },
   { value: 'CANCELLED', label: 'Đã hủy', dotClass: 'bg-rose-600' },
@@ -220,6 +233,10 @@ function getSessionStatusFilter(status: string): Exclude<SessionStatusFilter, 'A
     case 'grading':
     case 'auditing':
       return 'IN_PROGRESS'
+    case 'awaiting_audit':
+      return 'AWAITING_AUDIT'
+    case 'awaiting_publish':
+      return 'AWAITING_PUBLISH'
     case 'completed':
     case 'concluded':
       return 'COMPLETED'
@@ -238,6 +255,9 @@ function getEffectiveSessionStatus(
   now: number,
 ): string {
   const sessionStatus = session.status.trim().toLowerCase()
+  // Giai đoạn do máy chủ tính, dùng chung với trang chi tiết đợt thi.
+  const stage = session.operationalStage?.trim().toLowerCase()
+  if (stage && !['preparing', 'ready'].includes(stage)) return stage
   if (sessionStatus !== 'scheduled' || sessionShifts.length === 0) return sessionStatus
 
   if (sessionShifts.some((shift) => shift.status.trim().toLowerCase() === 'in_progress')) {
@@ -262,6 +282,12 @@ function getEffectiveSessionStatus(
       return Number.isFinite(endTimestamp) && endTimestamp < now
     })
   return scheduledShiftsArePastDue ? 'overdue' : sessionStatus
+}
+
+function getSessionChipMeta(session: OfficialExamSession, effectiveStatus: string) {
+  return session.operationalStage && effectiveStatus !== 'overdue'
+    ? getOperationalStageMeta(session.operationalStage)
+    : getSessionStatusMeta(effectiveStatus)
 }
 
 function deriveCourseCodeFromTitle(title: string | null | undefined, fallbackId: string): string {
@@ -293,6 +319,9 @@ export function ExaminationOfficerExamManagementPage() {
   const [isCreateShiftOpen, setIsCreateShiftOpen] = useState(false)
   const [isSemesterPrepOpen, setIsSemesterPrepOpen] = useState(false)
   const sessionSearch = searchParams.get('q') ?? ''
+  const requestedView = searchParams.get('view')
+  const viewMode = requestedView === 'course' ? 'course' : 'session'
+  const academicProgramFilter = searchParams.get('program')?.trim() || 'ALL'
   const requestedAttempt = searchParams.get('attempt')
   const attemptFilter = requestedAttempt === 'FE' || requestedAttempt === 'RE' ? requestedAttempt : 'ALL'
   const sessionStatusFilter = SESSION_STATUS_TABS.find(
@@ -575,7 +604,7 @@ export function ExaminationOfficerExamManagementPage() {
       { value: 'ALL', label: 'Tất cả học kỳ' },
       ...semesters.map((semester) => ({
         value: semester.id,
-        label: `${semester.code} · ${semester.name}`,
+        label: `${semester.code} · ${semester.name}${isSemesterOpenForSetup(semester) ? '' : ' (Đã đóng)'}`,
       })),
     ],
     [semesters],
@@ -656,21 +685,6 @@ export function ExaminationOfficerExamManagementPage() {
     [courseWorkspaces],
   )
 
-  const courseFilterOptions = useMemo<FilterDropMenuOption[]>(
-    () => [
-      { value: 'ALL', label: 'Tất cả môn học' },
-      ...[...courseWorkspaces]
-        .sort((first, second) =>
-          first.courseCode.localeCompare(second.courseCode, 'vi', { sensitivity: 'base' }),
-        )
-        .map((course) => ({
-          value: course.courseId,
-          label: `${course.courseCode} · ${course.courseName} · ${course.sessions.length} đợt`,
-        })),
-    ],
-    [courseWorkspaces],
-  )
-
   const scopedCourseSessions = useMemo(
     () =>
       selectedCourseWorkspaceId
@@ -679,9 +693,29 @@ export function ExaminationOfficerExamManagementPage() {
     [selectedCourseWorkspaceId, semesterSessions],
   )
 
+  const academicProgramFilterOptions = useMemo(
+    () => getAcademicProgramFilterOptions([...semesterSessions, ...offerings]),
+    [offerings, semesterSessions],
+  )
+
+  const programScopedSessions = useMemo(
+    () =>
+      scopedCourseSessions.filter((session) => {
+        if (academicProgramFilter === 'ALL') return true
+        const offering = offerings.find((item) => item.courseId === session.courseId)
+        return matchesAcademicProgram(
+          {
+            academicProgramId: session.academicProgramId ?? offering?.academicProgramId,
+          },
+          academicProgramFilter,
+        )
+      }),
+    [academicProgramFilter, offerings, scopedCourseSessions],
+  )
+
   const visibleSessions = useMemo(() => {
-    const normalizedSearch = sessionSearch.trim().toLowerCase()
-    const filteredSessions = scopedCourseSessions.filter((session) => {
+    const normalizedSearch = normalizeExamSearchText(sessionSearch)
+    const filteredSessions = programScopedSessions.filter((session) => {
       const attemptType = session.examAttemptType === 'RE' ? 'RE' : 'FE'
       if (attemptFilter !== 'ALL' && attemptType !== attemptFilter) return false
       const effectiveStatus = getEffectiveSessionStatus(
@@ -692,26 +726,42 @@ export function ExaminationOfficerExamManagementPage() {
       if (sessionStatusFilter !== 'ALL' && getSessionStatusFilter(effectiveStatus) !== sessionStatusFilter) {
         return false
       }
-      if (!normalizedSearch) return true
-      const sessionShifts = shiftsBySessionId.get(session.id) ?? []
-      const course = courseById.get(session.courseId)
-      const searchable = [
-        session.title,
-        session.courseCode,
-        session.courseName,
-        course?.courseCode,
-        course?.courseName,
-        session.examDate,
-        effectiveStatus,
-        attemptType,
-        formatAttemptTypeLabel(attemptType),
-        ...sessionShifts.flatMap((s) => [s.shiftName, s.roomLab]),
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase()
-      return searchable.includes(normalizedSearch)
+      return true
     })
+    let searchFilteredSessions = filteredSessions
+    if (normalizedSearch) {
+      const compactSearch = normalizedSearch.replace(/\s/g, '')
+      const courseCodeMatches = filteredSessions.filter((session) => {
+        const course = courseById.get(session.courseId)
+        return [session.courseCode, course?.courseCode]
+          .filter((courseCode): courseCode is string => Boolean(courseCode))
+          .some((courseCode) =>
+            normalizeExamSearchText(courseCode).replace(/\s/g, '').startsWith(compactSearch),
+          )
+      })
+
+      searchFilteredSessions =
+        courseCodeMatches.length > 0
+          ? courseCodeMatches
+          : filteredSessions.filter((session) => {
+              const course = courseById.get(session.courseId)
+              const sessionShifts = shiftsBySessionId.get(session.id) ?? []
+              const searchableValues = [
+                session.courseCode,
+                course?.courseCode,
+                session.courseName,
+                course?.courseName,
+                session.title,
+                ...sessionShifts.map((shift) => shift.roomLab),
+              ]
+
+              return searchableValues.some(
+                (value) =>
+                  typeof value === 'string' &&
+                  normalizeExamSearchText(value).includes(normalizedSearch),
+              )
+            })
+    }
     const getSortRank = (session: OfficialExamSession) => {
       const effectiveStatus = getEffectiveSessionStatus(
         session,
@@ -720,14 +770,15 @@ export function ExaminationOfficerExamManagementPage() {
       )
       const statusGroup = getSessionStatusFilter(effectiveStatus)
       if (statusGroup === 'IN_PROGRESS') return 0
-      if (statusGroup === 'OVERDUE') return 1
-      if (statusGroup === 'SCHEDULED') return 2
-      if (statusGroup === 'COMPLETED') return 3
-      if (statusGroup === 'CANCELLED') return 4
-      return 5
+      if (statusGroup === 'AWAITING_AUDIT' || statusGroup === 'AWAITING_PUBLISH') return 1
+      if (statusGroup === 'OVERDUE') return 2
+      if (statusGroup === 'SCHEDULED') return 3
+      if (statusGroup === 'COMPLETED') return 4
+      if (statusGroup === 'CANCELLED') return 5
+      return 6
     }
 
-    return [...filteredSessions].sort((first, second) => {
+    return [...searchFilteredSessions].sort((first, second) => {
       const rankDifference = getSortRank(first) - getSortRank(second)
       if (rankDifference !== 0) return rankDifference
       const firstExamTime = Date.parse(first.examDate)
@@ -735,7 +786,7 @@ export function ExaminationOfficerExamManagementPage() {
       if (Number.isFinite(firstExamTime) && Number.isFinite(secondExamTime)) {
         const examTimeDifference = firstExamTime - secondExamTime
         if (examTimeDifference !== 0) {
-          return getSortRank(first) >= 3 ? -examTimeDifference : examTimeDifference
+          return getSortRank(first) >= 4 ? -examTimeDifference : examTimeDifference
         }
       }
       return first.title.localeCompare(second.title, 'vi', { sensitivity: 'base' })
@@ -745,7 +796,7 @@ export function ExaminationOfficerExamManagementPage() {
     attemptFilter,
     courseById,
     referenceTimestamp,
-    scopedCourseSessions,
+    programScopedSessions,
     sessionSearch,
     sessionStatusFilter,
     shiftsBySessionId,
@@ -753,14 +804,16 @@ export function ExaminationOfficerExamManagementPage() {
 
   const sessionStatusCounts = useMemo(() => {
     const counts: Record<SessionStatusFilter, number> = {
-      ALL: scopedCourseSessions.length,
+      ALL: programScopedSessions.length,
       SCHEDULED: 0,
       IN_PROGRESS: 0,
+      AWAITING_AUDIT: 0,
+      AWAITING_PUBLISH: 0,
       COMPLETED: 0,
       OVERDUE: 0,
       CANCELLED: 0,
     }
-    for (const session of scopedCourseSessions) {
+    for (const session of programScopedSessions) {
       const effectiveStatus = getEffectiveSessionStatus(
         session,
         activeShiftsBySessionId.get(session.id) ?? [],
@@ -770,7 +823,36 @@ export function ExaminationOfficerExamManagementPage() {
       if (statusGroup) counts[statusGroup] += 1
     }
     return counts
-  }, [activeShiftsBySessionId, referenceTimestamp, scopedCourseSessions])
+  }, [activeShiftsBySessionId, programScopedSessions, referenceTimestamp])
+
+  const visibleCourseGroups = useMemo(() => {
+    const grouped = new Map<string, { course: CourseWorkspaceSummary | null; sessions: OfficialExamSession[] }>()
+    for (const session of visibleSessions) {
+      const group = grouped.get(session.courseId) ?? {
+        course: courseById.get(session.courseId) ?? null,
+        sessions: [],
+      }
+      group.sessions.push(session)
+      grouped.set(session.courseId, group)
+    }
+    return [...grouped.entries()]
+      .map(([courseId, group]) => ({
+        courseId,
+        course: group.course,
+        sessions: [...group.sessions].sort((first, second) => {
+          const firstAttempt = first.examAttemptType === 'RE' ? 1 : 0
+          const secondAttempt = second.examAttemptType === 'RE' ? 1 : 0
+          return firstAttempt - secondAttempt || first.title.localeCompare(second.title, 'vi')
+        }),
+      }))
+      .sort((first, second) =>
+        (first.course?.courseCode ?? first.sessions[0]?.courseCode ?? '').localeCompare(
+          second.course?.courseCode ?? second.sessions[0]?.courseCode ?? '',
+          'vi',
+          { sensitivity: 'base' },
+        ),
+      )
+  }, [courseById, visibleSessions])
 
   const loadOfferings = useCallback(async (semesterId: string) => {
     const epoch = ++offeringsEpochRef.current
@@ -1335,10 +1417,6 @@ export function ExaminationOfficerExamManagementPage() {
     )
   }
 
-  const handleCourseFilterChange = (nextCourseId: string) => {
-    updateListQueryParam('course', nextCourseId, 'ALL')
-  }
-
   const handleSessionSearchChange = (nextSearch: string) => {
     updateListQueryParam('q', nextSearch, '')
   }
@@ -1352,6 +1430,14 @@ export function ExaminationOfficerExamManagementPage() {
     updateListQueryParam('status', nextStatus, 'ALL')
   }
 
+  const handleAcademicProgramChange = (nextProgramId: string) => {
+    updateListQueryParam('program', nextProgramId, 'ALL')
+  }
+
+  const handleViewModeChange = (nextView: 'course' | 'session') => {
+    updateListQueryParam('view', nextView, 'session')
+  }
+
   const handleClearSessionFilters = () => {
     setSearchParams(
       (previous) => {
@@ -1360,6 +1446,7 @@ export function ExaminationOfficerExamManagementPage() {
         next.delete('q')
         next.delete('attempt')
         next.delete('status')
+        next.delete('program')
         return next
       },
       { replace: true },
@@ -2315,36 +2402,6 @@ export function ExaminationOfficerExamManagementPage() {
 
   return (
     <div className={eoUi.page}>
-      {error && !isCreateShiftOpen ? (
-        <div
-          role="alert"
-          className={cn(
-            eoUi.focusDanger,
-            'flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm font-medium text-[#B8344B]',
-          )}
-        >
-          <span>{error}</span>
-          <button type="button" onClick={() => void loadPage()} className={eoUi.btnOutline}>
-            <RefreshCw className="size-4" /> Thử lại
-          </button>
-        </div>
-      ) : null}
-
-      {preparationsLoadError && !isCreateShiftOpen ? (
-        <div
-          role="status"
-          className={cn(
-            eoUi.focusWarn,
-            'flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs font-medium text-[#8A5307]',
-          )}
-        >
-          <span>{preparationsLoadError}</span>
-          <button type="button" onClick={() => void loadPage()} className={eoUi.btnOutline}>
-            <RefreshCw className="size-4" /> Thử lại
-          </button>
-        </div>
-      ) : null}
-
       <header className={eoUi.pageHeader}>
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
@@ -2391,6 +2448,10 @@ export function ExaminationOfficerExamManagementPage() {
       </header>
 
       <section className={eoUi.card}>
+        {(error || preparationsLoadError) && !isCreateShiftOpen ? (
+          <ErrorState hasRefresh title={error || preparationsLoadError} onRetry={() => void loadPage()} />
+        ) : null}
+
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#CBD8E6] bg-white px-4 py-3 sm:px-5">
           <div className="min-w-0">
             <h3 className="text-sm font-bold text-[#0F2854]">Danh sách đợt thi</h3>
@@ -2398,61 +2459,92 @@ export function ExaminationOfficerExamManagementPage() {
               Lọc theo học kỳ, môn học, loại thi hoặc trạng thái.
             </p>
           </div>
-        </div>
-
-        <div className="flex flex-col gap-3 border-b border-[#CBD8E6] bg-white px-4 py-3.5 sm:px-5 lg:flex-row lg:items-center">
-          <label className="relative min-w-0 flex-1 lg:max-w-md" htmlFor="session-search">
-            <span className="sr-only">Tìm đợt thi</span>
-            <SearchField
-              id="session-search"
-              className={cn(eoUi.inputField, 'pl-9')}
-              value={sessionSearch}
-              placeholder={
-                selectedCourseWorkspace
-                  ? 'Tìm đợt thi hoặc phòng thi của ' + selectedCourseWorkspace.courseCode
-                  : 'Tìm mã môn, tên môn, đợt thi hoặc phòng thi'
-              }
-              onChange={(event) => handleSessionSearchChange(event.target.value)}
-            />
-          </label>
-          <div className="flex flex-wrap items-center gap-2.5">
-            {semesters.length > 0 ? (
+          <div className="grid grid-cols-1 items-center gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] 2xl:grid-cols-[minmax(0,1fr)_auto]">
+            <label className="relative min-w-0 flex-1" htmlFor="session-search">
+              <span className="sr-only">Tìm đợt thi</span>
+              <SearchField
+                id="session-search"
+                className={cn(eoUi.inputField, 'pl-9')}
+                value={sessionSearch}
+                placeholder={
+                  selectedCourseWorkspace
+                    ? 'Tìm đợt thi hoặc phòng thi của ' + selectedCourseWorkspace.courseCode
+                    : 'Tìm mã môn, tên môn, đợt thi hoặc phòng thi'
+                }
+                onChange={(event) => handleSessionSearchChange(event.target.value)}
+              />
+            </label>
+            <div className="flex min-w-0 flex-wrap items-center gap-2.5 xl:flex-nowrap">
+              {semesters.length > 0 ? (
+                <FilterDropMenu
+                  label="Lọc theo học kỳ"
+                  value={semesterFilter}
+                  options={semesterFilterOptions}
+                  onChange={handleSemesterFilterChange}
+                  className="w-full shrink-0 sm:w-56 xl:min-w-0 xl:shrink"
+                  matchTriggerWidth
+                  followTrigger
+                  wrapOptions
+                  buttonClassName={eoUi.filterButton}
+                />
+              ) : null}
+              {academicProgramFilterOptions.length > 1 ? (
+                <FilterDropMenu
+                  label="Lọc theo ngành"
+                  value={academicProgramFilter}
+                  options={academicProgramFilterOptions}
+                  onChange={handleAcademicProgramChange}
+                  className="w-full shrink-0 sm:w-60 xl:min-w-0 xl:shrink"
+                  matchTriggerWidth
+                  followTrigger
+                  wrapOptions
+                  buttonClassName={eoUi.filterButton}
+                />
+              ) : null}
               <FilterDropMenu
-                label="Lọc theo học kỳ"
-                value={semesterFilter}
-                options={semesterFilterOptions}
-                onChange={handleSemesterFilterChange}
-                className="w-full shrink-0 sm:w-56"
-                menuMinWidth={240}
+                label="Lọc theo loại thi"
+                value={attemptFilter}
+                options={[
+                  { value: 'ALL', label: 'Tất cả loại thi' },
+                  { value: 'FE', label: 'Thi lần 1' },
+                  { value: 'RE', label: 'Thi lại' },
+                ]}
+                onChange={handleAttemptFilterChange}
+                className="w-full shrink-0 sm:w-44"
+                matchTriggerWidth
+                followTrigger
                 wrapOptions
                 buttonClassName={eoUi.filterButton}
               />
-            ) : null}
-            <FilterDropMenu
-              label="Lọc theo môn học"
-              value={selectedCourseWorkspaceId || 'ALL'}
-              options={courseFilterOptions}
-              onChange={handleCourseFilterChange}
-              className="w-full shrink-0 sm:w-60"
-              menuMinWidth={320}
-              wrapOptions
-              buttonClassName={eoUi.filterButton}
-            />
-            <FilterDropMenu
-              label="Lọc theo loại thi"
-              value={attemptFilter}
-              options={[
-                { value: 'ALL', label: 'Tất cả loại thi' },
-                { value: 'FE', label: 'Thi lần 1' },
-                { value: 'RE', label: 'Thi lại' },
-              ]}
-              onChange={handleAttemptFilterChange}
-              className="w-full shrink-0 sm:w-44"
-              menuMinWidth={184}
-              wrapOptions
-              buttonClassName={eoUi.filterButton}
-            />
-            <RefreshButton onClick={() => void loadPage()} busy={isLoading} />
+              <RefreshButton onClick={() => void loadPage()} busy={isLoading} />
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-end gap-3 border-b border-[#CBD8E6] bg-white px-4 py-2.5 sm:px-5">
+          <div role="group" aria-label="Chế độ xem kỳ thi" className="flex rounded-xl border border-[#A8C5E3] bg-[#F4F9FD] p-1">
+            <button
+              type="button"
+              aria-pressed={viewMode === 'course'}
+              onClick={() => handleViewModeChange('course')}
+              className={cn(
+                'rounded-lg px-3 py-2 text-xs font-semibold transition-colors motion-reduce:transition-none',
+                viewMode === 'course' ? eoUi.btnPrimary : 'text-[#314D70] hover:bg-white',
+              )}
+            >
+              Theo môn học
+            </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === 'session'}
+              onClick={() => handleViewModeChange('session')}
+              className={cn(
+                'rounded-lg px-3 py-2 text-xs font-semibold transition-colors motion-reduce:transition-none',
+                viewMode === 'session' ? eoUi.btnPrimary : 'text-[#314D70] hover:bg-white',
+              )}
+            >
+              Theo đợt thi
+            </button>
           </div>
         </div>
 
@@ -2537,10 +2629,68 @@ export function ExaminationOfficerExamManagementPage() {
             />
           ) : (
             <div
-              key={selectedCourseWorkspaceId + '-' + semesterFilter + '-' + attemptFilter + '-' + sessionStatusFilter}
+              key={selectedCourseWorkspaceId + '-' + semesterFilter + '-' + academicProgramFilter + '-' + attemptFilter + '-' + sessionStatusFilter + '-' + viewMode}
               className="grid gap-3.5 md:grid-cols-2"
             >
-              {visibleSessions.map((session) => {
+              {viewMode === 'course'
+                ? visibleCourseGroups.map(({ course, courseId, sessions: groupedSessions }) => {
+                    const courseCode = course?.courseCode || groupedSessions[0]?.courseCode || 'Môn học'
+                    const courseName = course?.courseName || groupedSessions[0]?.courseName || courseCode
+                    return (
+                      <article key={courseId} className={cn(eoUi.softCard, eoUi.softCardShadow)}>
+                        <div className={eoUi.softCardAccentWrap} aria-hidden="true">
+                          <div className={eoUi.softCardAccentGlow} />
+                          <div className={eoUi.softCardAccentLine} />
+                        </div>
+                        <div className="relative z-10 flex flex-1 flex-col p-4">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="flex min-w-0 flex-wrap items-center gap-2">
+                              <span className={cn('inline-flex items-center rounded-lg px-2.5 py-1 text-xs font-bold', courseCodeTone(courseCode))}>
+                                {courseCode}
+                              </span>
+                              <span className={eoUi.pillNeutral}>{groupedSessions.length} đợt thi</span>
+                            </div>
+                          </div>
+                          <h3 className="mt-2 line-clamp-2 text-[15px] leading-snug font-bold text-[#0F2854]">{courseName}</h3>
+                          <div className="mt-3 space-y-2">
+                            {(['FE', 'RE'] as const).map((attemptType) => {
+                              const attemptSessions = groupedSessions.filter(
+                                (session) => (session.examAttemptType === 'RE' ? 'RE' : 'FE') === attemptType,
+                              )
+                              if (attemptSessions.length === 0) return null
+                              return (
+                                <section key={attemptType} aria-label={attemptType === 'FE' ? 'Thi lần 1' : 'Thi lại'} className="rounded-xl border border-[#D5E4F2] bg-[#F7FAFD] p-2.5">
+                                  <p className={cn('mb-1.5 text-xs font-bold', attemptType === 'RE' ? 'text-[#8A5307]' : 'text-[#1C4D8D]')}>
+                                    {attemptType === 'FE' ? 'Thi lần 1' : 'Thi lại'}
+                                  </p>
+                                  <ul className="space-y-1.5">
+                                    {attemptSessions.map((session) => {
+                                      const status = getEffectiveSessionStatus(
+                                        session,
+                                        activeShiftsBySessionId.get(session.id) ?? [],
+                                        referenceTimestamp,
+                                      )
+                                      const statusMeta = getSessionChipMeta(session, status)
+                                      return (
+                                        <li key={session.id} className="flex min-w-0 items-center gap-2">
+                                          <Link to={getSessionDetailUrl(session.id)} className="min-w-0 flex-1 truncate text-xs font-semibold text-[#0F2854] hover:text-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]">
+                                            {session.title || session.id}
+                                          </Link>
+                                          <span className="shrink-0 text-[11px] text-[#526D8F] tabular-nums">{formatEoDate(session.examDate)}</span>
+                                          <span className={cn(statusMeta.chipClass, 'shrink-0 text-[10px]')}>{statusMeta.label}</span>
+                                        </li>
+                                      )
+                                    })}
+                                  </ul>
+                                </section>
+                              )
+                            })}
+                          </div>
+                        </div>
+                      </article>
+                    )
+                  })
+                : visibleSessions.map((session) => {
                 const attemptType = session.examAttemptType === 'RE' ? 'RE' : 'FE'
                 const attemptLabel = formatAttemptTypeLabel(attemptType)
                 const sessionShifts = activeShiftsBySessionId.get(session.id) ?? []
@@ -2550,7 +2700,7 @@ export function ExaminationOfficerExamManagementPage() {
                   sessionShifts,
                   referenceTimestamp,
                 )
-                const statusMeta = getSessionStatusMeta(effectiveStatus)
+                const statusMeta = getSessionChipMeta(session, effectiveStatus)
                 const courseCode = session.courseCode?.trim()
                 return (
                   <article

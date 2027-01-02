@@ -30,10 +30,10 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
         CreateQuestionAudioUploadAuthorizationCommand request,
         CancellationToken cancellationToken)
     {
-        if (request.FollowUpIndex < 0 || request.FollowUpIndex > OfficialExamRules.MaxFollowUpQuestions)
+        if (request.FollowUpIndex < 0 || request.FollowUpIndex == int.MaxValue)
         {
             return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(
-                $"UNPROCESSABLE: Chỉ số lượt câu hỏi phụ (followUpIndex) phải từ 0 đến {OfficialExamRules.MaxFollowUpQuestions}.");
+                "UNPROCESSABLE: Chỉ số lượt hội thoại không hợp lệ.");
         }
 
         var ticket = await context.StudentExamTickets
@@ -65,22 +65,34 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
             return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.TicketLocked);
         }
 
-        if (!string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
+        if (!PostShiftDelivery.Candidate(ticket) && !string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
         {
             return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.TicketNotInProgress);
         }
 
         var proof = RecoveryGate.DecodeHash(request.ExpectedSha256Base64);
-        var late = await OfflineDelivery.Check(context, ticket, request.QuestionId, request.QuestionItemId, proof, request.FollowUpIndex == 0 ? request.Seal : null, _clock.GetUtcNow().UtcDateTime, cancellationToken);
+        if (await RecoveryGate.BlocksUpload(context, ticket.Id, request.QuestionId, request.QuestionItemId, request.FollowUpIndex, proof, cancellationToken))
+            return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(ticket.ResumeState == "SEALED_SYNC" ? OfficialExamErrors.SectionLocked : "CONFLICT: DELIVERY_LOCKED");
+        var nowUtc = TicketSectionClockHelper.AsUtc(_clock.GetUtcNow().UtcDateTime);
+        var requestAtUtc = TicketSectionClockHelper.AsUtc(request.AtUtc);
+        var late = await OfflineDelivery.Check(context, ticket, request.QuestionId, request.QuestionItemId, proof, request.Seal, nowUtc, cancellationToken, request.FollowUpIndex);
         if (ticket.ResumeState == "SYNC_ONLY" && late == null)
             return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure("CONFLICT: SESSION_SYNC_ONLY");
         if (ticket.ResumeState == "SEALED_SYNC" && late == null)
             return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.SectionLocked);
-        if (!string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
+        if (ticket.Shift is null)
+        {
+            return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.ShiftNotOpen);
+        }
+        var preShiftEndUtc = ticket.Shift.EndTime != default
+            ? TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime)
+            : (DateTime?)null;
+        var preRetryCutoffUtc = preShiftEndUtc?.AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
+        if (late?.PostShift != true && (!string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
             || (ticket.Shift.StartTime != default
-                && TicketSectionClockHelper.AsUtc(request.AtUtc) < TicketSectionClockHelper.AsUtc(ticket.Shift.StartTime)
+                && requestAtUtc < TicketSectionClockHelper.AsUtc(ticket.Shift.StartTime)
                 && ticket.ExamStartedAt is null)
-            || (late == null && !ExamShiftWindow.ContainsWithSubmissionGrace(ticket.Shift, request.AtUtc, ExamShiftWindow.EndFor(ticket))))
+            || (preShiftEndUtc.HasValue && (late == null ? requestAtUtc > preShiftEndUtc.Value : requestAtUtc > preRetryCutoffUtc!.Value))))
         {
             return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.ShiftNotOpen);
         }
@@ -98,6 +110,8 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
         var examSetQuestion = await context.ExamSetQuestions
             .AsNoTracking()
             .Include(esq => esq.StructureSlot)
+                .ThenInclude(sl => sl!.QuestionType)
+            .Include(esq => esq.StructureSlot)
                 .ThenInclude(sl => sl!.Section)
             .FirstOrDefaultAsync(
                 esq => esq.ExamSetId == ticket.SessionSet.ExamSetId && esq.ExamQuestionId == request.QuestionId,
@@ -108,6 +122,8 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
             return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.SubmissionQuestionsMismatch);
         }
 
+        if (ticket.FinishedRoleplayQuestionIds.Contains(request.QuestionId))
+            return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.FollowUpNotEnabled);
         var slotConfig = OfficialExamHandedOverSetResolver.ResolveSlotConfig(examSetQuestion);
 
         var resolvedTypeId = examSetQuestion.StructureSlot?.QuestionTypeId
@@ -154,6 +170,11 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
             .AsNoTracking()
             .Where(s => s.TicketId == ticket.Id)
             .ToListAsync(cancellationToken);
+        if (slotConfig.RoleplayResponseMode != null && (
+            !ticket.Shift.IsExamPublished || (request.Seal is { } seal && seal.FollowUpIndex != request.FollowUpIndex) ||
+            (late == null && RecoveryGate.AnswerDeadlineError(ticket, sectionStates.FirstOrDefault(s => s.SectionId == slotConfig.SectionId),
+                slotStates.FirstOrDefault(s => s.SlotId == slotConfig.StructureSlotId), nowUtc) != null)))
+            return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.SectionLocked);
         var slotError = TicketSlotClockHelper.ValidateSlotAcceptsAnswer(
             slotStates,
             slotConfig.StructureSlotId,
@@ -189,6 +210,16 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
             return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.FollowUpNotEnabled);
         }
 
+        var sealedParentId = request.Seal?.ParentSubmissionId;
+        if (slotConfig.RoleplayResponseMode is not null && request.FollowUpIndex > 0 &&
+            !await context.ExamQuestionSubmissions.AsNoTracking().AnyAsync(row =>
+                row.TicketId == ticket.Id && row.ExamQuestionId == request.QuestionId &&
+                row.QuestionItemId == request.QuestionItemId && row.FollowUpIndex == request.FollowUpIndex - 1 &&
+                (!sealedParentId.HasValue || row.Id == sealedParentId) &&
+                row.RoleplayResponseMode == slotConfig.RoleplayResponseMode && row.GeneratedFollowUpPrompt != null,
+                cancellationToken))
+            return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.FollowUpParentPromptMissing);
+
         var objectKey = OfficialExamAudioObjectKey.CreateForQuestion(
             ticket.ShiftId,
             ticket.Id,
@@ -196,7 +227,8 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
             ticket.Student.StudentCode,
             examSetQuestion.OrderIndex,
             request.FollowUpIndex,
-            itemOrderIndex);
+            itemOrderIndex,
+            slotConfig.RoleplayResponseMode != null);
 
         var originalKey = objectKey;
         var previousCount = 0;
@@ -212,36 +244,44 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
                     .FirstOrDefaultAsync(x => x.Id == ticket.Id, ct);
                 if (trackedTicket is null)
                 {
-                    return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline)>.Failure(OfficialExamErrors.TicketNotFound);
+                    return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline, DateTime? ShiftEndTimeUtc, bool UsedLatePermit)>.Failure(OfficialExamErrors.TicketNotFound);
                 }
 
+                if (trackedTicket.FinishedRoleplayQuestionIds.Contains(request.QuestionId))
+                    return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline, DateTime? ShiftEndTimeUtc, bool UsedLatePermit)>.Failure(OfficialExamErrors.FollowUpNotEnabled);
                 if (trackedTicket.Status == ExamTicketStatus.Locked || trackedTicket.IsLocked)
                 {
-                    return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline)>.Failure(OfficialExamErrors.TicketLocked);
+                    return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline, DateTime? ShiftEndTimeUtc, bool UsedLatePermit)>.Failure(OfficialExamErrors.TicketLocked);
                 }
 
-                if (!string.Equals(trackedTicket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
+                if (!PostShiftDelivery.Candidate(trackedTicket) && !string.Equals(trackedTicket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
                 {
-                    return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline)>.Failure(OfficialExamErrors.TicketNotInProgress);
+                    return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline, DateTime? ShiftEndTimeUtc, bool UsedLatePermit)>.Failure(OfficialExamErrors.TicketNotInProgress);
                 }
 
-                if ((trackedTicket.ResumeState is ("SEALED_SYNC" or "SYNC_ONLY") || late != null) && await OfflineDelivery.Check(context, trackedTicket, request.QuestionId, request.QuestionItemId, proof, request.FollowUpIndex == 0 ? request.Seal : null, _clock.GetUtcNow().UtcDateTime, ct) == null)
-                    return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline)>.Failure(OfficialExamErrors.AudioAlreadySealed);
-                if (trackedTicket.Shift is null
-                    || !string.Equals(trackedTicket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
+                var lockedNowUtc = TicketSectionClockHelper.AsUtc(_clock.GetUtcNow().UtcDateTime);
+                var lockedLate = await OfflineDelivery.Check(context, trackedTicket, request.QuestionId, request.QuestionItemId, proof, request.Seal, lockedNowUtc, ct, request.FollowUpIndex);
+                if ((trackedTicket.ResumeState is ("SEALED_SYNC" or "SYNC_ONLY") || late != null) && lockedLate == null)
+                    return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline, DateTime? ShiftEndTimeUtc, bool UsedLatePermit)>.Failure(OfficialExamErrors.AudioAlreadySealed);
+                var lockedShiftEndUtc = trackedTicket.Shift is not null && trackedTicket.Shift.EndTime != default
+                    ? TicketSectionClockHelper.AsUtc(trackedTicket.Shift.EndTime)
+                    : (DateTime?)null;
+                var lockedRetryCutoffUtc = lockedShiftEndUtc?.AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
+                if (trackedTicket.Shift is null || (lockedLate?.PostShift != true && (
+                    !string.Equals(trackedTicket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
                     || (trackedTicket.Shift.StartTime != default
-                        && TicketSectionClockHelper.AsUtc(request.AtUtc) < TicketSectionClockHelper.AsUtc(trackedTicket.Shift.StartTime)
+                        && requestAtUtc < TicketSectionClockHelper.AsUtc(trackedTicket.Shift.StartTime)
                         && trackedTicket.ExamStartedAt is null)
-                    || (late == null && !ExamShiftWindow.ContainsWithSubmissionGrace(trackedTicket.Shift, request.AtUtc, ExamShiftWindow.EndFor(trackedTicket))))
+                    || (lockedShiftEndUtc.HasValue && (lockedLate == null ? requestAtUtc > lockedShiftEndUtc.Value : requestAtUtc > lockedRetryCutoffUtc!.Value)))))
                 {
-                    return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline)>.Failure(OfficialExamErrors.ShiftNotOpen);
+                    return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline, DateTime? ShiftEndTimeUtc, bool UsedLatePermit)>.Failure(OfficialExamErrors.ShiftNotOpen);
                 }
 
                 var lockedDeviceError = OfficialExamDeviceGuard.ValidateBoundDeviceAndSession(
                     trackedTicket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true, requiresExamAccess: true, allowSealedDelivery: true);
                 if (lockedDeviceError is not null)
                 {
-                    return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline)>.Failure(lockedDeviceError);
+                    return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline, DateTime? ShiftEndTimeUtc, bool UsedLatePermit)>.Failure(lockedDeviceError);
                 }
 
                 var lockedSectionStates = await context.TicketSectionStates
@@ -256,22 +296,29 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
                     slotConfig.SectionId,
                     request.AtUtc,
                     effectiveExamDeadlineUtc: lockedEffectiveExamDeadline);
-                if (lockedSectionError is not null && late == null)
+                if (lockedSectionError is not null && lockedLate == null)
                 {
-                    return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline)>.Failure(lockedSectionError);
+                    return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline, DateTime? ShiftEndTimeUtc, bool UsedLatePermit)>.Failure(lockedSectionError);
                 }
 
                 var lockedSlotStates = await context.TicketSlotStates
                     .AsNoTracking()
                     .Where(s => s.TicketId == ticket.Id)
                     .ToListAsync(ct);
+                if (await RecoveryGate.BlocksUpload(context, trackedTicket.Id, request.QuestionId, request.QuestionItemId,
+                    request.FollowUpIndex, proof, ct) || (slotConfig.RoleplayResponseMode != null &&
+                    (!trackedTicket.Shift.IsExamPublished || trackedTicket.SessionSetId != ticket.SessionSetId ||
+                     (lockedLate == null && RecoveryGate.AnswerDeadlineError(trackedTicket,
+                         lockedSectionStates.FirstOrDefault(s => s.SectionId == slotConfig.SectionId),
+                         lockedSlotStates.FirstOrDefault(s => s.SlotId == slotConfig.StructureSlotId), lockedNowUtc) != null))))
+                    return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline, DateTime? ShiftEndTimeUtc, bool UsedLatePermit)>.Failure(OfficialExamErrors.AudioAlreadySealed);
                 var lockedSlotError = TicketSlotClockHelper.ValidateSlotAcceptsAnswer(
                     lockedSlotStates,
                     slotConfig.StructureSlotId,
                     request.AtUtc);
-                if (lockedSlotError is not null && late == null)
+                if (lockedSlotError is not null && lockedLate == null)
                 {
-                    return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline)>.Failure(lockedSlotError);
+                    return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline, DateTime? ShiftEndTimeUtc, bool UsedLatePermit)>.Failure(lockedSlotError);
                 }
 
                 var saved = await context.ExamQuestionSubmissions
@@ -288,18 +335,17 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
                 if (saved is not null ? !RecordingPolicy.CanReplace(slotConfig, resolvedArchetypeCode, saved, request.ExpectedRecordingCount, trackedTicket.ShiftId)
                     : request.ExpectedRecordingCount.GetValueOrDefault() != 0)
                 {
-                    return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline)>.Failure(OfficialExamErrors.AudioAlreadySealed);
+                    return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline, DateTime? ShiftEndTimeUtc, bool UsedLatePermit)>.Failure(OfficialExamErrors.AudioAlreadySealed);
                 }
 
                 var end = lockedEffectiveExamDeadline ?? trackedTicket.Shift!.EndTime;
                 var endUtc = TicketSectionClockHelper.AsUtc(end);
-                var requestAtUtc = TicketSectionClockHelper.AsUtc(request.AtUtc);
                 var anchor = requestAtUtc > endUtc ? requestAtUtc : endUtc;
-                var issuedAt = _clock.GetUtcNow().UtcDateTime;
+                var issuedAt = lockedNowUtc;
                 if (issuedAt > anchor) anchor = issuedAt;
                 var abandonedUploadDeleteAfterUtc = anchor.Add(expiresIn).AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
                 // Isolate a late transfer from any cleanup job already claimed for the original key.
-                if (late != null && saved is null && recordingLeaseProtector != null)
+                if (lockedLate != null && saved is null && recordingLeaseProtector != null)
                     objectKey = $"{originalKey[..^5]}_L{Guid.NewGuid():N}.webm";
                 if (saved is not null)
                 {
@@ -345,7 +391,7 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
                 });
                 await context.SaveChangesAsync(ct);
 
-                return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline)>.Success((objectKey, lockedSectionStates, lockedSlotStates, lockedEffectiveExamDeadline));
+                return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline, DateTime? ShiftEndTimeUtc, bool UsedLatePermit)>.Success((objectKey, lockedSectionStates, lockedSlotStates, lockedEffectiveExamDeadline, lockedShiftEndUtc, lockedLate != null));
             },
             cancellationToken);
 
@@ -375,9 +421,27 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
 
         var sectionState = prepResult.Value.SectionStates.FirstOrDefault(s => s.SectionId == slotConfig.SectionId);
         var slotState = prepResult.Value.SlotStates.FirstOrDefault(s => s.SlotId == slotConfig.StructureSlotId);
-        var authoritativeDeadline = slotState?.DeadlineUtc ?? sectionState?.DeadlineUtc ?? prepResult.Value.EffectiveExamDeadline;
-        var leaseExpiresAtUtc = (authoritativeDeadline ?? request.AtUtc)
-            .AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
+        var shiftEndUtc = prepResult.Value.ShiftEndTimeUtc;
+        var retryCutoffUtc = shiftEndUtc?.AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
+        DateTime leaseExpiresAtUtc;
+        if (prepResult.Value.UsedLatePermit)
+        {
+            var retryLease = TicketSectionClockHelper.AsUtc(_clock.GetUtcNow().UtcDateTime)
+                .AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
+            leaseExpiresAtUtc = late?.PostShift != true && retryCutoffUtc.HasValue
+                ? TicketSectionClockHelper.MinUtc(retryCutoffUtc.Value, retryLease)
+                : retryLease;
+        }
+        else
+        {
+            var authoritativeDeadline = slotState?.DeadlineUtc ?? sectionState?.DeadlineUtc ?? prepResult.Value.EffectiveExamDeadline;
+            var standardLease = TicketSectionClockHelper.AsUtc(authoritativeDeadline ?? requestAtUtc)
+                .AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
+            leaseExpiresAtUtc = retryCutoffUtc.HasValue
+                ? TicketSectionClockHelper.MinUtc(standardLease, retryCutoffUtc.Value)
+                : standardLease;
+        }
+
         var normalizedDeviceId = request.DeviceId?.Trim() ?? string.Empty;
         var leaseToken = recordingLeaseProtector?.Protect(new OfficialExamRecordingLease(
             ticket.Id,
@@ -386,7 +450,7 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
             request.FollowUpIndex,
             slotConfig.StructureSlotId,
             normalizedDeviceId,
-            request.AtUtc,
+            requestAtUtc,
             leaseExpiresAtUtc,
             prepResult.Value.ObjectKey,
             previousCount));

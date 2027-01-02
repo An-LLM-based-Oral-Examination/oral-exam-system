@@ -170,4 +170,85 @@ describe('AdminStateBanner 401 re-login', () => {
     expect(statusIcon).not.toBeNull()
     expect(statusIcon).toHaveAttribute('stroke-width', '1.9')
   })
+
+  it('hides HTTP status badges and Trace ID on 4xx business errors and shows a Vietnamese support code only on 5xx errors', () => {
+    const conflictProblem: NormalizedProblem = {
+      ...problem401,
+      status: 409,
+      title: 'Conflict',
+      detail: 'Không thể vô hiệu hóa học kỳ khi vẫn còn ca thi thật đang lên lịch hoặc đang diễn ra.',
+      errorCode: 'CONFLICT',
+      traceId: '216cf124-f3e7-4544-9936-fe9d338e7d20',
+      isAuthError: false,
+      isConflict: true,
+    }
+
+    const { rerender } = render(
+      <MemoryRouter>
+        <AdminStateBanner problem={conflictProblem} />
+      </MemoryRouter>,
+    )
+
+    const conflictAlert = screen.getByRole('alert')
+    expect(conflictAlert).toHaveTextContent(
+      'Không thể vô hiệu hóa học kỳ khi vẫn còn ca thi thật đang lên lịch hoặc đang diễn ra.',
+    )
+    expect(conflictAlert).not.toHaveTextContent('[409]')
+    expect(conflictAlert).not.toHaveTextContent(/Trace ID/i)
+    expect(conflictAlert).not.toHaveTextContent('216cf124-f3e7-4544-9936-fe9d338e7d20')
+
+    const serverProblem: NormalizedProblem = {
+      ...conflictProblem,
+      status: 500,
+      title: 'Internal Server Error',
+      detail: 'Đã xảy ra lỗi hệ thống. Vui lòng thử lại sau.',
+      errorCode: 'INTERNAL_SERVER_ERROR',
+      traceId: 'srv-trace-987654',
+      isConflict: false,
+    }
+
+    rerender(
+      <MemoryRouter>
+        <AdminStateBanner problem={serverProblem} />
+      </MemoryRouter>,
+    )
+
+    const serverAlert = screen.getByRole('alert')
+    expect(serverAlert).toHaveTextContent('Đã xảy ra lỗi hệ thống. Vui lòng thử lại sau.')
+    expect(serverAlert).not.toHaveTextContent('[500]')
+    expect(serverAlert).not.toHaveTextContent(/Trace ID/i)
+    expect(serverAlert).toHaveTextContent('Mã hỗ trợ: srv-trace-987654')
+  })
+
+  it('sanitizes raw problem.detail/errorMessage props and falls back when problem.detail is whitespace-only', () => {
+    const { rerender } = render(
+      <MemoryRouter>
+        <AdminStateBanner
+          problem={{ ...problem401, status: 409, detail: '   ' }}
+          errorMessage="CONFLICT: Không thể tắt mở môn (scheduled/in_progress)."
+        />
+      </MemoryRouter>,
+    )
+
+    const fallbackAlert = screen.getByRole('alert')
+    expect(fallbackAlert).toHaveTextContent('Không thể tắt mở môn.')
+    expect(fallbackAlert).not.toHaveTextContent('CONFLICT:')
+    expect(fallbackAlert).not.toHaveTextContent('scheduled/in_progress')
+
+    rerender(
+      <MemoryRouter>
+        <AdminStateBanner
+          problem={{
+            ...problem401,
+            status: 400,
+            detail: 'VALIDATION: Mã học kỳ (Code) không được để trống.',
+          }}
+        />
+      </MemoryRouter>,
+    )
+
+    const sanitizedAlert = screen.getByRole('alert')
+    expect(sanitizedAlert).toHaveTextContent('Mã học kỳ không được để trống.')
+    expect(sanitizedAlert).not.toHaveTextContent('(Code)')
+  })
 })

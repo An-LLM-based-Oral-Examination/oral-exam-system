@@ -40,11 +40,6 @@ public sealed class HandOverExamSetCommandHandler(IApplicationDbContext context)
             return Result.Failure("CONFLICT: Bộ đề đã bị xóa mềm và không thể bàn giao.");
         }
 
-        if (examSet.IsSampleSet)
-        {
-            return Result.Failure("UNPROCESSABLE: Không thể bàn giao Bộ Đề Mẫu (Sample Set) sang phòng Khảo thí.");
-        }
-
         if (examSet.Status != ExamSetStatus.Official)
         {
             return Result.Failure("CONFLICT: EXAM_SET_NOT_OFFICIAL: Chỉ có thể bàn giao bộ đề đang ở trạng thái chính thức (OFFICIAL).");

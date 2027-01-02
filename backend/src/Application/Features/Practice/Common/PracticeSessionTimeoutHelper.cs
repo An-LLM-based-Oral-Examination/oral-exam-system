@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Domain.Entities;
+using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.Practice.Common;
 
@@ -30,7 +31,10 @@ public static class PracticeSessionTimeoutHelper
         string.Equals(session.Status, "completed", StringComparison.OrdinalIgnoreCase) ||
         string.Equals(session.Status, "timed_out", StringComparison.OrdinalIgnoreCase);
 
-    public static decimal? ResolveSessionTotalScore(PracticeSession session, ICollection<PracticeAnswer> answers)
+    public static decimal? ResolveSessionTotalScore(
+        PracticeSession session,
+        ICollection<PracticeAnswer> answers,
+        IReadOnlyDictionary<Guid, PracticeQuestion>? questionsById = null)
     {
         if (string.Equals(session.Status, "abandoned", StringComparison.OrdinalIgnoreCase))
         {
@@ -48,15 +52,16 @@ public static class PracticeSessionTimeoutHelper
             // Legacy records without a question list or answers cannot be recalculated.
             return session.SelectedQuestionIds.Count == 0 && answers.Count == 0
                 ? session.TotalScore
-                : ComputeSessionTotalScore(session, answers);
+                : ComputeSessionTotalScore(session, answers, questionsById);
         }
 
-        return session.TotalScore ?? ComputeSessionTotalScore(session, answers);
+        return session.TotalScore ?? ComputeSessionTotalScore(session, answers, questionsById);
     }
 
     public static decimal? ComputeSessionTotalScore(
         PracticeSession session,
-        ICollection<PracticeAnswer>? answersOverride = null)
+        ICollection<PracticeAnswer>? answersOverride = null,
+        IReadOnlyDictionary<Guid, PracticeQuestion>? questionsById = null)
     {
         var answers = answersOverride ?? session.Answers ?? Array.Empty<PracticeAnswer>();
         bool hasPendingAnswers = answers.Any(a =>
@@ -78,6 +83,78 @@ public static class PracticeSessionTimeoutHelper
             .GroupBy(a => a.QuestionId)
             .Select(g =>
             {
+                var question = (questionsById != null && questionsById.TryGetValue(g.Key, out var qRef))
+                    ? qRef
+                    : g.Select(a => a.Question).FirstOrDefault(q => q != null);
+                var archetype = question?.QuestionType?.ArchetypeCode;
+                var isStimulusMulti = string.Equals(archetype, QuestionArchetype.StimulusMultiOral, StringComparison.OrdinalIgnoreCase);
+
+                var itemAnswers = g
+                    .Where(a => !a.IsFollowUp && a.QuestionItemId.HasValue)
+                    .ToList();
+
+                if ((isStimulusMulti || itemAnswers.Count > 0) && question?.Items is { Count: > 0 } && !g.Any(a => a.IsFollowUp))
+                {
+                    var latestEvalByItemId = new Dictionary<Guid, AiEvaluation>();
+                    foreach (var itemAns in itemAnswers)
+                    {
+                        if (!itemAns.QuestionItemId.HasValue)
+                        {
+                            continue;
+                        }
+
+                        var eval = (itemAns.AiEvaluations ?? Array.Empty<AiEvaluation>())
+                            .OrderByDescending(e => e.EvaluatedAt)
+                            .FirstOrDefault();
+                        if (eval is not null)
+                        {
+                            latestEvalByItemId[itemAns.QuestionItemId.Value] = eval;
+                        }
+                    }
+
+                    decimal totalWeight = 0m;
+                    decimal weightedScore = 0m;
+                    foreach (var item in question.Items)
+                    {
+                        var weight = item.InternalWeight > 0m ? item.InternalWeight : 1.0m;
+                        totalWeight += weight;
+                        if (latestEvalByItemId.TryGetValue(item.Id, out var eval))
+                        {
+                            weightedScore += Math.Clamp(eval.TotalScore, 0.0m, 10.0m) * weight;
+                        }
+                    }
+
+                    return totalWeight > 0m
+                        ? Math.Clamp(Math.Round(weightedScore / totalWeight, 2, MidpointRounding.AwayFromZero), 0.0m, 10.0m)
+                        : 0.0m;
+                }
+
+                if (itemAnswers.Count > 0 && !g.Any(a => a.IsFollowUp))
+                {
+                    decimal totalWeight = 0m;
+                    decimal weightedScore = 0m;
+                    foreach (var itemAns in itemAnswers)
+                    {
+                        var eval = (itemAns.AiEvaluations ?? Array.Empty<AiEvaluation>())
+                            .OrderByDescending(e => e.EvaluatedAt)
+                            .FirstOrDefault();
+                        if (eval is null)
+                        {
+                            continue;
+                        }
+
+                        var weight = itemAns.QuestionItem?.InternalWeight > 0m
+                            ? itemAns.QuestionItem.InternalWeight
+                            : 1.0m;
+                        totalWeight += weight;
+                        weightedScore += Math.Clamp(eval.TotalScore, 0.0m, 10.0m) * weight;
+                    }
+
+                    return totalWeight > 0m
+                        ? Math.Clamp(Math.Round(weightedScore / totalWeight, 2, MidpointRounding.AwayFromZero), 0.0m, 10.0m)
+                        : 0.0m;
+                }
+
                 var mainAnswerEval = g
                     .Where(a => !a.IsFollowUp)
                     .SelectMany(a => a.AiEvaluations)
@@ -139,41 +216,53 @@ public static class PracticeSessionTimeoutHelper
                 .ToListAsync(cancellationToken);
         }
 
-        var answeredQuestionIds = existingAnswers
-            .Select(a => a.QuestionId)
+        var existingMainKeys = existingAnswers
+            .Where(a => !a.IsFollowUp)
+            .Select(a => (a.QuestionId, a.QuestionItemId))
+            .ToHashSet();
+        var existingMainQuestionIds = existingMainKeys
+            .Select(k => k.QuestionId)
             .ToHashSet();
 
-        var missingQuestionIds = session.SelectedQuestionIds
-            .Where(qid => qid != Guid.Empty && !answeredQuestionIds.Contains(qid))
+        var distinctSelectedIds = session.SelectedQuestionIds
+            .Where(qid => qid != Guid.Empty)
             .Distinct()
             .ToList();
 
-        if (missingQuestionIds.Count == 0)
+        if (distinctSelectedIds.Count == 0)
         {
             return false;
         }
 
-        var skippedQuestionsWithRubrics = await context.PracticeQuestions
+        var selectedQuestionsById = await context.PracticeQuestions
             .AsNoTracking()
+            .Include(q => q.QuestionType)
+            .Include(q => q.Items)
             .Include(q => q.Rubric)
                 .ThenInclude(r => r.Criteria)
-            .Where(q => missingQuestionIds.Contains(q.Id))
+            .AsSplitQuery()
+            .Where(q => distinctSelectedIds.Contains(q.Id))
             .ToDictionaryAsync(q => q.Id, cancellationToken);
 
         session.Answers ??= new List<PracticeAnswer>();
+        var addedAny = false;
 
-        foreach (var missingQid in missingQuestionIds)
+        void AddSkippedAnswer(
+            Guid questionId,
+            PracticeQuestion? question,
+            Guid? questionItemId,
+            string inputModality,
+            int orderIndex)
         {
-            var selectedIdx = session.SelectedQuestionIds.IndexOf(missingQid);
-            var orderIndex = selectedIdx >= 0 ? selectedIdx + 1 : session.Answers.Count + 1;
-
             var skippedAnswer = new PracticeAnswer
             {
                 SessionId = session.Id,
-                QuestionId = missingQid,
+                QuestionId = questionId,
+                QuestionItemId = questionItemId,
                 StudentId = session.StudentId,
                 OrderIndex = orderIndex,
                 AnswerText = string.Empty,
+                InputModality = inputModality,
                 IsFollowUp = false,
                 ParentAnswerId = null,
                 Status = "graded",
@@ -192,10 +281,9 @@ public static class PracticeSessionTimeoutHelper
                 EvaluatedAt = submittedAtUtc
             };
 
-            if (skippedQuestionsWithRubrics.TryGetValue(missingQid, out var skippedQ) &&
-                skippedQ.Rubric?.Criteria != null)
+            if (question?.Rubric?.Criteria != null)
             {
-                foreach (var crit in skippedQ.Rubric.Criteria.OrderBy(c => c.OrderIndex))
+                foreach (var crit in question.Rubric.Criteria.OrderBy(c => c.OrderIndex))
                 {
                     eval.Details.Add(new AiEvaluationDetail
                     {
@@ -211,9 +299,41 @@ public static class PracticeSessionTimeoutHelper
             session.Answers.Add(skippedAnswer);
             context.PracticeAnswers.Add(skippedAnswer);
             context.AiEvaluations.Add(eval);
+            addedAny = true;
         }
 
-        return true;
+        foreach (var selectedQid in distinctSelectedIds)
+        {
+            var selectedIdx = session.SelectedQuestionIds.IndexOf(selectedQid);
+            var orderIndex = selectedIdx >= 0 ? selectedIdx + 1 : session.Answers.Count + 1;
+
+            selectedQuestionsById.TryGetValue(selectedQid, out var selectedQ);
+            var archetype = selectedQ?.QuestionType?.ArchetypeCode;
+
+            if (selectedQ is not null &&
+                string.Equals(archetype, QuestionArchetype.StimulusMultiOral, StringComparison.OrdinalIgnoreCase) &&
+                selectedQ.Items is { Count: > 0 })
+            {
+                foreach (var item in selectedQ.Items.OrderBy(i => i.OrderIndex))
+                {
+                    if (!existingMainKeys.Contains((selectedQid, (Guid?)item.Id)))
+                    {
+                        AddSkippedAnswer(selectedQid, selectedQ, item.Id, "VOICE", orderIndex);
+                        existingMainKeys.Add((selectedQid, item.Id));
+                    }
+                }
+            }
+            else if (!existingMainQuestionIds.Contains(selectedQid))
+            {
+                var inputModality = string.Equals(archetype, QuestionArchetype.TextWriting, StringComparison.OrdinalIgnoreCase)
+                    ? "TEXT"
+                    : "VOICE";
+                AddSkippedAnswer(selectedQid, selectedQ, null, inputModality, orderIndex);
+                existingMainQuestionIds.Add(selectedQid);
+            }
+        }
+
+        return addedAny;
     }
 
     private static DateTime NormalizeUtc(DateTime value) => value.Kind switch
@@ -332,6 +452,7 @@ public static class PracticeSessionTimeoutHelper
             {
                 var allSessionAnswers = await context.PracticeAnswers
                     .AsNoTracking()
+                    .Include(a => a.QuestionItem)
                     .Include(a => a.AiEvaluations)
                         .ThenInclude(e => e.Details)
                             .ThenInclude(d => d.Criterion)
@@ -349,7 +470,22 @@ public static class PracticeSessionTimeoutHelper
                     }
                 }
 
-                var computedScore = ComputeSessionTotalScore(session, allSessionAnswers);
+                var relevantQIds = session.SelectedQuestionIds
+                    .Concat(allSessionAnswers.Select(a => a.QuestionId))
+                    .Where(id => id != Guid.Empty)
+                    .Distinct()
+                    .ToList();
+                var questionsById = relevantQIds.Count > 0
+                    ? await context.PracticeQuestions
+                        .AsNoTracking()
+                        .Include(q => q.QuestionType)
+                        .Include(q => q.Items)
+                        .AsSplitQuery()
+                        .Where(q => relevantQIds.Contains(q.Id))
+                        .ToDictionaryAsync(q => q.Id, cancellationToken)
+                    : null;
+
+                var computedScore = ComputeSessionTotalScore(session, allSessionAnswers, questionsById);
                 if (session.TotalScore != computedScore)
                 {
                     session.TotalScore = computedScore;

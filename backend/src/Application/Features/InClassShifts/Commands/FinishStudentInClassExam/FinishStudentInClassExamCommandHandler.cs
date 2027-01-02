@@ -13,13 +13,19 @@ namespace OralExamination.Application.Features.InClassShifts.Commands.FinishStud
 
 public sealed class FinishStudentInClassExamCommandHandler(
     IApplicationDbContext context,
-    IGradingQueueChannel gradingQueue)
+    IGradingQueueChannel gradingQueue,
+    IInClassShiftSecurityMonitor? securityMonitor = null)
     : IRequestHandler<FinishStudentInClassExamCommand, Result<FinishStudentInClassExamResponse>>
 {
     public async Task<Result<FinishStudentInClassExamResponse>> Handle(
         FinishStudentInClassExamCommand request,
         CancellationToken cancellationToken)
     {
+        if (securityMonitor is not null)
+        {
+            await securityMonitor.EnsureShiftHydratedAsync(context, request.ShiftId, cancellationToken);
+        }
+
         var outcome = await context.ExecuteInClassSubmissionAsync(
             request.ShiftId,
             request.StudentId,
@@ -59,14 +65,37 @@ public sealed class FinishStudentInClassExamCommandHandler(
                     return new FinishOutcome(Result<FinishStudentInClassExamResponse>.Failure(InClassShiftErrors.ParticipantNotFound), []);
                 }
 
-                if (string.Equals(participant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase))
+                if ((participant.Status == "SUSPENDED" || string.Equals(participant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase)))
                 {
                     return new FinishOutcome(
-                        Result<FinishStudentInClassExamResponse>.Failure("CONFLICT: Sinh viên đang ở trạng thái vắng mặt (ABSENT), không thể chốt bài thi."),
+                        Result<FinishStudentInClassExamResponse>.Failure("CONFLICT: Sinh viên đang ở trạng thái vắng mặt hoặc bị đình chỉ, không thể chốt bài thi."),
                         []);
                 }
 
                 var utcNow = DateTime.UtcNow;
+                var shiftClosed = shift.Status is "CLOSED" or "ENDED" ||
+                    (InClassShiftLifecycle.IsClosable(shift.Status) && shift.EndTime <= utcNow);
+                if (!shiftClosed && !participant.FinishedAt.HasValue &&
+                    utcNow < InClassShiftLifecycle.GetPersonalExamEndsAt(participant, shift) &&
+                    !ExamPartClock.CanFinish(InClassBlueprint.Minutes(shift.ResultSectionsJson),
+                        (utcNow - (participant.PartClockStart ?? participant.JoinedAt)).TotalSeconds))
+                    return new FinishOutcome(Result<FinishStudentInClassExamResponse>.Failure(
+                        "CONFLICT: Chỉ được nộp bài ở phần cuối."), []);
+
+                if (shiftClosed)
+                {
+                    securityMonitor?.ClearShiftHolds(shift.Id);
+                }
+                else if (string.Equals(shift.Status, "IN_PROGRESS", StringComparison.OrdinalIgnoreCase) &&
+                         securityMonitor is not null &&
+                         securityMonitor.IsParticipantOnHold(shift.Id, request.StudentId, out var holdReason))
+                {
+                    return new FinishOutcome(
+                        Result<FinishStudentInClassExamResponse>.Failure(
+                            InClassShiftErrors.BuildParticipantOnHoldError(holdReason)),
+                        []);
+                }
+
                 if (participant.Status is "GRADED" or "FINALIZED" or "COMPLETED")
                 {
                     if (!participant.FinishedAt.HasValue)

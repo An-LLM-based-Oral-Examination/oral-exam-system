@@ -66,7 +66,8 @@ it('switches parts with a single prompt and image and edits the intended answer'
   expect(screen.getAllByText('Đề chung')).toHaveLength(1)
   expect(screen.getAllByRole('button', { name: 'Xem ảnh' })).toHaveLength(1)
   expect(screen.getByRole('tab', { name: /Ý 1/ })).toHaveTextContent('90%')
-  expect(screen.getByText(/Tổng điểm AI/)).toHaveTextContent('3.00 / 4.00 đ')
+  expect(screen.getByText(/Tổng điểm AI/)).toHaveClass('sr-only')
+  expect(screen.getByText(/Tổng điểm AI/).parentElement).toHaveTextContent('3.00 / 4.00 đ')
   for (const n of [1, 2]) {
     if (n === 2) {
       fireEvent.click(screen.getByRole('tab', { name: /Ý 2/ }))
@@ -106,7 +107,8 @@ it('displays the missing assigned question without playback or score actions for
     activeCandidate={{ ticketId: 'ticket' } as AuditEvidenceItem}
     mainSubmissions={[missing]} activeMaxPoints={2} embedded enableKeyboardShortcuts={false} />)
   expect(screen.getByText('Câu chưa ghi nhận')).toBeInTheDocument()
-  expect(screen.getByText(/^Điểm ·/)).toHaveTextContent('0.00 / 2.00 đ')
+  expect(screen.getByText(/^Điểm ·/)).toHaveClass('sr-only')
+  expect(screen.getByText(/^Điểm ·/).parentElement).toHaveTextContent('0.00 / 2.00 đ')
   expect(screen.getByText('Chưa ghi nhận câu trả lời của sinh viên.')).toBeInTheDocument()
   expect(screen.getByText('Chưa có bản ghi âm.')).toBeInTheDocument()
   expect(screen.getByText('Chưa có nhận xét của AI.')).toBeInTheDocument()
@@ -126,12 +128,37 @@ it('counts missing parts as zero alongside an adjusted part without finalizing t
   const mixed = [parts[0], missing, parts[2]]
   render(<ReviewAnswer onPartChange={vi.fn()} activeSub={missing} activeCandidate={{ ticketId: 't' } as AuditEvidenceItem}
     mainSubmissions={mixed} activeMaxPoints={2} embedded enableKeyboardShortcuts={false} />)
-  expect(screen.getByText(/Tổng điểm câu/)).toHaveTextContent('3.30 / 6.00 đ')
-  expect(screen.getByText(/^Điểm ·/)).toHaveTextContent('0.00 / 2.00 đ')
+  expect(screen.getByText(/Tổng điểm câu/)).toHaveClass('sr-only')
+  expect(screen.getByText(/Tổng điểm câu/).parentElement).toHaveTextContent('3.30 / 6.00 đ')
+  expect(screen.getByText(/^Điểm ·/)).toHaveClass('sr-only')
+  expect(screen.getByText(/^Điểm ·/).parentElement).toHaveTextContent('0.00 / 2.00 đ')
   expect(reviewSections(mixed)[0].scoreLabel).toBe('3.30 / 6.00 đ')
   expect(answerScore(parts[0], 2)).toMatchObject({ label: 'Đã chỉnh', points: 1.8 })
   expect(answerScore(parts[2], 2).final).toBe(false)
   expect(answerScore({ ...missing, answerStatus: 'UNRECORDED' }, 2).points).toBe(0)
   expect(answerScore({ ...missing, answerStatus: 'PROCESSING' }, 2).points).toBeNull()
   expect(answerScore({ ...missing, finalScore: 4 }, 2, true).points).toBe(0.8)
+})
+
+it('keeps the shared listening audio and identifies missing and flagged answers', () => {
+  const parts = [1, 2, 3].map(n => ({
+    ...question('part-' + n, 1, 2, n === 2), examQuestionId: 'shared', questionItemOrderIndex: n,
+    archetypeCode: 'STIMULUS_MULTI_ORAL', questionAudioUrl: '/prompt.mp3',
+    questionContent: 'Transcript', questionItemPrompt: 'Prompt ' + n,
+    answerStatus: n === 3 ? 'UNRECORDED' : 'ANSWERED',
+    criterionDetails: [], timelineMarkers: [], audioR2Url: null, cotTrace: null,
+  } as AuditMainSubmissionItem))
+  const view = (index: number) => <ReviewAnswer onPartChange={vi.fn()} activeSub={parts[index]}
+    activeCandidate={{ ticketId: 't' } as AuditEvidenceItem} mainSubmissions={parts}
+    activeMaxPoints={2} embedded enableKeyboardShortcuts={false} />
+  const { rerender } = render(view(0))
+  expect(screen.getByText('Transcript')).not.toBeVisible()
+  expect(screen.getByRole('tab', { name: /Ý 1/ })).toHaveTextContent('Đã trả lời')
+  expect(screen.getByRole('tab', { name: /Ý 2/ })).toHaveTextContent('Cần kiểm tra')
+  expect(screen.getByRole('tab', { name: /Ý 3/ })).toHaveTextContent('Bỏ trống')
+  const audio = screen.getByLabelText<HTMLAudioElement>('Audio đề bài')
+  audio.currentTime = 12
+  rerender(view(1))
+  expect(screen.getByLabelText('Audio đề bài')).toBe(audio)
+  expect(audio.currentTime).toBe(12)
 })

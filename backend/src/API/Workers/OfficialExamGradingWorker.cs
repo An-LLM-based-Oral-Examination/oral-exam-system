@@ -22,7 +22,7 @@ using OralExamination.Infrastructure.Services;
 
 namespace OralExamination.API.Workers;
 
-public sealed class OfficialExamGradingWorker : BackgroundService
+public sealed partial class OfficialExamGradingWorker : BackgroundService
 {
     private const decimal SuspiciousConfidenceThreshold = 0.70m;
     private const int MaxDeliveryAttempts = 5;
@@ -33,6 +33,9 @@ public sealed class OfficialExamGradingWorker : BackgroundService
     private const int MaxCrossBlockSourceTextLength = 8000;
     private static readonly TimeSpan AudioNativeRetryFetchTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan DlqReplayDelay = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan CrossBlockSourceSttWaitTimeout = TimeSpan.FromSeconds(120);
+    private static readonly TimeSpan CrossBlockDeferDelay = TimeSpan.FromSeconds(4);
+    private const string AiRoleplayZeroTurnsLastError = "AI_ROLEPLAY_ZERO_TURNS_REQUIRES_RESCHEDULE";
     internal static readonly TimeSpan MaxJobExecutionBudget = TimeSpan.FromSeconds(270);
     internal static readonly TimeSpan MaxTranscribeRetryBudget = TimeSpan.FromSeconds(95);
     internal static readonly TimeSpan MaxGradingRetryBudget = TimeSpan.FromSeconds(165);
@@ -237,6 +240,60 @@ public sealed class OfficialExamGradingWorker : BackgroundService
             return;
         }
 
+        var questionItem = submission.QuestionItem;
+        if (questionItem is null && submission.QuestionItemId.HasValue)
+        {
+            questionItem = await context.ExamQuestionItems
+                .AsNoTracking()
+                .FirstOrDefaultAsync(item => item.Id == submission.QuestionItemId.Value, cancellationToken);
+        }
+
+        var (examInputMode, slotGradingMode, slotQuestionArchetype, contextSourceSlotId, examSetId, effectiveScoringRuleNotes, effectiveBlueprintRubric, clozeGroupRule, maxFollowUpQuestions) = await ResolveExamSlotConfigAsync(
+            context,
+            submission.Ticket,
+            submission.ExamQuestionId,
+            cancellationToken);
+
+        if (submission.RoleplayResponseMode is not null)
+        {
+            await GradeRoleplayAsync(context, scope.ServiceProvider, submission, job, claimedAttemptCount,
+                enforceProcessingLease, effectiveBlueprintRubric, effectiveScoringRuleNotes, cancellationToken);
+            return;
+        }
+
+        var isAiRoleplaySkippedSystemError =
+            string.Equals(slotQuestionArchetype, QuestionArchetype.AiRoleplay, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(submission.FollowUpGenerationStatus, OfficialExamRules.FollowUpStatusSkippedSystemError, StringComparison.OrdinalIgnoreCase);
+
+        string? initialRoleplaySuspiciousReason = null;
+        if (isAiRoleplaySkippedSystemError)
+        {
+            var (initialSpokenTurns, expectedTurns) = await ComputeRoleplayTurnCountsAsync(
+                context,
+                submission,
+                submission.TranscriptWhisper,
+                submission.InitialVoiceTranscript,
+                maxFollowUpQuestions,
+                cancellationToken);
+
+            if (initialSpokenTurns == 0)
+            {
+                await PersistAiRoleplayZeroTurnsFailureUnderTicketLockAsync(
+                    context,
+                    submission.TicketId,
+                    submission.Id,
+                    job.Id,
+                    claimedAttemptCount,
+                    enforceProcessingLease,
+                    expectedTurns,
+                    DateTime.UtcNow,
+                    cancellationToken);
+                return;
+            }
+
+            initialRoleplaySuspiciousReason = BuildAiRoleplayPartialConversationSuspiciousReason(initialSpokenTurns, expectedTurns);
+        }
+
         // A skipped item contributes zero to the denominator. Legacy batch submissions
         // may still need their shared audio, even with an empty per-item transcript.
         if (!submission.HasAnswerEvidence() && string.IsNullOrWhiteSpace(submission.AudioHashSha256)
@@ -248,7 +305,9 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                 claimedAttemptCount, enforceProcessingLease,
                 audioVerifiedAt: null, initialVoiceTranscript: null, transcriptWhisper: null,
                 transcriptEditRatio: null, timestampsWhisper: null, score: 0m, confidenceScore: null,
-                feedback: null, cotTrace: null, isSuspicious: false, suspiciousReason: null,
+                feedback: null, cotTrace: null,
+                isSuspicious: isAiRoleplaySkippedSystemError,
+                suspiciousReason: initialRoleplaySuspiciousReason,
                 detailSpecs: [], nowUtc: DateTime.UtcNow, cancellationToken: cancellationToken,
                 skippedAnswer: true);
             return;
@@ -261,19 +320,27 @@ public sealed class OfficialExamGradingWorker : BackgroundService
             throw new InvalidOperationException("The exam question has no rubric criteria.");
         }
 
-        var questionItem = submission.QuestionItem;
-        if (questionItem is null && submission.QuestionItemId.HasValue)
+        if (contextSourceSlotId.HasValue
+            && examSetId.HasValue
+            && await ShouldDeferForCrossBlockSourceSttAsync(
+                context,
+                submission.TicketId,
+                examSetId.Value,
+                contextSourceSlotId.Value,
+                job.CreatedAt,
+                job.WaitForSectionStateId,
+                cancellationToken))
         {
-            questionItem = await context.ExamQuestionItems
-                .AsNoTracking()
-                .FirstOrDefaultAsync(item => item.Id == submission.QuestionItemId.Value, cancellationToken);
+            await DeferTargetJobForCrossBlockSourceSttUnderTicketLockAsync(
+                context,
+                submission.TicketId,
+                job.Id,
+                claimedAttemptCount,
+                enforceProcessingLease,
+                DateTime.UtcNow,
+                cancellationToken);
+            return;
         }
-
-        var (examInputMode, slotGradingMode, slotQuestionArchetype, contextSourceSlotId, examSetId, effectiveScoringRuleNotes, effectiveBlueprintRubric, clozeGroupRule) = await ResolveExamSlotConfigAsync(
-            context,
-            submission.Ticket,
-            submission.ExamQuestionId,
-            cancellationToken);
         var wordTarget = !submission.IsFollowUp && slotQuestionArchetype == QuestionArchetype.OralClozeReadAloud
             ? questionItem?.PromptText?.Trim()
             : null;
@@ -798,11 +865,13 @@ public sealed class OfficialExamGradingWorker : BackgroundService
             ? submission.WrittenAnswerText?.Trim()
             : transcriptWhisper;
 
+        var recoveredFromAzureOnEmptyWhisper = false;
         if (string.IsNullOrWhiteSpace(answerTextForGrading) && !isTextRubric && pronunciationSnapshot is not null)
         {
             var azureRecoveredTranscript = ExtractRecoveredTranscriptFromPronunciation(pronunciationSnapshot);
             if (!string.IsNullOrWhiteSpace(azureRecoveredTranscript))
             {
+                recoveredFromAzureOnEmptyWhisper = true;
                 answerTextForGrading = azureRecoveredTranscript;
                 // Confidence cũ thuộc về transcript Whisper rỗng; dùng độ chính xác Azure của các từ được phục hồi.
                 sttConfidenceScore = ResolveRecoveredTranscriptConfidence(pronunciationSnapshot);
@@ -834,6 +903,13 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                 pronunciationSnapshot,
                 pronunciationServiceErrorReason,
                 wordTarget);
+            if (recoveredFromAzureOnEmptyWhisper)
+            {
+                requiresReview = true;
+                readingFeedback = reading.ContentScore == 10m
+                    ? "Đọc đúng từ theo bản chữ phục hồi từ Azure Speech (Whisper STT trả rỗng ở lượt đọc ngắn). Giảng viên bắt buộc nghe bản thu để xác nhận điểm."
+                    : $"{readingFeedback} (Bản chữ được phục hồi từ Azure Speech do Whisper STT trả rỗng — Giảng viên bắt buộc nghe kiểm tra bản thu.)";
+            }
             if (transcriptTamperSuspected)
             {
                 requiresReview = true;
@@ -867,8 +943,12 @@ public sealed class OfficialExamGradingWorker : BackgroundService
             return;
         }
 
+        var audioNativeGradingService = gradingService as IAudioNativeGradingService
+            ?? scope.ServiceProvider.GetService<IAudioNativeGradingService>();
+
         var canFallbackToAudioNativeOnEmptyStt = string.IsNullOrWhiteSpace(answerTextForGrading)
             && !isTextRubric
+            && audioNativeGradingService is not null
             && (string.Equals(slotGradingMode, SlotGradingMode.AudioNativeRubric, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(slotGradingMode, SlotGradingMode.CrossBlockCheck, StringComparison.OrdinalIgnoreCase))
             && !isSharedMasterAudio
@@ -878,6 +958,35 @@ public sealed class OfficialExamGradingWorker : BackgroundService
 
         if (string.IsNullOrWhiteSpace(answerTextForGrading) && !canFallbackToAudioNativeOnEmptyStt)
         {
+            string? emptyRoleplaySuspiciousReason = null;
+            if (isAiRoleplaySkippedSystemError)
+            {
+                var (emptySpokenTurns, expectedTurns) = await ComputeRoleplayTurnCountsAsync(
+                    context,
+                    submission,
+                    isTextRubric ? submission.TranscriptWhisper : transcriptWhisper,
+                    initialVoiceTranscript,
+                    maxFollowUpQuestions,
+                    cancellationToken,
+                    currentTurnVerifiedNoSpeech: true);
+                if (emptySpokenTurns == 0)
+                {
+                    await PersistAiRoleplayZeroTurnsFailureUnderTicketLockAsync(
+                        context,
+                        submission.TicketId,
+                        submission.Id,
+                        job.Id,
+                        claimedAttemptCount,
+                        enforceProcessingLease,
+                        expectedTurns,
+                        DateTime.UtcNow,
+                        cancellationToken);
+                    return;
+                }
+
+                emptyRoleplaySuspiciousReason = BuildAiRoleplayPartialConversationSuspiciousReason(emptySpokenTurns, expectedTurns);
+            }
+
             var emptyNow = DateTime.UtcNow;
             var emptyDetailSpecs = orderedCriteria
                 .Select(criterion => (
@@ -909,6 +1018,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                 cotTrace: emptyCotTrace,
                 isSuspicious: true,
                 suspiciousReason: MergeSuspiciousReasons(
+                    emptyRoleplaySuspiciousReason,
                     pronunciationServiceErrorReason,
                     oversizedAudioMarkerReason,
                     "Sinh viên bỏ trống không trả lời câu hỏi này (0.0/10.0 điểm)."),
@@ -1012,6 +1122,35 @@ public sealed class OfficialExamGradingWorker : BackgroundService
         if (string.IsNullOrWhiteSpace(answerTextForGrading)
             && (string.IsNullOrWhiteSpace(studentAudioBase64) || string.IsNullOrWhiteSpace(studentAudioMimeType)))
         {
+            string? fallbackRoleplaySuspiciousReason = null;
+            if (isAiRoleplaySkippedSystemError)
+            {
+                var (fallbackSpokenTurns, expectedTurns) = await ComputeRoleplayTurnCountsAsync(
+                    context,
+                    submission,
+                    isTextRubric ? submission.TranscriptWhisper : transcriptWhisper,
+                    initialVoiceTranscript,
+                    maxFollowUpQuestions,
+                    cancellationToken,
+                    currentTurnVerifiedNoSpeech: true);
+                if (fallbackSpokenTurns == 0)
+                {
+                    await PersistAiRoleplayZeroTurnsFailureUnderTicketLockAsync(
+                        context,
+                        submission.TicketId,
+                        submission.Id,
+                        job.Id,
+                        claimedAttemptCount,
+                        enforceProcessingLease,
+                        expectedTurns,
+                        DateTime.UtcNow,
+                        cancellationToken);
+                    return;
+                }
+
+                fallbackRoleplaySuspiciousReason = BuildAiRoleplayPartialConversationSuspiciousReason(fallbackSpokenTurns, expectedTurns);
+            }
+
             var emptyFallbackNow = DateTime.UtcNow;
             var emptyFallbackDetailSpecs = orderedCriteria
                 .Select(criterion => (
@@ -1039,6 +1178,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                 cotTrace: "[NON_ANSWER_GUARD]: Bản nộp câu hỏi trống (Whisper STT rỗng và không đính kèm được tệp âm thanh gốc) -> Chấm 0.0 điểm.",
                 isSuspicious: true,
                 suspiciousReason: MergeSuspiciousReasons(
+                    fallbackRoleplaySuspiciousReason,
                     transcriptTamperReason,
                     pronunciationServiceErrorReason,
                     oversizedAudioMarkerReason,
@@ -1052,9 +1192,10 @@ public sealed class OfficialExamGradingWorker : BackgroundService
 
         string? crossBlockSourceText = null;
         string? crossBlockSourcePrompt = null;
-        if (string.Equals(slotGradingMode, SlotGradingMode.CrossBlockCheck, StringComparison.OrdinalIgnoreCase)
-            && contextSourceSlotId.HasValue
-            && examSetId.HasValue)
+        if (contextSourceSlotId.HasValue
+            && examSetId.HasValue
+            && (string.Equals(slotGradingMode, SlotGradingMode.CrossBlockCheck, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(slotQuestionArchetype, QuestionArchetype.OralReproduction, StringComparison.OrdinalIgnoreCase)))
         {
             (crossBlockSourceText, crossBlockSourcePrompt) = await ResolveCrossBlockSourceContextAsync(
                 context,
@@ -1142,6 +1283,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                 questionContentForAi, slotQuestionArchetype, submission.ExamQuestion!.AuthoringConfigJson),
             SampleAnswer = sampleAnswerForAi,
             CourseCode = submission.ExamQuestion!.Course?.Code,
+            AcademicProgramCode = submission.ExamQuestion!.Course?.AcademicProgram?.Code,
             Transcript = answerTextForGrading ?? string.Empty,
             QuestionImageUrl = submission.ExamQuestion.ImageUrl,
             QuestionImageDescription = submission.ExamQuestion.ImageDescription,
@@ -1175,8 +1317,6 @@ public sealed class OfficialExamGradingWorker : BackgroundService
             }).ToList()
         };
 
-        var audioNativeGradingService = gradingService as IAudioNativeGradingService
-            ?? scope.ServiceProvider.GetService<IAudioNativeGradingService>();
         var hasAudioNativePayload = !string.IsNullOrWhiteSpace(studentAudioBase64)
             && !string.IsNullOrWhiteSpace(studentAudioMimeType);
 
@@ -1203,8 +1343,41 @@ public sealed class OfficialExamGradingWorker : BackgroundService
         var score = details.Count > 0 && !(totalCriteriaMax > 0m && totalCriteriaMax < 10.0m)
             ? Math.Clamp(Math.Round(details.Sum(item => item.Score), 2, MidpointRounding.AwayFromZero), 0m, 10m)
             : clampedOverallScore;
+        string? roleplayOutageSuspiciousReason = null;
+        if (isAiRoleplaySkippedSystemError)
+        {
+            var currentTurnVerifiedNoSpeech = !isTextRubric
+                && string.IsNullOrWhiteSpace(answerTextForGrading)
+                && score <= 0m;
+            var (spokenTurns, expectedTurns) = await ComputeRoleplayTurnCountsAsync(
+                context,
+                submission,
+                isTextRubric ? submission.TranscriptWhisper : transcriptWhisper,
+                initialVoiceTranscript,
+                maxFollowUpQuestions,
+                cancellationToken,
+                currentTurnVerifiedNoSpeech: currentTurnVerifiedNoSpeech);
+            if (spokenTurns == 0)
+            {
+                await PersistAiRoleplayZeroTurnsFailureUnderTicketLockAsync(
+                    context,
+                    submission.TicketId,
+                    submission.Id,
+                    job.Id,
+                    claimedAttemptCount,
+                    enforceProcessingLease,
+                    expectedTurns,
+                    DateTime.UtcNow,
+                    cancellationToken);
+                return;
+            }
+
+            roleplayOutageSuspiciousReason = BuildAiRoleplayPartialConversationSuspiciousReason(spokenTurns, expectedTurns);
+        }
+
         var isSystemFallback = result.CotTrace?.StartsWith("[SYSTEM_FALLBACK]", StringComparison.OrdinalIgnoreCase) == true;
         var suspicious = result.IsSuspicious
+            || isAiRoleplaySkippedSystemError
             || isSystemFallback
             || transcriptTamperSuspected
             || !string.IsNullOrWhiteSpace(pronunciationServiceErrorReason)
@@ -1215,6 +1388,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
         if (suspicious)
         {
             suspiciousReason = MergeSuspiciousReasons(
+                roleplayOutageSuspiciousReason,
                 transcriptTamperReason,
                 pronunciationServiceErrorReason,
                 oversizedAudioMarkerReason,
@@ -1411,13 +1585,20 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                     return false;
                 }
 
+                var isAlreadyAudited = string.Equals(
+                    trackedSubmission.GradingStatus,
+                    "audited",
+                    StringComparison.OrdinalIgnoreCase);
+
                 var alreadyEvaluated = await context.AiEvaluations
                     .AsNoTracking()
                     .AnyAsync(item => item.ExamSubmissionId == submissionId, ct);
 
                 if (alreadyEvaluated || trackedSubmission.AiScore.HasValue || IsSubmissionTerminal(trackedSubmission.GradingStatus))
                 {
-                    if ((alreadyEvaluated || trackedSubmission.AiScore.HasValue) && !IsSubmissionTerminal(trackedSubmission.GradingStatus))
+                    if (!isAlreadyAudited
+                        && (alreadyEvaluated || trackedSubmission.AiScore.HasValue)
+                        && !IsSubmissionTerminal(trackedSubmission.GradingStatus))
                     {
                         trackedSubmission.GradingStatus = "ai_graded";
                     }
@@ -1428,6 +1609,12 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                     }
 
                     await PromoteTicketIfAllSubmissionsTerminalAsync(context, ticketId, submissionId, ct);
+                    await SyncLecturerAuditAfterSubmissionGradingAsync(
+                        context,
+                        ticketId,
+                        trackedSubmission,
+                        isAlreadyAudited,
+                        ct);
                     await context.SaveChangesAsync(ct);
                     return false;
                 }
@@ -1574,6 +1761,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
             .AnyAsync(item =>
                 item.TicketId == ticketId
                 && item.Id != completedSubmissionId
+                && (!item.IsFollowUp || item.RoleplayResponseMode == null)
                 && item.GradingStatus != "draft"
                 && item.GradingStatus != "ai_graded"
                 && item.GradingStatus != "audited",
@@ -1616,7 +1804,8 @@ public sealed class OfficialExamGradingWorker : BackgroundService
         PronunciationAssessmentSnapshot? pronunciationSnapshot = null,
         CancellationToken cancellationToken = default,
         bool requiresPronunciationReview = false,
-        bool skippedAnswer = false)
+        bool skippedAnswer = false,
+        IReadOnlyList<ExamQuestionSubmission>? roleplayTurns = null)
     {
         await context.ExecuteTicketDecisionAsync(
             ticketId,
@@ -1660,12 +1849,28 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                     return true;
                 }
 
+                var isAlreadyAudited = string.Equals(
+                    trackedSubmission.GradingStatus,
+                    "audited",
+                    StringComparison.OrdinalIgnoreCase);
+
                 var alreadyEvaluated = await context.AiEvaluations
                     .AsNoTracking()
                     .AnyAsync(item => item.ExamSubmissionId == submissionId, ct);
 
-                if (!alreadyEvaluated && !trackedSubmission.AiScore.HasValue && !IsSubmissionTerminal(trackedSubmission.GradingStatus))
+                if (!isAlreadyAudited
+                    && !alreadyEvaluated
+                    && !trackedSubmission.AiScore.HasValue
+                    && !IsSubmissionTerminal(trackedSubmission.GradingStatus))
                 {
+                    if (roleplayTurns is not null &&
+                        !await ApplyRoleplayEvidenceAsync(context, trackedSubmission, roleplayTurns, ct))
+                    {
+                        DeferConversation(trackedJob!, nowUtc);
+                        await context.SaveChangesAsync(ct);
+                        return true;
+                    }
+
                     if (audioVerifiedAt.HasValue)
                     {
                         trackedSubmission.AudioVerifiedAt ??= audioVerifiedAt;
@@ -1725,12 +1930,14 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                         trackedSubmission.SuspiciousReason,
                         suspiciousReason);
                 }
-                else if ((alreadyEvaluated || trackedSubmission.AiScore.HasValue) && !IsSubmissionTerminal(trackedSubmission.GradingStatus))
+                else if (!isAlreadyAudited
+                    && (alreadyEvaluated || trackedSubmission.AiScore.HasValue)
+                    && !IsSubmissionTerminal(trackedSubmission.GradingStatus))
                 {
                     trackedSubmission.GradingStatus = "ai_graded";
                 }
 
-                if (pronunciationSnapshot is not null)
+                if (!isAlreadyAudited && pronunciationSnapshot is not null)
                 {
                     await UpsertPronunciationAssessmentAsync(context, submissionId, pronunciationSnapshot, ct);
                 }
@@ -1741,6 +1948,12 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                 }
 
                 await PromoteTicketIfAllSubmissionsTerminalAsync(context, ticketId, submissionId, ct);
+                await SyncLecturerAuditAfterSubmissionGradingAsync(
+                    context,
+                    ticketId,
+                    trackedSubmission,
+                    isAlreadyAudited,
+                    ct);
                 await context.SaveChangesAsync(ct);
                 return true;
             },
@@ -1783,7 +1996,12 @@ public sealed class OfficialExamGradingWorker : BackgroundService
 
                 var trackedSubmission = await context.ExamQuestionSubmissions
                     .FirstOrDefaultAsync(item => item.Id == submissionId, ct);
-                if (trackedSubmission is not null && !IsSubmissionTerminal(trackedSubmission.GradingStatus))
+                var isAlreadyAudited = trackedSubmission is not null
+                    && string.Equals(trackedSubmission.GradingStatus, "audited", StringComparison.OrdinalIgnoreCase);
+
+                if (trackedSubmission is not null
+                    && !isAlreadyAudited
+                    && !IsSubmissionTerminal(trackedSubmission.GradingStatus))
                 {
                     var alreadyEvaluated = await context.AiEvaluations
                         .AsNoTracking()
@@ -1800,11 +2018,96 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                 }
 
                 await PromoteTicketIfAllSubmissionsTerminalAsync(context, ticketId, submissionId, ct);
+                if (trackedSubmission is not null)
+                {
+                    await SyncLecturerAuditAfterSubmissionGradingAsync(
+                        context,
+                        ticketId,
+                        trackedSubmission,
+                        isAlreadyAudited,
+                        ct);
+                }
                 await context.SaveChangesAsync(ct);
                 return true;
             },
             cancellationToken);
     }
+
+    private static async Task SyncLecturerAuditAfterSubmissionGradingAsync(
+        OralExamDbContext context,
+        Guid ticketId,
+        ExamQuestionSubmission trackedSubmission,
+        bool wasSubmissionManuallyAuditedBeforePersist,
+        CancellationToken cancellationToken)
+    {
+        var ticket = await context.StudentExamTickets
+            .AsSplitQuery()
+            .Include(t => t.LecturerAudit)
+            .Include(t => t.Submissions)
+                .ThenInclude(s => s.QuestionItem)
+            .Include(t => t.Submissions)
+                .ThenInclude(s => s.AiEvaluations)
+            .Include(t => t.SessionSet)
+                .ThenInclude(ss => ss!.ExamSet)
+                    .ThenInclude(es => es.ExamSetQuestions)
+                        .ThenInclude(esq => esq.StructureSlot)
+            .Include(t => t.SessionSet)
+                .ThenInclude(ss => ss!.ExamSet)
+                    .ThenInclude(es => es.ExamSetQuestions)
+                        .ThenInclude(esq => esq.ExamQuestion)
+                            .ThenInclude(q => q.Items)
+            .FirstOrDefaultAsync(t => t.Id == ticketId, cancellationToken);
+
+        if (ticket is null
+            || ticket.LecturerAudit is not { } audit
+            || ticket.IsLocked
+            || audit.IsLocked
+            || ticket.GradesPublishedAt.HasValue
+            || string.Equals(ticket.Status, ExamTicketStatus.Published, StringComparison.OrdinalIgnoreCase)
+            || IsAbsentOrSuspendedAudit(audit))
+        {
+            return;
+        }
+
+        var activeSubmissions = ticket.Submissions
+            .Where(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        var examSetQuestions = ticket.SessionSet?.ExamSet?.ExamSetQuestions?.ToList();
+
+        var weightedAi = OfficialExamScoreAggregator.ComputeWeightedTicketAiScore(
+            activeSubmissions,
+            examSetQuestions,
+            treatEmptyAsZero: true) ?? 0.00m;
+
+        var weightedFinal = OfficialExamScoreAggregator.ComputeWeightedTicketFinalScore(
+            activeSubmissions,
+            examSetQuestions,
+            treatEmptyAsZero: true) ?? 0.00m;
+
+        var previousOriginalAiScore = audit.OriginalAiScore;
+        audit.OriginalAiScore = weightedAi;
+
+        var isSubmissionManuallyOverridden = wasSubmissionManuallyAuditedBeforePersist
+            || string.Equals(trackedSubmission.GradingStatus, "audited", StringComparison.OrdinalIgnoreCase)
+            || trackedSubmission.FinalScore.HasValue;
+
+        if (!isSubmissionManuallyOverridden)
+        {
+            var hasPerQuestionOverrides = activeSubmissions.Any(s =>
+                s.FinalScore.HasValue
+                || string.Equals(s.GradingStatus, "audited", StringComparison.OrdinalIgnoreCase));
+
+            if (audit.AuditedScore == previousOriginalAiScore || hasPerQuestionOverrides)
+            {
+                audit.AuditedScore = weightedFinal;
+            }
+        }
+    }
+
+    private static bool IsAbsentOrSuspendedAudit(LecturerAudit audit) =>
+        audit.OverrideReason?.StartsWith("[ABSENT]", StringComparison.OrdinalIgnoreCase) == true
+        || audit.OverrideReason?.StartsWith("[SUSPENDED", StringComparison.OrdinalIgnoreCase) == true;
 
     private static async Task CompleteDraftOrphanJobUnderTicketLockAsync(
         OralExamDbContext context,
@@ -1919,7 +2222,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
         return [.. result];
     }
 
-    private static async Task<(string InputMode, string GradingMode, string? QuestionArchetype, Guid? ContextSourceSlotId, Guid? ExamSetId, string? EffectiveScoringRuleNotes, Rubric? EffectiveBlueprintRubric, ItemGroupRule? ClozeGroupRule)> ResolveExamSlotConfigAsync(
+    private static async Task<(string InputMode, string GradingMode, string? QuestionArchetype, Guid? ContextSourceSlotId, Guid? ExamSetId, string? EffectiveScoringRuleNotes, Rubric? EffectiveBlueprintRubric, ItemGroupRule? ClozeGroupRule, int MaxFollowUpQuestions)> ResolveExamSlotConfigAsync(
         OralExamDbContext context,
         StudentExamTicket? ticket,
         Guid examQuestionId,
@@ -1927,7 +2230,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
     {
         if (ticket is null || !ticket.SessionSetId.HasValue)
         {
-            return (ExamInputMode.VoiceWithTranscriptEdit, SlotGradingMode.TranscriptRubric, null, null, null, null, null, null);
+            return (ExamInputMode.VoiceWithTranscriptEdit, SlotGradingMode.TranscriptRubric, null, null, null, null, null, null, 0);
         }
 
         var examSetId = await context.OfficialExamSessionSets
@@ -1938,7 +2241,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
 
         if (!examSetId.HasValue)
         {
-            return (ExamInputMode.VoiceWithTranscriptEdit, SlotGradingMode.TranscriptRubric, null, null, null, null, null, null);
+            return (ExamInputMode.VoiceWithTranscriptEdit, SlotGradingMode.TranscriptRubric, null, null, null, null, null, null, 0);
         }
 
         var examSetQuestion = await context.ExamSetQuestions
@@ -1961,7 +2264,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
 
         if (examSetQuestion is null)
         {
-            return (ExamInputMode.VoiceWithTranscriptEdit, SlotGradingMode.TranscriptRubric, null, null, examSetId, null, null, null);
+            return (ExamInputMode.VoiceWithTranscriptEdit, SlotGradingMode.TranscriptRubric, null, null, examSetId, null, null, null, 0);
         }
 
         var resolved = OfficialExamHandedOverSetResolver.ResolveSlotConfig(examSetQuestion);
@@ -1982,7 +2285,371 @@ public sealed class OfficialExamGradingWorker : BackgroundService
             examSetId,
             effectiveScoringRule,
             effectiveBlueprintRubric,
-            clozeRule);
+            clozeRule,
+            resolved.MaxFollowUpQuestions);
+    }
+
+    private static string BuildAiRoleplayPartialConversationSuspiciousReason(int spokenTurns, int expectedTurns) =>
+        $"[LỖI AI HỆ THỐNG: Mới thực hiện {spokenTurns}/{expectedTurns} lượt hội thoại — Cần Giám khảo chấm xác nhận]";
+
+    private static string BuildAiRoleplayZeroTurnsSuspiciousReason(int expectedTurns) =>
+        $"[LỖI AI HỆ THỐNG: 0/{expectedTurns} lượt hội thoại — Đề xuất Khảo thí xem xét khôi phục/thi bù]";
+
+    private static async Task<(int SpokenTurns, int ExpectedTurns)> ComputeRoleplayTurnCountsAsync(
+        OralExamDbContext context,
+        ExamQuestionSubmission currentSubmission,
+        string? currentTranscriptWhisper,
+        string? currentInitialVoiceTranscript,
+        int maxFollowUpQuestions,
+        CancellationToken cancellationToken,
+        bool currentTurnVerifiedNoSpeech = false)
+    {
+        var expectedTurns = 1 + Math.Max(0, maxFollowUpQuestions);
+
+        var siblingTurns = await context.ExamQuestionSubmissions
+            .AsNoTracking()
+            .Where(s => s.TicketId == currentSubmission.TicketId
+                && s.ExamQuestionId == currentSubmission.ExamQuestionId
+                && s.QuestionItemId == currentSubmission.QuestionItemId
+                && s.Id != currentSubmission.Id
+                && s.GradingStatus != "draft")
+            .Select(s => new
+            {
+                s.TranscriptWhisper,
+                s.InitialVoiceTranscript,
+                s.AudioObjectKey,
+                s.AudioR2Url,
+                s.GradingStatus
+            })
+            .ToListAsync(cancellationToken);
+
+        static bool HasSpokenEvidence(
+            string? transcriptWhisper,
+            string? initialVoiceTranscript,
+            string? audioObjectKey,
+            string? audioR2Url,
+            bool verifiedNoSpeech) =>
+            !string.IsNullOrWhiteSpace(transcriptWhisper)
+            || !string.IsNullOrWhiteSpace(initialVoiceTranscript)
+            || (!verifiedNoSpeech
+                && (!string.IsNullOrWhiteSpace(audioObjectKey)
+                    || !string.IsNullOrWhiteSpace(audioR2Url)));
+
+        var spokenTurns = HasSpokenEvidence(
+            currentTranscriptWhisper ?? currentSubmission.TranscriptWhisper,
+            currentInitialVoiceTranscript ?? currentSubmission.InitialVoiceTranscript,
+            currentSubmission.AudioObjectKey,
+            currentSubmission.AudioR2Url,
+            currentTurnVerifiedNoSpeech)
+            ? 1
+            : 0;
+
+        foreach (var turn in siblingTurns)
+        {
+            var siblingVerifiedNoSpeech =
+                string.Equals(turn.GradingStatus, "ai_graded", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(turn.GradingStatus, "failed", StringComparison.OrdinalIgnoreCase);
+            if (HasSpokenEvidence(
+                turn.TranscriptWhisper,
+                turn.InitialVoiceTranscript,
+                turn.AudioObjectKey,
+                turn.AudioR2Url,
+                siblingVerifiedNoSpeech))
+            {
+                spokenTurns++;
+            }
+        }
+
+        return (spokenTurns, expectedTurns);
+    }
+
+    private static async Task PersistAiRoleplayZeroTurnsFailureUnderTicketLockAsync(
+        OralExamDbContext context,
+        Guid ticketId,
+        Guid submissionId,
+        Guid jobId,
+        int claimedAttemptCount,
+        bool enforceProcessingLease,
+        int expectedTurns,
+        DateTime nowUtc,
+        CancellationToken cancellationToken)
+    {
+        await context.ExecuteTicketDecisionAsync(
+            ticketId,
+            async ct =>
+            {
+                context.ChangeTracker.Clear();
+
+                var trackedJob = await context.GradingJobs
+                    .FirstOrDefaultAsync(item => item.Id == jobId, ct);
+                if (HasLostJobLease(trackedJob, claimedAttemptCount, enforceProcessingLease))
+                {
+                    return true;
+                }
+
+                if (await IsTicketSealedForGradingAsync(context, ticketId, ct))
+                {
+                    if (trackedJob is not null)
+                    {
+                        CompleteJob(trackedJob, nowUtc);
+                        await context.SaveChangesAsync(ct);
+                    }
+
+                    return true;
+                }
+
+                var trackedSubmission = await context.ExamQuestionSubmissions
+                    .FirstOrDefaultAsync(item => item.Id == submissionId, ct);
+                if (trackedSubmission is null)
+                {
+                    if (trackedJob is not null)
+                    {
+                        CompleteJob(trackedJob, nowUtc);
+                        await context.SaveChangesAsync(ct);
+                    }
+
+                    return true;
+                }
+
+                if (string.Equals(trackedSubmission.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                var isAlreadyAudited = string.Equals(
+                    trackedSubmission.GradingStatus,
+                    "audited",
+                    StringComparison.OrdinalIgnoreCase);
+
+                var alreadyEvaluated = await context.AiEvaluations
+                    .AsNoTracking()
+                    .AnyAsync(item => item.ExamSubmissionId == submissionId, ct);
+
+                if (!isAlreadyAudited
+                    && !alreadyEvaluated
+                    && !trackedSubmission.AiScore.HasValue
+                    && !IsSubmissionTerminal(trackedSubmission.GradingStatus))
+                {
+                    trackedSubmission.GradingStatus = "failed";
+                    trackedSubmission.AiScore = null;
+                    trackedSubmission.IsSuspicious = true;
+                    trackedSubmission.SuspiciousReason = MergeSuspiciousReasons(
+                        trackedSubmission.SuspiciousReason,
+                        BuildAiRoleplayZeroTurnsSuspiciousReason(expectedTurns));
+                }
+
+                if (trackedJob is not null)
+                {
+                    trackedJob.Status = "completed";
+                    trackedJob.LockedUntil = null;
+                    trackedJob.NextAttemptAt = null;
+                    trackedJob.LastError = AiRoleplayZeroTurnsLastError;
+                    trackedJob.UpdatedAt = nowUtc;
+                    trackedJob.CompletedAt = nowUtc;
+                }
+
+                await context.SaveChangesAsync(ct);
+                return true;
+            },
+            cancellationToken);
+    }
+
+    private static async Task<bool> ShouldDeferForCrossBlockSourceSttAsync(
+        OralExamDbContext context,
+        Guid ticketId,
+        Guid examSetId,
+        Guid contextSourceSlotId,
+        DateTime targetJobCreatedAt,
+        Guid? waitForSectionStateId,
+        CancellationToken cancellationToken)
+    {
+        static DateTime NormalizeUtc(DateTime value) => value.Kind switch
+        {
+            DateTimeKind.Utc => value,
+            DateTimeKind.Local => value.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
+        };
+
+        var waitAnchorUtc = NormalizeUtc(targetJobCreatedAt);
+        if (waitForSectionStateId.HasValue)
+        {
+            var waitSection = await context.TicketSectionStates
+                .AsNoTracking()
+                .Where(s => s.Id == waitForSectionStateId.Value)
+                .Select(s => new { s.Status, s.CompletedAt, s.DeadlineUtc })
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (waitSection is not null)
+            {
+                DateTime? sectionReleaseUtc = waitSection.CompletedAt
+                    ?? (string.Equals(waitSection.Status, TicketSectionStatus.TimedOut, StringComparison.OrdinalIgnoreCase)
+                        ? waitSection.DeadlineUtc
+                        : null);
+                if (sectionReleaseUtc.HasValue)
+                {
+                    var normalizedRelease = NormalizeUtc(sectionReleaseUtc.Value);
+                    if (normalizedRelease > waitAnchorUtc)
+                    {
+                        waitAnchorUtc = normalizedRelease;
+                    }
+                }
+                else if (string.Equals(waitSection.Status, TicketSectionStatus.InProgress, StringComparison.OrdinalIgnoreCase))
+                {
+                    waitAnchorUtc = DateTime.UtcNow;
+                }
+            }
+        }
+
+        if (DateTime.UtcNow - waitAnchorUtc >= CrossBlockSourceSttWaitTimeout)
+        {
+            return false;
+        }
+
+        var sourceSetQuestion = await context.ExamSetQuestions
+            .AsNoTracking()
+            .Include(esq => esq.StructureSlot)
+                .ThenInclude(sl => sl!.QuestionType)
+            .Include(esq => esq.ExamQuestion)
+                .ThenInclude(q => q.QuestionType)
+            .FirstOrDefaultAsync(
+                esq => esq.ExamSetId == examSetId
+                    && esq.StructureSlotId == contextSourceSlotId
+                    && !esq.ExamQuestion.IsDeleted,
+                cancellationToken);
+
+        if (sourceSetQuestion is null)
+        {
+            return false;
+        }
+
+        var isSourceTextWriting =
+            string.Equals(sourceSetQuestion.StructureSlot?.GradingMode, SlotGradingMode.TextRubric, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(sourceSetQuestion.StructureSlot?.QuestionType?.ArchetypeCode, QuestionArchetype.TextWriting, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(sourceSetQuestion.ExamQuestion?.QuestionType?.ArchetypeCode, QuestionArchetype.TextWriting, StringComparison.OrdinalIgnoreCase);
+
+        if (isSourceTextWriting)
+        {
+            return false;
+        }
+
+        var sourceSubmission = await context.ExamQuestionSubmissions
+            .AsNoTracking()
+            .Where(item => item.TicketId == ticketId
+                && item.ExamQuestionId == sourceSetQuestion.ExamQuestionId
+                && !item.IsFollowUp
+                && item.GradingStatus != "draft")
+            .OrderByDescending(item => item.SubmittedAt)
+            .ThenByDescending(item => item.DraftVersion)
+            .Select(item => new
+            {
+                item.GradingStatus,
+                item.TranscriptWhisper,
+                item.WrittenAnswerText,
+                item.AudioObjectKey,
+                item.AudioR2Url,
+                item.AudioVerifiedAt,
+                item.RecordingCount,
+                JobStatus = item.GradingJob != null ? item.GradingJob.Status : null
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (sourceSubmission is null || !string.IsNullOrWhiteSpace(sourceSubmission.TranscriptWhisper))
+        {
+            return false;
+        }
+
+        var isOralAudioAnswer = !(sourceSubmission.WrittenAnswerText is not null
+                && string.IsNullOrWhiteSpace(sourceSubmission.AudioObjectKey)
+                && string.IsNullOrWhiteSpace(sourceSubmission.AudioR2Url))
+            && (!string.IsNullOrWhiteSpace(sourceSubmission.AudioObjectKey)
+                || !string.IsNullOrWhiteSpace(sourceSubmission.AudioR2Url)
+                || sourceSubmission.AudioVerifiedAt.HasValue
+                || sourceSubmission.RecordingCount > 0);
+
+        if (!isOralAudioAnswer)
+        {
+            return false;
+        }
+
+        var isNonTerminalPreStt =
+            string.Equals(sourceSubmission.GradingStatus, "pending", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(sourceSubmission.GradingStatus, "transcribing", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(sourceSubmission.GradingStatus, "processing", StringComparison.OrdinalIgnoreCase);
+
+        if (!isNonTerminalPreStt)
+        {
+            return false;
+        }
+
+        if (string.Equals(sourceSubmission.JobStatus, "completed", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(sourceSubmission.JobStatus, "failed", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static async Task DeferTargetJobForCrossBlockSourceSttUnderTicketLockAsync(
+        OralExamDbContext context,
+        Guid ticketId,
+        Guid jobId,
+        int claimedAttemptCount,
+        bool enforceProcessingLease,
+        DateTime nowUtc,
+        CancellationToken cancellationToken)
+    {
+        await context.ExecuteTicketDecisionAsync(
+            ticketId,
+            async ct =>
+            {
+                context.ChangeTracker.Clear();
+
+                var trackedJob = await context.GradingJobs
+                    .FirstOrDefaultAsync(item => item.Id == jobId, ct);
+                if (HasLostJobLease(trackedJob, claimedAttemptCount, enforceProcessingLease))
+                {
+                    return true;
+                }
+
+                if (await IsTicketSealedForGradingAsync(context, ticketId, ct))
+                {
+                    if (trackedJob is not null)
+                    {
+                        CompleteJob(trackedJob, nowUtc);
+                        await context.SaveChangesAsync(ct);
+                    }
+
+                    return true;
+                }
+
+                if (trackedJob is null)
+                {
+                    return true;
+                }
+
+                if (string.Equals(trackedJob.Status, "processing", StringComparison.OrdinalIgnoreCase)
+                    && trackedJob.AttemptCount == claimedAttemptCount)
+                {
+                    trackedJob.Status = "pending";
+                    trackedJob.LockedUntil = null;
+                    trackedJob.NextAttemptAt = nowUtc.Add(CrossBlockDeferDelay);
+                    trackedJob.AttemptCount = Math.Max(0, trackedJob.AttemptCount - 1);
+                    trackedJob.UpdatedAt = nowUtc;
+                    await context.SaveChangesAsync(ct);
+                }
+                else if (!enforceProcessingLease
+                    && string.Equals(trackedJob.Status, "pending", StringComparison.OrdinalIgnoreCase))
+                {
+                    trackedJob.LockedUntil = null;
+                    trackedJob.NextAttemptAt = nowUtc.Add(CrossBlockDeferDelay);
+                    trackedJob.UpdatedAt = nowUtc;
+                    await context.SaveChangesAsync(ct);
+                }
+
+                return true;
+            },
+            cancellationToken);
     }
 
     private static string? CombineScoringRuleNotes(string? sectionNotes, string? slotNotes)
@@ -2583,8 +3250,8 @@ public sealed class OfficialExamGradingWorker : BackgroundService
             maxBudget,
             retryDelays);
 
-    private static async Task<AiGradingResult> ExecuteGradingWithTransientRetryAsync(
-        Func<CancellationToken, Task<AiGradingResult>> gradeOperation,
+    private static async Task<T> ExecuteGradingWithTransientRetryAsync<T>(
+        Func<CancellationToken, Task<T>> gradeOperation,
         CancellationToken cancellationToken,
         TimeSpan? maxBudget = null,
         TimeSpan[]? retryDelays = null)
@@ -2677,6 +3344,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
 
     internal static bool IsPermanentNonRetryableFailure(Exception exception)
     {
+        if (exception is RoleplayAudioTooLargeException) return true;
         for (Exception? current = exception; current is not null; current = current.InnerException)
         {
             if (current.Message.Contains("AUDIO_INTEGRITY_MISMATCH", StringComparison.OrdinalIgnoreCase))
@@ -2743,6 +3411,11 @@ public sealed class OfficialExamGradingWorker : BackgroundService
         var permanentResolutionNotes = isAudioIntegrityMismatch
             ? "Lỗi vĩnh viễn sai lệch toàn vẹn âm thanh SHA-256 (AUDIO_INTEGRITY_MISMATCH); ngừng tự động thử lại, yêu cầu Khảo thí/Giám khảo hậu kiểm."
             : "Lỗi vĩnh viễn dữ liệu yêu cầu không hợp lệ (HTTP 400 BadRequest); ngừng tự động thử lại, yêu cầu Khảo thí kiểm tra.";
+        if (exception is RoleplayAudioTooLargeException)
+        {
+            permanentSuspiciousReason = "Một bản ghi hội thoại vượt giới hạn gửi chấm tự động. Cần hậu kiểm bản gốc.";
+            permanentResolutionNotes = "Giữ nguyên bản ghi hội thoại và chuyển hậu kiểm. Gửi lại cùng tệp sẽ tiếp tục vượt giới hạn.";
+        }
         var submission = await context.ExamQuestionSubmissions
             .AsSingleQuery()
             .FirstOrDefaultAsync(item => item.Id == task.SubmissionId, cancellationToken);
@@ -2753,9 +3426,13 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                 .AsNoTracking()
                 .AnyAsync(item => item.ExamSubmissionId == submission.Id, cancellationToken);
 
+            var isAlreadyAudited = string.Equals(submission.GradingStatus, "audited", StringComparison.OrdinalIgnoreCase);
+
             if (alreadyEvaluated || submission.AiScore.HasValue || IsSubmissionTerminal(submission.GradingStatus))
             {
-                if ((alreadyEvaluated || submission.AiScore.HasValue) && !IsSubmissionTerminal(submission.GradingStatus))
+                if (!isAlreadyAudited
+                    && (alreadyEvaluated || submission.AiScore.HasValue)
+                    && !IsSubmissionTerminal(submission.GradingStatus))
                 {
                     submission.GradingStatus = "ai_graded";
                 }
@@ -2764,6 +3441,12 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                 if (ticketId.HasValue)
                 {
                     await PromoteTicketIfAllSubmissionsTerminalAsync(context, ticketId.Value, submission.Id, cancellationToken);
+                    await SyncLecturerAuditAfterSubmissionGradingAsync(
+                        context,
+                        ticketId.Value,
+                        submission,
+                        isAlreadyAudited,
+                        cancellationToken);
                 }
 
                 await context.SaveChangesAsync(cancellationToken);
@@ -2786,6 +3469,13 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                 && !submission.IsSuspicious;
 
             submission.GradingStatus = "failed";
+
+            if (submission.RoleplayResponseMode is not null)
+            {
+                submission.IsSuspicious = true;
+                submission.SuspiciousReason = MergeSuspiciousReasons(submission.SuspiciousReason,
+                    "Chưa thể chấm đủ bằng chứng hội thoại. Giảng viên cần đối chiếu bản ghi gốc.");
+            }
 
             job.Status = "failed";
             job.LockedUntil = null;

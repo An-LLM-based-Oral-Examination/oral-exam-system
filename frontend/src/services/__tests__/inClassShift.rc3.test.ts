@@ -479,6 +479,21 @@ describe('MF-05 RC-3 pool selection & service contract', () => {
     expect(absent?.status).toBe('ABSENT')
   })
 
+  it('keeps suspension and zero score after finalization and sends the reason separately', async () => {
+    vi.mocked(apiClient.get)
+      .mockResolvedValueOnce({ data: [] } as never)
+      .mockResolvedValueOnce({ data: { status: 'FINALIZED', participants: [
+        { studentId: 's1', status: 'SUSPENDED', suspensionReason: 'Vi phạm' },
+      ] } } as never)
+    const rows = await inClassShiftService.listSubmissions('shift-1')
+    expect(rows[0]).toMatchObject({ status: 'SUSPENDED', suspensionReason: 'Vi phạm', finalScore: 0 })
+    vi.mocked(apiClient.post).mockResolvedValueOnce({ data: {} } as never)
+    await inClassShiftService.suspendParticipant('shift-1', 's1', 'Vi phạm')
+    expect(apiClient.post).toHaveBeenCalledWith(
+      '/lecturer/in-class-shifts/shift-1/participants/s1/suspend', { reason: 'Vi phạm' },
+    )
+  })
+
   it('Wave 1B: exposes markParticipantAbsent, exportShiftGrades (60s timeout + Content-Disposition), updateShift, and deleteShift', async () => {
     vi.mocked(apiClient.post).mockResolvedValueOnce({ data: {} } as never)
     await inClassShiftService.markParticipantAbsent('shift-1', 'stu-2')

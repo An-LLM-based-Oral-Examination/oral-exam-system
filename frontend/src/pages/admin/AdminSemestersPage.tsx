@@ -1,3 +1,4 @@
+import { toast } from '@/components/common/toastStore'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { CalendarDays, Layers, Pencil, Plus, ShieldAlert } from 'lucide-react'
@@ -15,6 +16,7 @@ import { useUrlQueryState } from '@/hooks/useUrlQueryState'
 import {
   extractProblemDetails,
   mapProblemFieldErrors,
+  omitRedundantFieldProblem,
   type NormalizedProblem,
 } from '@/lib/problemDetails'
 import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
@@ -85,7 +87,6 @@ export function AdminSemestersPage() {
   const [semesters, setSemesters] = useState<SemesterItem[]>([])
   const [loading, setLoading] = useState(true)
   const [listProblem, setListProblem] = useState<NormalizedProblem | null>(null)
-  const [statusMessage, setStatusMessage] = useState('')
   const requestIdRef = useRef(0)
 
   const [showModal, setShowModal] = useState(false)
@@ -202,25 +203,24 @@ export function AdminSemestersPage() {
       if (editingSemester) {
         await adminService.updateSemester(editingSemester.id, payload)
         const msg = `Đã cập nhật học kỳ [${normalizedCode}] thành công.`
-        setStatusMessage(msg)
+        toast.success(msg)
       } else {
         await adminService.createSemester(payload)
         const msg = `Đã tạo học kỳ [${normalizedCode}] thành công.`
-        setStatusMessage(msg)
+        toast.success(msg)
       }
       setShowModal(false)
       void loadSemesters()
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Lưu học kỳ thất bại.')
-      setFieldErrors(
-        mapProblemFieldErrors(err, SEMESTER_FIELDS, {
-          code: 'code',
-          name: 'name',
-          startDate: 'startDate',
-          endDate: 'endDate',
-        }),
-      )
-      setDialogProblem(parsed)
+      const mapped = mapProblemFieldErrors(err, SEMESTER_FIELDS, {
+        code: 'code',
+        name: 'name',
+        startDate: 'startDate',
+        endDate: 'endDate',
+      })
+      setFieldErrors(mapped)
+      setDialogProblem(omitRedundantFieldProblem(parsed, mapped))
     } finally {
       savePendingRef.current = false
       setIsSaving(false)
@@ -253,11 +253,9 @@ export function AdminSemestersPage() {
 
       <AdminStateBanner
         problem={listProblem}
-        statusMessage={statusMessage}
         onRetry={listProblem ? () => void loadSemesters() : undefined}
         onDismiss={() => {
           setListProblem(null)
-          setStatusMessage('')
         }}
       />
 

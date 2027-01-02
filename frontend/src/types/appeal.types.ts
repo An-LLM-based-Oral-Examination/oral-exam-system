@@ -23,6 +23,9 @@ export interface Appeal {
   courseName?: string | null
   semesterId?: string | null
   semesterCode?: string | null
+  academicProgramId?: string | null
+  academicProgramCode?: string | null
+  academicProgramName?: string | null
   submissionId: string | null
   reason: string
   status: AppealStatus
@@ -40,6 +43,8 @@ export interface Appeal {
   createdAt: string
   updatedAt: string
   resolvedAt: string | null
+  pendingHours?: number | null
+  isOverdueSla?: boolean
 }
 
 export interface CreateAppealRequest {
@@ -77,10 +82,10 @@ export interface AssignAppealLecturerRequest {
   lecturerId: string
 }
 
-export interface RegradeAppealRequest {
-  newScore: number
-  reviewNotes: string
-}
+export type RegradeAppealRequest = { reviewNotes: string } & (
+  | { newScore: number; answerScores?: never }
+  | { newScore?: never; answerScores: { examQuestionId: string; questionItemId: string | null; score: number }[] }
+)
 
 export interface LecturerAllocationSummary {
   lecturerId: string

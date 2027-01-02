@@ -22,7 +22,9 @@ public sealed class CreateDraftQuestionCommandValidator : AbstractValidator<Crea
         RuleFor(v => v.CloId)
             .Must(id => !id.HasValue || id.Value != Guid.Empty)
             .WithMessage("CloId không được là Guid.Empty.")
-            .Must((cmd, id) => id.HasValue || IsEnglishCourse(cmd.CourseId))
+            .Must((cmd, id) => id.HasValue
+                || IsEnglishCourse(cmd.CourseId)
+                || (!IsExamUsageScope(cmd.UsageScope) && cmd.QuestionTypeId.HasValue && cmd.QuestionTypeId.Value != Guid.Empty))
             .WithMessage("Câu hỏi bắt buộc phải gắn với một CLO của môn học.");
         RuleFor(v => v.StructureId)
             .Must(id => !id.HasValue || id.Value != Guid.Empty)
@@ -31,11 +33,10 @@ public sealed class CreateDraftQuestionCommandValidator : AbstractValidator<Crea
         RuleFor(v => v.Content).NotEmpty().WithMessage("Nội dung câu hỏi không được để trống.");
 
         RuleFor(v => v.SampleAnswer)
-            .Must((cmd, ans) => string.IsNullOrEmpty(ans)
-                || ans.Trim().Length >= 50
+            .Must((cmd, ans) => !string.IsNullOrWhiteSpace(ans)
                 || (cmd.Items is { Count: > 0 } && IsClozeQuestionType(cmd.CourseId, cmd.QuestionTypeId)))
             .WithErrorCode(ValidationErrorCodes.UnprocessableEntity)
-            .WithMessage("Câu trả lời mẫu (Model Answer) khi cung cấp bắt buộc phải từ 50 ký tự trở lên.");
+            .WithMessage("Câu trả lời mẫu (Model Answer) không được để trống.");
 
         RuleFor(v => v.Difficulty)
             .Must((cmd, d) => string.IsNullOrWhiteSpace(d)

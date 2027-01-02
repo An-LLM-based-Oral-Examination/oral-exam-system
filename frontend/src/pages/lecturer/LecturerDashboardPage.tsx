@@ -1,6 +1,6 @@
-import { ErrorState } from '@/components/common/ErrorState'
+import { usePageLoadFailure } from '@/components/common/usePageRefresh'
 import { courseCodeTone } from '@/lib/courseCodeTone'
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { ListPagination } from '@/components/common/ListPagination'
 import {
@@ -23,7 +23,6 @@ import { cn } from '@/lib/utils'
 import { EmptyState } from '@/components/common/EmptyState'
 import { BannerFact, PageBanner } from '@/design/ui'
 import { ds } from '@/design/system'
-import { userMessage } from '@/lib/userMessage'
 
 const LecturerOverviewThreeScene = lazy(() =>
   import('./LecturerOverviewThreeScene').then((module) => ({
@@ -33,6 +32,7 @@ const LecturerOverviewThreeScene = lazy(() =>
 
 interface DashboardMetric {
   label: string
+  failed?: boolean
   value: number
   helper: string
   icon: LucideIcon
@@ -88,8 +88,11 @@ export function LecturerDashboardPage() {
   const [classes, setClasses] = useState<ManagedClass[]>([])
   const [semester, setSemester] = useState<SemesterOption | null>(null)
   const [semesterCode, setSemesterCode] = useState('')
+  const loaded = useRef({ classes: false, questions: false, offerings: false })
+  const [loadFailed, setLoadFailed] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
-  const [loadError, setLoadError] = useState('')
+  const [classesFailed, setClassesFailed] = useState(false)
+  const [questionsFailed, setQuestionsFailed] = useState(false)
   const [offeringsFailed, setOfferingsFailed] = useState(false)
   const [reloadTick, setReloadTick] = useState(0)
   const [coursePage, setCoursePage] = useState(1)
@@ -114,8 +117,10 @@ export function LecturerDashboardPage() {
     let isActive = true
 
     const loadOverview = async () => {
+      let failed = false
       setIsLoading(true)
-      setLoadError('')
+      setClassesFailed(false)
+      setQuestionsFailed(false)
       setOfferingsFailed(false)
       try {
         const [offeringsSettled, semestersSettled, classesSettled] = await Promise.allSettled([
@@ -125,22 +130,9 @@ export function LecturerDashboardPage() {
         ])
         if (!isActive) return
 
-        const errors: string[] = []
-        const offeringResult =
-          offeringsSettled.status === 'fulfilled'
-            ? offeringsSettled.value
-            : (errors.push(userMessage(offeringsSettled.reason, 'Không tải được môn được phân công.')),
-              [] as LecturerCourseOffering[])
-        const semesterResult =
-          semestersSettled.status === 'fulfilled'
-            ? semestersSettled.value
-            : (errors.push(userMessage(semestersSettled.reason, 'Không tải được danh sách học kỳ.')),
-              [] as SemesterOption[])
-        const classResult =
-          classesSettled.status === 'fulfilled'
-            ? classesSettled.value
-            : (errors.push(userMessage(classesSettled.reason, 'Không tải được danh sách lớp phụ trách.')),
-              [] as ManagedClass[])
+        const offeringResult = offeringsSettled.status === 'fulfilled' ? offeringsSettled.value : []
+        const semesterResult = semestersSettled.status === 'fulfilled' ? semestersSettled.value : []
+        const classResult = classesSettled.status === 'fulfilled' ? classesSettled.value : []
 
         const current = pickCurrentSemester(semesterResult)
         const currentId = current?.id ?? offeringResult[0]?.semesterId ?? classResult[0]?.semesterId ?? ''
@@ -150,17 +142,24 @@ export function LecturerDashboardPage() {
           classResult.find((item) => item.semesterId === currentId)?.semesterCode ||
           ''
 
-        setSemester(current ?? null)
-        setSemesterCode(currentCode)
-        setOfferings(
-          currentId
-            ? offeringResult.filter((item) => item.semesterId === currentId)
-            : offeringResult,
-        )
-        setClasses(
-          currentId ? classResult.filter((item) => item.semesterId === currentId) : classResult,
-        )
-        setOfferingsFailed(offeringsSettled.status === 'rejected')
+        const semesterOk = semestersSettled.status === 'fulfilled'
+        const offeringsOk = offeringsSettled.status === 'fulfilled' && semesterOk
+        const classesOk = classesSettled.status === 'fulfilled' && semesterOk
+        failed = !offeringsOk || !classesOk
+        if (semesterOk) {
+          setSemester(current ?? null)
+          setSemesterCode(currentCode)
+        }
+        if (offeringsOk) {
+          setOfferings(currentId ? offeringResult.filter(item => item.semesterId === currentId) : offeringResult)
+          loaded.current.offerings = true
+        }
+        if (classesOk) {
+          setClasses(currentId ? classResult.filter(item => item.semesterId === currentId) : classResult)
+          loaded.current.classes = true
+        }
+        setOfferingsFailed(!loaded.current.offerings)
+        setClassesFailed(!loaded.current.classes)
 
         try {
           const baseQuery = {
@@ -193,26 +192,23 @@ export function LecturerDashboardPage() {
               ? allQuestions.filter((question) => isOwnedByUser(question, user?.id))
               : allQuestions
 
-          if (isActive) setQuestions(visibleQuestions)
-        } catch (questionError) {
           if (isActive) {
-            setQuestions([])
-            errors.push(userMessage(questionError, 'Không tải được thống kê câu hỏi.'))
+            setQuestions(visibleQuestions)
+            loaded.current.questions = true
           }
+        } catch {
+          failed = true
+          if (isActive) setQuestionsFailed(!loaded.current.questions)
         }
-
-        if (isActive && errors.length > 0) {
-          const message = errors[0]
-          setLoadError(message)
-        }
-      } catch (err) {
+      } catch {
+        failed = true
         if (isActive) {
-          const message = userMessage(err, 'Không tải được dữ liệu tổng quan. Vui lòng thử lại.')
-          setQuestions([])
-          setLoadError(message)
-          setOfferingsFailed(true)
+          setClassesFailed(!loaded.current.classes)
+          setQuestionsFailed(!loaded.current.questions)
+          setOfferingsFailed(!loaded.current.offerings)
         }
       } finally {
+        if (isActive) setLoadFailed(failed)
         if (isActive) setIsLoading(false)
       }
     }
@@ -223,6 +219,7 @@ export function LecturerDashboardPage() {
     }
   }, [reloadTick, user?.id, user?.role])
 
+  usePageLoadFailure(!isLoading && loadFailed, () => setReloadTick(tick => tick + 1))
   const assignedCourses = useMemo(() => {
     const map = new Map<string, LecturerCourseOffering>()
     for (const item of offerings) {
@@ -249,6 +246,7 @@ export function LecturerDashboardPage() {
       },
       {
         label: 'Lớp phụ trách',
+        failed: classesFailed,
         value: classes.length,
         helper: 'Lớp đã mở trong kỳ này',
         icon: UsersRound,
@@ -257,6 +255,7 @@ export function LecturerDashboardPage() {
       },
       {
         label: 'Sinh viên',
+        failed: classesFailed,
         value: classes.reduce((total, item) => total + item.enrolledCount, 0),
         helper: 'Đang theo học các lớp',
         icon: Users,
@@ -265,6 +264,7 @@ export function LecturerDashboardPage() {
       },
       {
         label: 'Câu đã duyệt',
+        failed: questionsFailed,
         value: countStatus(questions, 'APPROVED'),
         helper: 'Sẵn sàng đưa vào ca thi',
         icon: CheckCircle2,
@@ -272,7 +272,7 @@ export function LecturerDashboardPage() {
         cardClassName: 'border-[#6BBF9B] bg-[linear-gradient(145deg,#e8f7f1_0%,#c6ebd9_100%)] shadow-[0_14px_28px_rgba(22,131,106,0.16)]',
       },
     ],
-    [assignedCourses.length, classes, questions, semesterCode],
+    [assignedCourses.length, classes, questions, semesterCode, classesFailed, questionsFailed],
   )
 
   const now = new Date()
@@ -307,12 +307,10 @@ export function LecturerDashboardPage() {
         }
       />
 
-      {loadError && !isLoading && !(offeringsFailed && assignedCourses.length === 0) && (
-        <ErrorState compact title="Không tải được dữ liệu tổng quan" description={loadError} onRetry={() => setReloadTick((tick) => tick + 1)} />
-      )}
-
       <section aria-label="Tóm tắt giảng dạy" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {metrics.map(({ label, value, helper, icon: Icon, iconClassName, cardClassName }) => (
+        {metrics.map(({ label, value, helper, icon: Icon, iconClassName, cardClassName, failed }) => failed ? (
+          <EmptyState key={label} compact title="Chưa thể hiển thị dữ liệu" />
+        ) : (
           <article key={label} className={cn('flex items-center gap-4 rounded-2xl border px-4 py-4', cardClassName)}>
             <span className={cn('flex size-12 shrink-0 items-center justify-center rounded-2xl', iconClassName)}>
               <Icon className="size-5" aria-hidden="true" />
@@ -352,8 +350,8 @@ export function LecturerDashboardPage() {
         <div className={cn(ds.sectionBody, coursePageCount > 1 && 'pb-0')}>
           {isLoading ? (
             <p className="text-sm font-semibold text-[#1E3A5F]">Đang tải môn được phân công...</p>
-          ) : offeringsFailed && assignedCourses.length === 0 ? (
-            <ErrorState title="Không tải được danh sách môn được phân công" description={loadError} onRetry={() => setReloadTick((tick) => tick + 1)} />
+          ) : offeringsFailed ? (
+            <EmptyState title="Chưa thể hiển thị dữ liệu" />
           ) : assignedCourses.length === 0 ? (
             <EmptyState
               icon={GraduationCap}

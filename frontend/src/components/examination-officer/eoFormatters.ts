@@ -1,9 +1,28 @@
 import { formatViDateTime } from '@/lib/formatViDateTime'
+import type { SemesterOption } from '@/types/class.types'
 import { eoUi } from './eoUi'
 
 export interface StatusMeta {
   label: string
   chipClass: string
+}
+
+export function isSemesterOpenForSetup(
+  semester: Pick<SemesterOption, 'isActive' | 'endDate'>,
+  now: Date = new Date(),
+): boolean {
+  const endDate = semester.endDate?.slice(0, 10) ?? ''
+  if (!semester.isActive || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) return false
+
+  const vietnamDateParts = new Intl.DateTimeFormat('en', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now)
+  const partsByType = new Map(vietnamDateParts.map((part) => [part.type, part.value]))
+  const todayInVietnam = `${partsByType.get('year')}-${partsByType.get('month')}-${partsByType.get('day')}`
+  return todayInVietnam <= endDate
 }
 
 export function formatEoDateTime(value?: string | null): string {
@@ -106,6 +125,27 @@ export function getSessionStatusMeta(status?: string | null): StatusMeta {
       return { label: 'Quá lịch thi', chipClass: eoUi.pillWarning }
     case 'scheduled':
       return { label: 'Đã lên lịch', chipClass: eoUi.pillBrand }
+    default:
+      return { label: 'Chưa xác định', chipClass: eoUi.pillNeutral }
+  }
+}
+
+export function getOperationalStageMeta(stage?: string | null): StatusMeta {
+  switch ((stage ?? '').trim().toUpperCase()) {
+    case 'CANCELLED':
+      return { label: 'Đợt thi đã hủy', chipClass: eoUi.pillDanger }
+    case 'CONCLUDED':
+      return { label: 'Đã hoàn tất', chipClass: eoUi.pillSuccess }
+    case 'READY':
+      return { label: 'Sẵn sàng thi', chipClass: eoUi.pillSuccess }
+    case 'IN_PROGRESS':
+      return { label: 'Đang diễn ra', chipClass: eoUi.pillBrand }
+    case 'AWAITING_AUDIT':
+      return { label: 'Chờ hậu kiểm', chipClass: eoUi.pillWarning }
+    case 'AWAITING_PUBLISH':
+      return { label: 'Chờ công bố', chipClass: eoUi.pillWarning }
+    case 'PREPARING':
+      return { label: 'Đang chuẩn bị', chipClass: eoUi.pillBrand }
     default:
       return { label: 'Chưa xác định', chipClass: eoUi.pillNeutral }
   }
@@ -300,13 +340,183 @@ export function formatShiftAuditActionLabel(action?: string | null): string {
       return 'Khóa điểm vé thi'
     case 'PROCTOR_ATTENDANCE_UPDATED':
       return 'Cập nhật điểm danh phòng thi'
+    case 'KIOSK_RECORDING_ACCEPTED':
+      return 'Đã tiếp nhận bản ghi âm'
+    case 'KIOSK_QUESTION_AUDIO_UPLOAD_AUTHORIZED':
+    case 'KIOSK_AUDIO_UPLOAD_AUTHORIZED':
+      return 'Cấp quyền tải bản ghi âm'
     case 'OFFICIAL_EXAM_SHIFT_AUTO_CLOSED':
       return 'Hệ thống tự động kết thúc ca hết giờ'
     case 'SHIFT_CLOSE_DEMOTE_UNCHECKED_IN_TICKET':
       return 'Hạ vé chưa vào Kiosk về Chưa vào thi'
     default:
-      return action?.trim() || 'Cập nhật ca thi'
+      return 'Hoạt động trong ca thi'
   }
+}
+
+type AuditDetailRecord = Record<string, unknown>
+
+function parseAuditDetailRecord(value: string): AuditDetailRecord | null {
+  try {
+    const parsed: unknown = JSON.parse(value)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as AuditDetailRecord)
+      : null
+  } catch {
+    return null
+  }
+}
+
+function readAuditString(record: AuditDetailRecord, key: string): string | null {
+  const value = record[key]
+  return typeof value === 'string' && value.trim() ? value.trim() : null
+}
+
+function readAuditNumber(record: AuditDetailRecord, key: string): number | null {
+  const value = record[key]
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function formatAuditStatus(status?: string | null): string | null {
+  switch ((status ?? '').trim().toUpperCase()) {
+    case 'IN_PROGRESS':
+      return 'Đang làm bài thi'
+    case 'SCHEDULED':
+      return 'Chưa vào thi'
+    case 'SUBMITTED':
+      return 'Đã nộp bài'
+    case 'AI_GRADED':
+      return 'Đã chấm tự động'
+    case 'AUDITED':
+      return 'Đã hậu kiểm'
+    case 'PUBLISHED':
+      return 'Đã công bố điểm'
+    case 'LOCKED':
+      return 'Đã đình chỉ'
+    default:
+      return null
+  }
+}
+
+function formatStructuredAuditDetail(action: string, record: AuditDetailRecord): string | null {
+  if (action === 'LOCK_TICKET_GRADE' || action === 'LOCK_TICKET') {
+    if (record.is_locked === true) return 'Điểm bài thi đã được khóa.'
+    if (record.is_locked === false) return 'Điểm bài thi đã được mở khóa.'
+  }
+
+  if (action === 'KIOSK_RECORDING_ACCEPTED') {
+    const questionOrder = readAuditNumber(record, 'questionOrder')
+    const takeNumber = readAuditNumber(record, 'selectedTakeNumber')
+    const recordingCount = readAuditNumber(record, 'recordingCount')
+    const details = [
+      questionOrder !== null && questionOrder > 0 ? `Câu hỏi ${questionOrder}` : null,
+      takeNumber !== null ? `Lượt ghi thứ ${takeNumber}` : null,
+      recordingCount !== null ? `${recordingCount} bản ghi được tiếp nhận` : null,
+    ].filter((part): part is string => Boolean(part))
+    return details.length > 0 ? details.join(' · ') : 'Bản ghi âm đã được tiếp nhận.'
+  }
+
+  if (
+    action === 'KIOSK_QUESTION_AUDIO_UPLOAD_AUTHORIZED' ||
+    action === 'KIOSK_AUDIO_UPLOAD_AUTHORIZED'
+  ) {
+    return 'Quyền tải bản ghi âm lên hệ thống đã được cấp.'
+  }
+
+  const details: string[] = []
+  const studentCode = readAuditString(record, 'studentCode')
+  const proctorName = readAuditString(record, 'proctorName')
+  const examinerName = readAuditString(record, 'examinerName')
+  const markedCount = readAuditNumber(record, 'markedCount')
+  const finalizedCount = readAuditNumber(record, 'finalizedCount')
+  const autoSubmittedCount = readAuditNumber(record, 'autoSubmittedCount')
+  const demotedCount = readAuditNumber(record, 'demotedToScheduledCount')
+  const status = formatAuditStatus(readAuditString(record, 'newStatus'))
+  const reason = readAuditString(record, 'reason')
+
+  if (studentCode) details.push(`SV ${studentCode}`)
+  if (proctorName) details.push(`Giám thị: ${proctorName}`)
+  if (examinerName) details.push(`Giám khảo: ${examinerName}`)
+  if (markedCount !== null) details.push(`Đã chốt vắng ${markedCount} thí sinh`)
+  if (finalizedCount !== null) details.push(`Đã chốt điểm ${finalizedCount} bài`)
+  if (autoSubmittedCount !== null) details.push(`Đã tự nộp ${autoSubmittedCount} bài`)
+  if (demotedCount !== null && demotedCount > 0) details.push(`Đưa ${demotedCount} vé về trạng thái chưa vào thi`)
+  if (status) details.push(`Trạng thái mới: ${status}`)
+  if (reason) details.push(`Lý do: ${reason}`)
+
+  return details.length > 0 ? details.join(' · ') : null
+}
+
+function formatKeyValueAuditDetail(action: string, detail: string): string | null {
+  const pairs = detail
+    .split(';')
+    .map((part) => part.split('=').map((value) => value.trim()))
+  if (pairs.some(([key]) => !key || !/^[A-Za-z][A-Za-z0-9_]*$/.test(key))) return null
+
+  const values = new Map(pairs.map(([key, value]) => [key.toLowerCase(), value?.trim() ?? '']))
+  const lockValue = values.get('is_locked')?.toLowerCase()
+  if (action === 'LOCK_TICKET_GRADE' || action === 'LOCK_TICKET') {
+    if (lockValue === 'true') return 'Điểm bài thi đã được khóa.'
+    if (lockValue === 'false') return 'Điểm bài thi đã được mở khóa.'
+  }
+
+  const seatNumber = values.get('seat_number')
+  const status = formatAuditStatus(values.get('status'))
+  const details: string[] = []
+  if (seatNumber && /^\d+$/.test(seatNumber)) details.push(`Ghế số ${seatNumber}`)
+  if (status) details.push(status)
+  return details.length > 0 ? details.join(' · ') : null
+}
+
+export function formatShiftAuditDetail(action?: string | null, detail?: string | null): string | null {
+  const trimmed = (detail ?? '').trim()
+  if (!trimmed) return null
+
+  const normalizedAction = (action ?? '').trim().toUpperCase()
+  if (normalizedAction === 'KIOSK_TICKET_SUSPENDED' || normalizedAction === 'SUSPEND_TICKET') {
+    const formattedReason = formatSuspensionReason(trimmed)
+    if (formattedReason !== trimmed) return formattedReason
+  }
+
+  if (normalizedAction === 'OFFICIAL_SHIFT_ABSENT_MARKED' || normalizedAction === 'MARK_ABSENT') {
+    const formattedReason = formatAbsentReason(trimmed)
+    if (formattedReason !== trimmed) return formattedReason
+  }
+
+  const structured = parseAuditDetailRecord(trimmed)
+  if (structured) return formatStructuredAuditDetail(normalizedAction, structured)
+
+  const keyValueDetail = formatKeyValueAuditDetail(normalizedAction, trimmed)
+  if (keyValueDetail) return keyValueDetail
+
+  if (
+    trimmed.startsWith('{') ||
+    trimmed.startsWith('[') ||
+    /^[A-Z][A-Z0-9_]{4,}$/.test(trimmed) ||
+    /\b[A-Za-z][A-Za-z0-9_]*=/.test(trimmed) ||
+    /\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/i.test(trimmed)
+  ) {
+    return null
+  }
+
+  return trimmed
+}
+
+export type ShiftAuditTone = 'success' | 'warning' | 'danger' | 'neutral'
+
+export function getShiftAuditTone(action?: string | null): ShiftAuditTone {
+  const normalized = (action ?? '').trim().toUpperCase()
+  if (
+    (normalized.includes('SUSPEND') && !normalized.includes('UNSUSPEND')) ||
+    normalized.includes('ABSENT')
+  ) {
+    return 'danger'
+  }
+  if (normalized.includes('FINALIZE') || normalized.includes('PUBLISH') || normalized.includes('UNSUSPEND')) {
+    return 'success'
+  }
+  if (normalized.includes('EMERGENCY') || normalized.includes('AUTO_CLOSED')) return 'warning'
+  return 'neutral'
 }
 
 export function formatSuspensionReason(reason?: string | null): string {

@@ -139,8 +139,7 @@ function SuspendTicketDialogContent({
           </div>
           <p className="mt-2 flex items-start gap-1.5 text-[11px] font-medium text-rose-800">
             <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-rose-700" aria-hidden="true" />
-            Vé thi sẽ chuyển sang trạng thái đình chỉ, thí sinh không thể tiếp tục làm bài và hệ
-            thống sẽ lưu biên bản sự việc.
+            Sinh viên sẽ bị đình chỉ thi và nhận điểm 0.
           </p>
         </div>
 
@@ -168,7 +167,7 @@ function SuspendTicketDialogContent({
           <textarea
             id="suspend-ticket-reason"
             rows={4}
-            maxLength={550}
+            maxLength={MAX_SUSPEND_REASON_LENGTH}
             className={cn(
               eoUi.textareaField,
               'min-h-24 py-2',

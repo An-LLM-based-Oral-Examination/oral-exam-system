@@ -1,3 +1,4 @@
+import { isLanguageCourse } from '@/lib/courseLanguage'
 import { ErrorState } from '@/components/common/ErrorState'
 import { drawerButtons } from '@/design/drawerButtons'
 import { FilterSwitch } from '@/components/common/FilterSwitch'
@@ -39,6 +40,8 @@ import {
 import { EmptyState } from '@/components/common/EmptyState'
 import { toast } from '@/components/common/toastStore'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
+import { courseQuestionTypeService } from '@/services/courseQuestionType.service'
+import type { CourseQuestionTypeDto } from '@/types/mf04V3.types'
 import { EditQuestionDraftDialog } from '@/components/question/EditQuestionDraftDialog'
 import { QuestionDetailContent } from '@/components/question/QuestionDetailContent'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
@@ -79,11 +82,6 @@ const MY_STATUS_TABS: Array<{
   dotClass: string
 }> = [
   {
-    value: '',
-    label: 'Tất cả',
-    dotClass: 'bg-[#4988C4]',
-  },
-  {
     value: 'DRAFT',
     label: 'Bản nháp',
     dotClass: 'bg-[#7a8aa0]',
@@ -99,14 +97,19 @@ const MY_STATUS_TABS: Array<{
     dotClass: 'bg-[#c2415b]',
   },
   {
+    value: 'REJECTED',
+    label: 'Từ chối',
+    dotClass: 'bg-[#a84070]',
+  },
+  {
     value: 'APPROVED',
     label: 'Đã duyệt',
     dotClass: 'bg-[#16836a]',
   },
   {
-    value: 'REJECTED',
-    label: 'Từ chối',
-    dotClass: 'bg-[#a84070]',
+    value: '',
+    label: 'Tất cả',
+    dotClass: 'bg-[#4988C4]',
   },
 ]
 
@@ -299,7 +302,7 @@ export function QuestionStudioPage() {
     usageScope: 'practice',
   })
   const canCreateInSelectedScope = (filters.usageScope ?? 'practice') === 'practice'
-  const [courses, setCourses] = useState<Array<{ id: string; code: string; name: string }>>([])
+  const [courses, setCourses] = useState<Array<{ id: string; code: string; name: string; academicProgramCode?: string | null }>>([])
   const [coursesReady, setCoursesReady] = useState(false)
   const [isCreateOpen, setIsCreateOpen] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
@@ -368,6 +371,28 @@ export function QuestionStudioPage() {
       isActive = false
     }
   }, [location.pathname])
+
+  const courseById = useMemo(() => new Map(courses.map((course) => [course.id, course])), [courses])
+  function languageCourse(id?: string, code?: string, program?: string | null) {
+    const course = id ? courseById.get(id) : undefined
+    return isLanguageCourse(code || course?.code, program ?? course?.academicProgramCode)
+  }
+  const [courseTypes, setCourseTypes] = useState<{ courseId: string; items: CourseQuestionTypeDto[] } | null>(null)
+  const filterCourseId = filters.courseId
+  useEffect(() => {
+    if (!filterCourseId) return
+    const controller = new AbortController()
+    void courseQuestionTypeService
+      .list(filterCourseId, false, controller.signal)
+      .then((items) => {
+        if (!controller.signal.aborted) setCourseTypes({ courseId: filterCourseId, items })
+      })
+      .catch(() => {
+        /* chỉ ẩn bộ lọc loại câu nếu API lỗi */
+      })
+    return () => controller.abort()
+  }, [filterCourseId])
+  const questionTypeOptions = filterCourseId && courseTypes?.courseId === filterCourseId ? courseTypes.items : []
 
   const needsCoursesForBank = workspace === 'bank' && !filters.courseId
   const bankCourses = needsCoursesForBank && coursesReady ? courses : null
@@ -442,8 +467,7 @@ export function QuestionStudioPage() {
           items
             .filter(
               (question) =>
-                (question.approvalStatus === 'DRAFT' ||
-                  question.approvalStatus === 'NEEDS_REVISION') &&
+                question.approvalStatus === 'DRAFT' &&
                 canManageQuestion(question, user?.id),
             )
             .map(({ id }) => id),
@@ -504,6 +528,7 @@ export function QuestionStudioPage() {
           submittedBy: user.id,
           courseId: filters.courseId,
           bloomLevel: filters.bloomLevel,
+          questionTypeId: filters.questionTypeId,
           search: appliedSearch.trim() || undefined,
           pageNumber: 1,
           pageSize: 1,
@@ -543,6 +568,7 @@ export function QuestionStudioPage() {
     appliedSearch,
     filters.bloomLevel,
     filters.courseId,
+    filters.questionTypeId,
     filters.usageScope,
     reloadKey,
     user?.id,
@@ -556,7 +582,7 @@ export function QuestionStudioPage() {
   const selectedCourseId = selectedQuestions[0]?.courseId
   const draftQuestions = questions.filter(
     (question) =>
-      (question.approvalStatus === 'DRAFT' || question.approvalStatus === 'NEEDS_REVISION') &&
+      question.approvalStatus === 'DRAFT' &&
       canManageQuestion(question, user?.id),
   )
   const pendingReviewQuestions = useMemo(
@@ -583,7 +609,13 @@ export function QuestionStudioPage() {
 
   const updateFilter = (key: keyof QuestionFilters, value: string) => {
     setPageNumber(1)
-    setFilters((current) => ({ ...current, [key]: value || undefined }))
+    setFilters((current) => ({
+      ...current,
+      [key]: value || undefined,
+      ...(key === 'courseId' && languageCourse(value) ? { bloomLevel: undefined, difficulty: undefined } : {}),
+      // Loại câu thuộc riêng từng môn nên bỏ lọc khi đổi môn.
+      ...(key === 'courseId' ? { questionTypeId: undefined } : {}),
+    }))
     setSelectedIds(new Set())
     setSelectedReviewIds(new Set())
   }
@@ -635,7 +667,7 @@ export function QuestionStudioPage() {
   }, [courses])
 
   const toggleQuestion = (question: QuestionSummary) => {
-    if (question.approvalStatus !== 'DRAFT' && question.approvalStatus !== 'NEEDS_REVISION') return
+    if (question.approvalStatus !== 'DRAFT') return
     if (!canManageQuestion(question, user?.id)) {
       toast.warning('Bạn chỉ có thể gửi thẩm định các bản nháp do chính mình tạo.')
       return
@@ -827,7 +859,7 @@ export function QuestionStudioPage() {
   }
 
   const handleSubmitSingleFromDrawer = async () => {
-    if (!selectedQuestion || isSubmitting) return
+    if (selectedQuestion?.approvalStatus !== 'DRAFT' || isSubmitting) return
     setIsSubmitting(true)
     try {
       const result = await questionService.batchSubmitReview(
@@ -965,10 +997,10 @@ export function QuestionStudioPage() {
       })
       setIsDeleteConfirmOpen(false)
       closeDetail()
-      toast.success('Đã thu hồi bản nháp câu hỏi.')
+      toast.success(selectedQuestion.approvalStatus === 'DRAFT' ? 'Đã thu hồi bản nháp câu hỏi.' : 'Đã thu hồi câu hỏi.')
       setReloadKey((key) => key + 1)
     } catch (deleteError) {
-      toast.error(userMessage(deleteError, 'Không thu hồi được bản nháp. Vui lòng thử lại.'))
+      toast.error(userMessage(deleteError, 'Không thu hồi được câu hỏi. Vui lòng thử lại.'))
     } finally {
       setIsMutatingQuestion(false)
     }
@@ -1014,6 +1046,9 @@ export function QuestionStudioPage() {
     }
   }
 
+  const canWithdrawQuestion = selectedQuestion &&
+    ['DRAFT', 'NEEDS_REVISION', 'REJECTED'].includes(selectedQuestion.approvalStatus) &&
+    (canManageQuestion(selectedQuestion, user?.id) || (canReviewQuestions && !selectedQuestion.submittedBy))
   const showDraftSelectionActions = workspace === 'mine' && statusTab === 'DRAFT'
   const showReviewActions = workspace === 'review' && canReviewQuestions
   const showRowCheckbox = showDraftSelectionActions || showReviewActions
@@ -1119,15 +1154,31 @@ export function QuestionStudioPage() {
                 emptyText={isDepartmentWorkspace ? 'Chưa có môn trong kỳ hiện tại' : 'Chưa có môn phân công'}
                 className={cn(ds.filterCourse, 'w-full min-w-0 sm:w-56')}
               />
-              <FilterDropMenu
-                label="Lọc theo bậc Bloom"
-                value={filters.bloomLevel ?? ''}
-                onChange={(value) => updateFilter('bloomLevel', value)}
-                options={BLOOM_OPTIONS}
-                className={ds.filterBloom}
-                menuMinWidth={ds.filterMenuMinWidth}
-                wrapOptions
-              />
+              {questionTypeOptions.length > 0 && (
+                <FilterDropMenu
+                  label="Lọc theo loại câu"
+                  value={filters.questionTypeId ?? ''}
+                  onChange={(value) => updateFilter('questionTypeId', value)}
+                  options={[
+                    { value: '', label: 'Tất cả loại câu' },
+                    ...questionTypeOptions.map((type) => ({ value: type.id, label: type.name })),
+                  ]}
+                  className={cn(ds.filterFlow, 'min-w-0')}
+                  menuMinWidth={ds.filterMenuMinWidth}
+                  wrapOptions
+                />
+              )}
+              {!languageCourse(filters.courseId) && (
+                <FilterDropMenu
+                  label="Lọc theo bậc Bloom"
+                  value={filters.bloomLevel ?? ''}
+                  onChange={(value) => updateFilter('bloomLevel', value)}
+                  options={BLOOM_OPTIONS}
+                  className={ds.filterBloom}
+                  menuMinWidth={ds.filterMenuMinWidth}
+                  wrapOptions
+                />
+              )}
               {workspace !== 'mine' && (workspace === 'bank' && !isBankSearchOpen ? (
                 <button
                   type="button"
@@ -1281,7 +1332,7 @@ export function QuestionStudioPage() {
             </div>
           ) : <SectionListLoading label="Đang tải ngân hàng câu hỏi..." />
         ) : loadError ? (
-          <SectionListError title="Không tải được danh sách câu hỏi" onRetry={() => setReloadKey((key) => key + 1)} />
+          <SectionListError hasRefresh title="Không tải được danh sách câu hỏi" onRetry={() => setReloadKey((key) => key + 1)} />
         ) : questions.length === 0 ? (
           <div className={ds.listState}>
             <EmptyState
@@ -1321,8 +1372,7 @@ export function QuestionStudioPage() {
               const canSelect = showReviewActions
                 ? question.approvalStatus === 'SUBMITTED_FOR_REVIEW' && !selfSubmitted
                 : showDraftSelectionActions &&
-                  (question.approvalStatus === 'DRAFT' ||
-                    question.approvalStatus === 'NEEDS_REVISION') &&
+                  question.approvalStatus === 'DRAFT' &&
                   isOwned &&
                   (!selectedCourseId || selectedCourseId === question.courseId || isSelected)
 
@@ -1395,6 +1445,12 @@ export function QuestionStudioPage() {
                           {question.questionTypeName}
                         </span>
                       )}
+                      {(question.itemCount ?? 0) > 0 && (
+                        <span className="text-xs font-semibold text-[#416084]">{question.itemCount} ý</span>
+                      )}
+                      {question.hasAudio && (
+                        <span className="text-xs font-semibold text-[#416084]">Có bài nghe</span>
+                      )}
                       <StatusBadge status={question.approvalStatus} />
                       {workspace === 'review' ? (
                         <span
@@ -1433,7 +1489,11 @@ export function QuestionStudioPage() {
                     </p>
                   </div>
 
-                  <QuestionRowMetrics bloom={getBloomLabel(question.bloomLevel)} score={question.totalRubricScore} />
+                  <QuestionRowMetrics
+                    hideBloom={languageCourse(question.courseId, question.courseCode)}
+                    bloom={getBloomLabel(question.bloomLevel)}
+                    score={question.totalRubricScore}
+                  />
 
                   <button
                     type="button"
@@ -1555,8 +1615,9 @@ export function QuestionStudioPage() {
           meta={
             selectedQuestion &&
             [
-              getDifficultyLabel(selectedQuestion.difficulty),
-              getBloomLabel(selectedQuestion.bloomLevel),
+              ...(languageCourse(selectedQuestion.courseId, selectedQuestion.courseCode, selectedQuestion.academicProgramCode)
+                ? []
+                : [getDifficultyLabel(selectedQuestion.difficulty), getBloomLabel(selectedQuestion.bloomLevel)]),
               getSourceLabel(selectedQuestion.source),
               workspace === 'bank' && selectedQuestion.approvedAt
                 ? `Ngày duyệt ${formatDate(selectedQuestion.approvedAt)}`
@@ -1569,18 +1630,14 @@ export function QuestionStudioPage() {
           footer={
             selectedQuestion &&
             !isDetailLoading &&
-            (((selectedQuestion.approvalStatus === 'DRAFT' ||
-              selectedQuestion.approvalStatus === 'NEEDS_REVISION') &&
-              (isSelfSubmitted(selectedQuestion.submittedBy, user?.id) || canReviewQuestions)) ||
+            (canWithdrawQuestion ||
               (canReviewQuestions &&
                 (selectedQuestion.approvalStatus === 'SUBMITTED_FOR_REVIEW' ||
                   selectedQuestion.approvalStatus === 'APPROVED'))) && (
               <div className="flex flex-wrap items-center justify-end gap-2">
-                {(selectedQuestion.approvalStatus === 'DRAFT' ||
-                  selectedQuestion.approvalStatus === 'NEEDS_REVISION') &&
-                  (isSelfSubmitted(selectedQuestion.submittedBy, user?.id) ||
-                    canReviewQuestions) && (
-                    <>
+                {canWithdrawQuestion && (
+                  <>
+                    {selectedQuestion.approvalStatus !== 'REJECTED' && (
                       <button
                         type="button"
                         disabled={isSubmitting || isMutatingQuestion}
@@ -1590,23 +1647,20 @@ export function QuestionStudioPage() {
                         <PencilLine className="size-3.5 shrink-0" />
                         Chỉnh sửa
                       </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={isSubmitting || isMutatingQuestion}
+                      onClick={() => setIsDeleteConfirmOpen(true)}
+                      className={drawerButtons.danger}
+                    >
+                      <Trash2 className="size-3.5 shrink-0" />
+                      Thu hồi
+                    </button>
+                  </>
+                )}
 
-                      {selectedQuestion.approvalStatus === 'DRAFT' && (
-                        <button
-                          type="button"
-                          disabled={isSubmitting || isMutatingQuestion}
-                          onClick={() => setIsDeleteConfirmOpen(true)}
-                          className={drawerButtons.danger}
-                        >
-                          <Trash2 className="size-3.5 shrink-0" />
-                          Thu hồi
-                        </button>
-                      )}
-                    </>
-                  )}
-
-                {(selectedQuestion.approvalStatus === 'DRAFT' ||
-                  selectedQuestion.approvalStatus === 'NEEDS_REVISION') &&
+                {selectedQuestion.approvalStatus === 'DRAFT' &&
                   isSelfSubmitted(selectedQuestion.submittedBy, user?.id) && (
                     <button
                       type="button"
@@ -1756,8 +1810,8 @@ export function QuestionStudioPage() {
         <ConfirmDialog
           tone="danger"
           eyebrow="Ngân hàng câu hỏi"
-          title="Thu hồi bản nháp câu hỏi?"
-          message={`Bạn có chắc chắn muốn thu hồi bản nháp "${selectedQuestion.title}" không? Câu hỏi nháp này sẽ được loại khỏi danh sách soạn thảo.`}
+          title="Thu hồi câu hỏi?"
+          message={`Bạn có chắc chắn muốn thu hồi câu hỏi "${selectedQuestion.title}" không?`}
           confirmLabel="Xác nhận thu hồi"
           cancelLabel="Giữ lại"
           pending={isMutatingQuestion}

@@ -31,7 +31,7 @@ public sealed class UpdateCourseConfigurationCommandHandler : IRequestHandler<Up
         if (!string.Equals(actorRole, UserRole.Admin, StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(actorRole, UserRole.DepartmentHead, StringComparison.OrdinalIgnoreCase))
         {
-            return Result<CourseConfigurationDto>.Failure("FORBIDDEN: Chỉ Admin hoặc Trưởng bộ môn phụ trách được cấu hình môn học.");
+            return Result<CourseConfigurationDto>.Failure("FORBIDDEN: Chỉ Quản trị viên hoặc Trưởng bộ môn phụ trách mới được cấu hình môn học.");
         }
 
         var course = await _context.Courses
@@ -44,7 +44,7 @@ public sealed class UpdateCourseConfigurationCommandHandler : IRequestHandler<Up
 
         if (!AcademicCourseOwnership.CanManage(course, actorRole, actorUserId))
         {
-            return Result<CourseConfigurationDto>.Failure("FORBIDDEN: Chỉ Admin hoặc Trưởng bộ môn phụ trách được cấu hình môn học.");
+            return Result<CourseConfigurationDto>.Failure("FORBIDDEN: Chỉ Quản trị viên hoặc Trưởng bộ môn phụ trách mới được cấu hình môn học.");
         }
 
         var mutatesAdminQuota =
@@ -55,7 +55,7 @@ public sealed class UpdateCourseConfigurationCommandHandler : IRequestHandler<Up
         if (mutatesAdminQuota &&
             !string.Equals(actorRole, UserRole.Admin, StringComparison.OrdinalIgnoreCase))
         {
-            return Result<CourseConfigurationDto>.Failure("FORBIDDEN: Chỉ Admin được cấu hình hạn ngạch thi thử hoặc luyện phỏng vấn Live mỗi ngày.");
+            return Result<CourseConfigurationDto>.Failure("FORBIDDEN: Chỉ Quản trị viên mới được cấu hình hạn ngạch thi thử hoặc luyện phỏng vấn trực tiếp mỗi ngày.");
         }
 
         if (string.Equals(actorRole, UserRole.Admin, StringComparison.OrdinalIgnoreCase))
@@ -63,14 +63,14 @@ public sealed class UpdateCourseConfigurationCommandHandler : IRequestHandler<Up
             if (!mutatesAdminQuota)
             {
                 return Result<CourseConfigurationDto>.Failure(
-                    "FORBIDDEN: Quản trị viên chỉ được cập nhật hạn ngạch thi thử (MaxMockExamsPerDay) hoặc hạn ngạch luyện phỏng vấn Live (MaxLivePracticePerDay) trên cấu hình môn học.");
+                    "FORBIDDEN: Quản trị viên chỉ được cập nhật hạn ngạch thi thử hoặc hạn ngạch luyện phỏng vấn trực tiếp trên cấu hình môn học.");
             }
 
             if (request.MaxLivePracticePerDay.HasValue &&
                 (request.MaxLivePracticePerDay.Value < 0 || request.MaxLivePracticePerDay.Value > 20))
             {
                 return Result<CourseConfigurationDto>.Failure(
-                    "VALIDATION: Hạn ngạch luyện phỏng vấn Live mỗi ngày (MaxLivePracticePerDay) phải từ 0 đến 20 lượt.");
+                    "VALIDATION: Hạn ngạch luyện phỏng vấn trực tiếp mỗi ngày phải từ 0 đến 20 lượt.");
             }
 
             var mutatesAcademicFields =
@@ -87,7 +87,7 @@ public sealed class UpdateCourseConfigurationCommandHandler : IRequestHandler<Up
             if (mutatesAcademicFields)
             {
                 return Result<CourseConfigurationDto>.Failure(
-                    "FORBIDDEN: Quản trị viên không được phép thay đổi tham số học thuật (Follow-up, ExamInputMode, Buffer, Cấu trúc đề) trên cấu hình môn học.");
+                    "FORBIDDEN: Quản trị viên không được phép thay đổi các tham số học thuật trên cấu hình môn học.");
             }
 
             if (request.MaxMockExamsPerDay.HasValue)
@@ -111,7 +111,7 @@ public sealed class UpdateCourseConfigurationCommandHandler : IRequestHandler<Up
                  request.MockExamDurationMinutes.Value > ExamStructureBounds.MockMaxDurationMinutes))
             {
                 return Result<CourseConfigurationDto>.Failure(
-                    $"VALIDATION: Thời lượng thi thử (MockExamDurationMinutes) phải từ {ExamStructureBounds.MockMinDurationMinutes} đến {ExamStructureBounds.MockMaxDurationMinutes} phút.");
+                    $"VALIDATION: Thời lượng thi thử phải từ {ExamStructureBounds.MockMinDurationMinutes} đến {ExamStructureBounds.MockMaxDurationMinutes} phút.");
             }
 
             if (request.MockExamTotalQuestions.HasValue &&
@@ -119,7 +119,7 @@ public sealed class UpdateCourseConfigurationCommandHandler : IRequestHandler<Up
                  request.MockExamTotalQuestions.Value > ExamStructureBounds.MockMaxTotalQuestions))
             {
                 return Result<CourseConfigurationDto>.Failure(
-                    $"VALIDATION: Tổng số câu hỏi thi thử (MockExamTotalQuestions) phải từ {ExamStructureBounds.MockMinTotalQuestions} đến {ExamStructureBounds.MockMaxTotalQuestions} câu.");
+                    $"VALIDATION: Tổng số câu hỏi thi thử phải từ {ExamStructureBounds.MockMinTotalQuestions} đến {ExamStructureBounds.MockMaxTotalQuestions} câu.");
             }
 
             string? validatedDifficultyJson = null;
@@ -164,7 +164,7 @@ public sealed class UpdateCourseConfigurationCommandHandler : IRequestHandler<Up
                     if (bloomDoc.RootElement.ValueKind != JsonValueKind.Object)
                     {
                         return Result<CourseConfigurationDto>.Failure(
-                            "VALIDATION: Phân bổ mức độ Bloom (MockExamBloomDistribution) phải là một đối tượng JSON hợp lệ.");
+                            "VALIDATION: Phân bổ mức độ nhận thức không đúng định dạng hợp lệ.");
                     }
 
                     var seenBloomLevels = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -179,13 +179,13 @@ public sealed class UpdateCourseConfigurationCommandHandler : IRequestHandler<Up
                         if (matchedBloom is null)
                         {
                             return Result<CourseConfigurationDto>.Failure(
-                                $"VALIDATION: Mức độ Bloom '{prop.Name}' trong MockExamBloomDistribution không hợp lệ. Chỉ chấp nhận: {string.Join(", ", BloomLevel.All)}.");
+                                $"VALIDATION: Mức độ nhận thức '{prop.Name}' không hợp lệ.");
                         }
 
                         if (!seenBloomLevels.Add(matchedBloom))
                         {
                             return Result<CourseConfigurationDto>.Failure(
-                                $"VALIDATION: Mức độ Bloom '{matchedBloom}' bị trùng lặp trong MockExamBloomDistribution.");
+                                $"VALIDATION: Mức độ nhận thức '{matchedBloom}' bị trùng lặp trong bảng phân bổ.");
                         }
 
                         if (prop.Value.ValueKind != JsonValueKind.Number ||
@@ -193,7 +193,7 @@ public sealed class UpdateCourseConfigurationCommandHandler : IRequestHandler<Up
                             numericValue < 0m)
                         {
                             return Result<CourseConfigurationDto>.Failure(
-                                "VALIDATION: Phân bổ mức độ Bloom phải chứa các giá trị số không âm hợp lệ.");
+                                "VALIDATION: Phân bổ mức độ nhận thức phải chứa các giá trị số không âm hợp lệ.");
                         }
 
                         totalBloomValue += numericValue;
@@ -202,7 +202,7 @@ public sealed class UpdateCourseConfigurationCommandHandler : IRequestHandler<Up
                     if (propertyCount == 0 || totalBloomValue <= 0m)
                     {
                         return Result<CourseConfigurationDto>.Failure(
-                            "VALIDATION: Phân bổ mức độ Bloom phải có ít nhất một mức độ với tổng giá trị lớn hơn 0.");
+                            "VALIDATION: Phân bổ mức độ nhận thức phải có ít nhất một mức độ với tổng giá trị lớn hơn 0.");
                     }
 
                     validatedBloomJson = trimmedBloom;
@@ -210,7 +210,7 @@ public sealed class UpdateCourseConfigurationCommandHandler : IRequestHandler<Up
                 catch (JsonException)
                 {
                     return Result<CourseConfigurationDto>.Failure(
-                        "VALIDATION: Phân bổ mức độ Bloom không đúng định dạng JSON hợp lệ.");
+                        "VALIDATION: Phân bổ mức độ nhận thức không đúng định dạng hợp lệ.");
                 }
             }
 
@@ -255,7 +255,11 @@ public sealed class UpdateCourseConfigurationCommandHandler : IRequestHandler<Up
                 course.MockExamBloomDistribution = validatedBloomJson;
             }
 
-            await UpsertActiveMockExamStructureAsync(
+            if ((request.MockExamDurationMinutes.HasValue || request.MockExamTotalQuestions.HasValue ||
+                 request.MockExamDifficultyDistribution != null || validatedBloomJson != null) &&
+                !await _context.ExamStructures.Where(s => s.CourseId == course.Id && s.IsActive)
+                    .WhereMockOnly(_context).AnyAsync(s => s.Sections.Any(), cancellationToken))
+                await UpsertActiveMockExamStructureAsync(
                 course,
                 actorUserId!.Value,
                 validatedBloomJson,
@@ -269,6 +273,7 @@ public sealed class UpdateCourseConfigurationCommandHandler : IRequestHandler<Up
         {
             CourseId = course.Id,
             CourseCode = course.Code,
+            AcademicProgramCode = course.AcademicProgram?.Code,
             CourseName = course.Name,
             TranscriptBufferSeconds = course.TranscriptBufferSeconds,
             MaxFollowUpQuestions = course.MaxFollowUpQuestions,

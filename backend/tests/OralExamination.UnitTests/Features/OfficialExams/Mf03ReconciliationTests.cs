@@ -83,7 +83,7 @@ public class Mf03ReconciliationTests
         var db = CreateDb();
         await using var _ = db;
         var head = new User { Id = Guid.NewGuid(), Email = "head@reconcile.local", FullName = "Department Head", Role = UserRole.DepartmentHead, IsActive = true };
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31) };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)) };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "Building Cross-Platform", SemesterId = semester.Id, DepartmentHeadUserId = head.Id, IsActive = true };
         var pinnedId = Guid.NewGuid();
         var oldBlueprint = new ExamStructure
@@ -147,17 +147,18 @@ public class Mf03ReconciliationTests
         OfficialExamSession Session,
         Guid StructureId,
         Guid AssignmentAId,
-        Guid AssignmentBId)> CreateAssignedPreparationAsync(int requiredSetCount = 2, int reusePercent = 30, int totalQuestions = 1)
+        Guid AssignmentBId)> CreateAssignedPreparationAsync(int requiredSetCount = 2, int reusePercent = 30, int totalQuestions = 1, int hardCount = 0, int? authorCount = null)
     {
         var db = CreateDb();
         var head = new User { Id = Guid.NewGuid(), Email = "head@reconcile.local", FullName = "Trưởng BM", Role = UserRole.DepartmentHead, IsActive = true };
         var lecA = new User { Id = Guid.NewGuid(), Email = "leca@reconcile.local", FullName = "Giảng viên A", Role = UserRole.Lecturer, IsActive = true };
         var lecB = new User { Id = Guid.NewGuid(), Email = "lecb@reconcile.local", FullName = "Giảng viên B", Role = UserRole.Lecturer, IsActive = true };
         var officer = new User { Id = Guid.NewGuid(), Email = "officer@reconcile.local", FullName = "Khảo thí", Role = UserRole.ExaminationOfficer, IsActive = true };
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31) };
+        var examDay = DateTime.UtcNow.Date.AddDays(15);
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)) };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "Building Cross-Platform", SemesterId = semester.Id, DepartmentHeadUserId = head.Id, IsActive = true };
         var clo = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "Design REST API", BloomLevel = BloomLevel.Apply, IsActive = true };
-        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = semester.Id, Title = "Final FE", ExamDate = new DateOnly(2026, 12, 20), Status = "scheduled" };
+        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = semester.Id, Title = "Final FE", ExamDate = DateOnly.FromDateTime(examDay), Status = "scheduled" };
 
         db.Users.AddRange(head, lecA, lecB, officer);
         db.Semesters.Add(semester);
@@ -173,8 +174,8 @@ public class Mf03ReconciliationTests
             SessionId = session.Id,
             ShiftName = "Ca 1",
             RoomLab = "Lab 101",
-            StartTime = new DateTime(2026, 12, 20, 8, 0, 0, DateTimeKind.Utc),
-            EndTime = new DateTime(2026, 12, 20, 10, 0, 0, DateTimeKind.Utc),
+            StartTime = examDay.AddHours(8),
+            EndTime = examDay.AddHours(10),
             Status = ExamShiftWindow.Scheduled,
             MaxSeats = 24
         });
@@ -188,13 +189,13 @@ public class Mf03ReconciliationTests
             (await workflow.Handle(new(session.Id, head.Id, head.Role, PreparationAction.UpdateReuse, ReusePercent: reusePercent), default)).IsSuccess.Should().BeTrue();
         }
         (await workflow.Handle(new(session.Id, head.Id, head.Role, PreparationAction.Configure,
-            Blueprint: new("Cấu trúc chuẩn", totalQuestions, 30, 0, totalQuestions, 0, [clo.Id])), default)).IsSuccess.Should().BeTrue();
+            Blueprint: new("Cấu trúc chuẩn", totalQuestions, 30, 0, totalQuestions - hardCount, hardCount, [clo.Id])), default)).IsSuccess.Should().BeTrue();
 
         var structureId = session.ExamStructureId!.Value;
         (await workflow.Handle(new(session.Id, head.Id, head.Role, PreparationAction.Assign,
-            Assignment: new(structureId, lecA.Id, Math.Max(1, requiredSetCount / 2), DateTime.UtcNow.AddDays(5))), default)).IsSuccess.Should().BeTrue();
+            Assignment: new(structureId, lecA.Id, authorCount ?? Math.Max(1, requiredSetCount / 2), DateTime.UtcNow.AddDays(5))), default)).IsSuccess.Should().BeTrue();
         (await workflow.Handle(new(session.Id, head.Id, head.Role, PreparationAction.Assign,
-            Assignment: new(structureId, lecB.Id, Math.Max(1, requiredSetCount / 2), DateTime.UtcNow.AddDays(5))), default)).IsSuccess.Should().BeTrue();
+            Assignment: new(structureId, lecB.Id, authorCount ?? Math.Max(1, requiredSetCount / 2), DateTime.UtcNow.AddDays(5))), default)).IsSuccess.Should().BeTrue();
 
         var assignmentAId = await db.ExamAuthoringAssignments.Where(x => x.LecturerId == lecA.Id).Select(x => x.Id).SingleAsync();
         var assignmentBId = await db.ExamAuthoringAssignments.Where(x => x.LecturerId == lecB.Id).Select(x => x.Id).SingleAsync();
@@ -325,7 +326,7 @@ public class Mf03ReconciliationTests
     public async Task YellowPendingWarning_IsAnonymous_AndBlocksOver70PercentSubmissionWhenMaxUsesGt1()
     {
         var (db, _, lecA, lecB, _, course, clo, session, structureId, assignmentAId, assignmentBId) =
-            await CreateAssignedPreparationAsync(requiredSetCount: 4, reusePercent: 50, totalQuestions: 10);
+            await CreateAssignedPreparationAsync(requiredSetCount: 4, reusePercent: 50, totalQuestions: 10, authorCount: 1);
         await using var _ = db;
 
         var bankQuestions = new List<ExamQuestion>();
@@ -380,7 +381,7 @@ public class Mf03ReconciliationTests
     public async Task Pr47PaperPrivateQuestion_BridgesIntoCourseBankCuration_AndPromotePreventsDuplicates()
     {
         var (db, head, lecA, _, _, course, clo, session, structureId, assignmentAId, _) =
-            await CreateAssignedPreparationAsync(requiredSetCount: 2, reusePercent: 30, totalQuestions: 1);
+            await CreateAssignedPreparationAsync(requiredSetCount: 2, reusePercent: 30, totalQuestions: 1, authorCount: 2);
         await using var _ = db;
 
         await SeedBankQuestionAsync(db, course.Id, clo.Id, head.Id, "Câu kho kiến trúc REST",
@@ -413,9 +414,8 @@ public class Mf03ReconciliationTests
         var set1 = (await createSet.Handle(new(structureId, course.Id, session.Id, "PRN-S1", [private1Id], lecA.Id, lecA.Role, assignmentAId), default)).Value;
         var set2 = (await createSet.Handle(new(structureId, course.Id, session.Id, "PRN-S2", [private2Id], lecA.Id, lecA.Role, assignmentAId), default)).Value;
 
-        var submit = new SubmitExamSetForReviewCommandHandler(db);
-        (await submit.Handle(new(set1.Id, lecA.Id, lecA.Role), default)).IsSuccess.Should().BeTrue();
-        (await submit.Handle(new(set2.Id, lecA.Id, lecA.Role), default)).IsSuccess.Should().BeTrue();
+        var batchSubmit = await new SubmitExamAssignmentCommandHandler(db).Handle(new(assignmentAId, [set1.Id, set2.Id], lecA.Id, lecA.Role), default);
+        batchSubmit.IsSuccess.Should().BeTrue(batchSubmit.Error);
 
         var approve = new ApproveExamSetCommandHandler(db);
         (await approve.Handle(new(set1.Id, "Đạt", head.Id, head.Role), default)).IsSuccess.Should().BeTrue();
@@ -505,7 +505,7 @@ public class Mf03ReconciliationTests
     public async Task OverlapEnricher_NeedsRevisionSet_ReportsRedApprovedAnonymouslyForLecturer()
     {
         var (db, head, lecA, lecB, _, course, clo, session, structureId, assignmentAId, assignmentBId) =
-            await CreateAssignedPreparationAsync(requiredSetCount: 4, reusePercent: 50, totalQuestions: 2);
+            await CreateAssignedPreparationAsync(requiredSetCount: 4, reusePercent: 50, totalQuestions: 2, authorCount: 1);
         await using var _ = db;
 
         var sharedQ = await SeedBankQuestionAsync(db, course.Id, clo.Id, lecA.Id, "Shared Q", "Nội dung câu hỏi dùng chung giữa 2 giảng viên.");
@@ -667,7 +667,7 @@ public class Mf03ReconciliationTests
         json.Should().Contain("\"AlreadyAdded\":true");
     }
 
-    [Fact(DisplayName = "BE-M1-01: GetExamPreparation loại trừ IsSampleSet khỏi Status, ApprovedSetCount và HandedOverSetCount")]
+    [Fact(DisplayName = "BE-M1-01: GetExamPreparation tính bộ đề Official kế thừa (không còn lọc IsSampleSet) vào ApprovedSetCount")]
     public async Task GetExamPreparation_ExcludesSampleSetsFromCountsAndStatus()
     {
         var (db, head, _, _, _, course, clo, session, structureId, _, _) =
@@ -700,7 +700,7 @@ public class Mf03ReconciliationTests
             .Handle(new(session.Id, head.Id, UserRole.DepartmentHead), default);
         prepResult.IsSuccess.Should().BeTrue(prepResult.Error);
         var json = System.Text.Json.JsonSerializer.Serialize(prepResult.Value);
-        json.Should().Contain("\"ApprovedSetCount\":0");
+        json.Should().Contain("\"ApprovedSetCount\":1");
         json.Should().Contain("\"HandedOverSetCount\":0");
         json.Should().Contain("\"Status\":\"IN_PROGRESS\"");
     }
@@ -869,22 +869,22 @@ public class Mf03ReconciliationTests
         db.ExamSets.Add(sampleSet);
         await db.SaveChangesAsync();
 
-        // GetExamSets filtered by SessionId includes structure-level Sample Set and falls back SourceQuestionId to OriginQuestionId
+        // P0-4 Mức 2: IsSampleSet đã ngừng hỗ trợ -> GetExamSets không trả về theo SessionId khi chưa gắn Session/Assignment, GetExamSetById trả về với IsSampleSet=false
         var setsRes = await new GetExamSetsQueryHandler(db)
             .Handle(new GetExamSetsQuery(CourseId: course.Id, SessionId: session.Id, ActorUserId: head.Id, ActorRole: head.Role), default);
         setsRes.IsSuccess.Should().BeTrue(setsRes.Error);
         setsRes.Value.Should().NotContain(s => s.IsSampleSet);
         var byIdRes = await new GetExamSetByIdQueryHandler(db)
             .Handle(new GetExamSetByIdQuery(sampleSet.Id, head.Id, head.Role), default);
-        byIdRes.IsSuccess.Should().BeFalse();
+        byIdRes.IsSuccess.Should().BeTrue(byIdRes.Error);
+        byIdRes.Value.IsSampleSet.Should().BeFalse();
 
-        // GetAvailableExamSetQuestions: case-insensitive BloomLevel filter ("Apply" vs "apply") & legacy OriginQuestionId sample exclusion
+        // GetAvailableExamSetQuestions: case-insensitive BloomLevel filter ("Apply" vs "apply") & legacy sample no longer hidden
         var availRes = await new GetAvailableExamSetQuestionsQueryHandler(db)
             .Handle(new GetAvailableExamSetQuestionsQuery(
                 structureId, lecA.Id, lecA.Role, CloId: clo.Id, BloomLevel: "Apply", SessionId: session.Id), default);
         availRes.IsSuccess.Should().BeTrue(availRes.Error);
-        availRes.Value.Items.Select(x => x.QuestionId).Should().Contain(availableLowerBloomQ.Id);
-        availRes.Value.Items.Select(x => x.QuestionId).Should().NotContain(sampleBankQ.Id);
+        availRes.Value.Items.Select(x => x.QuestionId).Should().Contain([availableLowerBloomQ.Id, sampleBankQ.Id]);
     }
 
     [Fact(DisplayName = "BE-M1-07(a)(c): Trưởng BM không được tạo câu thi thật qua BatchApprove và ReviewDecision trả 422 cho INVARIANT")]
@@ -1080,6 +1080,7 @@ public class Mf03ReconciliationTests
             CourseId = course.Id,
             CloId = clo.Id,
             Rubric = rubric,
+            QuestionTypeId = await GetDefaultQuestionTypeIdAsync(db, course.Id),
             Title = $"Review {bankCurationStatus}",
             Content = "Explain how ReviewQuestionDecision respects BankCurationStatus.",
             SampleAnswer = new string('S', 65),
@@ -1380,8 +1381,10 @@ public class Mf03ReconciliationTests
             }
         };
 
+        var questionTypeId = await GetDefaultQuestionTypeIdAsync(db, course.Id);
         var eqPending = new ExamQuestion
         {
+            QuestionTypeId = questionTypeId,
             CourseId = course.Id,
             CloId = clo.Id,
             StructureId = structureId,
@@ -1400,6 +1403,7 @@ public class Mf03ReconciliationTests
         };
         var eqExcluded = new ExamQuestion
         {
+            QuestionTypeId = questionTypeId,
             CourseId = course.Id,
             CloId = clo.Id,
             StructureId = structureId,
@@ -1418,6 +1422,7 @@ public class Mf03ReconciliationTests
         };
         var eqBankReady = new ExamQuestion
         {
+            QuestionTypeId = questionTypeId,
             CourseId = course.Id,
             CloId = clo.Id,
             StructureId = structureId,
@@ -1520,8 +1525,10 @@ public class Mf03ReconciliationTests
             }
         };
 
+        var questionTypeId = await GetDefaultQuestionTypeIdAsync(db, course.Id);
         var draftNullOwner = new ExamQuestion
         {
+            QuestionTypeId = questionTypeId,
             CourseId = course.Id,
             CloId = clo.Id,
             Rubric = MakeRubric("R-NullOwner-Draft"),
@@ -1539,6 +1546,7 @@ public class Mf03ReconciliationTests
         };
         var approvedNullOwner = new ExamQuestion
         {
+            QuestionTypeId = questionTypeId,
             CourseId = course.Id,
             CloId = clo.Id,
             Rubric = MakeRubric("R-NullOwner-Approved"),
@@ -1605,7 +1613,7 @@ public class Mf03ReconciliationTests
     public async Task CreateDraftQuestion_RejectsProgressiveDifficultyAndOver50Source_InValidatorAndHandler()
     {
         var (db, _, lecA, _, _, course, clo, _, structureId, _, _) =
-            await CreateAssignedPreparationAsync(requiredSetCount: 2, reusePercent: 30, totalQuestions: 1);
+            await CreateAssignedPreparationAsync(requiredSetCount: 2, reusePercent: 30, totalQuestions: 2, hardCount: 1);
         await using var _ = db;
 
         var questionTypeId = await GetDefaultQuestionTypeIdAsync(db, course.Id);

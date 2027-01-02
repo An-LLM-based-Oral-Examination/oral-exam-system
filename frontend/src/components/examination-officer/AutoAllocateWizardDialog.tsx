@@ -22,6 +22,7 @@ interface AutoAllocateWizardDialogProps {
   shifts: ExamShift[]
   estimate: OfficialExamEnrollmentEstimate | null
   onClose: () => void
+  checkSetupAccess?: () => Promise<boolean>
   onAllocated: () => Promise<void> | void
 }
 
@@ -32,6 +33,7 @@ export function AutoAllocateWizardDialog({
   shifts,
   estimate,
   onClose,
+  checkSetupAccess,
   onAllocated,
 }: AutoAllocateWizardDialogProps) {
   const [referenceNowMs] = useState(() => Date.now())
@@ -163,6 +165,7 @@ export function AutoAllocateWizardDialog({
     setCommitting(true)
     setError('')
     try {
+      if (checkSetupAccess && !(await checkSetupAccess())) return
       const result = await officialExamService.autoAllocateStudents(sessionId, {
         shiftIds: effectiveShiftIds,
         assignHandedOverExamSets: effectiveAssignHandedOverExamSets,

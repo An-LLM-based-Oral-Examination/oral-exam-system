@@ -384,7 +384,7 @@ public sealed class RecordingLocksAndShiftCloseTests
     {
         await using var db = CreateDbContext(withLockInterceptor: true);
         var now = DateTime.UtcNow;
-        var seed = await SeedOfficialTicketAsync(db, now.AddHours(-2), now.AddHours(-1));
+        var seed = await SeedOfficialTicketAsync(db, now.AddHours(-2), now.AddMinutes(-3), ExamShiftWindow.InProgress);
 
         var keepKey = $"official-exams/{seed.Shift.Id:D}/{seed.Ticket.Id:D}/keep.webm";
         var discardKey = $"official-exams/{seed.Shift.Id:D}/{seed.Ticket.Id:D}/discard.webm";
@@ -442,8 +442,7 @@ public sealed class RecordingLocksAndShiftCloseTests
             StudentId = student2.Id,
             SeatNumber = 2,
             Status = ExamTicketStatus.Locked,
-            IsLocked = false,
-            SubmittedAt = now.AddMinutes(-5)
+            IsLocked = false
         };
         var keep2 = $"official-exams/{seed.Shift.Id:D}/{ticket2.Id:D}/keep2.webm";
         var discard2 = $"official-exams/{seed.Shift.Id:D}/{ticket2.Id:D}/discard2.webm";
@@ -483,7 +482,7 @@ public sealed class RecordingLocksAndShiftCloseTests
         db.ExamQuestionSubmissions.Add(sub2);
         await db.SaveChangesAsync();
 
-        var suspendResult = await new SuspendExamTicketCommandHandler(db).Handle(
+        var suspendResult = await new SuspendExamTicketCommandHandler(db, new FixedTimeProvider(seed.Shift.EndTime.AddMinutes(-1))).Handle(
             new SuspendExamTicketCommand(seed.Officer.Id, ticket2.Id, "Đình chỉ do chuyển cửa sổ quá quy định."),
             CancellationToken.None);
         suspendResult.IsSuccess.Should().BeTrue(suspendResult.Error);
@@ -619,6 +618,8 @@ public sealed class RecordingLocksAndShiftCloseTests
             AudioVerifiedAt = now.AddMinutes(-30),
             SubmittedAt = now.AddMinutes(-30)
         };
+        var activeReplyKey = $"official-exams/{seed.Ticket.Id:D}/roleplay/{sub.Id:D}.mp3";
+        sub.GeneratedFollowUpAudioObjectKey = activeReplyKey;
         sub.RecordingTakes.Add(new RecordingTake
         {
             SubmissionId = sub.Id,
@@ -633,6 +634,7 @@ public sealed class RecordingLocksAndShiftCloseTests
         db.PendingRecordingDeletions.AddRange(
             new PendingRecordingDeletion { ObjectKey = activeSubKey, DeleteAfterUtc = now.AddSeconds(-5) },
             new PendingRecordingDeletion { ObjectKey = activeTakeKey, DeleteAfterUtc = now.AddSeconds(-5) },
+            new PendingRecordingDeletion { ObjectKey = activeReplyKey, DeleteAfterUtc = now.AddSeconds(-5) },
             new PendingRecordingDeletion { ObjectKey = orphanKey, DeleteAfterUtc = now.AddSeconds(-5) },
             failingItem);
         await db.SaveChangesAsync();
@@ -741,6 +743,15 @@ public sealed class RecordingLocksAndShiftCloseTests
         // - Khi dời Phòng 2 sang khung giờ riêng [start2..end2]: ca 1 nhận 24 SV + ca 2 nhận 6 SV -> cần 24 + 6 = 30 bộ đề.
         // Nếu RequiredSetCount = 24, dời khung giờ phải bị chặn 422 UNPROCESSABLE dựa trên candidateCount = 30 (không dùng 0).
         seed.Session.RequiredSetCount = 24;
+        var proctor2 = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = $"proctor2-{Guid.NewGuid():N}@test.local",
+            FullName = "Giám thị 2",
+            Role = UserRole.Proctor,
+            IsActive = true
+        };
+        db.Users.Add(proctor2);
         var shift2 = new RealExamSessionShift
         {
             Id = Guid.NewGuid(),
@@ -752,7 +763,7 @@ public sealed class RecordingLocksAndShiftCloseTests
             OriginalEndTime = end1,
             StartTime = start1,
             EndTime = end1,
-            ProctorUserId = seed.Proctor.Id,
+            ProctorUserId = proctor2.Id,
             ExaminerUserId = seed.Examiner.Id,
             Status = ExamShiftWindow.Scheduled,
             IsExamPublished = false
@@ -773,7 +784,7 @@ public sealed class RecordingLocksAndShiftCloseTests
         var updateHandler = new UpdateExamShiftCommandHandler(db);
         var start2 = end1.AddHours(1);
         var end2 = start2.AddHours(1);
-        // Wave 2 spec: dời lịch trước khi mở đề (scheduleChanged = true) cho phép tách ca mà không khóa chết Bước 2
+        // P0-2: Dời phòng 2 sang khung giờ riêng khiến nhu cầu tối thiểu tăng lên 30 > RequiredSetCount = 24 -> bị chặn 422 UNPROCESSABLE
         var scheduleMoveResult = await updateHandler.Handle(
             new UpdateExamShiftCommand(
                 seed.Officer.Id,
@@ -783,15 +794,18 @@ public sealed class RecordingLocksAndShiftCloseTests
                 shift2.RoomLab,
                 start2,
                 end2,
-                seed.Proctor.Id,
+                proctor2.Id,
                 seed.Examiner.Id),
             CancellationToken.None);
 
-        scheduleMoveResult.IsSuccess.Should().BeTrue(scheduleMoveResult.Error);
-        shift2.OriginalStartTime.Should().Be(start2);
-        shift2.OriginalEndTime.Should().Be(end2);
+        scheduleMoveResult.IsSuccess.Should().BeFalse();
+        scheduleMoveResult.Error.Should().StartWith("UNPROCESSABLE:");
+        shift2.OriginalStartTime.Should().Be(start1);
+        shift2.OriginalEndTime.Should().Be(end1);
 
-        // Đổi sức chứa không đổi lịch (!scheduleChanged) khi nhu cầu tối thiểu dựa trên 30 OfficialExamCandidates vượt RequiredSetCount = 24 -> vẫn chặn 422 UNPROCESSABLE
+        // Khi RequiredSetCount = 15 (vừa đủ cho 2 phòng 24 ghế chia đều 15 + 15), giảm sức chứa phòng 2 xuống 10 ghế khiến phòng 1 phải gánh 20 SV -> minimum = 20 > 15 -> chặn 422 UNPROCESSABLE
+        seed.Session.RequiredSetCount = 15;
+        await db.SaveChangesAsync();
         var capacityChangeResult = await updateHandler.Handle(
             new UpdateExamShiftCommand(
                 seed.Officer.Id,
@@ -799,11 +813,11 @@ public sealed class RecordingLocksAndShiftCloseTests
                 shift2.Id,
                 shift2.ShiftName,
                 shift2.RoomLab,
-                start2,
-                end2,
-                seed.Proctor.Id,
+                start1,
+                end1,
+                proctor2.Id,
                 seed.Examiner.Id,
-                MaxSeats: 20),
+                MaxSeats: 10),
             CancellationToken.None);
 
         capacityChangeResult.IsSuccess.Should().BeFalse();
@@ -912,15 +926,26 @@ public sealed class RecordingLocksAndShiftCloseTests
             PreparationAction.UpdateRequest,
             Request: new(25, seed.Session.PreparationDeadline.Value));
 
-        // Partial revoke (1 revoked, 1 still active) must still block count update
+        // P0-2: Còn 1 bộ đang bàn giao (activeSet2) -> tăng lên 25 (>= 1) được phép, nhưng hạ xuống dưới số bộ đang bàn giao bị chặn CONFLICT
         activeSet1.RevokedAt = DateTime.UtcNow;
         await db.SaveChangesAsync();
 
-        var blocked = await workflow.Handle(updateCmd, CancellationToken.None);
-        blocked.IsSuccess.Should().BeFalse();
-        blocked.Error.Should().StartWith("CONFLICT:");
+        var allowedWhilePartial = await workflow.Handle(updateCmd, CancellationToken.None);
+        allowedWhilePartial.IsSuccess.Should().BeTrue(allowedWhilePartial.Error);
+        seed.Session.RequiredSetCount.Should().Be(25);
 
-        // Once all handed-over sets are revoked and HandedOverAt is cleared, EO can adjust RequiredSetCount to 25
+        // Khi có 2 bộ đang bàn giao mà đòi hạ xuống 1 -> chặn CONFLICT
+        activeSet1.RevokedAt = null;
+        seed.Session.RequiredSetCount = 2;
+        await db.SaveChangesAsync();
+        var lowerBelowDelivered = await workflow.Handle(
+            updateCmd with { Request = new(1, seed.Session.PreparationDeadline.Value) },
+            CancellationToken.None);
+        lowerBelowDelivered.IsSuccess.Should().BeFalse();
+        lowerBelowDelivered.Error.Should().StartWith("CONFLICT:");
+
+        // Once all handed-over sets are revoked, EO can adjust RequiredSetCount to 25
+        activeSet1.RevokedAt = DateTime.UtcNow;
         activeSet2.RevokedAt = DateTime.UtcNow;
         await db.SaveChangesAsync();
 
@@ -1336,7 +1361,7 @@ public sealed class RecordingLocksAndShiftCloseTests
         await using var db = CreateDbContext();
         var now = DateTime.UtcNow;
         var seed = await SeedOfficialTicketAsync(
-            db, now.AddHours(-2), now.AddHours(-1),
+            db, now.AddMinutes(-30), now.AddMinutes(30),
             shiftStatus: ExamShiftWindow.InProgress,
             ticketStatus: ExamTicketStatus.Submitted,
             isLocked: false);
@@ -1345,7 +1370,7 @@ public sealed class RecordingLocksAndShiftCloseTests
         await db.SaveChangesAsync();
         (await RecoveryGate.BlocksClose(db, seed.Shift.Id, CancellationToken.None)).Should().BeFalse();
 
-        // Sự cố SESSION_INTERRUPTED ở trạng thái FORWARDED hoặc APPROVED trên vé đang InProgress phải chặn đóng ca
+        // Sự cố SESSION_INTERRUPTED ở trạng thái FORWARDED hoặc APPROVED trên vé đang InProgress trong ca phải chặn đóng ca
         var inProgressTicket = new StudentExamTicket
         {
             Id = Guid.NewGuid(),
@@ -1371,6 +1396,9 @@ public sealed class RecordingLocksAndShiftCloseTests
         forwarded.Status = "APPROVED";
         await db.SaveChangesAsync();
         (await RecoveryGate.BlocksClose(db, seed.Shift.Id, CancellationToken.None)).Should().BeTrue();
+
+        // Gói 3: Quá Shift.EndTime + 120s luôn giải phóng đóng ca
+        (await RecoveryGate.BlocksClose(db, seed.Shift.Id, CancellationToken.None, seed.Shift.EndTime.AddSeconds(121))).Should().BeFalse();
 
         forwarded.Status = "RESUMED";
         await db.SaveChangesAsync();
@@ -1541,11 +1569,11 @@ public sealed class RecordingLocksAndShiftCloseTests
 
         await using (var setupDb = CreateDbContext(withLockInterceptor: false, dbName: dbName))
         {
-            // Shift.EndTime đã qua 30s, nhưng vé có CompensatedSeconds = 180 -> ExamDeadlineUtc còn 3 phút -> phải trả Generated thay vì TimeExpired
+            // Gói 2: Shift.EndTime là trần cứng; CompensatedSeconds còn hạn trong lòng ca (Shift.EndTime còn 5 phút) -> trả Generated
             var seed = await SeedOfficialTicketAsync(
                 setupDb,
                 startUtc: now.AddMinutes(-30),
-                endUtc: now.AddSeconds(-30),
+                endUtc: now.AddMinutes(5),
                 shiftStatus: ExamShiftWindow.InProgress,
                 ticketStatus: ExamTicketStatus.InProgress);
             studentId = seed.Student.Id;
@@ -1641,7 +1669,7 @@ public sealed class RecordingLocksAndShiftCloseTests
         await using var db = CreateDbContext();
         var now = DateTime.UtcNow;
         var startUtc = now.AddMinutes(-30);
-        var endUtc = now.AddMinutes(-5); // Đã qua Shift.EndTime!
+        var endUtc = now.AddSeconds(-60); // Trong 120s grace sau Shift.EndTime (Gói 3: 04-A hard cutoff là +120s)
         var seed = await SeedOfficialTicketAsync(
             db, startUtc, endUtc,
             shiftStatus: ExamShiftWindow.InProgress,
@@ -1762,7 +1790,7 @@ public sealed class RecordingLocksAndShiftCloseTests
         await using var db = CreateDbContext();
         var now = DateTime.UtcNow;
         var startUtc = now.AddMinutes(-30);
-        var endUtc = now.AddMinutes(-5); // Shift.EndTime đã qua 5 phút (> 2m grace!)
+        var endUtc = now.AddMinutes(-1); // Gói 2+3: trong 120s grace (EndTime + 120s), dù có CompensatedSeconds = 600 vẫn kẹp trần tại Shift.EndTime
         var seed = await SeedOfficialTicketAsync(
             db, startUtc, endUtc,
             shiftStatus: ExamShiftWindow.InProgress,
@@ -1774,7 +1802,7 @@ public sealed class RecordingLocksAndShiftCloseTests
         seed.Ticket.SubmittedAt = null;
         seed.Ticket.CompensatedSeconds = 600;
         seed.Ticket.ExamStartedAt = startUtc;
-        seed.Ticket.ExamDeadlineUtc = endUtc.AddSeconds(600); // Còn 5 phút bù giờ hợp lệ!
+        seed.Ticket.ExamDeadlineUtc = endUtc.AddSeconds(600);
         seed.Ticket.DeviceId = deviceId;
         seed.Ticket.DeviceSessionTokenHash = OfficialExamDeviceGuard.HashSessionToken(token);
 
@@ -1808,10 +1836,10 @@ public sealed class RecordingLocksAndShiftCloseTests
 
         var clock = new FixedTimeProvider(new DateTimeOffset(now, TimeSpan.Zero));
 
-        // 1. CloseDueOfficialShifts không được đóng ca khi còn vé đang bù giờ
+        // 1. Trong 120s grace sau Shift.EndTime, CloseDueOfficialShifts không được đóng ca; qua Shift.EndTime + 120s thì đóng ngay (không gia hạn qua Shift.EndTime)
         (await new CloseDueOfficialShiftsCommandHandler(db, clock).Handle(new CloseDueOfficialShiftsCommand(), CancellationToken.None)).Should().Be(0);
 
-        // 2. FinalizeShiftGrading, MarkAbsentTickets, LockExamTicket, PublishGrades đều phải chặn chưa kết thúc ca
+        // 2. FinalizeShiftGrading, MarkAbsentTickets, LockExamTicket, PublishGrades đều phải chặn khi chưa qua Shift.EndTime + 120s
         (await new FinalizeShiftGradingCommandHandler(db, clock).Handle(new FinalizeShiftGradingCommand(seed.Examiner.Id, seed.Shift.Id), CancellationToken.None))
             .Error.Should().Contain("chưa kết thúc");
         (await new MarkAbsentTicketsCommandHandler(db, clock).Handle(new MarkAbsentTicketsCommand(seed.Examiner.Id, seed.Shift.Id), CancellationToken.None))
@@ -1821,13 +1849,14 @@ public sealed class RecordingLocksAndShiftCloseTests
         (await new PublishGradesCommandHandler(db, null, clock).Handle(new PublishGradesCommand(seed.Shift.Id, seed.Officer.Id), CancellationToken.None))
             .Error.Should().Be(PublishGradesErrors.ShiftNotEnded);
 
-        // 3. UnlockExamTicketDevice & SubmitOfficialExam phải thành công trong thời gian bù giờ của vé
-        var unlockRes = await new UnlockExamTicketDeviceCommandHandler(db, clock).Handle(
-            new UnlockExamTicketDeviceCommand(seed.Officer.Id, seed.Ticket.Id, "Laptop bị tắt nguồn đột ngột trong thời gian bù giờ.", ReconciliationConfirmed: true),
+        // 3. Gói 4: UnlockExamTicketDevice ở now >= Shift.EndTime bị chặn với SHIFT_ALREADY_ENDED_FOR_DEVICE_SWITCH; ở trước Shift.EndTime mới được phép
+        var unlockEnded = await new UnlockExamTicketDeviceCommandHandler(db, clock).Handle(
+            new UnlockExamTicketDeviceCommand(seed.Officer.Id, seed.Ticket.Id, "Laptop bị tắt nguồn đột ngột cuối ca.", ReconciliationConfirmed: true),
             CancellationToken.None);
-        unlockRes.IsSuccess.Should().BeTrue(unlockRes.Error);
+        unlockEnded.IsSuccess.Should().BeFalse();
+        unlockEnded.Error.Should().Be(OfficialExamErrors.ShiftAlreadyEndedForDeviceSwitch);
 
-        // Rebind device để nộp bài
+        // Rebind & kiểm chứng SubmitOfficialExam (FinalizePerTurn) thành công trong 120s grace sau Shift.EndTime
         seed.Ticket.DeviceId = deviceId;
         seed.Ticket.DeviceSessionTokenHash = OfficialExamDeviceGuard.HashSessionToken(token);
         var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = seed.Course.Id, StructureId = Guid.NewGuid(), SetCode = "SET-C", Status = ExamSetStatus.Official, IsActive = true };
@@ -1838,19 +1867,19 @@ public sealed class RecordingLocksAndShiftCloseTests
         seed.Ticket.SessionSetId = sessionSet.Id;
         await db.SaveChangesAsync();
 
-        var submitExamRes = await new SubmitOfficialExamCommandHandler(db).Handle(
+        var submitExamRes = await new SubmitOfficialExamCommandHandler(db, clock).Handle(
             new SubmitOfficialExamCommand(seed.Student.Id, seed.Ticket.Id, "127.0.0.1", null, deviceId, token, FinalizePerTurn: true),
             CancellationToken.None);
         submitExamRes.IsSuccess.Should().BeTrue(submitExamRes.Error);
 
-        // 4. Sau khi đã qua MaxEndForShift + 2m grace, FinalizeShiftGrading vẫn bị chặn nếu còn RecoveryGate.BlocksClose (OPEN incident trên vé InProgress)
-        var afterCompClock = new FixedTimeProvider(new DateTimeOffset(endUtc.AddSeconds(600).AddMinutes(3), TimeSpan.Zero));
+        // 4. Sau Shift.EndTime + 120s, Gói 3 giải phóng RecoveryGate.BlocksClose ngay cả khi có incident OPEN để đóng ca và xử lý 05-A
+        var afterShiftGraceClock = new FixedTimeProvider(new DateTimeOffset(endUtc.AddSeconds(125), TimeSpan.Zero));
         var activeSyncTicket = new StudentExamTicket
         {
             Id = Guid.NewGuid(),
             ShiftId = seed.Shift.Id,
             StudentId = Guid.NewGuid(),
-            SeatNumber = 2,
+            SeatNumber = 3,
             Status = ExamTicketStatus.InProgress
         };
         db.StudentExamTickets.Add(activeSyncTicket);
@@ -1864,8 +1893,7 @@ public sealed class RecordingLocksAndShiftCloseTests
             ReportedAt = now
         });
         await db.SaveChangesAsync();
-        (await new FinalizeShiftGradingCommandHandler(db, afterCompClock).Handle(new FinalizeShiftGradingCommand(seed.Examiner.Id, seed.Shift.Id), CancellationToken.None))
-            .Error.Should().Contain("sự cố khôi phục");
+        (await RecoveryGate.BlocksClose(db, seed.Shift.Id, CancellationToken.None, afterShiftGraceClock.GetUtcNow().UtcDateTime)).Should().BeFalse();
     }
 
     [Fact]

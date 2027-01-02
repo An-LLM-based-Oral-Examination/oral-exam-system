@@ -1,3 +1,7 @@
+import { ScorecardTotal } from '@/components/common/ScorecardTotal'
+import { ResultQuestion } from '@/components/common/ResultQuestions'
+import { StudentCriteriaTable } from '@/components/common/StudentCriteriaTable'
+import { ExamPrompt } from '@/components/question/ExamPrompt'
 import { formatViDateTime } from '@/lib/formatViDateTime'
 import { useMemo, useState } from 'react'
 import { ChevronDown, MessageSquareText, Sparkles, Trophy } from 'lucide-react'
@@ -10,29 +14,9 @@ import {
 } from '@/utils/livePracticeStorage'
 import type {
   PracticeAnswerDetail,
-  PracticeEvaluationDetail,
   PracticeQuestion,
   PracticeSessionDetail,
 } from '@/types/practice.types'
-
-const CLASSIFICATION_STYLES: Record<string, string> = {
-  'Xuất sắc': 'bg-[#edfbf6] text-[#0f765b]',
-  Giỏi: 'bg-[#eefbf4] text-[#14765e]',
-  Khá: 'bg-[#4988C4]/16 text-[#1C4D8D]',
-  'Trung bình': 'bg-[#fff8eb] text-[#8a5511]',
-  Yếu: 'bg-[#fff1f3] text-[#b8344b]',
-  'Đang chấm': 'bg-[#fff8eb] text-[#8a5511]',
-  'Chưa có điểm': 'bg-[#eef5fd] text-[#0F2854]',
-}
-
-function classifyScore(score: number | null): string {
-  if (score === null || !Number.isFinite(score)) return 'Chưa có điểm'
-  if (score >= 9.0) return 'Xuất sắc'
-  if (score >= 8.0) return 'Giỏi'
-  if (score >= 6.5) return 'Khá'
-  if (score >= 5.0) return 'Trung bình'
-  return 'Yếu'
-}
 
 function formatDateTime(value: string | null) {
   if (!value) return 'Chưa kết thúc'
@@ -65,9 +49,9 @@ function AnswerBlock({
   const isSkipped =
     !cleaned || cleaned === '[Không trả lời — Nộp bài sớm]' || cleaned === '[Bỏ qua câu hỏi]'
   return (
-    <div className="rounded-xl bg-[#4988C4]/16 p-3">
-      <p className="text-xs font-bold text-[#1C4D8D]">{label}</p>
-      <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-line text-[#0F2854]">
+    <div className="rounded-xl bg-[#EAF3FF] px-3 py-2.5">
+      <p className="text-sm font-bold text-[#164981]">{label}</p>
+      <p className="mt-1.5 text-base font-medium leading-relaxed whitespace-pre-wrap text-[#162D48]">
         {isSkipped ? 'Không có câu trả lời (Bỏ trống hoặc nộp sớm).' : cleaned}
       </p>
     </div>
@@ -76,18 +60,16 @@ function AnswerBlock({
 
 function FeedbackBlock({
   feedback,
-  confidenceScore,
   status,
 }: {
   feedback: string | null | undefined
-  confidenceScore?: number | null
   status?: string
 }) {
   return (
-    <div className="rounded-xl border border-[#d9f3ea] bg-[#f4fbf8] p-3">
-      <p className="flex items-center gap-1.5 text-xs font-bold text-[#14765e]">
+    <div className="border-t border-[#B8CEE5] pt-3">
+      <p className="flex items-center gap-1.5 text-[15px] font-bold text-[#086047]">
         <MessageSquareText className="size-3.5" />
-        Nhận xét đánh giá chi tiết
+        Nhận xét
       </p>
       <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-line text-[#1E3A5F]">
         {feedback?.trim() ||
@@ -95,45 +77,6 @@ function FeedbackBlock({
             ? 'Đang chấm điểm câu trả lời này...'
             : 'Chưa có nhận xét cho câu hỏi này.')}
       </p>
-      {confidenceScore !== null && confidenceScore !== undefined && (
-        <p className="mt-2 text-xs text-[#1E3A5F]">
-          Độ khớp tiêu chí: {Math.round(confidenceScore * 100)}%
-        </p>
-      )}
-    </div>
-  )
-}
-
-function CriteriaBlock({ criteriaScores }: { criteriaScores: PracticeEvaluationDetail[] }) {
-  if (!criteriaScores || criteriaScores.length === 0) return null
-  return (
-    <div className="space-y-2">
-      <p className="text-xs font-bold tracking-[0.04em] text-[#1C4D8D] uppercase">
-        Chi tiết theo tiêu chí chấm
-      </p>
-      {criteriaScores.map((criterion, idx) => {
-        const maxScore = criterion.maxScore && criterion.maxScore > 0 ? criterion.maxScore : 10
-        const ratio = Math.min(100, Math.max(0, (criterion.score / maxScore) * 100))
-        return (
-          <div
-            key={`${criterion.criterionId}-${idx}`}
-            className="rounded-xl border border-[#CBD8E6] bg-white px-3 py-2.5"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <p className="text-sm font-bold text-[#0F2854]">{criterion.criterionName}</p>
-              <p className="shrink-0 text-sm font-bold text-[#1C4D8D]">
-                {formatScore(criterion.score, 1)}/{formatScore(maxScore, 1)} điểm
-              </p>
-            </div>
-            <div className="mt-2 overflow-hidden rounded-full progress-track">
-              <div className="h-full rounded-full progress-fill" style={{ width: `${ratio}%` }} />
-            </div>
-            {criterion.comment && (
-              <p className="mt-2 text-sm leading-relaxed text-[#1E3A5F]">{criterion.comment}</p>
-            )}
-          </div>
-        )
-      })}
     </div>
   )
 }
@@ -280,9 +223,6 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
     })
   }, [session.questions, session.answers])
 
-  const [openQuestionKey, setOpenQuestionKey] = useState<string | null>(() =>
-    combinedQuestions[0] ? combinedQuestions[0].key : null,
-  )
   const [showLiveTranscript, setShowLiveTranscript] = useState(false)
   const liveTranscriptTurns = useMemo(
     () => parseLiveTranscriptJson(session.liveTranscriptJson),
@@ -328,7 +268,7 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
       ? 'Đang chấm'
       : session.status === 'completed' && mainAnsweredCount === 0
         ? 'Không trả lời'
-        : classifyScore(averageScore)
+        : undefined
     return {
       mainAnsweredCount,
       totalMainQuestions: combinedQuestions.length,
@@ -338,11 +278,9 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
     }
   }, [combinedQuestions, session.answers, session.status, session.totalScore])
 
-  const classificationClassName =
-    CLASSIFICATION_STYLES[summary.classification] ?? 'bg-[#eef5fd] text-[#0F2854]'
 
   return (
-    <div className="space-y-3">
+    <div className="min-w-0 space-y-3 wrap-anywhere">
       <section className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-[0_10px_28px_rgba(23,48,96,0.06)]">
         <div className="bg-[linear-gradient(118deg,#0F2854_0%,#163E74_58%,#1C4D8D_100%)] px-5 py-5 text-white">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
@@ -430,23 +368,7 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
                 })()}
               </div>
             ) : (
-              <div className="flex items-center gap-3 self-start rounded-2xl bg-white/10 px-4 py-3">
-                <div>
-                  <p className="text-xs font-semibold text-[#BDE8F5]">Điểm trung bình</p>
-                  <p className="text-4xl leading-none font-black tracking-[-0.04em]">
-                    {formatScore(summary.averageScore)}
-                    <span className="ml-1 text-sm font-semibold text-[#BDE8F5]">/10</span>
-                  </p>
-                </div>
-                <span
-                  className={cn(
-                    'rounded-full border border-current/25 px-3 py-1 text-xs font-bold',
-                    classificationClassName,
-                  )}
-                >
-                  {summary.classification}
-                </span>
-              </div>
+              <ScorecardTotal score={summary.averageScore} classification={summary.classification} label="Điểm trung bình" />
             )}
           </div>
         </div>
@@ -497,7 +419,7 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
             type="button"
             onClick={() => setShowLiveTranscript((prev) => !prev)}
             aria-expanded={showLiveTranscript}
-            className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-[#4988C4]/14"
+            className="flex w-full flex-wrap items-center justify-between gap-2 bg-[#DCEFFB] px-4 py-3 text-left transition hover:bg-[#CDE6F8]"
           >
             <span className="flex items-center gap-2 text-sm font-bold text-[#0F2854]">
               <MessageSquareText className="size-4 text-[#1C4D8D]" aria-hidden="true" />
@@ -539,26 +461,17 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
         </section>
       ) : null}
 
-      <div className="space-y-2">
-        {combinedQuestions.map((item) => {
-          const isOpen = openQuestionKey === item.key
+      <div className="min-w-0 space-y-2">
+        {combinedQuestions.map((item, index) => {
           const questionScore = computeEffectiveQuestionScore(
             item,
             session.status === 'completed',
           )
 
           return (
-            <article
-              key={item.key}
-              className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white"
-            >
-              <button
-                type="button"
-                onClick={() => setOpenQuestionKey(isOpen ? null : item.key)}
-                className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-[#4988C4]/14"
-                aria-expanded={isOpen}
-              >
-                <span className="min-w-0">
+            <ResultQuestion key={item.key} first={index === 0} summary={(
+              <>
+                <span className="min-w-0 flex-1">
                   <span className="text-xs font-bold text-[#1C4D8D]">
                     Câu {item.orderIndex}
                     {item.followUpAnswers.length > 0
@@ -567,116 +480,107 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
                     {!item.mainAnswer ? ' · Bỏ trống' : ''}
                   </span>
                   <span
-                    className={cn(
-                      'mt-1 block text-sm leading-relaxed font-semibold whitespace-pre-line text-[#0F2854]',
-                      !isOpen && 'line-clamp-2',
-                    )}
+                    className="mt-1 line-clamp-2 group-open/question:line-clamp-none text-base leading-relaxed font-semibold whitespace-pre-line text-[#0F2854]"
                   >
-                    {item.content}
+                    <ExamPrompt text={item.content} />
                   </span>
                 </span>
-                <span className="flex shrink-0 items-center gap-2">
+                <span className="ml-auto flex min-w-0 items-center gap-2">
                   <span
                     className={cn(
                       'rounded-full px-2.5 py-1 text-sm font-bold',
                       questionScore !== null
-                        ? 'bg-[#4988C4]/16 text-[#1C4D8D]'
+                        ? 'border border-[#80C9AF] bg-[#E1F8EE] text-[#086047]'
                         : 'bg-[#fff8eb] text-[#8a5511]',
                     )}
                   >
                     {questionScore !== null ? `${formatScore(questionScore, 1)}/10` : 'Chưa chấm'}
                   </span>
-                  <ChevronDown
-                    className={cn('size-4 text-[#1E3A5F] transition', isOpen && 'rotate-180')}
-                  />
                 </span>
-              </button>
+              </>
+            )}>
 
-              {isOpen && (
-                <div className="space-y-3 border-t border-[#CBD8E6] px-4 py-4">
-                  {item.imageUrl?.trim() ? (
-                    <div className="overflow-hidden rounded-xl border border-[#9EB7D2] bg-white p-3">
-                      <QuestionImage
-                        imageUrl={item.imageUrl}
-                        imageAlt={item.imageAlt}
-                        framed={false}
-                        showCaption={false}
-                        className="w-full overflow-hidden rounded-xl"
-                      />
-                    </div>
-                  ) : null}
+              <div className="space-y-3 border-t border-[#CBD8E6] px-4 py-4">
+                {item.imageUrl?.trim() ? (
+                  <div className="overflow-hidden rounded-xl border border-[#9EB7D2] bg-white p-3">
+                    <QuestionImage
+                      imageUrl={item.imageUrl}
+                      imageAlt={item.imageAlt}
+                      framed={false}
+                      showCaption={false}
+                      className="w-full overflow-hidden rounded-xl"
+                    />
+                  </div>
+                ) : null}
 
-                  <AnswerBlock
-                    label={
-                      item.followUpAnswers.length > 0 &&
-                      item.mainAnswer?.totalScore !== null &&
-                      item.mainAnswer?.totalScore !== undefined
-                        ? `Câu trả lời chính của bạn (${formatScore(item.mainAnswer.totalScore, 1)}/10)`
-                        : 'Câu trả lời của bạn'
-                    }
-                    transcript={item.mainAnswer?.answerText}
-                  />
-                  <FeedbackBlock
-                    feedback={
-                      item.mainAnswer?.feedback ??
-                      (session.status === 'completed' && !item.mainAnswer
-                        ? 'Sinh viên không nộp câu trả lời cho câu hỏi này (0.0/10 điểm).'
-                        : null)
-                    }
-                    confidenceScore={item.mainAnswer?.confidenceScore}
-                    status={item.mainAnswer?.status}
-                  />
-                  <CriteriaBlock criteriaScores={item.mainAnswer?.criteriaScores ?? []} />
+                <AnswerBlock
+                  label={
+                    item.followUpAnswers.length > 0 &&
+                    item.mainAnswer?.totalScore !== null &&
+                    item.mainAnswer?.totalScore !== undefined
+                      ? `Câu trả lời chính của bạn (${formatScore(item.mainAnswer.totalScore, 1)}/10)`
+                      : 'Câu trả lời của bạn'
+                  }
+                  transcript={item.mainAnswer?.answerText}
+                />
+                <FeedbackBlock
+                  feedback={
+                    item.mainAnswer?.feedback ??
+                    (session.status === 'completed' && !item.mainAnswer
+                      ? 'Sinh viên không nộp câu trả lời cho câu hỏi này (0.0/10 điểm).'
+                      : null)
+                  }
+                  status={item.mainAnswer?.status}
+                />
+                <StudentCriteriaTable rows={item.mainAnswer?.criteriaScores ?? []} />
 
-                  {item.followUpAnswers.map((fuItem, index) => {
-                    const singleFuCriterion =
-                      fuItem.answer.criteriaScores?.length === 1
-                        ? fuItem.answer.criteriaScores[0]
-                        : null
-                    const showSingleCriterionScale =
-                      singleFuCriterion &&
-                      singleFuCriterion.maxScore &&
-                      singleFuCriterion.maxScore > 0 &&
-                      singleFuCriterion.maxScore < 10
+                {item.followUpAnswers.map((fuItem, index) => {
+                  const singleFuCriterion =
+                    fuItem.answer.criteriaScores?.length === 1
+                      ? fuItem.answer.criteriaScores[0]
+                      : null
+                  const showSingleCriterionScale =
+                    singleFuCriterion &&
+                    singleFuCriterion.maxScore &&
+                    singleFuCriterion.maxScore > 0 &&
+                    singleFuCriterion.maxScore < 10
 
-                    return (
-                      <div
-                        key={fuItem.answer.answerId}
-                        className="space-y-3 rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD] p-3.5"
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <p className="text-xs font-bold text-[#1C4D8D]">
-                              Câu hỏi phụ {index + 1}
-                            </p>
-                            <p className="mt-1.5 text-sm leading-relaxed font-semibold whitespace-pre-line text-[#0F2854]">
-                              {fuItem.promptText}
-                            </p>
-                          </div>
-                          <span className="shrink-0 rounded-full border border-[#9EB7D2] bg-white px-2.5 py-1 text-sm font-bold text-[#1C4D8D]">
-                            {fuItem.answer.totalScore !== null
-                              ? showSingleCriterionScale
-                                ? `${formatScore(singleFuCriterion.score, 1)}/${formatScore(singleFuCriterion.maxScore!, 1)}đ (${formatScore(fuItem.answer.totalScore, 1)}/10)`
-                                : `${formatScore(fuItem.answer.totalScore, 1)}/10`
-                              : 'Đang chấm'}
-                          </span>
+                  return (
+                    <div
+                      key={fuItem.answer.answerId}
+                      className="space-y-3 border-t border-[#92B5DA] pt-3"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3 [&>div:first-child]:flex-[1_1_12rem]">
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-[#1C4D8D]">
+                            Câu hỏi phụ {index + 1}
+                          </p>
+                          <p className="mt-1.5 text-base leading-relaxed font-semibold whitespace-pre-line text-[#0F2854]">
+                            {fuItem.promptText}
+                          </p>
                         </div>
-                        <AnswerBlock
-                          label="Câu trả lời phụ"
-                          transcript={fuItem.answer.answerText}
-                        />
-                        <FeedbackBlock
-                          feedback={fuItem.answer.feedback}
-                          confidenceScore={fuItem.answer.confidenceScore}
-                          status={fuItem.answer.status}
-                        />
-                        <CriteriaBlock criteriaScores={fuItem.answer.criteriaScores} />
+                        <span className="shrink-0 rounded-full border border-[#9EB7D2] bg-white px-2.5 py-1 text-sm font-bold text-[#1C4D8D]">
+                          {fuItem.answer.totalScore !== null
+                            ? showSingleCriterionScale
+                              ? `${formatScore(singleFuCriterion.score, 1)}/${formatScore(singleFuCriterion.maxScore!, 1)}đ (${formatScore(fuItem.answer.totalScore, 1)}/10)`
+                              : `${formatScore(fuItem.answer.totalScore, 1)}/10`
+                            : 'Đang chấm'}
+                        </span>
                       </div>
-                    )
-                  })}
-                </div>
-              )}
-            </article>
+                      <AnswerBlock
+                        label="Câu trả lời phụ"
+                        transcript={fuItem.answer.answerText}
+                      />
+                      <FeedbackBlock
+                        feedback={fuItem.answer.feedback}
+                        status={fuItem.answer.status}
+                      />
+                      <StudentCriteriaTable rows={fuItem.answer.criteriaScores} />
+                    </div>
+                  )
+                })}
+              </div>
+            </ResultQuestion>
           )
         })}
       </div>

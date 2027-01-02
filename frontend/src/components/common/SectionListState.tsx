@@ -13,10 +13,10 @@ export function SectionListLoading({ label }: { label: string }) {
   )
 }
 
-export function SectionListError({ onRetry, title }: { onRetry: () => void; title?: string }) {
+export function SectionListError({ onRetry, title, hasRefresh }: { hasRefresh?: boolean; onRetry: () => void; title?: string }) {
   return (
     <div className={ds.listState}>
-      <ErrorState title={title} onRetry={onRetry} />
+      <ErrorState hasRefresh={hasRefresh} title={title} onRetry={onRetry} />
     </div>
   )
 }

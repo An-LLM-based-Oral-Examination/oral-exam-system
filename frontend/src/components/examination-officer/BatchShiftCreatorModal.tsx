@@ -9,6 +9,7 @@ import type {
   ExamShift,
 } from '@/types/officialExam.types'
 import { DialogFooter, FormDialog } from '@/design/overlays'
+import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { cn } from '@/lib/utils'
 import { eoUi } from './eoUi'
 import { RECOMMENDED_MAX_ROOMS_PER_SHIFT } from './eoFormatters'
@@ -23,6 +24,7 @@ import {
 import {
   collectBusyScheduleForWindow,
   DEFAULT_SUGGESTED_SHIFT_GAP_MINUTES,
+  getBlueprintDurationError,
   isShiftWindowInsideSemester,
   mergeBusyScheduleSources,
   normalizeRoomKey,
@@ -32,7 +34,7 @@ import {
 } from './shiftStaffHelpers'
 import { ExamRoomSelect } from './ExamRoomSelect'
 import { ShiftTimeRangePicker } from './ShiftTimeRangePicker'
-import { getNextShiftGroupName, groupExamShifts } from './shiftGroups'
+import { getNextShiftGroupName, getShiftGroupKey, groupExamShifts } from './shiftGroups'
 
 interface RoomDraftRow {
   roomLab: string
@@ -48,6 +50,7 @@ interface BatchShiftCreatorModalProps {
   defaultExamDate?: string
   recommendedRooms: number
   blueprintDurationMinutes?: number | null
+  requiredBlueprintDurationMinutes?: number | null
   unallocatedStudentCount?: number
   handedOverExamSetCount?: number
   semesterBounds?: {
@@ -64,9 +67,9 @@ interface BatchShiftCreatorModalProps {
   examiners: ShiftStaffCandidate[]
   existingShifts?: ExamShift[]
   busySchedules?: BusyScheduleShift[]
-  selectedGroup?: { name: string; startTime: string; endTime: string }
+  selectedGroup?: { key?: string; name: string; startTime: string; endTime: string }
   onClose: () => void
-  onCreated: (groupName: string) => Promise<void> | void
+  onCreated: (groupName: string, createdShifts: ExamShift[]) => Promise<void> | void
 }
 
 function suggestBatchRoomLab(
@@ -148,6 +151,7 @@ function BatchShiftCreatorModalContent({
   defaultExamDate,
   recommendedRooms,
   blueprintDurationMinutes = null,
+  requiredBlueprintDurationMinutes = null,
   unallocatedStudentCount = 0,
   handedOverExamSetCount = 0,
   semesterBounds,
@@ -161,6 +165,10 @@ function BatchShiftCreatorModalContent({
   onCreated,
 }: BatchShiftCreatorModalProps) {
   const selectedGroup = selected ?? (preset ? { ...preset, name: preset.shiftGroupName } : undefined)
+  const selectedGroupKey = selectedGroup
+    ? (selectedGroup.key ??
+      getShiftGroupKey(selectedGroup.startTime, selectedGroup.endTime))
+    : undefined
   const effectiveDurationMinutes = Math.max(
     45,
     blueprintDurationMinutes && blueprintDurationMinutes > 0 ? blueprintDurationMinutes : 60,
@@ -217,6 +225,7 @@ function BatchShiftCreatorModalContent({
   const [roomCountInput, setRoomCountInput] = useState(() => String(initialRoomCount))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [showRoomErrors, setShowRoomErrors] = useState(false)
   const [autoFillNotice, setAutoFillNotice] = useState('')
   const submitPendingRef = useRef(false)
   const manuallyEditedStaffRef = useRef<Set<string>>(new Set())
@@ -405,11 +414,13 @@ function BatchShiftCreatorModalContent({
           : `Còn ${remainingEmptySlots} vị trí chưa đủ Giám thị/Giám khảo khả dụng không trùng nhau — bạn có thể chọn thủ công.`,
       )
     } else if (filledSlots > 0) {
-      setAutoFillNotice(
+      setAutoFillNotice('')
+      toast.success(
         'Đã tự điền đầy đủ Giám thị không trùng nhau và chia đều Giám khảo cho tất cả các phòng.',
       )
     } else {
-      setAutoFillNotice('Tất cả các phòng đã có đủ Giám thị và Giám khảo.')
+      setAutoFillNotice('')
+      toast.info('Tất cả các phòng đã có đủ Giám thị và Giám khảo.')
     }
   }
 
@@ -430,17 +441,33 @@ function BatchShiftCreatorModalContent({
     if (autoFillNotice) setAutoFillNotice('')
   }
 
-  const validateRooms = (): string => {
+  const startMs = Date.parse(startTime)
+  const endMs = Date.parse(endTime)
+  const invalidTimeOrder = endMs <= startMs
+
+  const roomErrors = rooms.map((room) => ({
+    roomLab: !room.roomLab.trim() && 'Vui lòng chọn hoặc nhập tên phòng thi.',
+    maxSeats: validateShiftCapacityInput(room.maxSeats).error &&
+      `Nhập số ghế nguyên từ ${MIN_SHIFT_CAPACITY} đến ${MAX_SHIFT_CAPACITY}.`,
+    proctor: !room.proctorUserId && 'Vui lòng chọn giám thị.',
+    examiner: !room.examinerUserId && 'Vui lòng chọn giám khảo.',
+  }))
+
+  const validateRooms = (): string | null => {
     if (!shiftGroupName.trim()) return 'Vui lòng nhập tên nhóm ca thi.'
-    const startMs = startTime ? new Date(startTime).getTime() : Number.NaN
-    const endMs = endTime ? new Date(endTime).getTime() : Number.NaN
-    if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) {
-      return 'Thời gian kết thúc phải sau thời gian bắt đầu.'
+    if (Number.isNaN(startMs) || Number.isNaN(endMs)) {
+      return 'Vui lòng nhập đầy đủ giờ bắt đầu và giờ kết thúc.'
     }
     const shiftDurationMinutes = (endMs - startMs) / 60_000
     if (shiftDurationMinutes < 45) {
       return `Độ dài ca thi (${Math.floor(shiftDurationMinutes)} phút) phải tối thiểu 45 phút.`
     }
+    const blueprintDurationError = getBlueprintDurationError(
+      startTime,
+      endTime,
+      requiredBlueprintDurationMinutes,
+    )
+    if (blueprintDurationError) return blueprintDurationError
     const semesterCheck = isShiftWindowInsideSemester(startTime, endTime, semesterBounds)
     if (!semesterCheck.valid) {
       return semesterCheck.reason === 'end'
@@ -452,7 +479,7 @@ function BatchShiftCreatorModalContent({
     for (let i = 0; i < rooms.length; i += 1) {
       const room = rooms[i]
       const lab = room.roomLab.trim()
-      if (!lab) return `Phòng #${i + 1}: vui lòng nhập tên phòng thi.`
+      if (Object.values(roomErrors[i]).some(Boolean)) return null
       const normalizedLab = lab.toLowerCase()
       if (seenRooms.has(normalizedLab)) return `Phòng "${lab}" bị trùng trong cùng khung giờ.`
       seenRooms.add(normalizedLab)
@@ -461,13 +488,6 @@ function BatchShiftCreatorModalContent({
         return `Phòng "${lab}" đang trùng hoặc chưa đủ 15 phút chuyển ca với ${busyRoomLabel}.`
       }
 
-      const seatCheck = validateShiftCapacityInput(room.maxSeats)
-      if (seatCheck.error || seatCheck.value === null) {
-        return `Phòng "${lab}": sức chứa mỗi phòng phải từ ${MIN_SHIFT_CAPACITY} đến ${MAX_SHIFT_CAPACITY} ghế.`
-      }
-      if (!room.proctorUserId || !room.examinerUserId) {
-        return `Phòng "${lab}": bắt buộc chọn cả Giám thị và Giám khảo từ danh sách.`
-      }
       if (room.proctorUserId === room.examinerUserId) {
         return `Phòng "${lab}": Giám thị và Giám khảo không được là cùng một người.`
       }
@@ -499,8 +519,24 @@ function BatchShiftCreatorModalContent({
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (submitPendingRef.current || busy) return
+    if (submitPendingRef.current || busy || invalidTimeOrder) return
+    const countInput = event.currentTarget.elements.namedItem('roomCount')
+    if (countInput instanceof HTMLInputElement && !countInput.validity.valid) {
+      countInput.focus()
+      setError(`Số phòng phải là số nguyên từ ${countInput.min} đến ${countInput.max}.`)
+      return
+    }
     const validationError = validateRooms()
+    if (validationError === null) {
+      setError('')
+      setShowRoomErrors(true)
+      const firstInvalidField = event.currentTarget.querySelector<HTMLElement>(
+        '[data-room-invalid="true"] :is(input:not([type="hidden"]), button, select):enabled',
+      )
+      firstInvalidField?.focus()
+      firstInvalidField?.scrollIntoView?.({ block: 'center' })
+      return
+    }
     if (validationError) {
       setError(validationError)
       return
@@ -522,9 +558,7 @@ function BatchShiftCreatorModalContent({
           (shift) => shift.status.trim().toLowerCase() !== 'cancelled',
         )
         const latestGroup = groupExamShifts(activeLatestShifts).find(
-          (group) =>
-            group.name.toLocaleLowerCase('vi-VN') ===
-            selectedGroup.name.toLocaleLowerCase('vi-VN'),
+          (group) => group.key === selectedGroupKey,
         )
         if (
           !latestGroup ||
@@ -590,7 +624,7 @@ function BatchShiftCreatorModalContent({
           `Đã tạo ${response.createdRoomCount} phòng thi (${response.totalCapacityCreated} ghế).`,
         )
       }
-      await Promise.resolve(onCreated(shiftGroupName))
+      await Promise.resolve(onCreated(shiftGroupName, response.shifts ?? []))
       onClose()
     } catch (submitError) {
       const message = userMessage(submitError, 'Không thể tạo thêm phòng thi.')
@@ -632,7 +666,7 @@ function BatchShiftCreatorModalContent({
           <button
             type="submit"
             form="eo-batch-shift-form"
-            disabled={busy}
+            disabled={busy || invalidTimeOrder}
             className={eoUi.btnPrimary}
           >
             {busy ? <LoaderCircle className="size-4 animate-spin" /> : <Plus className="size-4" />}
@@ -645,7 +679,7 @@ function BatchShiftCreatorModalContent({
         </DialogFooter>
       }
     >
-      <form id="eo-batch-shift-form" onSubmit={handleSubmit} className="space-y-4">
+      <form id="eo-batch-shift-form" noValidate onSubmit={handleSubmit} className="space-y-4">
         {error ? (
           <div
             role="alert"
@@ -676,6 +710,7 @@ function BatchShiftCreatorModalContent({
             disabled={busy || Boolean(selectedGroup)}
             minDurationMinutes={45}
             recommendedDurationMinutes={blueprintDurationMinutes}
+            requiredDurationMinutes={requiredBlueprintDurationMinutes}
             semesterBounds={semesterBounds}
             onChange={(nextStart, nextEnd) => {
               setStartTime(nextStart)
@@ -683,22 +718,31 @@ function BatchShiftCreatorModalContent({
               if (error) setError('')
             }}
           />
-          <label className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]">
-            Xác minh ảnh điểm danh
-            <select
-              className={eoUi.selectField}
+          <div className="grid min-w-0 gap-1.5 text-xs font-bold text-[#1E3A5F]">
+            <span>Xác minh ảnh điểm danh</span>
+            <FilterDropMenu
+              label="Xác minh ảnh điểm danh"
               value={checkInPhotoPolicy}
               disabled={busy}
-              onChange={(event) => setCheckInPhotoPolicy(event.target.value as CheckInPhotoPolicy)}
-            >
-              <option value="REQUIRED_WITH_PROCTOR_FALLBACK">Bắt buộc ảnh, cho phép Giám thị đối chiếu khi camera lỗi</option>
-              <option value="REQUIRED_PHOTO_ONLY">Bắt buộc ảnh, không cho phép đối chiếu thay thế</option>
-              <option value="DISABLED">Không yêu cầu ảnh điểm danh</option>
-            </select>
+              options={[
+                {
+                  value: 'REQUIRED_WITH_PROCTOR_FALLBACK',
+                  label: 'Bắt buộc ảnh, cho phép Giám thị đối chiếu khi camera lỗi',
+                },
+                {
+                  value: 'REQUIRED_PHOTO_ONLY',
+                  label: 'Bắt buộc ảnh, không cho phép đối chiếu thay thế',
+                },
+                { value: 'DISABLED', label: 'Không yêu cầu ảnh điểm danh' },
+              ]}
+              onChange={(nextPolicy) => setCheckInPhotoPolicy(nextPolicy as CheckInPhotoPolicy)}
+              buttonClassName="h-10"
+              wrapOptions
+            />
             <span className="font-normal text-[#58708D]">
               Chính sách được chụp tại thời điểm mở ca và áp dụng cho mọi phòng trong nhóm ca này.
             </span>
-          </label>
+          </div>
           <ShiftKioskPolicyFields
                 value={{ allowMultipleDisplays: allowMultipleDisplays, enforceUniqueDevice: enforceUniqueDevice, enableKeyboardLockdown: enableKeyboardLockdown, enableFocusMonitoring: enableFocusMonitoring }}
                 disabled={busy}
@@ -734,6 +778,7 @@ function BatchShiftCreatorModalContent({
               ))}
               <input
                 type="number"
+                name="roomCount"
                 min={1}
                 max={50}
                 step={1}
@@ -891,6 +936,8 @@ function BatchShiftCreatorModalContent({
 
         <div className="space-y-3">
           {rooms.map((room, index) => {
+            const errors = roomErrors[index]
+            const seatError = (showRoomErrors || room.maxSeats.trim()) && errors.maxSeats
             const sameShiftRooms = rooms
               .filter((_, otherIdx) => otherIdx !== index)
               .map((other) => other.roomLab)
@@ -914,8 +961,8 @@ function BatchShiftCreatorModalContent({
                 key={index}
                 className={cn(eoUi.modalSection, 'space-y-3 p-3.5')}
               >
-                <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_130px]">
-                  <div className="grid min-w-0 gap-1.5 text-xs font-semibold text-[#334155]">
+                <div className="grid items-start gap-3 sm:grid-cols-[minmax(0,1fr)_130px]">
+                  <div data-room-invalid={!!errors.roomLab} className="grid min-w-0 gap-1.5 text-xs font-semibold text-[#334155]">
                     <span>Phòng #{index + 1} *</span>
                     <ExamRoomSelect
                       required
@@ -929,9 +976,10 @@ function BatchShiftCreatorModalContent({
                       busyRoomLabels={busySchedule.busyRoomLabels}
                       placeholder={`VD: Phòng ${101 + index}`}
                     />
+                    {showRoomErrors && errors.roomLab && <span role="alert" className="text-red-700">{errors.roomLab}</span>}
                   </div>
 
-                  <label className="grid min-w-0 gap-1.5 text-xs font-semibold text-[#334155]">
+                  <label data-room-invalid={!!errors.maxSeats} className="grid min-w-0 gap-1.5 text-xs font-semibold text-[#334155]">
                     Ghế ({MIN_SHIFT_CAPACITY}–{MAX_SHIFT_CAPACITY})
                     <input
                       required
@@ -940,55 +988,55 @@ function BatchShiftCreatorModalContent({
                       max={MAX_SHIFT_CAPACITY}
                       step={1}
                       aria-label={`Sức chứa phòng ${index + 1}`}
+                      aria-invalid={!!seatError}
+                      aria-describedby={seatError ? `seat-error-${index}` : undefined}
                       className={eoUi.inputField}
                       value={room.maxSeats}
                       onChange={(event) => updateRoom(index, 'maxSeats', event.target.value)}
-                      onBlur={() => {
-                        if (!room.maxSeats.trim()) {
-                          updateRoom(index, 'maxSeats', String(DEFAULT_SHIFT_CAPACITY))
-                        }
-                      }}
                     />
+                    {seatError && <span id={`seat-error-${index}`} role="alert" className="text-red-700">{seatError}</span>}
                   </label>
                 </div>
 
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <label className="grid min-w-0 gap-1.5 text-xs font-semibold text-[#334155]">
-                    Giám thị phòng {index + 1} *
-                    <select
-                      required
-                      aria-label={`Giám thị phòng ${index + 1}`}
-                      className={eoUi.selectField}
+                <div className="grid items-start gap-3 sm:grid-cols-2">
+                  <div data-room-invalid={!!errors.proctor} className="grid min-w-0 gap-1.5 text-xs font-semibold text-[#334155]">
+                    <span>Giám thị phòng {index + 1} *</span>
+                    <FilterDropMenu
+                      label={`Giám thị phòng ${index + 1}`}
                       value={room.proctorUserId}
-                      onChange={(event) => updateRoom(index, 'proctorUserId', event.target.value)}
-                    >
-                      <option value="">Chọn Giám thị</option>
-                      {proctors.map((candidate) => {
-                        const takenIdx = rooms.findIndex(
-                          (other, otherIdx) =>
-                            otherIdx !== index && other.proctorUserId === candidate.userId,
-                        )
-                        const isDirectBusy = busySchedule.busyStaffIds.has(candidate.userId)
-                        const isTurnaroundBusy =
-                          !isDirectBusy && busySchedule.busyProctorIds.has(candidate.userId)
-                        return (
-                          <option
-                            key={candidate.userId}
-                            value={candidate.userId}
-                            disabled={candidate.userId === room.examinerUserId || takenIdx !== -1}
-                          >
-                            {candidate.fullName}
-                            {candidate.detail ? ` · ${candidate.detail}` : ''}
-                            {takenIdx !== -1 ? ` (Đã coi Phòng #${takenIdx + 1})` : ''}
-                            {isDirectBusy
-                              ? ' (Bận ca khác cùng giờ)'
+                      options={[
+                        { value: '', label: 'Chọn Giám thị' },
+                        ...proctors.map((candidate) => {
+                          const takenIdx = rooms.findIndex(
+                            (other, otherIdx) =>
+                              otherIdx !== index && other.proctorUserId === candidate.userId,
+                          )
+                          const isDirectBusy = busySchedule.busyStaffIds.has(candidate.userId)
+                          const isTurnaroundBusy =
+                            !isDirectBusy && busySchedule.busyProctorIds.has(candidate.userId)
+                          const details = [
+                            candidate.detail,
+                            takenIdx !== -1 ? `Đã coi Phòng #${takenIdx + 1}` : undefined,
+                            isDirectBusy
+                              ? 'Bận ca khác cùng giờ'
                               : isTurnaroundBusy
-                                ? ' (Cách ca khác < 15p)'
-                                : ''}
-                          </option>
-                        )
-                      })}
-                    </select>
+                                ? 'Cách ca khác dưới 15 phút'
+                                : undefined,
+                          ].filter(Boolean)
+                          return {
+                            value: candidate.userId,
+                            label: candidate.fullName,
+                            description: details.join(' · ') || undefined,
+                            disabled:
+                              candidate.userId === room.examinerUserId || takenIdx !== -1,
+                          }
+                        }),
+                      ]}
+                      onChange={(nextUserId) => updateRoom(index, 'proctorUserId', nextUserId)}
+                      buttonClassName="h-10"
+                      wrapOptions
+                    />
+                    {showRoomErrors && errors.proctor && <span role="alert" className="text-red-700">{errors.proctor}</span>}
                     {proctorBusyLabel ? (
                       <span className="flex items-center gap-1 text-[11px] font-medium text-amber-800">
                         <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
@@ -1002,45 +1050,45 @@ function BatchShiftCreatorModalContent({
                         Không còn Giám thị rảnh trong khung giờ này — hãy đổi giờ ca hoặc chọn thủ công.
                       </span>
                     ) : null}
-                  </label>
+                  </div>
 
-                  <label className="grid min-w-0 gap-1.5 text-xs font-semibold text-[#334155]">
-                    Giám khảo phòng {index + 1} *
-                    <select
-                      required
-                      aria-label={`Giám khảo phòng ${index + 1}`}
-                      className={eoUi.selectField}
+                  <div data-room-invalid={!!errors.examiner} className="grid min-w-0 gap-1.5 text-xs font-semibold text-[#334155]">
+                    <span>Giám khảo phòng {index + 1} *</span>
+                    <FilterDropMenu
+                      label={`Giám khảo phòng ${index + 1}`}
                       value={room.examinerUserId}
-                      onChange={(event) => updateRoom(index, 'examinerUserId', event.target.value)}
-                    >
-                      <option value="">Chọn Giám khảo</option>
-                      {examiners.map((candidate) => {
-                        const otherExaminerRoomCount = rooms.filter(
-                          (other, otherIdx) =>
-                            otherIdx !== index && other.examinerUserId === candidate.userId,
-                        ).length
-                        return (
-                          <option
-                            key={candidate.userId}
-                            value={candidate.userId}
-                            disabled={candidate.userId === room.proctorUserId}
-                          >
-                            {candidate.fullName}
-                            {candidate.detail ? ` · ${candidate.detail}` : ''}
-                            {otherExaminerRoomCount > 0
-                              ? ` (Đang chấm ${otherExaminerRoomCount} phòng khác)`
-                              : ''}
-                          </option>
-                        )
-                      })}
-                    </select>
+                      options={[
+                        { value: '', label: 'Chọn Giám khảo' },
+                        ...examiners.map((candidate) => {
+                          const otherExaminerRoomCount = rooms.filter(
+                            (other, otherIdx) =>
+                              otherIdx !== index && other.examinerUserId === candidate.userId,
+                          ).length
+                          return {
+                            value: candidate.userId,
+                            label: candidate.fullName,
+                            description: [
+                              candidate.detail,
+                              otherExaminerRoomCount > 0
+                                ? `Đang chấm ${otherExaminerRoomCount} phòng khác`
+                                : undefined,
+                            ].filter(Boolean).join(' · ') || undefined,
+                            disabled: candidate.userId === room.proctorUserId,
+                          }
+                        }),
+                      ]}
+                      onChange={(nextUserId) => updateRoom(index, 'examinerUserId', nextUserId)}
+                      buttonClassName="h-10"
+                      wrapOptions
+                    />
+                    {showRoomErrors && errors.examiner && <span role="alert" className="text-red-700">{errors.examiner}</span>}
                     {!room.examinerUserId && examiners.length > 0 && !hasFreeExaminerForRoom ? (
                       <span className="flex items-center gap-1 text-[11px] font-medium text-amber-800">
                         <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
                         Không còn Giám khảo khác với Giám thị phòng này — hãy đổi Giám thị hoặc bổ sung giảng viên bộ môn.
                       </span>
                     ) : null}
-                  </label>
+                  </div>
                 </div>
               </div>
             )

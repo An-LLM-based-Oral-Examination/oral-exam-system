@@ -12,7 +12,8 @@ namespace OralExamination.Application.Features.InClassShifts.Commands.CloseInCla
 
 public sealed class CloseInClassShiftCommandHandler(
     IApplicationDbContext context,
-    IGradingQueueChannel gradingQueue)
+    IGradingQueueChannel gradingQueue,
+    IInClassShiftSecurityMonitor? securityMonitor = null)
     : IRequestHandler<CloseInClassShiftCommand, Result<CloseInClassShiftResponse>>
 {
     public async Task<Result<CloseInClassShiftResponse>> Handle(
@@ -54,6 +55,7 @@ public sealed class CloseInClassShiftCommandHandler(
 
                 if (shift.Status is "CLOSED" or "ENDED")
                 {
+                    securityMonitor?.ClearShiftHolds(shift.Id);
                     return new CloseShiftOutcome(
                         Result<CloseInClassShiftResponse>.Success(new CloseInClassShiftResponse(shift.Id, shift.ShiftName, "CLOSED")),
                         false);
@@ -67,6 +69,7 @@ public sealed class CloseInClassShiftCommandHandler(
                 shift.Status = "CLOSED";
                 shift.UpdatedAt = DateTime.UtcNow;
                 await context.SaveChangesAsync(ct);
+                securityMonitor?.ClearShiftHolds(shift.Id);
 
                 return new CloseShiftOutcome(
                     Result<CloseInClassShiftResponse>.Success(new CloseInClassShiftResponse(shift.Id, shift.ShiftName, shift.Status)),

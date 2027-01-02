@@ -1,3 +1,5 @@
+import { examResultStyles } from '@/components/common/examResultStyles'
+import { MockTimeLeft } from '@/components/mock-exam/MockTimeLeft'
 import { formatViDateTime } from '@/lib/formatViDateTime'
 import { ErrorState } from '@/components/common/ErrorState'
 import { coloredCardTones } from '@/design/coloredCardTones'
@@ -9,7 +11,6 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   AlertCircle,
   ArrowRight,
-  Award,
   Bot,
   ChevronDown,
   Eye,
@@ -32,10 +33,10 @@ import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { DialogFooter, FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { EmptyState } from '@/components/common/EmptyState'
-import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { toast } from '@/components/common/toastStore'
 import { BannerFact, PageBanner } from '@/design/ui'
 import { MockExamScorecard } from '@/components/mock-exam/MockExamScorecard'
+import { isEnglishCourseCode } from '@/lib/mf04V4Archetypes'
 import { courseService } from '@/services/course.service'
 import {
   getMockExamErrorDetail,
@@ -52,7 +53,6 @@ import {
   listMockExamSessions,
   removeMockExamSession,
   saveMockExamSession,
-  secondsUntilExpiry,
 } from '@/utils/mockExamSessionStorage'
 
 const MockExamHeroThreeScene = lazy(() =>
@@ -155,12 +155,6 @@ function formatExamDate(value: string) {
   })
 }
 
-function formatClock(totalSeconds: number) {
-  const minutes = Math.floor(totalSeconds / 60)
-  const seconds = totalSeconds % 60
-  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
-}
-
 function normalizeHistoryStatus(status: string) {
   return status.trim().toLowerCase()
 }
@@ -215,8 +209,6 @@ export function MockExamPage() {
   const [historyTotal, setHistoryTotal] = useState(0)
   const [guideOpen, setGuideOpen] = useState(true)
   const [archiveOpen, setArchiveOpen] = useState(false)
-  const [archiveCourseId, setArchiveCourseId] = useState('')
-  const [archiveStatus, setArchiveStatus] = useState('')
   const [archivePage, setArchivePage] = useState(1)
   const [archiveItems, setArchiveItems] = useState<MockExamHistoryItem[]>([])
   const [archiveTotalPages, setArchiveTotalPages] = useState(0)
@@ -245,6 +237,7 @@ export function MockExamPage() {
   )
   const recentHistoryLimit = courses.length < 3 ? 2 : RECENT_HISTORY_SIZE
   const visibleHistoryItems = historyItems.slice(0, recentHistoryLimit)
+  const modalIsEnglish = isEnglishCourseCode(modalCourse?.code, modalCourse?.academicProgramCode)
   const modalQuota = modalCourse ? (quotas[modalCourse.id] ?? null) : null
   const deviceStatus = MICROPHONE_STATUS[deviceState]
   const canStart = Boolean(
@@ -408,8 +401,6 @@ export function MockExamPage() {
     setArchiveError('')
     try {
       const page = await mockExamService.getHistory({
-        courseId: archiveCourseId || undefined,
-        status: archiveStatus || undefined,
         pageIndex: archivePage,
         pageSize: ARCHIVE_PAGE_SIZE,
       })
@@ -426,7 +417,7 @@ export function MockExamPage() {
     } finally {
       if (archiveEpochRef.current === epoch) setIsLoadingArchive(false)
     }
-  }, [archiveCourseId, archiveOpen, archivePage, archiveStatus, reconcileLocalSessions])
+  }, [archiveOpen, archivePage, reconcileLocalSessions])
 
   useEffect(() => {
     const timer = window.setTimeout(() => void loadCourses(), 0)
@@ -486,7 +477,7 @@ export function MockExamPage() {
     setIsStarting(true)
     setStartError('')
     try {
-      const session = await mockExamService.startSession(modalCourse.id, hasFollowUp)
+      const session = await mockExamService.startSession(modalCourse.id, !modalIsEnglish && hasFollowUp)
       const examInputMode = normalizeExamInputMode(
         session.examInputMode ?? modalCourse.examInputMode,
       )
@@ -495,6 +486,11 @@ export function MockExamPage() {
       navigate(`/mock-exam/session?session=${encodeURIComponent(session.sessionId)}`)
     } catch (error) {
       const status = getMockExamErrorStatus(error)
+      if (status === 409 && /MOCK_BANK_INSUFFICIENT|không đủ câu|chưa đủ câu/i.test(
+        [getMockExamErrorDetail(error, ''), (error as { code?: string })?.code].join(' '))) {
+        setStartError('Kho câu hỏi chưa đủ để tạo đề. Bạn chưa bị trừ lượt thi thử hôm nay.')
+        return
+      }
       if (status === 429) {
         setQuotas((current) => {
           const existing = current[modalCourse.id]
@@ -685,8 +681,8 @@ export function MockExamPage() {
   const renderUnfinishedSessions = (sessions: typeof localSessions) => (
     <ul className="space-y-2">
       {sessions.map((item) => {
-        const secondsLeft = item.pausedRemainingSeconds ?? secondsUntilExpiry(item.expiresAt)
         const answered = item.answers.filter((answer) => !answer.isFollowUp).length
+        const total = item.sections?.flatMap(part => part.slots.flatMap(slot => slot.answers)).length ?? item.questions.length
         return (
           <li
             key={item.sessionId}
@@ -698,9 +694,7 @@ export function MockExamPage() {
               </p>
               <p className="mt-0.5 text-sm font-semibold text-[#0F2854]">{item.courseName}</p>
               <p className="mt-0.5 text-xs text-[#1E3A5F]">
-                {secondsLeft > 0
-                  ? `Còn ${formatClock(secondsLeft)} · Đã trả lời ${answered}/${item.questions.length}`
-                  : `Đã hết giờ · Đã trả lời ${answered}/${item.questions.length}`}
+                  <MockTimeLeft expiresAt={item.expiresAt} /> · Đã trả lời {answered}/{total}
               </p>
             </div>
             <button
@@ -718,7 +712,7 @@ export function MockExamPage() {
   )
 
   return (
-    <div className={ds.page}>
+    <div className="flex min-w-0 flex-col gap-6">
       <PageBanner
         sceneClassName="lg:h-0"
         icon={ShieldCheck}
@@ -767,8 +761,6 @@ export function MockExamPage() {
                 <button
                   type="button"
                   onClick={() => {
-                    setArchiveCourseId('')
-                    setArchiveStatus('in_progress')
                     setArchivePage(1)
                     setExpandedHistoryId(null)
                     setArchiveOpen(true)
@@ -981,8 +973,6 @@ export function MockExamPage() {
               <button
                 type="button"
                 onClick={() => {
-                  setArchiveCourseId('')
-                  setArchiveStatus('')
                   setArchivePage(1)
                   setArchiveOpen(true)
                   setExpandedHistoryId(null)
@@ -1095,57 +1085,21 @@ export function MockExamPage() {
           )}
           bodyClassName="bg-white p-0"
           onClose={() => setArchiveOpen(false)}
-          size="xl"
+          size="2xl"
           align="center"
-          maxHeight="max-h-[min(88vh,720px)]"
-          beforeBody={(
-            <div className="flex flex-wrap items-center gap-2 border-b border-[#9EB7D2] bg-white px-5 py-3">
-              <FilterDropMenu
-                label="Lọc theo môn học"
-                value={archiveCourseId}
-                onChange={(nextValue) => {
-                  setArchiveCourseId(nextValue)
-                  setArchivePage(1)
-                }}
-                options={
-                  courses.length === 0
-                    ? []
-                    : [
-                        { value: '', label: 'Tất cả môn' },
-                        ...courses.map((course) => ({
-                          value: course.id,
-                          label: `${course.code} · ${course.name}`,
-                        })),
-                      ]
-                }
-                emptyText="Chưa có môn học"
-                className="w-full min-w-0 flex-1 basis-56 sm:max-w-96"
-              />
-              <FilterDropMenu
-                label="Lọc theo trạng thái"
-                value={archiveStatus}
-                onChange={(nextValue) => {
-                  setArchiveStatus(nextValue)
-                  setArchivePage(1)
-                }}
-                options={HISTORY_STATUS_OPTIONS}
-                className="w-full min-w-0 sm:w-44"
-              />
-            </div>
-          )}
-          footer={(
-            <DialogFooter className="justify-center bg-white sm:justify-center">
+          maxHeight="max-h-[min(94dvh,720px)]"
+          footer={!archiveError && archiveTotalPages > 1 ? (
+            <DialogFooter className="justify-center bg-white py-2 sm:justify-center">
               <CompactPagination
                 label="Phân trang lịch sử thi thử"
-                page={Math.min(archivePage, Math.max(1, archiveTotalPages))}
-                pageCount={Math.max(1, archiveTotalPages)}
+                page={Math.min(archivePage, archiveTotalPages)}
+                pageCount={archiveTotalPages}
                 onPageChange={setArchivePage}
               />
             </DialogFooter>
-            )
-          }
+          ) : undefined}
         >
-            <div className="px-5">
+            <div className="px-3 sm:px-5">
               {archiveError ? (
                 <p className="rounded-xl bg-white px-4 py-8 text-sm text-[#ae3d50]">{archiveError}</p>
               ) : isLoadingArchive ? (
@@ -1158,15 +1112,15 @@ export function MockExamPage() {
                   compact
                   className="my-3.5"
                   icon={History}
-                  title="Không có phiên thi thử phù hợp"
-                  description="Thử thay đổi bộ lọc để xem các phiên khác."
+                  title="Chưa có phiên thi thử"
+                  description="Các phiên thi thử sẽ xuất hiện ở đây."
                 />
               ) : (
                 <ul className="divide-y divide-[#9EB7D2]">
                   {archiveItems.map((item) => (
-                    <li key={item.sessionId} className="relative flex min-w-0 flex-col justify-between gap-2 bg-white py-3 transition-shadow hover:z-10 hover:shadow-[0_7px_7px_-7px_rgba(15,40,84,0.55)] sm:flex-row sm:items-center">
+                    <li key={item.sessionId} className="flex min-w-0 items-center justify-between gap-2 py-2.5 hover:bg-[#F5FAFF] sm:gap-4 sm:py-3.5">
                       <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 sm:gap-x-2">
                           {item.courseCode && (
                             <span className={cn('rounded-md px-2 py-0.5 text-xs font-black', courseCodeTone(item.courseCode))}>
                               {item.courseCode}
@@ -1175,12 +1129,14 @@ export function MockExamPage() {
                           <span className={cn('rounded-full border border-current/25 px-2 py-0.5 text-xs font-bold', statusChipClass(item.status))}>
                             {statusLabel(item.status)}
                           </span>
-                          <time className="text-sm text-[#1E3A5F]" dateTime={item.startedAt}>{formatExamDate(item.startedAt)}</time>
+                          <time className="text-xs tabular-nums text-[#1E3A5F]" dateTime={item.startedAt}>{formatExamDate(item.startedAt)}</time>
                         </div>
-                        <h3 className="mt-1.5 break-words text-sm font-bold text-[#0F2854]">{item.courseName || item.courseCode}</h3>
-                        <p className="mt-0.5 text-xs text-[#1E3A5F]">Đã trả lời {item.answeredQuestions}/{item.totalQuestions} câu</p>
+                        <div className="mt-1 flex min-w-0 items-baseline gap-x-2">
+                          <h3 className="min-w-0 truncate text-sm font-bold text-[#0F2854]" title={item.courseName || item.courseCode}>{item.courseName || item.courseCode}</h3>
+                          <p className="shrink-0 text-xs text-[#1E3A5F]">{item.answeredQuestions}/{item.totalQuestions} câu</p>
+                        </div>
                       </div>
-                      <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+                      <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-2.5">
                         {normalizeHistoryStatus(item.status) === 'graded' && item.totalScore !== null && (
                           <span className={ds.successChip}>{item.totalScore.toFixed(2)}/10</span>
                         )}
@@ -1197,21 +1153,25 @@ export function MockExamPage() {
       {expandedHistoryId && (
         <FormDialog
           titleId="mock-scorecard-title"
-          eyebrow="Thi thử"
-          title={selectedDetail?.isGradingPending ? 'Bài nộp chờ chấm điểm' : 'Bảng điểm'}
-          icon={Award}
+          bodyClassName={examResultStyles.body}
+          title="Chi tiết thi thử"
           onClose={() => setExpandedHistoryId(null)}
-          size="xl"
+          size="2xl-wide"
+          align="center"
           nested
-          maxHeight="max-h-[min(90dvh,820px)]"
+          maxHeight="max-h-[92dvh]"
         >
           {loadingDetailId === expandedHistoryId && (
-            <div className="flex items-center gap-2 text-sm font-semibold text-[#1E3A5F]">
-              <LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" />
+            <div className="flex min-h-[260px] flex-col items-center justify-center gap-2 text-sm font-semibold text-[#1C4D8D]">
+              <LoaderCircle className="size-6 animate-spin" />
               Đang mở bảng điểm…
             </div>
           )}
-          {selectedDetail && <MockExamScorecard scorecard={selectedDetail} />}
+          {selectedDetail && (
+            <div>
+              <MockExamScorecard scorecard={selectedDetail} />
+            </div>
+          )}
         </FormDialog>
       )}
 
@@ -1224,6 +1184,9 @@ export function MockExamPage() {
           onClose={closeCourseModal}
           busy={isStarting}
           size="md"
+          spacing="custom"
+          headerClassName="px-4 py-3"
+          bodyClassName="bg-white px-4 py-3"
           maxHeight="max-h-[min(90dvh,720px)]"
           headerExtra={(
             <span
@@ -1249,7 +1212,7 @@ export function MockExamPage() {
             </span>
           )}
           footer={(
-            <DialogFooter className="bg-white">
+            <DialogFooter className="bg-[#F7FAFD] px-4 py-3">
               <button
                 type="button"
                 onClick={() => void handleStartExam()}
@@ -1287,14 +1250,19 @@ export function MockExamPage() {
                 </p>
               )}
 
-              <fieldset>
+              {modalIsEnglish ? (
+                <div className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-[#0F2854]">
+                  <strong>Thi thử tiếng Anh · 3 phần</strong>
+                  <p className="mt-1">Dùng micro cho phần điền khuyết, đọc và nghe. Nhập bài luận bằng bàn phím ở phần cuối.</p>
+                </div>
+              ) : <fieldset>
                 <legend className="text-sm font-bold text-[#0F2854]">Hình thức thi</legend>
-                <div className="mt-2 grid gap-3 sm:grid-cols-2">
+                <div className="mt-2 grid gap-2 sm:grid-cols-2">
                   <button
                     type="button"
                     onClick={() => setHasFollowUp(false)}
                     className={cn(
-                      'rounded-2xl border bg-white px-3.5 py-3 text-left shadow-[0_8px_22px_rgba(23,48,96,0.06)]',
+                      'rounded-xl border px-3 py-2.5 text-left aria-pressed:bg-[#EAF4FC]',
                       !hasFollowUp ? 'border-[#1C4D8D]' : 'border-[#7290B0] hover:border-[#4988C4]',
                     )}
                     aria-pressed={!hasFollowUp}
@@ -1313,7 +1281,7 @@ export function MockExamPage() {
                     type="button"
                     onClick={() => setHasFollowUp(true)}
                     className={cn(
-                      'rounded-2xl border bg-white px-3.5 py-3 text-left shadow-[0_8px_22px_rgba(23,48,96,0.06)]',
+                      'rounded-xl border px-3 py-2.5 text-left aria-pressed:bg-[#EAF4FC]',
                       hasFollowUp ? 'border-[#1C4D8D]' : 'border-[#7290B0] hover:border-[#4988C4]',
                     )}
                     aria-pressed={hasFollowUp}
@@ -1329,14 +1297,14 @@ export function MockExamPage() {
                     </span>
                   </button>
                 </div>
-                <p className="mt-3 rounded-2xl border border-[#9EB7D2] bg-white px-4 py-3 text-sm leading-relaxed text-[#1E3A5F] shadow-[0_8px_22px_rgba(23,48,96,0.06)]">
+                <p className="mt-2 text-sm leading-5 text-[#1E3A5F]">
                   {hasFollowUp
-                    ? 'Hệ thống AI sẽ tự động sinh câu hỏi phụ đào sâu theo ngữ cảnh câu trả lời của bạn và cộng thêm thời gian làm bài.'
-                    : 'Chỉ làm các câu chính trong đề. Thời gian theo cấu hình môn, thường 30 phút.'}
+                    ? 'AI có thể hỏi thêm dựa trên câu trả lời của bạn. Câu phụ dùng chung thời gian của phần đang thi.'
+                    : 'Chỉ làm các câu chính. Thời gian theo khung đề của môn.'}
                 </p>
-              </fieldset>
+              </fieldset>}
 
-              {modalCourse.examInputMode === 'VoiceOnly' && (
+              {!modalIsEnglish && modalCourse.examInputMode === 'VoiceOnly' && (
                 <div
                   role="status"
                   className="flex items-start gap-2 rounded-xl border border-[#9EB7D2] bg-[#E7F3FB] px-3.5 py-2.5 text-xs font-semibold leading-relaxed text-[#0F2854]"
@@ -1358,7 +1326,7 @@ export function MockExamPage() {
       )}
 
       {quotaModal && (
-        <ConfirmDialog
+        <ConfirmDialog compact
           tone="danger"
           eyebrow="Thi thử"
           title="Hết lượt thi thử hôm nay"

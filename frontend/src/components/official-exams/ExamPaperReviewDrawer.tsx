@@ -1,7 +1,7 @@
 import { drawerButtons } from '@/design/drawerButtons'
 import { PaperQuestionReview } from './PaperQuestionReview'
+import { PaperTabPoints } from './PaperTabPoints'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
-import { ProgressBar } from '@/components/common/ProgressBar'
 import { type ComponentProps, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
@@ -49,6 +49,10 @@ import { PaperBankPromotionDialog } from './PaperBankPromotionDialog'
 import { ExamLoadError, ExamStatusBadge } from './ExamPreparationShared'
 
 const navButton = drawerButtons.icon
+const HIDDEN_REVIEW_VALIDATION = 'VALIDATION: Mỗi câu phải đủ nội dung, đáp án mẫu và mức độ Bloom hợp lệ.'
+function shouldShowDecisionError(message: string) {
+  return message.trim() !== HIDDEN_REVIEW_VALIDATION
+}
 const HISTORY_ACTION_LABELS: Record<string, string> = {
   CREATED: 'Tạo bản nháp',
   DRAFT_SAVED: 'Lưu bản nháp',
@@ -78,6 +82,7 @@ function PaperReviewPopup(
 export function ExamPaperReviewDrawer({
   paper,
   courseCode,
+  academicProgramCode,
   author,
   clos,
   readOnly,
@@ -96,6 +101,7 @@ export function ExamPaperReviewDrawer({
   sidePanelActions?: ComponentProps<typeof SideDrawer>['footer']
   paper: ExamPaper
   courseCode?: string | null
+  academicProgramCode?: string | null
   author: string
   clos: CourseClo[]
   readOnly: boolean
@@ -104,10 +110,12 @@ export function ExamPaperReviewDrawer({
   onNext?: () => void
   onReviewed: (id: string, status: PaperStatus, notes: string) => void
 }) {
-  const isEnglishCourse = isEnglishCourseCode(courseCode ?? paper.courseCode)
+  const isEnglishCourse = isEnglishCourseCode(
+    courseCode || paper.courseCode,
+    academicProgramCode ?? paper.academicProgramCode,
+  )
   const questions = [...paper.questions].sort((a, b) => a.orderIndex - b.orderIndex)
   const [questionIndex, setQuestionIndex] = useState('0')
-  const [seen, setSeen] = useState(() => new Set(['0']))
   const [similarity, setSimilarity] = useState<PaperSimilarityReport>()
   const [promotion, setPromotion] = useState<BankPromotionCandidate[]>()
   const [approved, setApproved] = useState(false)
@@ -167,7 +175,6 @@ export function ExamPaperReviewDrawer({
   }, [questions.length])
   function selectQuestion(value: string) {
     setQuestionIndex(value)
-    setSeen((current) => new Set([...current, value]))
     const body = navigation.current?.parentElement
     body?.scrollTo?.({ top: 0 })
   }
@@ -401,17 +408,6 @@ export function ExamPaperReviewDrawer({
               {showAuthorSummary && authorPercent != null && <OverallSimilarity percent={authorPercent} />}
               {shouldCheckSimilarity && similarity && <PaperSimilarityPanel report={similarity} />}
             </div>
-            {canReview && questions.length > 0 && (
-              <div className="flex items-center gap-3 border-t border-[#B2CDE4] pt-2 text-xs font-semibold">
-                Đã xem {Math.min(seen.size, questions.length)}/{questions.length} câu
-                <ProgressBar
-                  className="min-w-12 flex-1"
-                  value={seen.size}
-                  max={questions.length}
-                  aria-label="Tiến độ xem đề"
-                />
-              </div>
-            )}
           </div>
         }
         footer={(showHistory || sidePanelActions || canReview || canPromote || (decisionError && !action)) ? (
@@ -540,6 +536,7 @@ export function ExamPaperReviewDrawer({
                     label: (
                       <span className="inline-flex items-center">
                         Câu {index + 1}
+                        <PaperTabPoints points={points[index]} />
                         {shouldCheckSimilarity && similarity?.comparedPaper && (
                           <>
                             <span aria-hidden="true" className="mx-0.5 text-[#526D8F]">
@@ -622,6 +619,9 @@ export function ExamPaperReviewDrawer({
             <PaperQuestionReview
               key={questionIndex}
               question={question}
+              source={question.contextSourceSlotId
+                ? questions.find(q => q.structureSlotId === question.contextSourceSlotId)
+                : undefined}
               clo={clo}
               english={isEnglishCourse}
               points={points[Number(questionIndex)]}
@@ -706,7 +706,6 @@ export function ExamPaperReviewDrawer({
               void decide(action)
             }}
           >
-            <p className="text-sm text-[#1E3A5F]">Phản hồi áp dụng cho cả bộ đề {paper.setCode}.</p>
             <TextareaField
               label="Phản hồi cho giảng viên"
               placeholder="Nêu nội dung cần điều chỉnh hoặc lý do từ chối"
@@ -720,7 +719,7 @@ export function ExamPaperReviewDrawer({
               autoFocus
               error={noteError}
             />
-            {decisionError && <ExamLoadError message={decisionError} />}
+            {decisionError && shouldShowDecisionError(decisionError) && <ExamLoadError message={decisionError} />}
           </form>
         </FormDialog>
       )}

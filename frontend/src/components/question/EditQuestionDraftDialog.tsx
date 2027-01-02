@@ -1,4 +1,10 @@
-import { mergeWordLimits, roleError } from '@/lib/paperPresentation'
+import {
+  clozeQuestionError,
+  mergeWordLimits,
+  normalizePresentationConfig,
+  presentationGroupsError,
+  roleError,
+} from '@/lib/paperPresentation'
 import { ClozePassagesEditor } from '@/components/official-exams/ClozePassagesEditor'
 import { PaperPresentationFields } from '@/components/official-exams/PaperPresentationFields'
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent } from 'react'
@@ -43,6 +49,7 @@ import {
   roundWeight,
 } from '@/lib/questionValidation'
 import { courseCloService } from '@/services/courseClo.service'
+import { isPart4Archetype } from '@/utils/inClassShiftPool'
 import { courseQuestionTypeService } from '@/services/courseQuestionType.service'
 import { questionService } from '@/services/question.service'
 import { isSpeechPlaybackCancellation, speechService } from '@/services/speech.service'
@@ -234,10 +241,11 @@ function EditQuestionDraftForm({
   const [isTestingTts, setIsTestingTts] = useState(false)
   const isManualSource = (question.source || 'manual').trim().toLowerCase() === 'manual'
 
-  const isExamScope =
-    question.usageScope === 'exam' ||
-    question.usageScope === 'official_exam' ||
-    Boolean(question.questionTypeId)
+  const isOfficialQuestion =
+    question.usageScope === 'exam' || question.usageScope === 'official_exam'
+  // Câu luyện tập Tiếng Anh cũng phải gắn Loại câu, kể cả câu cũ chưa từng chọn.
+  const isExamScope = isOfficialQuestion || isEnglishCourse || Boolean(question.questionTypeId)
+  const questionTypeNoun = question.usageScope === 'practice' ? 'Loại câu hỏi' : 'Loại câu hỏi thi thật'
   const [selectedQuestionTypeId, setSelectedQuestionTypeId] = useState(
     question.questionTypeId ?? '',
   )
@@ -300,7 +308,10 @@ function EditQuestionDraftForm({
         .list(question.courseId, false, controller.signal)
         .then((items) => {
           if (controller.signal.aborted) return
-          const activeItems = items.filter((item) => item.isActive)
+          const activeItems = items.filter(
+            (item) =>
+              item.isActive && (question.usageScope !== 'practice' || !isPart4Archetype(item.archetypeCode)),
+          )
           setAvailableQuestionTypes(activeItems)
           setQuestionTypeLoadError('')
         })
@@ -319,7 +330,7 @@ function EditQuestionDraftForm({
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [isExamScope, question.courseId])
+  }, [isExamScope, question.courseId, question.usageScope])
 
   const questionTypeOptions = useMemo(() => {
     const opts = availableQuestionTypes.map((qt) => {
@@ -443,7 +454,7 @@ function EditQuestionDraftForm({
     [criteria],
   )
   const rubricIsValid = Math.abs(totalRubricScore - 10) < 0.001
-  const sampleAnswerIsValid = sampleAnswer.trim().length >= 50
+  const sampleAnswerIsValid = sampleAnswer.trim().length > 0
 
   const clearFieldError = (...keys: Array<keyof FormFieldErrors>) => {
     setErrors((current) => {
@@ -585,6 +596,19 @@ function EditQuestionDraftForm({
     const nextErrors: FormFieldErrors = {}
     const nextCriterionErrors: CriterionFieldErrors = {}
     const nextSubItemErrors: Record<string, string> = {}
+    const canSaveIncompleteSubItems =
+      isExamScope &&
+      (resolvedArchetype === 'STIMULUS_MULTI_ORAL' || resolvedArchetype === 'ORAL_CLOZE_READ_ALOUD')
+    const hasSubItemInput = (item: (typeof subItems)[number]) =>
+      Boolean(
+        item.promptText.trim() ||
+          item.expectedAnswer.trim() ||
+          item.scoringNotes.trim() ||
+          item.promptTtsAudioKey?.trim(),
+      )
+    const subItemsToValidate = canSaveIncompleteSubItems
+      ? subItems.filter(hasSubItemInput)
+      : subItems
 
     const trimmedTitle = title.trim()
     if (!trimmedTitle) {
@@ -603,14 +627,16 @@ function EditQuestionDraftForm({
 
     if (isExamScope) {
       if (!selectedQuestionTypeId.trim()) {
-        nextErrors.questionTypeId = 'Câu hỏi thuộc kho đề thi thật bắt buộc chọn Loại câu hỏi.'
+        nextErrors.questionTypeId = question.usageScope === 'practice'
+          ? 'Câu luyện tập Tiếng Anh bắt buộc chọn Loại câu hỏi.'
+          : 'Câu hỏi thuộc kho đề thi thật bắt buộc chọn Loại câu hỏi.'
       } else if (questionTypeLoadError) {
         nextErrors.questionTypeId = questionTypeLoadError
       } else if (!availableQuestionTypes.some((qt) => qt.id === selectedQuestionTypeId)) {
         nextErrors.questionTypeId =
           availableQuestionTypes.length === 0
-            ? 'Môn học chưa có Loại câu hỏi thi thật đang hoạt động. Liên hệ Trưởng Bộ Môn trước khi lưu.'
-            : 'Vui lòng chọn Loại câu hỏi thi thật đang hoạt động của môn học.'
+            ? `Môn học chưa có ${questionTypeNoun} đang hoạt động. Liên hệ Trưởng Bộ Môn trước khi lưu.`
+            : `Vui lòng chọn ${questionTypeNoun} đang hoạt động của môn học.`
       }
     }
 
@@ -642,12 +668,13 @@ function EditQuestionDraftForm({
     }
 
     if (showSubItemsEditor) {
-      if (requiresSubItems && subItems.length < 1) {
+      if (requiresSubItems && subItemsToValidate.length < 1 && !canSaveIncompleteSubItems) {
         nextErrors.items = 'Loại câu hỏi này cần ít nhất 1 câu hỏi con.'
-      } else if (subItems.length > 20) {
+      } else if (subItemsToValidate.length > 20) {
         nextErrors.items = 'Một câu hỏi chỉ được tối đa 20 câu hỏi con.'
       }
       subItems.forEach((item, idx) => {
+        if (canSaveIncompleteSubItems && !hasSubItemInput(item)) return
         if (!item.promptText.trim()) {
           nextSubItemErrors[`item-${idx}-prompt`] = 'Vui lòng nhập nội dung câu hỏi con.'
         }
@@ -669,29 +696,32 @@ function EditQuestionDraftForm({
           nextErrors.items = 'Mỗi câu hỏi con cần một tệp âm thanh riêng biệt.'
         }
       }
-      if (isReadingWordsArchetype) {
-        const blanks = [...content.matchAll(/\[([1-9]\d?):([A-Za-z'-]*_+)\]/g)]
-        if (blanks.length === 0 || blanks.length !== subItems.length) {
-          nextErrors.items = 'Vui lòng bôi đen tạo ít nhất 1 chỗ khuyết trong đoạn văn.'
-        } else if (subItems.some((item) => !/^[A-Za-z'-]+$/.test(item.promptText.trim()))) {
-          nextErrors.items =
-            'Mỗi chỗ khuyết chỉ được ẩn đúng 1 từ đơn tiếng Anh (không chứa khoảng trắng).'
-        }
-      }
     }
 
+    const configJson = showWritingConfig
+      ? mergeWordLimits(authoringConfigJson, buildWritingWordLimitsJson(minWordsInput, maxWordsInput))
+      : showPresentationFields
+        ? authoringConfigJson.trim() || null
+        : null
     if (showWritingConfig || showPresentationFields) {
-      const configJson = showWritingConfig
-        ? mergeWordLimits(authoringConfigJson, buildWritingWordLimitsJson(minWordsInput, maxWordsInput))
-        : authoringConfigJson.trim() || null
       const configError =
         validateAuthoringConfigJson(configJson) ??
-        (resolvedArchetype === 'AI_ROLEPLAY' ? roleError(configJson, null) : undefined)
+        (resolvedArchetype === 'AI_ROLEPLAY'
+          ? roleError(configJson, { minCues: 0, maxCues: 10 }, false)
+          : undefined)
       if (configError) nextErrors.authoringConfig = configError
+    }
+    if (showPresentationFields || showSubItemsEditor) {
+      const groupsError = presentationGroupsError(configJson, subItemsToValidate, false)
+      if (groupsError) nextErrors.items = groupsError
+    }
+    if (isReadingWordsArchetype) {
+      const clozeError = clozeQuestionError(content, subItemsToValidate, false)
+      if (clozeError) nextErrors.items = clozeError
     }
 
     if (!isReadingWordsArchetype && !sampleAnswerIsValid) {
-      nextErrors.sampleAnswer = 'Câu trả lời mẫu bắt buộc có ít nhất 50 ký tự.'
+      nextErrors.sampleAnswer = 'Câu trả lời mẫu không được để trống.'
     }
 
     if (!isReadingWordsArchetype) {
@@ -779,10 +809,23 @@ function EditQuestionDraftForm({
       const nextAuthoringConfig = showWritingConfig
         ? mergeWordLimits(authoringConfigJson, buildWritingWordLimitsJson(minWordsInput, maxWordsInput))
         : showPresentationFields
-          ? authoringConfigJson.trim() || null
+          ? normalizePresentationConfig(authoringConfigJson)
           : null
       const hadAuthoringConfig = Boolean(question.authoringConfigJson?.trim())
       const hadSubItems = (question.items?.length ?? 0) > 0
+      const itemsForDraft =
+        isExamScope &&
+        (resolvedArchetype === 'STIMULUS_MULTI_ORAL' ||
+          resolvedArchetype === 'ORAL_CLOZE_READ_ALOUD')
+          ? subItems.filter((item) =>
+              Boolean(
+                item.promptText.trim() ||
+                  item.expectedAnswer.trim() ||
+                  item.scoringNotes.trim() ||
+                  item.promptTtsAudioKey?.trim(),
+              ),
+            )
+          : subItems
       const v4Payload = {
         ...(supportsAudioStimulus || shouldClearAudio || Boolean(effectiveAudioKey)
           ? { audioObjectKey: effectiveAudioKey, clearAudio: shouldClearAudio }
@@ -791,13 +834,13 @@ function EditQuestionDraftForm({
           ? { authoringConfigJson: nextAuthoringConfig ?? '' }
           : {}),
         ...(showSubItemsEditor || hadSubItems
-          ? { items: showSubItemsEditor ? serializeQuestionItems(subItems) : [] }
+          ? { items: showSubItemsEditor ? serializeQuestionItems(itemsForDraft) : [] }
           : {}),
       }
 
       const effectiveSampleAnswer =
-        isReadingWordsArchetype && subItems.length > 0
-          ? synthesizeClozeSampleAnswer(sampleAnswer, subItems)
+        isReadingWordsArchetype && itemsForDraft.length > 0
+          ? synthesizeClozeSampleAnswer(sampleAnswer, itemsForDraft)
           : sampleAnswer.trim()
 
       const response = await questionService.updateDraft(question.id, {
@@ -970,10 +1013,10 @@ function EditQuestionDraftForm({
             {isExamScope && (
               <div className="sm:col-span-2">
                 <span className={fieldLabelClass(Boolean(errors.questionTypeId))}>
-                  Loại câu hỏi thi thật <span className="text-[#c2415b]">*</span>
+                  {questionTypeNoun} <span className="text-[#c2415b]">*</span>
                 </span>
                 <FilterDropMenu
-                  label="Chọn Loại câu hỏi thi thật"
+                  label={`Chọn ${questionTypeNoun}`}
                   value={selectedQuestionTypeId}
                   onChange={(value) => {
                     setSelectedQuestionTypeId(value)
@@ -1021,7 +1064,7 @@ function EditQuestionDraftForm({
                   emptyText={
                     isLoadingQuestionTypes
                       ? 'Đang tải danh sách Loại câu hỏi...'
-                      : questionTypeLoadError || 'Môn học chưa có Loại câu hỏi thi thật đang hoạt động.'
+                      : questionTypeLoadError || `Môn học chưa có ${questionTypeNoun} đang hoạt động.`
                   }
                   wrapOptions
                   menuMinWidth={0}
@@ -1292,6 +1335,7 @@ function EditQuestionDraftForm({
               archetypeCode={resolvedArchetype}
               authoringConfigJson={authoringConfigJson}
               requiresAudio={Boolean(audioObjectKey?.trim())}
+              requireComplete={false}
               disabled={isSaving || isUploadingImage}
               error={errors.authoringConfig}
               onChange={(nextJson) => {
@@ -1382,14 +1426,6 @@ function EditQuestionDraftForm({
                 )}
               >
                 <span>Câu trả lời mẫu</span>
-                <span
-                  className={cn(
-                    'text-[11px] font-semibold normal-case',
-                    sampleAnswerIsValid ? 'text-[#14765e]' : 'text-[#b03a46]',
-                  )}
-                >
-                  {sampleAnswer.trim().length}/50 ký tự tối thiểu
-                </span>
               </span>
               <textarea
                 rows={3}
@@ -1400,7 +1436,7 @@ function EditQuestionDraftForm({
                 }}
                 disabled={isSaving}
                 aria-invalid={Boolean(errors.sampleAnswer)}
-                placeholder="Đáp án mẫu chuẩn mực dùng làm cơ sở chấm điểm (tối thiểu 50 ký tự)..."
+                placeholder="Đáp án mẫu chuẩn mực dùng làm cơ sở chấm điểm..."
                 className={cn(
                   'mt-1.5 w-full resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30',
                   errors.sampleAnswer && fieldInvalidClass,

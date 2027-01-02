@@ -4,7 +4,8 @@ import { FilterSwitch } from '@/components/common/FilterSwitch'
 import { fieldLabelClass } from '@/components/common/formFieldClasses'
 import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
-import type { ItemGroupRule, RoleplayRules } from '@/types/mf04V3.types'
+import type { ItemGroupRule, RoleplayResponseMode, RoleplayRules } from '@/types/mf04V3.types'
+import { roleplayResponseLabels } from '@/lib/roleplayResponse'
 
 import { rulesError } from '@/lib/paperPresentation'
 
@@ -44,14 +45,37 @@ export function SlotRulesEditor({
     return (
       <div className={panel}>
         {limits}
+        <label className={cn(fieldLabelClass(), 'flex flex-wrap items-center justify-between gap-2')}>
+          Phản hồi của AI
+          <select
+            className={cn(field, 'w-full sm:w-auto')}
+            value={roles?.responseMode ?? ''}
+            onChange={(event) => onRoles({
+              minCues: roles?.minCues ?? 0,
+              maxCues: roles?.maxCues ?? 10,
+              responseMode: event.target.value as RoleplayResponseMode,
+            })}
+          >
+            {!roles?.responseMode && <option value="" disabled>Giữ cấu hình cũ</option>}
+            {Object.entries(roleplayResponseLabels).map(([mode, label]) =>
+              <option key={mode} value={mode}>{label}</option>)}
+          </select>
+        </label>
+        {roles?.responseMode && (
+          <p className="text-xs text-slate-600">
+            Hội thoại không giới hạn số lượt trong thời gian làm bài.
+            {roles.responseMode === 'AUDIO_ONLY' && ' Mỗi phản hồi chỉ phát một lần. Sinh viên có thể hỏi lại bằng lời.'}
+            {roles.responseMode === 'AUDIO_AND_TEXT' && ' Sinh viên có thể nghe lại hoặc đọc lời thoại.'}
+          </p>
+        )}
         <div className="grid items-center gap-3 sm:grid-cols-2">
-          <FilterSwitch
+          {!roles?.responseMode && <FilterSwitch
             formField
             checked={!!roles}
             label="Bắt buộc phân vai"
             title="Bắt buộc vai sinh viên và vai giám khảo AI"
             onChange={(checked) => onRoles(checked ? { minCues: 0, maxCues: 10 } : null)}
-          />
+          />}
           {roles && (
             <div className="grid grid-cols-2 gap-3 sm:col-span-2">
               {(['minCues', 'maxCues'] as const).map((key) => (

@@ -2,6 +2,7 @@ export const CLO_BLOOM_LEVELS = ['Remember', 'Understand', 'Apply', 'Analyze', '
 export type CloBloomLevel = typeof CLO_BLOOM_LEVELS[number]
 
 export interface ManagedCloCourse {
+  academicProgramCode?: string | null
   id: string
   code: string
   name: string

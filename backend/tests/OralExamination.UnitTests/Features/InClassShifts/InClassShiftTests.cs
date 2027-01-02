@@ -353,7 +353,7 @@ public class InClassShiftTests
         // Verify record in InClassShiftPasswords
         var savedPassword = await context.InClassShiftPasswords.FirstOrDefaultAsync(p => p.ShiftId == shift.Id);
         savedPassword.Should().NotBeNull();
-        savedPassword!.PlainCode.Should().Be(result.Value.CurrentPassword);
+        savedPassword!.PlainCode.Should().Be(TotpPasswordHelper.RedactedPlainCode);
         savedPassword.PasswordHash.Should().Be("hashed_otp");
     }
 
@@ -1203,6 +1203,25 @@ public class InClassShiftTests
         );
         await context.SaveChangesAsync();
 
+        var ownId = context.InClassExamSubmissions.Single(s => s.StudentId == student.Id && s.ShiftId == shift.Id).Id;
+        context.AiEvaluations.Add(new AiEvaluation
+        {
+            AnswerType = "in_class", StudentId = student.Id, InClassSubmissionId = ownId, TotalScore = 8.5m,
+            Details = [
+                new AiEvaluationDetail
+                {
+                    Criterion = new RubricCriterion { CriterionName = "Explanation", MaxScore = 4, OrderIndex = 2 },
+                    Score = 3.5m, Comment = "Good example"
+                },
+                new AiEvaluationDetail
+                {
+                    Criterion = new RubricCriterion { CriterionName = "Accuracy", MaxScore = 6, OrderIndex = 1 },
+                    Score = 5
+                }
+            ]
+        });
+        await context.SaveChangesAsync();
+
         var getByIdHandler = new GetInClassShiftByIdQueryHandler(context);
         var getMySubHandler = new GetStudentInClassSubmissionQueryHandler(context);
 
@@ -1218,6 +1237,8 @@ public class InClassShiftTests
         var mySubBefore = await getMySubHandler.Handle(new GetStudentInClassSubmissionQuery(student.Id, shift.Id), CancellationToken.None);
         mySubBefore.IsSuccess.Should().BeTrue();
         mySubBefore.Value.FinalScore.Should().BeNull();
+        mySubBefore.Value.CriteriaScores.Should().BeEmpty();
+        studentDetailBefore.Value.Submissions[0].CriteriaScores.Should().BeEmpty();
 
         // Act 2: Finalize shift -> Student can now see finalized score
         shift.Status = "CLOSED";
@@ -1229,6 +1250,15 @@ public class InClassShiftTests
         mySubAfter.IsSuccess.Should().BeTrue();
         mySubAfter.Value.FinalScore.Should().Be(8.50m);
         mySubAfter.Value.AiScore.Should().Be(8.50m);
+        var after = await getByIdHandler.Handle(new GetInClassShiftByIdQuery(student.Id, shift.Id), CancellationToken.None);
+        var scores = after.Value.Submissions.Single().CriteriaScores;
+        scores.Select(c => c.CriterionName).Should().Equal("Accuracy", "Explanation");
+        scores[1].Score.Should().Be(3.5m);
+        scores[1].MaxScore.Should().Be(4m);
+        scores[1].Comment.Should().Be("Good example");
+        mySubAfter.Value.CriteriaScores.Should().Equal(scores);
+        var other = await getByIdHandler.Handle(new GetInClassShiftByIdQuery(otherStudent.Id, shift.Id), CancellationToken.None);
+        other.Value.Submissions.Single().CriteriaScores.Should().BeEmpty();
     }
 
     [Fact]
@@ -2623,5 +2653,103 @@ public class InClassShiftTests
         capturedReport.Should().NotBeNull();
         capturedReport!.Rows.Should().ContainSingle(r => r.StudentCode == enrolledStudent.StudentCode);
         capturedReport.Rows.Should().NotContain(r => r.StudentCode == activeDriftStudent.StudentCode);
+    }
+
+    [Fact]
+    public async Task OralBlueprint_ValidatesTotalsAndKeepsCourseBankFollowUps()
+    {
+        using var context = CreateDbContext();
+        var (lecturer, _, _, course, classEntity) = await SeedBaseDataAsync(context);
+        context.PracticeQuestions.Add(new PracticeQuestion
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            RubricId = Guid.NewGuid(),
+            Title = "Câu hỏi mẫu ngân hàng môn",
+            Content = "Giải thích nguyên lý SOLID trong thiết kế hướng đối tượng?",
+            SampleAnswer = "SOLID gồm 5 nguyên lý giúp mã nguồn dễ bảo trì, mở rộng và kiểm thử độc lập.",
+            KeyPoints = "[\"SRP\", \"DIP\"]",
+            Difficulty = QuestionDifficulty.Easy,
+            BloomLevel = BloomLevel.Understand,
+            ApprovalStatus = ApprovalStatus.Approved,
+            IsActive = true
+        });
+        await context.SaveChangesAsync();
+        var validator = new CreateInClassShiftCommandValidator();
+        var handler = new CreateInClassShiftCommandHandler(context, validator);
+
+        var startTime = DateTime.UtcNow.AddMinutes(5);
+        var endTime = startTime.AddMinutes(45);
+        var command = new CreateInClassShiftCommand(lecturer.Id, classEntity.Id, "Vấn đáp", startTime, endTime,
+            HasFollowUp: true, Blueprint: [new("Phần 1", 20, [], 1)]);
+        var invalid = await handler.Handle(command with { ExamDurationMinutes = 19 }, CancellationToken.None);
+        invalid.IsSuccess.Should().BeFalse();
+        var result = await handler.Handle(command, CancellationToken.None);
+        result.IsSuccess.Should().BeTrue(result.Error);
+        result.Value!.HasFollowUp.Should().BeTrue();
+        result.Value.Blueprint!.Single().QuestionCount.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(false, false, "GRADED")]
+    [InlineData(true, false, "GRADED")]
+    [InlineData(true, true, "SUBMITTED")]
+    public async Task FinishStudentExam_OnlyWaitsForSubmittedAnswers(bool includeFollowUp, bool pending, string expected)
+    {
+        using var context = CreateDbContext();
+        var (lecturer, student, _, _, classEntity) = await SeedBaseDataAsync(context);
+        var questionIds = new[] { Guid.NewGuid(), Guid.NewGuid() };
+        var shift = new InClassExamShift
+        {
+            Id = Guid.NewGuid(),
+            ClassId = classEntity.Id,
+            LecturerId = lecturer.Id,
+            ShiftName = "Ca kiểm tra finish an toàn",
+            StartTime = DateTime.UtcNow.AddMinutes(-5),
+            EndTime = DateTime.UtcNow.AddMinutes(30),
+            ExamDurationMinutes = 20,
+            HasFollowUp = true, MaxFollowUpQuestions = 2,
+            TotpSecretKey = TotpPasswordHelper.GenerateSecretKey(32),
+            Status = "IN_PROGRESS"
+        };
+        var participant = new InClassShiftParticipant
+        {
+            Id = Guid.NewGuid(),
+            ShiftId = shift.Id,
+            StudentId = student.Id,
+            AssignedQuestionId = questionIds[0],
+            AssignedQuestionIdsJson = $"[\"{questionIds[0]}\",\"{questionIds[1]}\"]",
+            JoinedAt = DateTime.UtcNow.AddMinutes(-2),
+            Status = "IN_PROGRESS"
+        };
+        context.InClassExamShifts.Add(shift);
+        context.InClassShiftParticipants.Add(participant);
+        foreach (var id in questionIds)
+        {
+            var main = new InClassExamSubmission
+            {
+                Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = student.Id, QuestionId = id,
+                Transcript = "Câu chính", AiScore = 5m, Status = "AI_GRADED", SubmittedAt = DateTime.UtcNow,
+                FollowUpPrompt = "Hãy giải thích thêm."
+            };
+            context.InClassExamSubmissions.Add(main);
+            if (includeFollowUp)
+                context.InClassExamSubmissions.Add(new InClassExamSubmission
+                {
+                    Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = student.Id, QuestionId = id,
+                    Transcript = "Câu phụ", IsFollowUp = true, ParentSubmissionId = main.Id, FollowUpIndex = 1,
+                    Status = pending ? "SUBMITTED" : "AI_GRADED", AiScore = pending ? null : 7m,
+                    SubmittedAt = DateTime.UtcNow
+                });
+        }
+        await context.SaveChangesAsync();
+        var queue = new Mock<IGradingQueueChannel>();
+        var result = await new FinishStudentInClassExamCommandHandler(context, queue.Object).Handle(
+            new FinishStudentInClassExamCommand(student.Id, shift.Id), CancellationToken.None);
+        result.IsSuccess.Should().BeTrue(result.Error);
+        var saved = await context.InClassShiftParticipants.AsNoTracking().SingleAsync(p => p.Id == participant.Id);
+        saved.Status.Should().Be(expected);
+        saved.FinishedAt.Should().NotBeNull();
+        queue.VerifyNoOtherCalls();
     }
 }

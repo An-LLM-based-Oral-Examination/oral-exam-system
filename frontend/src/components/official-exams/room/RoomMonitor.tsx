@@ -1,15 +1,16 @@
 import { useState, useEffect, type ReactNode } from 'react'
-import { WifiOff } from 'lucide-react'
+import { CalendarDays, MapPin, WifiOff } from 'lucide-react'
 import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
 function formatShiftStatusLabel(status?: string | null) {
   const normalized = (status ?? '').trim().toUpperCase()
+  if (normalized === 'ENDING') return 'Đang kết thúc'
   if (normalized === 'SCHEDULED') return 'Chưa bắt đầu'
   if (normalized === 'IN_PROGRESS' || normalized === 'ACTIVE') return 'Đang diễn ra'
   if (normalized === 'COMPLETED' || normalized === 'CLOSED') return 'Đã kết thúc'
   if (normalized === 'CANCELLED') return 'Đã hủy'
   if (normalized === 'PUBLISHED') return 'Đã công bố điểm'
-  return status || 'Chưa xác định'
+  return 'Chưa xác định'
 }
 export function RoomCountdown({ end, readable = false }: { end: string; readable?: boolean }) {
   const [now, setNow] = useState(Date.now)
@@ -57,6 +58,8 @@ export function RoomMonitorHeader({
   staff,
   expandStaff = false,
   readableCountdown = false,
+  sectionClassName,
+  headerClassName,
 }: {
   title: string
   room: string
@@ -71,48 +74,65 @@ export function RoomMonitorHeader({
   staff?: ReactNode
   expandStaff?: boolean
   readableCountdown?: boolean
+  sectionClassName?: string
+  headerClassName?: string
 }) {
   const shiftHeaderStatusUpper = shiftHeaderStatus.trim().toUpperCase()
 
-  const statusBadge =
-    shiftHeaderStatusUpper === 'IN_PROGRESS' || shiftHeaderStatusUpper === 'ACTIVE' ? (
-      <span className="inline-flex items-center gap-1 rounded-full border border-[#ead9ae] bg-[#fff9ec] px-2.5 py-1 text-xs font-bold text-[#8a5d17]">
-        <span className="size-1.5 rounded-full bg-[#d4a017]" aria-hidden="true" />
-        {formatShiftStatusLabel(shiftHeaderStatus)}
-      </span>
-    ) : shiftHeaderStatusUpper === 'SCHEDULED' ? (
-      <span className={ds.infoChip}>{formatShiftStatusLabel(shiftHeaderStatus)}</span>
-    ) : shiftHeaderStatusUpper === 'CANCELLED' ? (
-      <span className={ds.dangerChip}>{formatShiftStatusLabel(shiftHeaderStatus)}</span>
-    ) : shiftHeaderStatus ? (
-      <span className={ds.successChip}>{formatShiftStatusLabel(shiftHeaderStatus)}</span>
-    ) : null
+  const statusBadge = ['IN_PROGRESS', 'ACTIVE', 'ENDING'].includes(shiftHeaderStatusUpper) ? (
+    <span className="inline-flex items-center gap-1 rounded-full border border-[#ead9ae] bg-[#fff9ec] px-2.5 py-1 text-xs font-bold text-[#8a5d17]">
+      <span className="size-1.5 rounded-full bg-[#d4a017]" aria-hidden="true" />
+      {formatShiftStatusLabel(shiftHeaderStatus)}
+    </span>
+  ) : shiftHeaderStatusUpper === 'SCHEDULED' ? (
+    <span className={ds.infoChip}>{formatShiftStatusLabel(shiftHeaderStatus)}</span>
+  ) : shiftHeaderStatusUpper === 'CANCELLED' ? (
+    <span className={ds.dangerChip}>{formatShiftStatusLabel(shiftHeaderStatus)}</span>
+  ) : shiftHeaderStatus ? (
+    <span className={ds.successChip}>{formatShiftStatusLabel(shiftHeaderStatus)}</span>
+  ) : null
 
   const formatHeaderTime = (iso: string) =>
     new Date(iso).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
   const formatHeaderDate = (iso: string) => new Date(iso).toLocaleDateString('vi-VN')
 
   return (
-    <section className={cn(ds.section, 'overflow-hidden')} aria-labelledby={id}>
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-gradient-to-r from-sky-100 to-cyan-50 px-4 py-1.5">
-        <div className="min-w-0 flex-[1_1_24rem] space-y-1">
+    <section className={cn(ds.section, 'overflow-hidden', sectionClassName)} aria-labelledby={id}>
+      <div
+        className={cn(
+          'flex flex-wrap items-center justify-between gap-x-5 gap-y-3 border-b border-[#CBD8E6] bg-[#F4FBFD] px-4 py-3 sm:px-5',
+          headerClassName,
+        )}
+      >
+        <div className="min-w-0 flex-[1_1_24rem] space-y-2">
           <div className="flex flex-wrap items-center gap-3">
             {back}
-            <h1 id={id} className="text-lg font-bold text-blue-950">
+            <h1 id={id} className="text-lg font-bold [overflow-wrap:anywhere] text-[#0F2854]">
               {title}
             </h1>
             {statusBadge}
           </div>
           <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-blue-950">
-            <span>{room}</span>
+            {room && (
+              <span className="inline-flex items-center gap-1.5 font-semibold">
+                <MapPin className="size-4 text-[#1C4D8D]" aria-hidden="true" />
+                {room}
+              </span>
+            )}
             {start && end && (
               <>
-                · {formatHeaderDate(start)} · {formatHeaderTime(start)}
-                {readableCountdown && formatHeaderDate(start) !== formatHeaderDate(end) ? (
-                  <> – {formatHeaderDate(end)} {formatHeaderTime(end)}</>
-                ) : (
-                  <> – {formatHeaderTime(end)}</>
-                )}
+                <span className="inline-flex items-center gap-1.5 text-[#416084] tabular-nums">
+                  <CalendarDays className="size-4" aria-hidden="true" />
+                  {formatHeaderDate(start)} · {formatHeaderTime(start)}
+                  {readableCountdown && formatHeaderDate(start) !== formatHeaderDate(end) ? (
+                    <>
+                      {' '}
+                      – {formatHeaderDate(end)} {formatHeaderTime(end)}
+                    </>
+                  ) : (
+                    <> – {formatHeaderTime(end)}</>
+                  )}
+                </span>
                 {['ACTIVE', 'IN_PROGRESS'].includes(shiftHeaderStatusUpper) && (
                   <RoomCountdown end={end} readable={readableCountdown} />
                 )}
@@ -121,7 +141,7 @@ export function RoomMonitorHeader({
             {!expandStaff && staff && <span className="min-w-0 flex-1 truncate">{staff}</span>}
           </div>
           {expandStaff && staff && (
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm font-medium text-blue-950">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium text-[#416084] empty:hidden">
               {staff}
             </div>
           )}
@@ -153,7 +173,7 @@ export function RoomStatusFilter<K extends string>({
   onChange: (next: K | 'all') => void
 }) {
   return (
-    <div className="flex flex-wrap gap-1.5 px-3 py-1.5">
+    <div className="flex flex-wrap gap-1.5 px-3 py-2">
       {items.map(([key, label, count]) => (
         <button
           type="button"
@@ -161,7 +181,7 @@ export function RoomStatusFilter<K extends string>({
           aria-pressed={value === key}
           onClick={() => onChange(value === key ? 'all' : key)}
           className={cn(
-            'flex flex-auto items-center justify-center gap-1.5 rounded-lg border px-2 py-1 text-xs font-semibold xl:text-sm',
+            'flex min-h-9 flex-auto items-center justify-center gap-1.5 rounded-lg border px-2 py-1 text-xs font-semibold xl:text-sm',
             value === key
               ? 'border-blue-800 bg-blue-800 text-white'
               : Number(count) > 0 && ['review', 'alerts'].includes(key)
@@ -171,7 +191,7 @@ export function RoomStatusFilter<K extends string>({
                   : 'border-slate-200 bg-white text-blue-950 hover:bg-sky-50',
           )}
         >
-          {label} <strong className="tabular-nums">{count}</strong>
+          {label} <strong className="rounded-md bg-current/5 px-1.5 tabular-nums">{count}</strong>
         </button>
       ))}
     </div>

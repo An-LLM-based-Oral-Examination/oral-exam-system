@@ -1,3 +1,4 @@
+using OralExamination.Application.Features.InClassShifts.Commands.EnterInClassShift;
 using System;
 using System.Linq;
 using System.Threading;
@@ -22,6 +23,7 @@ public sealed class GetStudentInClassSubmissionQueryHandler(
             .AsNoTracking()
             .Include(s => s.Shift)
             .Include(s => s.Student)
+            .Include(s => s.QuestionItem)
             .Where(s => s.ShiftId == request.ShiftId && s.StudentId == request.StudentId);
 
         if (request.QuestionId.HasValue && request.QuestionId.Value != Guid.Empty)
@@ -32,6 +34,11 @@ public sealed class GetStudentInClassSubmissionQueryHandler(
         if (request.FollowUpIndex.HasValue)
         {
             query = query.Where(s => s.FollowUpIndex == request.FollowUpIndex.Value);
+        }
+
+        if (request.QuestionItemId.HasValue && request.QuestionItemId.Value != Guid.Empty)
+        {
+            query = query.Where(s => s.QuestionItemId == request.QuestionItemId.Value);
         }
 
         var submission = await query
@@ -67,14 +74,37 @@ public sealed class GetStudentInClassSubmissionQueryHandler(
 
         var qInfo = await context.PracticeQuestions
             .AsNoTracking()
+            .Include(q => q.QuestionType)
             .Where(q => q.Id == submission.QuestionId)
-            .Select(q => new { q.Title, q.Content })
+            .Select(q => new
+            {
+                q.Title,
+                q.Content,
+                q.QuestionTypeId,
+                QuestionTypeCode = q.QuestionType != null ? q.QuestionType.Code : null,
+                QuestionTypeName = q.QuestionType != null ? q.QuestionType.Name : null,
+                ArchetypeCode = q.QuestionType != null ? q.QuestionType.ArchetypeCode : null
+            })
             .FirstOrDefaultAsync(cancellationToken);
 
         bool canViewScores = submission.Shift is not null
             && (submission.Shift.IsLocked
                 || string.Equals(submission.Shift.Status, "FINALIZED", StringComparison.OrdinalIgnoreCase));
         bool canViewLecturerNotes = canViewScores;
+
+        var criteria = canViewScores
+            ? await InClassCriterionScores.LoadAsync(context, submission.StudentId, [submission.Id], cancellationToken)
+            : null;
+
+        ResultSection? section = null;
+        if (submission.Shift?.ResultSectionsJson is { } layout)
+        {
+            var assigned = await context.InClassShiftParticipants.AsNoTracking()
+                .Where(p => p.ShiftId == submission.ShiftId && p.StudentId == submission.StudentId)
+                .Select(p => p.AssignedQuestionIdsJson).FirstOrDefaultAsync(cancellationToken);
+            section = ResultSection.Map(ResultSection.Read(layout), EnterInClassShiftCommandHandler.ParseGuidList(assigned))
+                .GetValueOrDefault(submission.QuestionId);
+        }
 
         var response = new InClassExamSubmissionResponse(
             submission.Id,
@@ -98,8 +128,21 @@ public sealed class GetStudentInClassSubmissionQueryHandler(
             submission.FollowUpIndex,
             submission.FollowUpPrompt,
             canViewScores ? submission.AiConfidenceScore : null,
-            submission.Student?.StudentCode
-        );
+            submission.Student?.StudentCode,
+            submission.QuestionItemId,
+            submission.QuestionItem?.OrderIndex,
+            submission.ClozeAudio != null ? null : submission.QuestionItem?.PromptText,
+            submission.InputModality,
+            qInfo?.QuestionTypeId,
+            qInfo?.QuestionTypeCode,
+            qInfo?.QuestionTypeName,
+            qInfo?.ArchetypeCode,
+            submission.ClozeAudio != null
+        )
+        {
+            Section = section,
+            CriteriaScores = criteria?.GetValueOrDefault(submission.Id) ?? []
+        };
 
         return Result<InClassExamSubmissionResponse>.Success(response);
     }

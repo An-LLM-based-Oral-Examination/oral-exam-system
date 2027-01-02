@@ -1,3 +1,4 @@
+import { ToastHost } from '@/components/common/toast'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -188,7 +189,7 @@ function renderLivePage(harness: FakeLiveHarness, path = `/practice/live?courseI
     ],
     { initialEntries: [path] },
   )
-  return render(<RouterProvider router={router} />)
+  return render(<><ToastHost /><RouterProvider router={router} /></>)
 }
 
 async function enterActiveDiscussion(harness: FakeLiveHarness) {

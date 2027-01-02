@@ -229,7 +229,10 @@ public sealed class GetSemesterEligibleExamCoursesQueryHandler(IApplicationDbCon
                 feSummary,
                 reSummary,
                 ExamDistributionMode: ExamDistributionModes.Resolve(course.AcademicProgram?.Code, course.Code),
-                ActiveExamStructureDurationMinutes: activeStructure?.DurationMinutes));
+                ActiveExamStructureDurationMinutes: activeStructure?.DurationMinutes,
+                AcademicProgramId: course.AcademicProgramId,
+                AcademicProgramCode: course.AcademicProgram?.Code,
+                AcademicProgramName: course.AcademicProgram?.Name));
         }
 
         return Result<IReadOnlyList<SemesterEligibleExamCourseDto>>.Success(results);

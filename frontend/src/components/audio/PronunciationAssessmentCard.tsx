@@ -52,7 +52,13 @@ function resolveWordPointScale(
   }
 }
 
-function getScoreBarTone(score: number): { bar: string; text: string } {
+function formatScore(score: number | null, digits?: number): string {
+  if (score == null) return 'Chưa có điểm'
+  return `${digits == null ? score : score.toFixed(digits)}/100`
+}
+
+function getScoreBarTone(score: number | null): { bar: string; text: string } {
+  if (score == null) return { bar: 'bg-[#94A3B8]', text: 'text-[#475569]' }
   if (score >= 80) return { bar: 'bg-[#168A6C]', text: 'text-[#11644E]' }
   if (score >= 60) return { bar: 'bg-[#C98512]', text: 'text-[#855209]' }
   return { bar: 'bg-[#C93B3B]', text: 'text-[#9F2424]' }
@@ -69,6 +75,9 @@ function getWordChipTone(
   }
   if (word.suspectedMissingEnding) {
     return 'border-[#E8CA8C] bg-[#FFF8E6] text-[#855209] hover:bg-[#FCEEC9]'
+  }
+  if (word.accuracyScore == null) {
+    return 'border-[#CBD8E6] bg-[#F1F5F9] text-[#475569] hover:bg-[#E5EBF2]'
   }
   if (isScripted) {
     if (word.accuracyScore < 45 || (err === 'mispronunciation' && word.accuracyScore < 55)) {
@@ -104,6 +113,9 @@ function getScriptedWordScoreHint(
   if (word.suspectedMissingEnding) {
     return { label: halfLabel, badgeClass: 'bg-[#F5D68B] text-[#6E4200]' }
   }
+  if (word.accuracyScore == null) {
+    return { label: '—', badgeClass: 'bg-[#E2E8F0] text-[#475569]' }
+  }
   if (word.accuracyScore < 45 || (err === 'mispronunciation' && word.accuracyScore < 55)) {
     return { label: '0đ', badgeClass: 'bg-[#F8D0D0] text-[#8B1A1A]' }
   }
@@ -123,7 +135,7 @@ function formatOffsetLabel(offsetMs: number): string {
 function formatWeakPhonemes(word: PronunciationWordEvidence): string {
   if (!word.phonemeIssues || word.phonemeIssues.length === 0) return ''
   return word.phonemeIssues
-    .map((p) => `/${p.phoneme}/ ${Math.round(p.accuracyScore)}`)
+    .map((p) => `/${p.phoneme}/ ${p.accuracyScore == null ? '—' : Math.round(p.accuracyScore)}`)
     .join(', ')
 }
 
@@ -132,7 +144,7 @@ function buildWordTooltip(word: PronunciationWordEvidence, canSeek: boolean, hal
   if (err === 'omission') {
     return `${word.word}: Bỏ sót từ mục tiêu (Omission)`
   }
-  const parts = [`${word.word} · ${Math.round(word.accuracyScore)}/100`]
+  const parts = [`${word.word} · ${formatScore(word.accuracyScore, 0)}`]
   if (word.suspectedMissingEnding) {
     parts.push(`Nghi thiếu âm cuối (-s/-es/-ed) · gợi ý ${halfLabel}`)
   }
@@ -163,7 +175,7 @@ export function PronunciationAssessmentCard({
       : 70
   const { fullLabel, halfLabel } = resolveWordPointScale(maxWordPoints, missingEndingScorePercent)
   const canSeek = typeof onSeekToMs === 'function'
-  const metrics: Array<{ key: string; label: string; value: number }> = [
+  const metrics: Array<{ key: string; label: string; value: number | null }> = [
     { key: 'accuracy', label: 'Độ chính xác (Accuracy)', value: assessment.accuracyScore },
   ]
   if (!singleWordMode) {
@@ -186,6 +198,40 @@ export function PronunciationAssessmentCard({
 
   const overallTone = getScoreBarTone(assessment.pronunciationScore)
   const words = Array.isArray(assessment.words) ? assessment.words : []
+  if (singleWordMode) {
+    return (
+      <section aria-label="Phân tích phát âm" className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFF] px-3 py-2 text-sm text-[#142B48]">
+        <div className="flex flex-wrap items-center gap-2">
+          <AudioWaveform className="size-4 text-[#1C4D8D]" />
+          <h4 className="font-bold">Phân tích phát âm</h4>
+          <span className="ml-auto">Độ chính xác <strong>{formatScore(assessment.accuracyScore)}</strong></span>
+        </div>
+        {words.map((word, index) => {
+          const error = word.errorType?.toLowerCase()
+          const hint = word.suspectedMissingEnding
+            ? 'Có thể thiếu âm cuối (-s, -es, -ed).'
+            : error === 'omission' ? 'Hệ thống chưa nghe thấy từ này.'
+            : error === 'mispronunciation' ? 'Cách đọc có thể khác với từ mẫu.'
+            : word.accuracyScore == null ? 'Chưa có điểm phát âm cho từ này.'
+            : word.accuracyScore < fullThreshold
+              ? 'Độ chính xác ' + word.accuracyScore + '/100, thấp hơn mức ' + fullThreshold + '/100 trong khung đề.'
+              : null
+          const issues = word.phonemeIssues ?? []
+          const playable = canSeek && word.offsetMs >= 0 && error !== 'omission'
+          return (
+            <div key={index} className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 wrap-anywhere">
+              {playable ? (
+                <button type="button" className="font-semibold text-[#1C4D8D] hover:underline"
+                  onClick={() => onSeekToMs?.(word.offsetMs)}>Nghe lại “{word.word}”</button>
+              ) : <strong>{word.word}</strong>}
+              {hint && <span className="font-medium text-[#924800]">{hint}</span>}
+              {issues.length > 0 && <span>Âm cần nghe lại · {issues.map(i => '/' + i.phoneme + '/ (' + formatScore(i.accuracyScore, 0) + ')').join(', ')}</span>}
+            </div>
+          )
+        })}
+      </section>
+    )
+  }
   const missingEndingWords = words.filter((word) => word.suspectedMissingEnding)
 
   return (
@@ -221,7 +267,7 @@ export function PronunciationAssessmentCard({
               overallTone.text,
             )}
           >
-            Tổng phát âm: {assessment.pronunciationScore.toFixed(1)}/100
+            Tổng phát âm: {formatScore(assessment.pronunciationScore, 1)}
           </span>
           {!singleWordMode && typeof assessment.speechRateWpm === 'number' && (
             <span className="inline-flex items-center gap-1 rounded-full border border-[#CBD8E6] bg-white px-2 py-0.5 font-medium text-[#1E3A5F]">
@@ -258,8 +304,8 @@ export function PronunciationAssessmentCard({
         )}
       >
         {metrics.map((metric) => {
-          const clamped = Math.max(0, Math.min(100, metric.value))
-          const tone = getScoreBarTone(clamped)
+          const clamped = Math.max(0, Math.min(100, metric.value ?? 0))
+          const tone = getScoreBarTone(metric.value)
           return (
             <div
               key={metric.key}
@@ -267,7 +313,7 @@ export function PronunciationAssessmentCard({
             >
               <div className="flex items-center justify-between gap-2 text-[11px]">
                 <span className="font-medium text-[#526D8F]">{metric.label}</span>
-                <span className={cn('font-bold', tone.text)}>{clamped.toFixed(1)}</span>
+                <span className={cn('font-bold', tone.text)}>{metric.value == null ? '—' : clamped.toFixed(1)}</span>
               </div>
               <div className="mt-1.5 progress-height w-full overflow-hidden rounded-full bg-[#E8EFF7]">
                 <div
@@ -368,7 +414,7 @@ export function PronunciationAssessmentCard({
                   <span>{word.word}</span>
                   {!isOmission && (
                     <span className="ml-1 text-[10px] opacity-80">
-                      {Math.round(word.accuracyScore)}
+                      {word.accuracyScore == null ? '—' : Math.round(word.accuracyScore)}
                     </span>
                   )}
                   {word.suspectedMissingEnding && (

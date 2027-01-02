@@ -15,12 +15,13 @@ describe('ExamRoomSelect', () => {
       />,
     )
 
-    const select = screen.getByLabelText('Phòng thi') as HTMLSelectElement
-    expect(select.value).toBe('Phòng 101')
-    expect(screen.getByRole('option', { name: 'AL-R302' })).toBeInTheDocument()
-    expect(screen.getByRole('option', { name: 'Lab 401' })).toBeInTheDocument()
+    const select = screen.getByRole('button', { name: 'Phòng thi' })
+    expect(select).toHaveTextContent('Phòng 101')
+    fireEvent.click(select)
+    expect(screen.getByRole('option', { name: /AL-R302/ })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /Lab 401/ })).toBeInTheDocument()
 
-    fireEvent.change(select, { target: { value: 'Phòng 202' } })
+    fireEvent.click(screen.getByRole('option', { name: /Phòng 202/ }))
     expect(onChange).toHaveBeenCalledWith('Phòng 202')
   })
 
@@ -57,8 +58,9 @@ describe('ExamRoomSelect', () => {
     const onChange = vi.fn()
     render(<ExamRoomSelect ariaLabel="Phòng thi" value="" onChange={onChange} />)
 
-    const select = screen.getByLabelText('Phòng thi')
-    fireEvent.change(select, { target: { value: '__custom_exam_room__' } })
+    const select = screen.getByRole('button', { name: 'Phòng thi' })
+    fireEvent.click(select)
+    fireEvent.click(screen.getByRole('option', { name: /Nhập tên phòng khác/ }))
 
     const input = screen.getByLabelText('Phòng thi')
     expect(input.tagName).toBe('INPUT')
@@ -66,6 +68,6 @@ describe('ExamRoomSelect', () => {
     expect(onChange).toHaveBeenCalledWith('Hội trường B')
 
     fireEvent.click(screen.getByRole('button', { name: /Danh sách/i }))
-    expect(screen.getByLabelText('Phòng thi').tagName).toBe('SELECT')
+    expect(screen.getByLabelText('Phòng thi').tagName).toBe('BUTTON')
   })
 })

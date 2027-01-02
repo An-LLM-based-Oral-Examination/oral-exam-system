@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { AxiosError, AxiosHeaders, type AxiosAdapter } from 'axios'
 import { createMemoryRouter, MemoryRouter, Route, Routes, RouterProvider } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -90,7 +90,7 @@ describe('Wave 1B MF-04 Frontend fixes (P0-2, P0-5b, P0-8, P1-4, P1-15, P1-16)',
   })
 
   describe('1. [P0-2 FE] Lecturer-as-Proctor route & layout', () => {
-    it('allows Instructor to open /proctor with Lecturer Sidebar intact while Proctor keeps focused layout without Sidebar', async () => {
+    it('lets Instructor and Proctor open assigned shifts with their own portal navigation', async () => {
       vi.spyOn(officialExamService, 'getShifts').mockResolvedValue([])
       vi.spyOn(notificationService, 'list').mockResolvedValue({
         items: [],
@@ -113,7 +113,7 @@ describe('Wave 1B MF-04 Frontend fixes (P0-2, P0-5b, P0-8, P1-4, P1-15, P1-16)',
       })
 
       expect(instructorRouter.state.location.pathname).toBe('/proctor')
-      expect(await screen.findByRole('heading', { name: 'Ca coi thi của tôi' })).toBeInTheDocument()
+      expect(await within(screen.getByRole('main')).findByRole('heading', { name: 'Lịch phân công' })).toBeInTheDocument()
       expect(screen.getByRole('navigation', { name: 'Các phân hệ portal' })).toBeInTheDocument()
       expect(screen.getByRole('link', { name: 'Quản lý lớp học' })).toHaveAttribute(
         'href',
@@ -136,8 +136,11 @@ describe('Wave 1B MF-04 Frontend fixes (P0-2, P0-5b, P0-8, P1-4, P1-15, P1-16)',
       })
 
       expect(proctorRouter.state.location.pathname).toBe('/proctor')
-      expect(await screen.findByRole('heading', { name: 'Ca coi thi của tôi' })).toBeInTheDocument()
-      expect(screen.queryByRole('navigation', { name: 'Các phân hệ portal' })).toBeNull()
+      expect(await within(screen.getByRole('main')).findByRole('heading', { name: 'Lịch phân công' })).toBeInTheDocument()
+      const proctorNavigation = screen.getByRole('navigation', { name: 'Các phân hệ portal' })
+      expect(within(proctorNavigation).getByRole('link', { name: 'Lịch phân công' })).toHaveAttribute('href', '/proctor')
+      expect(within(proctorNavigation).queryByRole('link', { name: 'Giám sát phòng thi' })).not.toBeInTheDocument()
+      expect(within(proctorNavigation).queryByRole('link', { name: 'Quản lý lớp học' })).not.toBeInTheDocument()
     })
   })
 
@@ -294,8 +297,8 @@ describe('Wave 1B MF-04 Frontend fixes (P0-2, P0-5b, P0-8, P1-4, P1-15, P1-16)',
     })
   })
 
-  describe('3. [P0-8 FE] Discipline review & suspend visibility on completed shifts before publish', () => {
-    it('lets EO review and suspend a non-auto-locked ticket with pending DISCIPLINE on a completed unpublished shift', async () => {
+  describe('3. [EO-02] Discipline review on completed shifts before publish', () => {
+    it('ignores stale discipline actions for an audited ticket on a completed unpublished shift', async () => {
       vi.spyOn(officialExamService, 'getShifts').mockResolvedValue([
         {
           id: 'shift-done',
@@ -376,21 +379,12 @@ describe('Wave 1B MF-04 Frontend fixes (P0-2, P0-5b, P0-8, P1-4, P1-15, P1-16)',
       )
 
       expect(await screen.findByText('SE180099 · Trần Văn Vi Phạm')).toBeInTheDocument()
-      expect(screen.getByText('Đề nghị đình chỉ')).toBeInTheDocument()
-      expect(screen.getByText('Sử dụng tài liệu giấy cuối giờ thi')).toBeInTheDocument()
-      expect(
-        screen.getByText(/Còn 1 đề nghị đình chỉ của Giám thị chưa được xem xét/),
-      ).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: 'Công bố điểm' })).toBeDisabled()
-      expect(screen.getByRole('button', { name: 'Xem xét kỷ luật' })).toBeEnabled()
-
-      const suspendBtn = screen.getByRole('button', { name: 'Đình chỉ thi' })
-      expect(suspendBtn).toBeEnabled()
-      fireEvent.click(suspendBtn)
-      expect(await screen.findByRole('dialog')).toBeInTheDocument()
+      expect(screen.queryByText(/Còn 1 đề nghị đình chỉ/)).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Xem xét kỷ luật' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Đình chỉ thi' })).not.toBeInTheDocument()
     })
 
-    it('keeps pending DISCIPLINE status visible on ProctorAttendancePage after shift ends (COMPLETED)', async () => {
+    it('keeps expired proposals in the proctor history without pending actions', async () => {
       window.history.replaceState({}, '', '/proctor/attendance?shiftId=shift-ended')
       vi.spyOn(officialExamService, 'getShifts').mockResolvedValue([
         {
@@ -445,7 +439,7 @@ describe('Wave 1B MF-04 Frontend fixes (P0-2, P0-5b, P0-8, P1-4, P1-15, P1-16)',
           id: 'rev-disc-1',
           ticketId: 'ticket-ended-1',
           kind: 'DISCIPLINE',
-          status: 'FORWARDED',
+          status: 'EXPIRED',
           seenAt: null,
           queuedAt: '2026-12-20T08:58:00Z',
           decisionReason: null,
@@ -460,19 +454,11 @@ describe('Wave 1B MF-04 Frontend fixes (P0-2, P0-5b, P0-8, P1-4, P1-15, P1-16)',
         </AuthContext.Provider>,
       )
 
-      expect(
-        await screen.findByText('Có 1 đề nghị đình chỉ đang chờ Khảo thí xem xét.'),
-      ).toBeInTheDocument()
-      expect(screen.getByLabelText('Chờ xem xét đình chỉ')).toBeInTheDocument()
-      expect(
-        screen.getByText('Đang chờ Khảo thí xem xét đề nghị đình chỉ.'),
-      ).toBeInTheDocument()
-      expect(screen.getByText('Đã chuyển Khảo thí')).toBeInTheDocument()
+      expect(await screen.findByText('Đã hết hạn xem xét đình chỉ')).toBeInTheDocument()
+      expect(screen.queryByLabelText('Chờ xem xét đình chỉ')).not.toBeInTheDocument()
 
       fireEvent.click(screen.getByRole('button', { name: 'Lập biên bản' }))
-      expect(
-        await screen.findByText('Thí sinh này đã có đề nghị đình chỉ đang chờ Khảo thí xem xét.'),
-      ).toBeInTheDocument()
+      expect(screen.queryByText('Đề nghị Khảo thí xem xét đình chỉ')).not.toBeInTheDocument()
     })
   })
 

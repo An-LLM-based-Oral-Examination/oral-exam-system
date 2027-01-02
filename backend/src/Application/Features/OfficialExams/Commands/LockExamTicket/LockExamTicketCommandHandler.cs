@@ -129,6 +129,12 @@ public sealed class LockExamTicketCommandHandler
                     }
                 }
 
+                if (await OfficialExamReconciliation05AHelper.HasPendingForTicketAsync(_context, ticket.Id, ct))
+                {
+                    return Result<LockExamTicketResponseDto>.Failure(
+                        OfficialExamErrors.Unresolved05AReconciliation);
+                }
+
                 // Chặn rửa vé vi phạm Kiosk (Status == LOCKED, IsLocked == false) sang khóa điểm tay (IsLocked == true),
                 // tránh vô hiệu hóa SuspendExamTicket của Khảo thí và lách chốt chặn UT-DEF-001 tại PublishGrades.
                 if (ticket.Status == ExamTicketStatus.Locked)
@@ -144,8 +150,14 @@ public sealed class LockExamTicketCommandHandler
                 }
 
                 var nonDraftSubmissions = ticket.Submissions
+                    .Where(OfficialExamTicketScoreHelper.IsScoreTarget)
                     .Where(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
                     .ToList();
+
+                if (ticket.Submissions.Any(s => s.RoleplayResponseMode != null &&
+                    OfficialExamTicketScoreHelper.IsUnconfirmedAiRoleplayOutageSubmission(s)))
+                    return Result<LockExamTicketResponseDto>.Failure(
+                        "UNPROCESSABLE: Giảng viên cần xác nhận điểm hội thoại gặp sự cố trước khi khóa.");
 
                 var hasInFlightGradingJob = nonDraftSubmissions.Any(s =>
                     s.GradingJob is not null
@@ -157,9 +169,14 @@ public sealed class LockExamTicketCommandHandler
                         "CONFLICT: Không thể khóa điểm khi bài thi vẫn còn câu hỏi đang trong hàng đợi chấm điểm AI (pending/processing).");
                 }
 
-                if (OfficialExamTicketScoreHelper.HasPendingPronunciationReview(ticket))
+                var pendingWords = ticket.Submissions.Where(s => s.RequiresPronunciationReview).ToList();
+                var accepted = (request.AcceptedPronunciationIds ?? Array.Empty<Guid>()).ToHashSet();
+                if (OfficialExamTicketScoreHelper.HasPendingPronunciationReview(ticket) &&
+                    (!accepted.SetEquals(pendingWords.Select(s => s.Id)) ||
+                     pendingWords.Any(s => !nonDraftSubmissions.Contains(s) ||
+                         (s.FinalScore ?? s.AiScore) is not (>= 0m and <= 10m))))
                     return Result<LockExamTicketResponseDto>.Failure(
-                        "UNPROCESSABLE: Giảng viên cần xác nhận phát âm từng từ trước khi khóa điểm.");
+                        "UNPROCESSABLE: Hãy tải lại bài và xác nhận các từ cần kiểm tra phát âm đã có điểm.");
 
                 var hasValidScore = ticket.LecturerAudit != null
                     ? (!OfficialExamTicketScoreHelper.IsAbsentOrSuspended(ticket)
@@ -183,6 +200,7 @@ public sealed class LockExamTicketCommandHandler
                 foreach (var submission in nonDraftSubmissions)
                 {
                     submission.FinalScore ??= submission.AiScore;
+                    if (accepted.Contains(submission.Id)) submission.RequiresPronunciationReview = false;
                 }
 
                 // Niêm phong lượt ghi âm đã chọn trước khi khóa một chiều: bản thừa vào hàng đợi xóa R2 trong CÙNG SaveChanges
@@ -217,7 +235,9 @@ public sealed class LockExamTicketCommandHandler
                     Action = "LOCK_TICKET_GRADE",
                     EntityName = "student_exam_tickets",
                     EntityId = ticket.Id,
-                    NewValues = "is_locked=true",
+                    NewValues = pendingWords.Count > 0 && accepted.Count > 0
+                        ? "is_locked=true;accepted_pronunciation=" + string.Join(",", pendingWords.Select(s => s.Id))
+                        : "is_locked=true",
                     CreatedAt = now
                 });
 

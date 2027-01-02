@@ -149,18 +149,8 @@ public sealed class CompleteTicketSectionCommandHandler(
             if (effectiveEndUtc != default
                 && nowUtc > TicketSectionClockHelper.AsUtc(effectiveEndUtc).Add(ExamShiftWindow.SubmissionGracePeriod))
             {
-                var hasLateApproval = await context.OperationalIncidents()
-                    .AsNoTracking()
-                    .AnyAsync(
-                        i => i.TicketId == ticket.Id
-                            && i.Kind == "SYNC_TIMEOUT"
-                            && (i.Status == "LATE_ALLOWED" || i.ConsumedAt != null),
-                        cancellationToken);
-                if (!hasLateApproval)
-                {
-                    return Result<CompleteTicketSectionResponse>.Failure(
-                        "CONFLICT: Đã hết thời gian làm bài của ca thi (bao gồm 2 phút ân hạn).");
-                }
+                return Result<CompleteTicketSectionResponse>.Failure(
+                    "CONFLICT: Đã hết thời gian làm bài của ca thi (bao gồm 2 phút ân hạn).");
             }
         }
         else
@@ -202,6 +192,10 @@ public sealed class CompleteTicketSectionCommandHandler(
                 .AsSplitQuery()
                 .FirstOrDefaultAsync(ss => ss.Id == ticket.SessionSetId.Value, cancellationToken);
         }
+
+        if (!isTimedOut && sessionSet is not null &&
+            await RecoveryGate.HasUnfinishedDialogueAsync(context, ticket, sessionSet.ExamSetId, nowUtc, cancellationToken, sectionId: request.SectionId))
+            return Result<CompleteTicketSectionResponse>.Failure("CONFLICT: ROLEPLAY_IN_PROGRESS");
 
         if (!isTimedOut && !request.ConfirmUnanswered && sessionSet is not null)
         {
@@ -353,8 +347,8 @@ public sealed class CompleteTicketSectionCommandHandler(
 
             if (isTimedOut || request.OfflineCompletedAtUtc.HasValue)
             {
-                var resumed = request.OfflineCompletedAtUtc.HasValue && ticket.CompensatedSeconds > 0
-                    ? await context.ExamRecoveryIncidents.AsNoTracking()
+                var resumed = ticket.CompensatedSeconds > 0
+                    ? await context.OperationalIncidents().AsNoTracking()
                         .Where(i => i.TicketId == ticket.Id && i.Kind == "SESSION_INTERRUPTED" &&
                             i.Status == "RESUMED" && i.ConsumedAt != null && i.CompensationSeconds > 0 &&
                             i.DetectedAt >= completedAt)
@@ -427,7 +421,9 @@ public sealed class CompleteTicketSectionCommandHandler(
             closedSectionIds,
             closedSlotIds,
             nowUtc,
-            cancellationToken);
+            cancellationToken,
+            deferWriting: ticket.LastSyncAt.HasValue && targetState.Status == TicketSectionStatus.TimedOut,
+            explicitSection: ticket.LastSyncAt.HasValue ? targetState.SectionId : null);
 
         await context.SaveChangesAsync(cancellationToken);
 

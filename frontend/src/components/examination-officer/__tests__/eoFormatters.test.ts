@@ -10,13 +10,31 @@ import {
   formatPreparationStatusLabel,
   formatRoomLabLabel,
   formatSeverityLabel,
+  formatShiftAuditDetail,
   formatShiftAuditActionLabel,
   formatSuspensionReason,
+  getShiftAuditTone,
   getSessionStatusMeta,
+  getOperationalStageMeta,
   getShiftStatusMeta,
   getTicketStatusMeta,
+  isSemesterOpenForSetup,
   RECOMMENDED_MAX_ROOMS_PER_SHIFT,
 } from '../eoFormatters'
+
+describe('isSemesterOpenForSetup', () => {
+  const semester = { isActive: true, endDate: '2026-12-27' }
+
+  it('keeps an active semester open through its end date in Vietnam time', () => {
+    expect(isSemesterOpenForSetup(semester, new Date('2026-12-27T16:59:00.000Z'))).toBe(true)
+    expect(isSemesterOpenForSetup(semester, new Date('2026-12-27T17:00:00.000Z'))).toBe(false)
+  })
+
+  it('treats inactive or invalidly dated semesters as closed for setup', () => {
+    expect(isSemesterOpenForSetup({ ...semester, isActive: false }, new Date('2026-12-20T00:00:00Z'))).toBe(false)
+    expect(isSemesterOpenForSetup({ isActive: true, endDate: '' }, new Date('2026-12-20T00:00:00Z'))).toBe(false)
+  })
+})
 
 describe('buildShiftRoomRecommendation', () => {
   it('handles 0 students cleanly with default 24 seats', () => {
@@ -147,9 +165,56 @@ describe('EO Vietnamese display formatters', () => {
     expect(getSessionStatusMeta('concluded').label).toBe('Đã kết thúc')
     expect(getSessionStatusMeta('grading').label).toBe('Đang chấm bài')
     expect(getSessionStatusMeta('auditing').label).toBe('Đang hậu kiểm')
+    expect(getOperationalStageMeta('AWAITING_AUDIT').label).toBe('Chờ hậu kiểm')
+    expect(getOperationalStageMeta('CONCLUDED').label).toBe('Đã hoàn tất')
     expect(formatSuspensionReason('[SUSPENDED - Blur=4] Rời cửa sổ nhiều lần')).toBe(
       'Đình chỉ (4 lần rời màn hình): Rời cửa sổ nhiều lần',
     )
+  })
+
+  it('formats shift audit details for people and omits technical payloads', () => {
+    expect(formatShiftAuditActionLabel('KIOSK_RECORDING_ACCEPTED')).toBe(
+      'Đã tiếp nhận bản ghi âm',
+    )
+    expect(formatShiftAuditActionLabel('KIOSK_QUESTION_AUDIO_UPLOAD_AUTHORIZED')).toBe(
+      'Cấp quyền tải bản ghi âm',
+    )
+    expect(formatShiftAuditActionLabel('UNKNOWN_FUTURE_ACTION')).toBe('Hoạt động trong ca thi')
+
+    expect(formatShiftAuditDetail('LOCK_TICKET_GRADE', 'is_locked=true')).toBe(
+      'Điểm bài thi đã được khóa.',
+    )
+    expect(formatShiftAuditDetail('LOCK_TICKET_GRADE', 'is_locked=false')).toBe(
+      'Điểm bài thi đã được mở khóa.',
+    )
+    expect(formatShiftAuditDetail('PROCTOR_ATTENDANCE_UPDATED', 'status=IN_PROGRESS;seat_number=2')).toBe(
+      'Ghế số 2 · Đang làm bài thi',
+    )
+    expect(
+      formatShiftAuditDetail(
+        'KIOSK_RECORDING_ACCEPTED',
+        '{"questionOrder":3,"selectedTakeNumber":1,"submissionId":"c957b6d1-38c7-4ae0-bddb-f5d8a7ef1342"}',
+      ),
+    ).toBe('Câu hỏi 3 · Lượt ghi thứ 1')
+    expect(
+      formatShiftAuditDetail(
+        'KIOSK_QUESTION_AUDIO_UPLOAD_AUTHORIZED',
+        '{"objectKey":"private/path/file.webm","questionId":"c957b6d1-38c7-4ae0-bddb-f5d8a7ef1342"}',
+      ),
+    ).toBe('Quyền tải bản ghi âm lên hệ thống đã được cấp.')
+    expect(formatShiftAuditDetail('KIOSK_TICKET_SUSPENDED', '[SUSPENDED - Blur=5] Rời cửa sổ nhiều lần')).toBe(
+      'Đình chỉ (5 lần rời màn hình): Rời cửa sổ nhiều lần',
+    )
+    expect(formatShiftAuditDetail('UNKNOWN_FUTURE_ACTION', 'internal_flag=true')).toBeNull()
+    expect(formatShiftAuditDetail('REASSIGN_SHIFT_STAFF', 'Đổi Giám khảo từ GV cũ sang GV mới')).toBe(
+      'Đổi Giám khảo từ GV cũ sang GV mới',
+    )
+
+    expect(getShiftAuditTone('KIOSK_TICKET_SUSPENDED')).toBe('danger')
+    expect(getShiftAuditTone('KIOSK_TICKET_UNSUSPENDED')).toBe('success')
+    expect(getShiftAuditTone('SHIFT_GRADING_FINALIZED')).toBe('success')
+    expect(getShiftAuditTone('KIOSK_EMERGENCY_EXIT_CHALLENGE_ISSUED')).toBe('warning')
+    expect(getShiftAuditTone('KIOSK_RECORDING_ACCEPTED')).toBe('neutral')
   })
 
   it('never duplicates Phòng prefix in formatRoomLabLabel and returns eoUi pill tokens', () => {

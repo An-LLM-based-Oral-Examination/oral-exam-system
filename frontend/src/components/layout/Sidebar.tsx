@@ -98,9 +98,9 @@ const PORTAL_NAVIGATION: Record<CanonicalRole, InstructorNavigationItem[]> = {
     { group: 'Quản lý câu hỏi', label: 'Câu hỏi của tôi', path: ROUTE_PATHS.lecturer.questionBank, icon: PenLine },
     { group: 'Quản lý câu hỏi', label: 'Ngân hàng câu hỏi', path: ROUTE_PATHS.lecturer.questionBank + '?view=bank', icon: BookOpenCheck },
     { label: 'Soạn đề thi', path: '/lecturer/exam-authoring', icon: FilePenLine },
-    { group: 'Công tác chấm thi', label: 'Hậu kiểm theo ca', path: ROUTE_PATHS.lecturer.audit, icon: FileCheck2 },
-    { group: 'Công tác chấm thi', label: 'Chấm phúc khảo', path: ROUTE_PATHS.lecturer.appeals, icon: ClipboardCheck },
-    { label: 'Ca coi thi', path: ROUTE_PATHS.proctor.shifts, icon: CalendarDays },
+    { group: 'Coi thi và chấm thi', label: 'Ca coi thi', path: ROUTE_PATHS.proctor.shifts, icon: CalendarDays },
+    { group: 'Coi thi và chấm thi', label: 'Hậu kiểm theo ca', path: ROUTE_PATHS.lecturer.audit, icon: FileCheck2 },
+    { group: 'Coi thi và chấm thi', label: 'Chấm phúc khảo', path: ROUTE_PATHS.lecturer.appeals, icon: ClipboardCheck },
   ],
   DepartmentHead: [
     { label: 'Tổng quan', path: ROUTE_PATHS.departmentHead.dashboard, icon: LayoutDashboard, end: true },
@@ -120,7 +120,21 @@ const PORTAL_NAVIGATION: Record<CanonicalRole, InstructorNavigationItem[]> = {
     { label: 'Bài chấm cần xử lý', path: '/examination-officer/dlq', icon: AlertTriangle },
   ],
   Proctor: [
-    { label: 'Ca coi thi', path: ROUTE_PATHS.proctor.shifts, icon: CalendarDays },
+    { label: 'Tổng quan', path: ROUTE_PATHS.proctor.overview, icon: LayoutDashboard, end: true },
+    {
+      group: 'Coi thi',
+      label: 'Lịch phân công',
+      path: ROUTE_PATHS.proctor.shifts,
+      icon: CalendarDays,
+      end: true,
+    },
+    {
+      group: 'Lịch sử',
+      label: 'Lịch sử coi thi',
+      path: ROUTE_PATHS.proctor.history,
+      icon: ClipboardList,
+      end: true,
+    },
   ],
   Admin: [
     { label: 'Tổng quan', path: ROUTE_PATHS.admin.dashboard, icon: LayoutDashboard, end: true },
@@ -339,7 +353,7 @@ export function Sidebar({ collapsed, mobileOpen, onCollapse, onMobileClose }: Si
                     </div>
                   )
                 })
-              : portalRole === 'Student' || portalRole === 'Instructor' || portalRole === 'DepartmentHead'
+              : portalRole === 'Student' || portalRole === 'Instructor' || portalRole === 'DepartmentHead' || portalRole === 'Proctor'
               ? visibleNavigation.map(({ group, label, path, icon: Icon, end }, index) => {
                   const [base, query] = path.split('?')
                   const hasViews = base === ROUTE_PATHS.lecturer.questionBank || base === '/department-head/exam-structures'

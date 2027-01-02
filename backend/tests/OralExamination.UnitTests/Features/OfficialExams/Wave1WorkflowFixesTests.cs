@@ -117,7 +117,7 @@ public class Wave1WorkflowFixesTests
         var head = new User { Email = "head@test.local", FullName = "Head", Role = UserRole.DepartmentHead, IsActive = true };
         var lecturer = new User { Email = "lec@test.local", FullName = "Lecturer", Role = UserRole.Lecturer, IsActive = true };
         var officer = new User { Email = "eo@test.local", FullName = "Officer", Role = UserRole.ExaminationOfficer, IsActive = true };
-        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Code = "PRN231", Name = "Back-End", SemesterId = semester.Id, DepartmentHeadUserId = head.Id, IsActive = true };
         var qt = new CourseQuestionType { CourseId = course.Id, Code = "ORAL", Name = "Vấn đáp", ArchetypeCode = QuestionArchetype.OralStandard, IsActive = true };
         var v1 = new ExamStructure { CourseId = course.Id, Name = "Blueprint v1", Version = 1, StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 20, IsActive = false };
@@ -393,7 +393,7 @@ public class Wave1WorkflowFixesTests
         var lec = new User { Email = "lec@test.local", FullName = "Lecturer", Role = UserRole.Lecturer, IsActive = true };
         var stuEnrolled = new User { Email = "se01@fpt.edu.vn", FullName = "Nguyen Van A", StudentCode = "SE180001", Role = UserRole.Student, IsActive = true };
         var stuExternal = new User { Email = "se02@fpt.edu.vn", FullName = "Tran Thi B", StudentCode = "SE180002", Role = UserRole.Student, IsActive = true };
-        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Code = "PRN231", Name = "PRN", SemesterId = semester.Id, IsActive = true };
         var cls = new Class { CourseId = course.Id, SemesterId = semester.Id, LecturerId = lec.Id, Code = "SE1801", Name = "SE1801", JoinCode = "JOIN01", IsActive = true };
         var session = new OfficialExamSession
@@ -539,7 +539,7 @@ public class Wave1WorkflowFixesTests
         await using var db = CreateContext();
         var head = new User { Email = "head-rt@test.local", FullName = "Head RT", Role = UserRole.DepartmentHead, IsActive = true };
         var lecturer = new User { Email = "lec-rt@test.local", FullName = "Lec RT", Role = UserRole.Lecturer, IsActive = true };
-        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Code = "PRN231", Name = "PRN", SemesterId = semester.Id, DepartmentHeadUserId = head.Id, IsActive = true };
         var clo = new CourseClo { CourseId = course.Id, CloCode = "CLO1", Description = "Desc", IsActive = true };
         var qt = new CourseQuestionType { CourseId = course.Id, Code = "ORAL", Name = "Vấn đáp", ArchetypeCode = QuestionArchetype.OralStandard, IsActive = true };

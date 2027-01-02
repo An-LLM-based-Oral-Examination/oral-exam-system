@@ -1,4 +1,3 @@
-using OralExamination.Application.Features.MockExams.Commands;
 using System;
 using System.IO;
 using System.Security.Claims;
@@ -108,39 +107,7 @@ public class MockExamsController : ControllerBase
 
         if (!result.IsSuccess)
         {
-            var cleanDetail = ApiErrorMessageSanitizer.CleanDetail(result.Error);
-            var effectiveDetail = string.IsNullOrWhiteSpace(cleanDetail) ? result.Error : cleanDetail;
-
-            if (result.Error?.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) == true)
-            {
-                return StatusCode(StatusCodes.Status403Forbidden, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
-                {
-                    Type = "https://oralexam.fpt.edu.vn/errors/forbidden",
-                    Title = "Forbidden",
-                    Status = StatusCodes.Status403Forbidden,
-                    Detail = effectiveDetail
-                }, result.Error));
-            }
-
-            if (result.Error?.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) == true ||
-                result.Error?.Contains("không tồn tại", StringComparison.OrdinalIgnoreCase) == true)
-            {
-                return NotFound(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
-                {
-                    Type = "https://oralexam.fpt.edu.vn/errors/not-found",
-                    Title = "Not Found",
-                    Status = StatusCodes.Status404NotFound,
-                    Detail = effectiveDetail
-                }, result.Error));
-            }
-
-            return BadRequest(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
-            {
-                Type = "https://oralexam.fpt.edu.vn/errors/query-failed",
-                Title = "Bad Request",
-                Status = StatusCodes.Status400BadRequest,
-                Detail = effectiveDetail
-            }, result.Error));
+            return MapMockExamFailure(result.Error, "https://oralexam.fpt.edu.vn/errors/query-failed");
         }
 
         return Ok(result.Value);
@@ -179,60 +146,7 @@ public class MockExamsController : ControllerBase
 
         if (!result.IsSuccess)
         {
-            var cleanDetail = ApiErrorMessageSanitizer.CleanDetail(result.Error);
-            if (result.Error?.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) == true)
-            {
-                return StatusCode(StatusCodes.Status403Forbidden, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
-                {
-                    Type = "https://oralexam.fpt.edu.vn/errors/forbidden",
-                    Title = "Forbidden",
-                    Status = StatusCodes.Status403Forbidden,
-                    Detail = cleanDetail
-                }, result.Error));
-            }
-
-            if (result.Error?.StartsWith("QUOTA_EXCEEDED:") == true)
-            {
-                var quotaProblem = new QuotaExceededProblemDetails
-                {
-                    Type = "https://oralexam.fpt.edu.vn/errors/quota-exceeded",
-                    Title = "Too Many Requests",
-                    Status = StatusCodes.Status429TooManyRequests,
-                    Detail = cleanDetail
-                };
-                quotaProblem.Extensions["errorCode"] = "QUOTA_EXCEEDED";
-                return StatusCode(StatusCodes.Status429TooManyRequests, quotaProblem);
-            }
-
-            if (result.Error?.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) == true)
-            {
-                return Conflict(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
-                {
-                    Type = "https://oralexam.fpt.edu.vn/errors/conflict",
-                    Title = "Conflict",
-                    Status = StatusCodes.Status409Conflict,
-                    Detail = cleanDetail
-                }, result.Error));
-            }
-
-            if (result.Error?.Contains("không tồn tại") == true)
-            {
-                return NotFound(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
-                {
-                    Type = "https://oralexam.fpt.edu.vn/errors/not-found",
-                    Title = "Not Found",
-                    Status = StatusCodes.Status404NotFound,
-                    Detail = cleanDetail
-                }, result.Error));
-            }
-
-            return BadRequest(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
-            {
-                Type = "https://oralexam.fpt.edu.vn/errors/command-failed",
-                Title = "Bad Request",
-                Status = StatusCodes.Status400BadRequest,
-                Detail = cleanDetail
-            }, result.Error));
+            return MapMockExamFailure(result.Error, "https://oralexam.fpt.edu.vn/errors/command-failed");
         }
 
         return Ok(result.Value);
@@ -364,78 +278,17 @@ public class MockExamsController : ControllerBase
                 ContentType: contentType,
                 TimeTakenSeconds: request.TimeTakenSeconds,
                 DirectTranscript: request.Transcript,
-                AnswerId: request.AnswerId
+                AnswerId: request.AnswerId,
+                QuestionItemId: request.QuestionItemId,
+                InputModality: request.InputModality,
+                SectionAutoSave: request.SectionAutoSave
             );
 
             var result = await _sender.Send(command, cancellationToken);
 
             if (!result.IsSuccess)
             {
-                var cleanDetail = ApiErrorMessageSanitizer.CleanDetail(result.Error);
-                if (result.Error?.StartsWith("VOICE_ONLY_MODE:", StringComparison.OrdinalIgnoreCase) == true)
-                {
-                    return UnprocessableEntity(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
-                    {
-                        Type = "https://oralexam.fpt.edu.vn/errors/voice-only-mode",
-                        Title = "Unprocessable Entity",
-                        Status = StatusCodes.Status422UnprocessableEntity,
-                        Detail = cleanDetail
-                    }, result.Error));
-                }
-
-                if (result.Error?.Contains("không tồn tại") == true)
-                {
-                    return NotFound(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
-                    {
-                        Type = "https://oralexam.fpt.edu.vn/errors/not-found",
-                        Title = "Not Found",
-                        Status = StatusCodes.Status404NotFound,
-                        Detail = cleanDetail
-                    }, result.Error));
-                }
-
-                if (result.Error?.Contains("không có quyền", StringComparison.OrdinalIgnoreCase) == true ||
-                    result.Error?.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) == true)
-                {
-                    return StatusCode(StatusCodes.Status403Forbidden, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
-                    {
-                        Type = "https://oralexam.fpt.edu.vn/errors/forbidden",
-                        Title = "Forbidden",
-                        Status = StatusCodes.Status403Forbidden,
-                        Detail = cleanDetail
-                    }, result.Error));
-                }
-
-                if (result.Error?.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) == true ||
-                    result.Error?.Contains("đã được nộp", StringComparison.OrdinalIgnoreCase) == true)
-                {
-                    return Conflict(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
-                    {
-                        Type = "https://oralexam.fpt.edu.vn/errors/conflict",
-                        Title = "Conflict",
-                        Status = StatusCodes.Status409Conflict,
-                        Detail = cleanDetail
-                    }, result.Error));
-                }
-
-                if (result.Error?.Contains("hết thời gian") == true)
-                {
-                    return StatusCode(StatusCodes.Status410Gone, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
-                    {
-                        Type = "https://oralexam.fpt.edu.vn/errors/session-expired",
-                        Title = "Gone",
-                        Status = StatusCodes.Status410Gone,
-                        Detail = cleanDetail
-                    }, result.Error));
-                }
-
-                return BadRequest(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
-                {
-                    Type = "https://oralexam.fpt.edu.vn/errors/command-failed",
-                    Title = "Bad Request",
-                    Status = StatusCodes.Status400BadRequest,
-                    Detail = cleanDetail
-                }, result.Error));
+                return MapMockExamFailure(result.Error, "https://oralexam.fpt.edu.vn/errors/command-failed");
             }
 
             return Ok(result.Value);
@@ -498,131 +351,10 @@ public class MockExamsController : ControllerBase
                 }
             }
 
-            var cleanDetail = ApiErrorMessageSanitizer.CleanDetail(result.Error);
-            if (result.Error?.Contains("không tồn tại") == true)
-            {
-                return NotFound(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
-                {
-                    Type = "https://oralexam.fpt.edu.vn/errors/not-found",
-                    Title = "Not Found",
-                    Status = StatusCodes.Status404NotFound,
-                    Detail = cleanDetail
-                }, result.Error));
-            }
-
-            if (result.Error?.Contains("không có quyền", StringComparison.OrdinalIgnoreCase) == true ||
-                result.Error?.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) == true)
-            {
-                return StatusCode(StatusCodes.Status403Forbidden, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
-                {
-                    Type = "https://oralexam.fpt.edu.vn/errors/forbidden",
-                    Title = "Forbidden",
-                    Status = StatusCodes.Status403Forbidden,
-                    Detail = cleanDetail
-                }, result.Error));
-            }
-
-            if (result.Error?.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) == true ||
-                result.Error?.Contains("đã được nộp", StringComparison.OrdinalIgnoreCase) == true)
-            {
-                return Conflict(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
-                {
-                    Type = "https://oralexam.fpt.edu.vn/errors/conflict",
-                    Title = "Conflict",
-                    Status = StatusCodes.Status409Conflict,
-                    Detail = cleanDetail
-                }, result.Error));
-            }
-
-            return BadRequest(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
-            {
-                Type = "https://oralexam.fpt.edu.vn/errors/command-failed",
-                Title = "Bad Request",
-                Status = StatusCodes.Status400BadRequest,
-                Detail = cleanDetail
-            }, result.Error));
+            return MapMockExamFailure(result.Error, "https://oralexam.fpt.edu.vn/errors/command-failed");
         }
 
         return Ok(result.Value);
-    }
-
-    /// <summary>
-    /// Tạm dừng đồng hồ ca thi thử đang in_progress của sinh viên.
-    /// </summary>
-    [HttpPost("sessions/{id:guid}/pause")]
-    [Authorize(Roles = "student")]
-    public async Task<IActionResult> PauseSession([FromRoute] Guid id, CancellationToken cancellationToken = default)
-    {
-        var studentId = GetCurrentUserId();
-        if (studentId == Guid.Empty)
-        {
-            return Unauthorized(new ProblemDetails
-            {
-                Type = "https://oralexam.fpt.edu.vn/errors/unauthorized",
-                Title = "Unauthorized",
-                Status = StatusCodes.Status401Unauthorized,
-                Detail = "Không tìm thấy thông tin định danh sinh viên."
-            });
-        }
-
-        var result = await _sender.Send(new PauseMockExamSessionCommand(id, studentId), cancellationToken);
-        if (!result.IsSuccess)
-        {
-            var cleanDetail = ApiErrorMessageSanitizer.CleanDetail(result.Error);
-            if (result.Error?.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) == true)
-            {
-                return NotFound(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
-                {
-                    Type = "https://oralexam.fpt.edu.vn/errors/not-found",
-                    Title = "Not Found",
-                    Status = StatusCodes.Status404NotFound,
-                    Detail = cleanDetail
-                }, result.Error));
-            }
-
-            if (result.Error?.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) == true)
-            {
-                return StatusCode(StatusCodes.Status403Forbidden, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
-                {
-                    Type = "https://oralexam.fpt.edu.vn/errors/forbidden",
-                    Title = "Forbidden",
-                    Status = StatusCodes.Status403Forbidden,
-                    Detail = cleanDetail
-                }, result.Error));
-            }
-
-            if (result.Error?.StartsWith("SESSION_EXPIRED:", StringComparison.OrdinalIgnoreCase) == true)
-            {
-                return StatusCode(StatusCodes.Status410Gone, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
-                {
-                    Type = "https://oralexam.fpt.edu.vn/errors/session-expired",
-                    Title = "Gone",
-                    Status = StatusCodes.Status410Gone,
-                    Detail = cleanDetail
-                }, result.Error));
-            }
-
-            if (result.Error?.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) == true)
-            {
-                return Conflict(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
-                {
-                    Type = "https://oralexam.fpt.edu.vn/errors/conflict",
-                    Title = "Conflict",
-                    Status = StatusCodes.Status409Conflict,
-                    Detail = cleanDetail
-                }, result.Error));
-            }
-
-            return BadRequest(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
-            {
-                Type = "https://oralexam.fpt.edu.vn/errors/command-failed",
-                Title = "Bad Request",
-                Status = StatusCodes.Status400BadRequest,
-                Detail = cleanDetail
-            }, result.Error));
-        }
-
-        return Ok(new { remainingSeconds = result.Value });
     }
 
     /// <summary>
@@ -648,60 +380,7 @@ public class MockExamsController : ControllerBase
 
         if (!result.IsSuccess)
         {
-            var cleanDetail = ApiErrorMessageSanitizer.CleanDetail(result.Error);
-            if (result.Error?.Contains("không có quyền", StringComparison.OrdinalIgnoreCase) == true ||
-                result.Error?.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) == true)
-            {
-                return StatusCode(StatusCodes.Status403Forbidden, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
-                {
-                    Type = "https://oralexam.fpt.edu.vn/errors/forbidden",
-                    Title = "Forbidden",
-                    Detail = cleanDetail,
-                    Status = StatusCodes.Status403Forbidden
-                }, result.Error));
-            }
-
-            if (result.Error?.Contains("Không tìm thấy") == true)
-            {
-                return NotFound(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
-                {
-                    Type = "https://oralexam.fpt.edu.vn/errors/not-found",
-                    Title = "Not Found",
-                    Status = StatusCodes.Status404NotFound,
-                    Detail = cleanDetail
-                }, result.Error));
-            }
-
-            if (result.Error?.StartsWith("SESSION_EXPIRED:", StringComparison.OrdinalIgnoreCase) == true ||
-                result.Error?.Contains("hết thời gian", StringComparison.OrdinalIgnoreCase) == true)
-            {
-                return StatusCode(StatusCodes.Status410Gone, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
-                {
-                    Type = "https://oralexam.fpt.edu.vn/errors/session-expired",
-                    Title = "Gone",
-                    Status = StatusCodes.Status410Gone,
-                    Detail = cleanDetail
-                }, result.Error));
-            }
-
-            if (result.Error?.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) == true)
-            {
-                return Conflict(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
-                {
-                    Type = "https://oralexam.fpt.edu.vn/errors/conflict",
-                    Title = "Conflict",
-                    Status = StatusCodes.Status409Conflict,
-                    Detail = cleanDetail
-                }, result.Error));
-            }
-
-            return BadRequest(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
-            {
-                Type = "https://oralexam.fpt.edu.vn/errors/query-failed",
-                Title = "Bad Request",
-                Status = StatusCodes.Status400BadRequest,
-                Detail = cleanDetail
-            }, result.Error));
+            return MapMockExamFailure(result.Error, "https://oralexam.fpt.edu.vn/errors/query-failed");
         }
 
         return Ok(result.Value);
@@ -737,13 +416,7 @@ public class MockExamsController : ControllerBase
 
         if (!result.IsSuccess)
         {
-            return BadRequest(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
-            {
-                Type = "https://oralexam.fpt.edu.vn/errors/query-failed",
-                Title = "Bad Request",
-                Status = StatusCodes.Status400BadRequest,
-                Detail = ApiErrorMessageSanitizer.CleanDetail(result.Error)
-            }, result.Error));
+            return MapMockExamFailure(result.Error, "https://oralexam.fpt.edu.vn/errors/query-failed");
         }
 
         return Ok(result.Value);
@@ -774,40 +447,188 @@ public class MockExamsController : ControllerBase
 
         if (!result.IsSuccess)
         {
-            var cleanDetail = ApiErrorMessageSanitizer.CleanDetail(result.Error);
-            if (result.Error?.Contains("Không tìm thấy") == true)
-            {
+            return MapMockExamFailure(result.Error, "https://oralexam.fpt.edu.vn/errors/query-failed");
+        }
+
+        return Ok(result.Value);
+    }
+
+    private IActionResult MapMockExamFailure(string? error, string fallbackTypeUri)
+    {
+        var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(error);
+        var effectiveDetail = string.IsNullOrWhiteSpace(cleanDetail) ? (error ?? string.Empty) : cleanDetail;
+        var routingCode = ResolveMockExamRoutingCode(error, extractedCode);
+
+        switch (routingCode)
+        {
+            case "NOT_FOUND":
                 return NotFound(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Type = "https://oralexam.fpt.edu.vn/errors/not-found",
                     Title = "Not Found",
                     Status = StatusCodes.Status404NotFound,
-                    Detail = cleanDetail
-                }, result.Error));
-            }
+                    Detail = effectiveDetail
+                }, error));
 
-            if (result.Error?.Contains("không có quyền", StringComparison.OrdinalIgnoreCase) == true ||
-                result.Error?.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) == true)
-            {
+            case "FORBIDDEN":
                 return StatusCode(StatusCodes.Status403Forbidden, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Type = "https://oralexam.fpt.edu.vn/errors/forbidden",
                     Title = "Forbidden",
                     Status = StatusCodes.Status403Forbidden,
-                    Detail = cleanDetail
-                }, result.Error));
+                    Detail = effectiveDetail
+                }, error));
+
+            case "QUOTA_EXCEEDED":
+            {
+                var quotaProblem = new QuotaExceededProblemDetails
+                {
+                    Type = "https://oralexam.fpt.edu.vn/errors/quota-exceeded",
+                    Title = "Too Many Requests",
+                    Status = StatusCodes.Status429TooManyRequests,
+                    Detail = effectiveDetail
+                };
+                quotaProblem.Extensions["errorCode"] = "QUOTA_EXCEEDED";
+                return StatusCode(StatusCodes.Status429TooManyRequests, quotaProblem);
             }
 
-            return BadRequest(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
+            case "SESSION_EXPIRED":
             {
-                Type = "https://oralexam.fpt.edu.vn/errors/query-failed",
-                Title = "Bad Request",
-                Status = StatusCodes.Status400BadRequest,
-                Detail = cleanDetail
-            }, result.Error));
+                var expiredProblem = Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
+                {
+                    Type = "https://oralexam.fpt.edu.vn/errors/session-expired",
+                    Title = "Gone",
+                    Status = StatusCodes.Status410Gone,
+                    Detail = effectiveDetail
+                }, error);
+                if (!expiredProblem.Extensions.ContainsKey("errorCode"))
+                {
+                    expiredProblem.Extensions["errorCode"] = "SESSION_EXPIRED";
+                }
+                return StatusCode(StatusCodes.Status410Gone, expiredProblem);
+            }
+
+            case "CONFLICT":
+                return Conflict(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
+                {
+                    Type = "https://oralexam.fpt.edu.vn/errors/conflict",
+                    Title = "Conflict",
+                    Status = StatusCodes.Status409Conflict,
+                    Detail = effectiveDetail
+                }, error));
+
+            case "VOICE_ONLY_MODE":
+            {
+                var voiceOnlyProblem = Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
+                {
+                    Type = "https://oralexam.fpt.edu.vn/errors/voice-only-mode",
+                    Title = "Unprocessable Entity",
+                    Status = StatusCodes.Status422UnprocessableEntity,
+                    Detail = effectiveDetail
+                }, error);
+                if (!voiceOnlyProblem.Extensions.ContainsKey("errorCode"))
+                {
+                    voiceOnlyProblem.Extensions["errorCode"] = "VOICE_ONLY_MODE";
+                }
+                return UnprocessableEntity(voiceOnlyProblem);
+            }
+
+            case "UNPROCESSABLE":
+                return UnprocessableEntity(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
+                {
+                    Type = "https://oralexam.fpt.edu.vn/errors/unprocessable-entity",
+                    Title = "Unprocessable Entity",
+                    Status = StatusCodes.Status422UnprocessableEntity,
+                    Detail = effectiveDetail
+                }, error));
+
+            default:
+                return BadRequest(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
+                {
+                    Type = fallbackTypeUri,
+                    Title = "Bad Request",
+                    Status = StatusCodes.Status400BadRequest,
+                    Detail = effectiveDetail
+                }, error));
+        }
+    }
+
+    private static string? ResolveMockExamRoutingCode(string? rawError, string? extractedCode)
+    {
+        if (!string.IsNullOrWhiteSpace(rawError))
+        {
+            var trimmed = rawError.TrimStart();
+            foreach (var knownPrefix in KnownRoutingPrefixes)
+            {
+                if (trimmed.StartsWith(knownPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    return knownPrefix.TrimEnd(':').ToUpperInvariant();
+                }
+            }
         }
 
-        return Ok(result.Value);
+        if (!string.IsNullOrWhiteSpace(extractedCode))
+        {
+            var upperCode = extractedCode.ToUpperInvariant();
+            return upperCode switch
+            {
+                "PART4_ARCHETYPE_NOT_ALLOWED_IN_PRACTICE_BANK" => "UNPROCESSABLE",
+                "INVALID_QUESTION_ITEM" => "UNPROCESSABLE",
+                "INVALID_INPUT_MODALITY" => "UNPROCESSABLE",
+                "MOCK_BANK_INSUFFICIENT" => "CONFLICT",
+                _ => upperCode
+            };
+        }
+
+        return ResolveLegacyMockExamCode(rawError);
+    }
+
+    private static readonly string[] KnownRoutingPrefixes =
+    [
+        "NOT_FOUND:",
+        "FORBIDDEN:",
+        "QUOTA_EXCEEDED:",
+        "SESSION_EXPIRED:",
+        "CONFLICT:",
+        "VOICE_ONLY_MODE:",
+        "VOICE_FIRST_GATE:",
+        "UNPROCESSABLE:",
+        "VALIDATION:"
+    ];
+
+    /// <summary>
+    /// Tương thích ngược chỉ dành cho các chuỗi mock không tiền tố trong các bộ test controller cũ.
+    /// </summary>
+    private static string? ResolveLegacyMockExamCode(string? rawError)
+    {
+        if (string.IsNullOrWhiteSpace(rawError))
+        {
+            return null;
+        }
+
+        var trimmed = rawError.Trim();
+        if (trimmed.Contains("không tồn tại", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("Không tìm thấy", StringComparison.OrdinalIgnoreCase))
+        {
+            return "NOT_FOUND";
+        }
+
+        if (trimmed.Contains("hết thời gian", StringComparison.OrdinalIgnoreCase))
+        {
+            return "SESSION_EXPIRED";
+        }
+
+        if (trimmed.Contains("không có quyền", StringComparison.OrdinalIgnoreCase))
+        {
+            return "FORBIDDEN";
+        }
+
+        if (trimmed.Contains("đã được nộp", StringComparison.OrdinalIgnoreCase))
+        {
+            return "CONFLICT";
+        }
+
+        return null;
     }
 
     private sealed class QuotaExceededProblemDetails : ProblemDetails
@@ -818,6 +639,15 @@ public class MockExamsController : ControllerBase
         [JsonIgnore]
         public string? detail => Detail;
     }
+    [Authorize(Roles = "student")]
+    [HttpPost("sessions/{id:guid}/parts/{number:int}/advance")]
+    public async Task<IActionResult> AdvancePart(Guid id, int number, CancellationToken cancellationToken)
+    {
+        var result = await _sender.Send(new OralExamination.Application.Features.AdvanceExamPart(
+            id, GetCurrentUserId(), number, false), cancellationToken);
+        return result.IsSuccess ? Ok(new { remainingSeconds = result.Value })
+            : Problem(statusCode: 409, detail: result.Error);
+    }
 }
 
 /// <summary>
@@ -827,7 +657,11 @@ public class SubmitMockExamAnswerFormRequest
 {
     public Guid QuestionId { get; set; }
     public Guid? AnswerId { get; set; }
+    public Guid? QuestionItemId { get; set; }
+    public string? InputModality { get; set; }
+    public bool SectionAutoSave { get; set; }
     public IFormFile? File { get; set; }
     public int TimeTakenSeconds { get; set; }
     public string? Transcript { get; set; }
+
 }

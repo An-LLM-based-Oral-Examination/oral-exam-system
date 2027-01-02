@@ -21,6 +21,7 @@ vi.mock('@/services/officialExam.service', async (importOriginal) => {
       ...actual.officialExamService,
       getShifts: vi.fn(),
       getAuditEvidence: vi.fn(),
+      getShiftOverview: vi.fn().mockResolvedValue(null),
       overrideScore: vi.fn(),
       lockTicket: vi.fn(),
       finalizeShiftGrading: vi.fn(),
@@ -92,19 +93,22 @@ describe('AuditEvidencePage Smart Evidence Timeline 2-way sync (Phase 2)', () =>
     fireEvent.change(await screen.findByLabelText('Điểm sau hậu kiểm'), { target: { value: '1.8' } })
     fireEvent.change(screen.getByLabelText(/Lý do điều chỉnh/), { target: { value: 'Đã đối chiếu bản ghi âm' } })
     fireEvent.click(screen.getByRole('button', { name: 'Lưu điểm' }))
-    expect(await screen.findByText(/^Đã chỉnh ·/)).toHaveTextContent('1.80 / 2.00 đ')
+    expect(await screen.findByText(/^Đã chỉnh ·/)).toHaveClass('sr-only')
+    expect(screen.getByText(/^Đã chỉnh ·/).parentElement).toHaveTextContent('1.80 / 2.00 đ')
     expect(officialExamService.overrideScore).toHaveBeenCalledWith('t1', expect.objectContaining({ submissionId: 'sub-1', auditedScore: 9 }))
     await waitFor(() => expect(officialExamService.getAuditEvidence).toHaveBeenCalledTimes(2))
     finishRefresh([{ ...paper, overrideReason: 'Đã đối chiếu bản ghi âm',
       mainSubmissions: paper.mainSubmissions?.map((sub, i) => i === 0 ? { ...sub, finalScore: 9, weightedFinalScore: 1.8 } : sub) }])
     const note = await screen.findByText(/Đã đối chiếu bản ghi âm/)
-    expect(note.closest('header')).toHaveTextContent('Ghi chú gần nhất của cả bài')
+    expect(note.closest('footer')).toHaveTextContent('Ghi chú gần nhất của cả bài')
     expect(screen.getAllByText(/Đã đối chiếu bản ghi âm/)).toHaveLength(1)
     fireEvent.click(screen.getByRole('tab', { name: /Câu 2/ }))
-    expect(screen.getByText(/^Điểm AI ·/)).toHaveTextContent('1.60 / 2.00 đ')
+    expect(screen.getByText(/^Điểm AI ·/)).toHaveClass('sr-only')
+    expect(screen.getByText(/^Điểm AI ·/).parentElement).toHaveTextContent('1.60 / 2.00 đ')
     expect(note).toBeInTheDocument()
     fireEvent.click(screen.getByRole('tab', { name: /Câu 1/ }))
-    expect(screen.getByText(/^Đã chỉnh ·/)).toHaveTextContent('1.80 / 2.00 đ')
+    expect(screen.getByText(/^Đã chỉnh ·/)).toHaveClass('sr-only')
+    expect(screen.getByText(/^Đã chỉnh ·/).parentElement).toHaveTextContent('1.80 / 2.00 đ')
     expect(officialExamService.lockTicket).not.toHaveBeenCalled()
   })
 
@@ -128,12 +132,12 @@ describe('AuditEvidencePage Smart Evidence Timeline 2-way sync (Phase 2)', () =>
     fireEvent.click(await screen.findByRole('tab', { name: /^Tất cả.*1/ }))
     expect(await screen.findByText('Chờ hoàn tất')).toBeInTheDocument()
     expect(officialExamService.finalizeShiftGrading).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Hoàn tất hậu kiểm' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Hoàn tất & Khóa sổ toàn ca' }))
     const modal = await screen.findByRole('alertdialog')
-    fireEvent.click(within(modal).getByRole('button', { name: 'Hoàn tất hậu kiểm' }))
+    fireEvent.click(within(modal).getByRole('button', { name: 'Hoàn tất & Khóa sổ toàn ca' }))
     expect(await screen.findByText('Đã hoàn tất hậu kiểm')).toBeInTheDocument()
     expect(officialExamService.finalizeShiftGrading).toHaveBeenCalledExactlyOnceWith(shift.id)
-    expect(screen.queryByRole('button', { name: 'Hoàn tất hậu kiểm' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Hoàn tất & Khóa sổ toàn ca' })).toBeNull()
   })
 
   it('normalizes timelineMarkers safely and drops invalid entries', () => {

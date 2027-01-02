@@ -1,11 +1,13 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Check, FileText, LoaderCircle, RefreshCw, Search, Sparkles, Users, X } from 'lucide-react'
+import { ArrowLeft, Check, ClipboardCheck, FileText, LoaderCircle, RefreshCw, Search, Sparkles, Users, X } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { EmptyState } from '@/components/common/EmptyState'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { StatusTabs } from '@/components/common/StatusTabs'
 import { toast } from '@/components/common/toastStore'
 import { eoUi } from '@/components/examination-officer/eoUi'
+import { OverdueSlaBadge } from '@/components/examination-officer/OverdueSlaBadge'
 import { appealsService } from '@/services/appeals.service'
 import { classService } from '@/services/class.service'
 import { officialExamService } from '@/services/officialExam.service'
@@ -752,28 +754,35 @@ export function ExaminationOfficerCourseAppealsPage() {
 
   return (
       <div className={eoUi.page}>
-      <header className={eoUi.pageHeader}>
+      <header className={eoUi.contentPageHeader}>
         <div className="min-w-0">
           <Link
             to="/examination-officer/appeals"
-            className="mb-1.5 inline-flex items-center gap-1 rounded-full border border-white/30 bg-white/12 px-2.5 py-0.5 text-xs font-semibold text-[#EAF4FF] transition-colors hover:bg-white/22 hover:text-white"
+            className={cn(eoUi.contentPageActionOutline, 'mb-1.5 h-7 rounded-full px-2.5 text-xs')}
           >
             <ArrowLeft className="size-3.5" aria-hidden="true" /> Danh sách môn
           </Link>
-          <h2 className={eoUi.pageTitle}>{pageTitle}</h2>
-          {semesterId ? <p className={eoUi.pageSubtitle}>Học kỳ {courseGroup?.semesterCode || getReadableSemester(semesterId, data.semesters)}</p> : null}
+          <div className="min-w-0 space-y-1">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className={eoUi.contentPageIconWrap}>
+                <ClipboardCheck className={eoUi.contentPageIcon} aria-hidden="true" />
+              </span>
+              <h2 className={eoUi.contentPageTitle}>{pageTitle}</h2>
+            </div>
+            {semesterId ? <p className={eoUi.contentPageSubtitle}>Học kỳ {courseGroup?.semesterCode || getReadableSemester(semesterId, data.semesters)}</p> : null}
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-          <span className={eoUi.bannerPill}>Chờ phân công: {waitingAssignmentCount}</span>
-          <span className={eoUi.bannerPill}>Đang chấm lại: {assignedCount}</span>
-          {waitingUpdateCount > 0 ? <span className={eoUi.bannerPill}>Đơn cũ chờ cập nhật: {waitingUpdateCount}</span> : null}
+          <span className={eoUi.contentPagePill}>Chờ phân công: {waitingAssignmentCount}</span>
+          <span className={eoUi.contentPagePill}>Đang chấm lại: {assignedCount}</span>
+          {waitingUpdateCount > 0 ? <span className={eoUi.contentPagePill}>Đơn cũ chờ cập nhật: {waitingUpdateCount}</span> : null}
           {waitingAssignmentCount > 0 ? (
-            <button type="button" className={eoUi.bannerBtnPrimary} onClick={suggestAssignments} disabled={loading || refreshing || savingBatch || isAnySingleActionBusy || data.loadErrors.length > 0 || data.lecturers.length === 0}>
+            <button type="button" className={eoUi.contentPageActionPrimary} onClick={suggestAssignments} disabled={loading || refreshing || savingBatch || isAnySingleActionBusy || data.loadErrors.length > 0 || data.lecturers.length === 0}>
               <Sparkles className="size-3.5" aria-hidden="true" />
               <span>Gợi ý phân đều</span>
             </button>
           ) : null}
-          <button type="button" className={eoUi.bannerBtnOutline} onClick={() => void load()} disabled={loading || refreshing}>
+          <button type="button" className={eoUi.contentPageActionOutline} onClick={() => void load()} disabled={loading || refreshing}>
             <RefreshCw className={cn('size-3.5', (loading || refreshing) && 'animate-spin')} aria-hidden="true" />
             <span className="hidden sm:inline">Làm mới</span>
             <span className="sr-only sm:hidden">Làm mới danh sách</span>
@@ -782,12 +791,9 @@ export function ExaminationOfficerCourseAppealsPage() {
       </header>
 
       {pageError ? (
-        <div role="alert" className="flex flex-col gap-3 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-900 sm:flex-row sm:items-center sm:justify-between">
-          <span>{pageError}</span>
-          <div className="flex gap-2">
-            <button type="button" className={eoUi.btnOutline} onClick={() => navigate('/examination-officer/appeals')}>Về danh sách môn</button>
-            <button type="button" className={eoUi.btnOutline} onClick={() => void load()}>Thử lại</button>
-          </div>
+        <div className="space-y-3">
+          <ErrorState hasRefresh title="Không tải được danh sách phúc khảo" onRetry={() => void load()} />
+          <button type="button" className={eoUi.btnOutline} onClick={() => navigate('/examination-officer/appeals')}>Về danh sách môn</button>
         </div>
       ) : null}
 
@@ -795,13 +801,20 @@ export function ExaminationOfficerCourseAppealsPage() {
         <section className={eoUi.cardPadded} aria-labelledby="semester-picker-title">
           <h3 id="semester-picker-title" className={eoUi.cardTitle}>Chọn học kỳ</h3>
           <p className={eoUi.cardHint}>Môn này có đơn ở nhiều học kỳ. Chọn đúng kỳ trước khi xem và phân công.</p>
-          <label className="mt-3 block max-w-sm">
-            <span className="sr-only">Học kỳ</span>
-            <select className={eoUi.selectField} value="" onChange={(event) => setSemester(event.target.value)}>
-              <option value="" disabled>Chọn học kỳ...</option>
-              {semesterIds.map((id) => <option key={id} value={id}>{getReadableSemester(id, data.semesters)}</option>)}
-            </select>
-          </label>
+          <FilterDropMenu
+            label="Chọn học kỳ"
+            value=""
+            options={semesterIds.map((id) => ({
+              value: id,
+              label: getReadableSemester(id, data.semesters),
+            }))}
+            onChange={setSemester}
+            className="mt-3 w-full max-w-sm"
+            matchTriggerWidth
+            followTrigger
+            wrapOptions
+            buttonClassName={eoUi.filterButton}
+          />
         </section>
       ) : null}
 
@@ -911,6 +924,7 @@ export function ExaminationOfficerCourseAppealsPage() {
                     <div role="cell" className="min-w-0">
                       <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-[#526D8F] xl:hidden">Trạng thái</p>
                       <span className={appealStatusLabel(appeal).className}>{appealStatusLabel(appeal).text}</span>
+                      <OverdueSlaBadge isOverdue={appeal.isOverdueSla} pendingHours={appeal.pendingHours} className="mt-1.5" />
                     </div>
                     <div role="cell" className="flex min-w-0 flex-col gap-2">
                       <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-[#526D8F] xl:hidden">Giảng viên chấm lại</p>
@@ -921,7 +935,9 @@ export function ExaminationOfficerCourseAppealsPage() {
                             value={effectiveLecturerId}
                             className="min-w-0 flex-1"
                             buttonClassName="h-9"
-                            menuMinWidth={280}
+                            matchTriggerWidth
+                            followTrigger
+                            wrapOptions
                             disabled={assignmentUnavailable || isAnySingleActionBusy || savingBatch || refreshing}
                             options={[
                               { value: '', label: 'Chọn giảng viên chấm lại...' },
@@ -969,7 +985,9 @@ export function ExaminationOfficerCourseAppealsPage() {
                             value={reassignLecturerId}
                             className="min-w-0 flex-1"
                             buttonClassName="h-9"
-                            menuMinWidth={280}
+                            matchTriggerWidth
+                            followTrigger
+                            wrapOptions
                             disabled={isAnySingleActionBusy || savingBatch || refreshing}
                             options={[
                               { value: '', label: 'Chọn giảng viên thay thế...' },

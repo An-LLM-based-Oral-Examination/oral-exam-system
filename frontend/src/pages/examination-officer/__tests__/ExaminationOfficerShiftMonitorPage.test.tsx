@@ -6,7 +6,12 @@ import { proctorService } from '@/services/proctor.service'
 import { officialExamService } from '@/services/officialExam.service'
 import type { ShiftAttendanceMonitor } from '@/types/proctor.types'
 
-vi.mock('@/services/examRecovery.service', () => ({ readRecovery: async () => [] }))
+vi.mock('@/services/examRecovery.service', () => ({
+  readRecovery: async () => ['ticket-auto-locked', 'ticket-auto-1', 'ticket-locked-d6'].map(ticketId => ({
+    ticketId, studentId: 'stu-1', seatNumber: 1, status: 'LOCKED',
+    pendingCount: ticketId === 'ticket-locked-d6' ? 1 : 0, lastSyncAt: null, incidents: [],
+  })),
+}))
 
 vi.mock('@/services/proctor.service', () => ({
   proctorService: {
@@ -39,6 +44,25 @@ describe('ExaminationOfficerShiftMonitorPage M4-3 LOCKED ticket actions', () => 
     vi.mocked(officialExamService.getAuditEvidence).mockResolvedValue([])
     vi.mocked(officialExamService.getAntiCheatLogs).mockResolvedValue([])
     vi.mocked(officialExamService.getKioskEnvironmentPolicy).mockRejectedValue(new Error('Unavailable'))
+  })
+
+  it('EO-06 shows ending without a manual close button until the server completes the shift', async () => {
+    vi.mocked(proctorService.getShiftAttendance).mockResolvedValue({
+      shiftId: 'ending', shiftName: 'Ca cuối', roomLab: 'Lab 204',
+      startTime: new Date(Date.now() - 3600000).toISOString(),
+      endTime: new Date(Date.now() - 1000).toISOString(),
+      shiftStatus: 'in_progress', seats: [], totalSeats: 0, assignedTicketsCount: 0,
+      checkedInCount: 0, inProgressCount: 0, submittedCount: 0, suspendedCount: 0,
+    })
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/monitor/ending']}>
+        <Routes>
+          <Route path="/examination-officer/monitor/:shiftId" element={<ExaminationOfficerShiftMonitorPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('Đang kết thúc')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Kết thúc ca thi' })).not.toBeInTheDocument()
   })
 
   it('hides the previous shift policy immediately when navigating to a shift whose policy is still pending', async () => {
@@ -95,8 +119,8 @@ describe('ExaminationOfficerShiftMonitorPage M4-3 LOCKED ticket actions', () => 
       shiftName: 'Ca Giám Sát',
       roomLab: 'LAB-101',
       shiftStatus: 'in_progress',
-      startTime: '2026-11-20T08:00:00.000Z',
-      endTime: '2026-11-20T09:30:00.000Z',
+      startTime: new Date(Date.now() - 60_000).toISOString(),
+      endTime: new Date(Date.now() + 3_600_000).toISOString(),
       totalSeats: 24,
       assignedTicketsCount: 3,
       checkedInCount: 3,
@@ -193,6 +217,8 @@ describe('ExaminationOfficerShiftMonitorPage M4-3 LOCKED ticket actions', () => 
 
     expect(await screen.findByRole('button', { name: /SE170001/ })).toBeInTheDocument()
     expect(screen.getByText('SE170004')).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Thiết bị'))
+    fireEvent.click(screen.getByText('Kỷ luật phòng thi'))
     const unlockButtons = screen.getAllByRole('button', { name: 'Mở khóa máy' })
     const suspendButtons = screen.getAllByRole('button', { name: 'Đình chỉ thi' })
 
@@ -279,6 +305,7 @@ describe('ExaminationOfficerShiftMonitorPage M4-3 LOCKED ticket actions', () => 
     )
 
     expect(await screen.findByRole('button', { name: /SE180999/ })).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Thiết bị'))
     fireEvent.click(screen.getByRole('button', { name: /Cấp mã thoát khẩn cấp/i }))
 
     const dialog = await screen.findByRole('dialog', { name: /Cấp mã thoát khẩn cấp Kiosk/i })
@@ -313,8 +340,8 @@ describe('ExaminationOfficerShiftMonitorPage M4-3 LOCKED ticket actions', () => 
       shiftName: 'Ca Master Detail',
       roomLab: 'LAB-303',
       shiftStatus: 'in_progress',
-      startTime: '2026-11-20T08:00:00.000Z',
-      endTime: '2026-11-20T09:30:00.000Z',
+      startTime: new Date(Date.now() - 60_000).toISOString(),
+      endTime: new Date(Date.now() + 3_600_000).toISOString(),
       totalSeats: 24,
       assignedTicketsCount: 2,
       checkedInCount: 2,
@@ -484,14 +511,14 @@ describe('ExaminationOfficerShiftMonitorPage M4-3 LOCKED ticket actions', () => 
     expect(await screen.findByRole('alert')).toBeInTheDocument()
   })
 
-  it('D6: passes ticketStatus and resumeState to UnlockDeviceDialog so LOCKED non-blocked seat defaults to same-device mode', async () => {
+  it('EO-05: unlocks the same device with a pending upload, keeping transfer disabled', async () => {
     vi.mocked(proctorService.getShiftAttendance).mockResolvedValue({
       shiftId: 'shift-mon-d6',
       shiftName: 'Ca Giám Sát D6',
       roomLab: 'LAB-105',
       shiftStatus: 'in_progress',
-      startTime: '2026-11-20T08:00:00.000Z',
-      endTime: '2026-11-20T09:30:00.000Z',
+      startTime: new Date(Date.now() - 60_000).toISOString(),
+      endTime: new Date(Date.now() + 3_600_000).toISOString(),
       totalSeats: 24,
       assignedTicketsCount: 1,
       checkedInCount: 1,
@@ -514,6 +541,7 @@ describe('ExaminationOfficerShiftMonitorPage M4-3 LOCKED ticket actions', () => 
           checkedInAt: '2026-11-20T08:01:00.000Z',
           submittedAt: null,
           deviceId: 'DEVICE-D6-01',
+          examStartedAt: new Date(Date.now() - 30_000).toISOString(),
           deviceUnlockCount: 0,
           violationCount: 4,
         },
@@ -542,22 +570,20 @@ describe('ExaminationOfficerShiftMonitorPage M4-3 LOCKED ticket actions', () => 
       </MemoryRouter>,
     )
 
+    fireEvent.click(await screen.findByText('Thiết bị'))
     const unlockButton = await screen.findByRole('button', { name: 'Mở khóa máy' })
     await waitFor(() => expect(unlockButton).toBeEnabled())
+    expect(screen.getByRole('button', { name: 'Đổi máy thi' })).toBeDisabled()
     fireEvent.click(unlockButton)
-
-    const dialog = await screen.findByRole('dialog', { name: /Mở khóa thiết bị cho thí sinh/i })
-    expect(
-      within(dialog).getByRole('radio', {
-        name: 'Mở khóa tiếp tục thi trên thiết bị hiện tại',
-      }),
-    ).toBeChecked()
+    const dialog = await screen.findByRole('dialog', { name: 'Mở khóa máy' })
+    expect(within(dialog).queryByRole('radio')).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument()
 
     const reason = 'Gỡ khóa cho thí sinh tiếp tục trên thiết bị hiện tại.'
-    fireEvent.change(within(dialog).getByLabelText(/Lý do mở khóa thiết bị/i), {
+    fireEvent.change(within(dialog).getByLabelText(/Lý do mở khóa/i), {
       target: { value: reason },
     })
-    fireEvent.click(within(dialog).getByRole('button', { name: /Xác nhận mở khóa thiết bị/i }))
+    fireEvent.click(within(dialog).getByRole('button', { name: /Mở khóa máy/i }))
 
     await waitFor(() =>
       expect(officialExamService.unlockTicketDevice).toHaveBeenCalledWith(

@@ -279,8 +279,9 @@ public sealed class OfficialExamFourStepSchedulingTests
     {
         await using var context = CreateContext();
         var officer = CreateUser(UserRole.ExaminationOfficer, "EO", 1);
-        var semFa26 = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31) };
-        var semSp27 = new Semester { Id = Guid.NewGuid(), Code = "SP27", Name = "Spring 2027", StartDate = new DateOnly(2027, 1, 1), EndDate = new DateOnly(2027, 4, 30) };
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var semFa26 = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = today.AddDays(-60), EndDate = today.AddDays(60) };
+        var semSp27 = new Semester { Id = Guid.NewGuid(), Code = "SP27", Name = "Spring 2027", StartDate = today.AddDays(61), EndDate = today.AddDays(180) };
 
         var course1 = new Course
         {
@@ -332,7 +333,7 @@ public sealed class OfficialExamFourStepSchedulingTests
         var createResult = await handler.Handle(new BatchCreateOfficialExamSessionsCommand(
             officer.Id,
             semFa26.Id,
-            new DateOnly(2026, 12, 15),
+            today.AddDays(15),
             ExamInputMode.VoiceOnly,
             90,
             SkipExisting: false,
@@ -355,7 +356,7 @@ public sealed class OfficialExamFourStepSchedulingTests
         var conflictResult = await handler.Handle(new BatchCreateOfficialExamSessionsCommand(
             officer.Id,
             semFa26.Id,
-            new DateOnly(2026, 12, 15),
+            today.AddDays(15),
             ExamInputMode.VoiceWithTranscriptEdit,
             60,
             SkipExisting: false,
@@ -373,7 +374,7 @@ public sealed class OfficialExamFourStepSchedulingTests
         var skipResult = await handler.Handle(new BatchCreateOfficialExamSessionsCommand(
             officer.Id,
             semFa26.Id,
-            new DateOnly(2026, 12, 16),
+            today.AddDays(16),
             ExamInputMode.VoiceWithTranscriptEdit,
             60,
             SkipExisting: true,
@@ -392,7 +393,7 @@ public sealed class OfficialExamFourStepSchedulingTests
         var sp27Result = await handler.Handle(new BatchCreateOfficialExamSessionsCommand(
             officer.Id,
             semSp27.Id,
-            new DateOnly(2027, 4, 20),
+            today.AddDays(100),
             ExamInputMode.VoiceWithTranscriptEdit,
             60,
             SkipExisting: false,
@@ -423,7 +424,9 @@ public sealed class OfficialExamFourStepSchedulingTests
         var examiner5 = CreateUser(UserRole.Lecturer, "LEC", 5);
         var student = CreateUser(UserRole.Student, "SV", 1);
 
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31) };
+        var examDayUtc = DateTime.UtcNow.Date.AddDays(1);
+        var examDate = DateOnly.FromDateTime(examDayUtc);
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = examDate.AddDays(-30), EndDate = examDate.AddDays(30) };
         var course = new Course { Id = Guid.NewGuid(), Code = "DBI202", Name = "Databases", SemesterId = semester.Id, IsActive = true };
         var session = new OfficialExamSession
         {
@@ -431,7 +434,7 @@ public sealed class OfficialExamFourStepSchedulingTests
             CourseId = course.Id,
             SemesterId = semester.Id,
             Title = "Kỳ thi DBI202",
-            ExamDate = new DateOnly(2026, 12, 15),
+            ExamDate = examDate,
             Status = "scheduled"
         };
 
@@ -446,7 +449,7 @@ public sealed class OfficialExamFourStepSchedulingTests
         await context.SaveChangesAsync();
 
         var handler = new BatchOpenExamShiftsCommandHandler(context);
-        var shift1Start = DateTime.UtcNow.Date.AddDays(1).AddMinutes(30);
+        var shift1Start = examDayUtc.AddMinutes(30);
         var shift1End = shift1Start.AddHours(2);
 
         // 1. Vượt trần vật lý 40 ghế/phòng (mặc định 24, tối đa 40) -> 422
@@ -544,7 +547,9 @@ public sealed class OfficialExamFourStepSchedulingTests
     {
         await using var context = CreateContext();
         var officer = CreateUser(UserRole.ExaminationOfficer, "EO", 1);
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31) };
+        var examDayUtc = DateTime.UtcNow.Date.AddDays(1);
+        var examDate = DateOnly.FromDateTime(examDayUtc);
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = examDate.AddDays(-30), EndDate = examDate.AddDays(30) };
         var course = new Course { Id = Guid.NewGuid(), Code = "DBI202", Name = "Databases", SemesterId = semester.Id, IsActive = true };
         var cls = new Class
         {
@@ -562,7 +567,7 @@ public sealed class OfficialExamFourStepSchedulingTests
             CourseId = course.Id,
             SemesterId = semester.Id,
             Title = "Kỳ thi FA26 - DBI202",
-            ExamDate = new DateOnly(2026, 12, 15),
+            ExamDate = examDate,
             Status = "scheduled"
         };
 
@@ -590,7 +595,7 @@ public sealed class OfficialExamFourStepSchedulingTests
         initialEstimate.Value.RecommendedTotalRooms.Should().Be(6);
         initialEstimate.Value.RecommendedAdditionalRooms.Should().Be(6, "khi chưa mở phòng nào cần mở thêm 6 phòng cho 122 SV");
 
-        var s1Start = DateTime.UtcNow.Date.AddDays(1).AddMinutes(30);
+        var s1Start = examDayUtc.AddMinutes(30);
         var s1End = s1Start.AddHours(2);
         var s2Start = s1Start.AddHours(2).AddMinutes(30);
         var s2End = s2Start.AddHours(2);
@@ -1010,7 +1015,7 @@ public sealed class OfficialExamFourStepSchedulingTests
         var start1 = DateTime.UtcNow.Date.AddDays(4).AddHours(1);
         var end1 = start1.AddMinutes(45);
         var start2 = end1.AddHours(1);
-        var end2 = start2.AddMinutes(45);
+        var end2 = start2.AddMinutes(60);
         var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = DateOnly.FromDateTime(start1.AddDays(-30)), EndDate = DateOnly.FromDateTime(start1.AddDays(30)), IsActive = true };
 
         var course = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "Architecture", SemesterId = semester.Id, DepartmentHeadUserId = deptHead.Id, IsActive = true };
@@ -1084,13 +1089,24 @@ public sealed class OfficialExamFourStepSchedulingTests
         shift1.EndTime.Should().Be(start1.AddMinutes(60));
         shift1.OriginalEndTime.Should().Be(end1);
 
-        // Vẫn chặn dời StartTime khi HasPapers == true
+        // KT-15: Cho phép dời StartTime khi ca chưa mở đề (!IsExamPublished && !PublishedAt), và chỉ chặn cứng sau khi đã mở đề
         var moveStartRes = await updateHandler.Handle(
             new UpdateExamShiftCommand(officer.Id, UserRole.ExaminationOfficer, shift1.Id, shift1.ShiftName, shift1.RoomLab,
                 start1.AddMinutes(5), start1.AddMinutes(65), p1.Id, e1.Id, MaxSeats: 24),
             CancellationToken.None);
-        moveStartRes.IsSuccess.Should().BeFalse();
-        moveStartRes.Error.Should().StartWith("CONFLICT:");
+        moveStartRes.IsSuccess.Should().BeTrue(moveStartRes.Error);
+        shift1.OriginalStartTime.Should().Be(start1.AddMinutes(5));
+        shift1.OriginalEndTime.Should().Be(start1.AddMinutes(65));
+
+        shift1.PublishedAt = DateTime.UtcNow;
+        await context.SaveChangesAsync();
+        var moveAfterOpenBlocked = await updateHandler.Handle(
+            new UpdateExamShiftCommand(officer.Id, UserRole.ExaminationOfficer, shift1.Id, shift1.ShiftName, shift1.RoomLab,
+                start1.AddMinutes(10), start1.AddMinutes(70), p1.Id, e1.Id, MaxSeats: 24),
+            CancellationToken.None);
+        moveAfterOpenBlocked.IsSuccess.Should().BeFalse();
+        shift1.PublishedAt = null;
+        await context.SaveChangesAsync();
 
         // 3. P2-C02 (Wave 2): DeleteExamShift cho phép xóa shift2 dù RequiredSetCount (30) vượt trần MaxAllowedSets của các ca còn lại (24 với 10 ứng viên) — bộ đề dư ở lại kho an toàn
         session.RequiredSetCount = 30;

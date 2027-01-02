@@ -1,3 +1,4 @@
+import { ExamPrompt } from '@/components/question/ExamPrompt'
 import { useEffect, useRef, useState } from 'react'
 import { Headphones, LoaderCircle, RefreshCw, Volume2 } from 'lucide-react'
 import { QuestionImage } from '@/components/question/QuestionImage'
@@ -29,6 +30,8 @@ export interface QuestionDetailContentProps {
     audioObjectKey?: string | null
     items?: QuestionDetailSubItem[] | null
     content: string
+    archetypeCode?: string | null
+    authoringConfigJson?: string | null
     imageUrl?: string | null
     imageAlt?: string | null
     imageDescription?: string | null
@@ -273,14 +276,14 @@ export function QuestionDetailContent({
             className="mt-3"
           />
         )}
-        <p
+        <div
           className={cn(
             'text-[15px] leading-relaxed font-medium whitespace-pre-wrap wrap-anywhere text-[#0F2854]',
             !imageInPopup && question.imageUrl ? 'mt-4' : 'mt-3',
           )}
         >
-          {question.content}
-        </p>
+          <ExamPrompt type={question.archetypeCode} text={question.content} config={question.authoringConfigJson} />
+        </div>
 
         {effectiveQuestionId && effectiveAudioObjectKey && (
           <div className="mt-3 space-y-2 rounded-xl border border-[#CBD8E6] bg-[#F8FBFE] p-3">
@@ -366,7 +369,7 @@ export function QuestionDetailContent({
                     className="space-y-1.5 py-3 text-sm whitespace-pre-wrap wrap-anywhere last:pb-0"
                   >
                     <p className="font-semibold text-[#0F2854]">
-                      <strong className="text-[#1C4D8D]">Ý {item.orderIndex} · </strong>
+                      <strong className="text-[#1C4D8D]">{question.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' ? 'Từ' : 'Ý'} {item.orderIndex} · </strong>
                       {item.promptText}
                     </p>
                     {canPreviewItemAudio && item.id && (

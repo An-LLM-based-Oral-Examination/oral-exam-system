@@ -299,7 +299,7 @@ public sealed class UpdateExamTicketCommandHandlerTests
         (await handler.Handle(new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, tInConcluded.Id, roomConcluded.Id, 2), default)).Error.Should().StartWith("CONFLICT:");
         (await handler.Handle(new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, tInProgressShift.Id, roomInProgress.Id, 2), default)).Error.Should().StartWith("CONFLICT:");
 
-        // Target guards
+        // Target guards (moving into published/in_progress/past-start shifts is strictly blocked with CONFLICT)
         (await handler.Handle(new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, tEditable.Id, roomPublished.Id, 5), default)).Error.Should().StartWith("CONFLICT:");
         (await handler.Handle(new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, tEditable.Id, roomStarted.Id, 5), default)).Error.Should().StartWith("CONFLICT:");
         (await handler.Handle(new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, tEditable.Id, roomInProgress.Id, 5), default)).Error.Should().StartWith("CONFLICT:");

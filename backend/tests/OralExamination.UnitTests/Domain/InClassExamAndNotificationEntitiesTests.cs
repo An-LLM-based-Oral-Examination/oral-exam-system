@@ -114,7 +114,7 @@ public class InClassExamAndNotificationEntitiesTests
         var statusConstraint = designEntityType.GetCheckConstraints()
             .FirstOrDefault(c => c.Name == "ck_in_class_shift_participants_status");
         statusConstraint.Should().NotBeNull();
-        statusConstraint!.Sql.Should().Be("status IN ('JOINED', 'IN_PROGRESS', 'SUBMITTED', 'GRADED', 'FINALIZED', 'ABSENT')");
+        statusConstraint!.Sql.Should().Be("status IN ('JOINED', 'IN_PROGRESS', 'SUBMITTED', 'GRADED', 'FINALIZED', 'ABSENT', 'SUSPENDED')");
     }
 
     [Fact(DisplayName = "M1-04. InClassExamSubmission maps to in_class_exam_submissions without audio_r2_url")]
@@ -140,7 +140,7 @@ public class InClassExamAndNotificationEntitiesTests
         props.Should().Contain(nameof(InClassExamSubmission.GradedAt));
 
         // Cam kết Bất biến 8: TUYỆT ĐỐI KHÔNG CÓ cột audio_r2_url
-        props.Any(p => p.IndexOf("audio", StringComparison.OrdinalIgnoreCase) >= 0).Should().BeFalse(
+        props.Any(p => p != nameof(InClassExamSubmission.ClozeAudio) && p.IndexOf("audio", StringComparison.OrdinalIgnoreCase) >= 0).Should().BeFalse(
             "Ca thi trong lớp TUYỆT ĐỐI KHÔNG lưu audio lên Cloudflare R2 (Cam kết Bất biến 8)");
 
         // Check constraint status

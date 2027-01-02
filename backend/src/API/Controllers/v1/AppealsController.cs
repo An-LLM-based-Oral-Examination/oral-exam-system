@@ -304,7 +304,7 @@ public class AppealsController : ControllerBase
     [HttpGet("{appealId:guid}/evidence")]
     [HttpGet("/api/v1/lecturer/appeals/{appealId:guid}/evidence")]
     [HttpGet("/api/v1/examination-officer/appeals/{appealId:guid}/evidence")]
-    [Authorize(Roles = "lecturer,examination_officer")]
+    [Authorize(Roles = "lecturer,department_head,examination_officer")]
     [ProducesResponseType(typeof(AuditEvidenceItemDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
@@ -343,7 +343,7 @@ public class AppealsController : ControllerBase
     /// </summary>
     [HttpPut("{id:guid}/regrade")]
     [HttpPut("/api/v1/lecturer/appeals/{id:guid}/regrade")]
-    [Authorize(Roles = "lecturer")]
+    [Authorize(Roles = "lecturer,department_head")]
     public async Task<IActionResult> Regrade(
         Guid id,
         [FromBody] RegradeAppealRequestDto request,
@@ -355,8 +355,19 @@ public class AppealsController : ControllerBase
             return Unauthorized();
         }
 
+        if (request.HasScalarScore == (request.AnswerScores != null))
+        {
+            return CreateAppealProblemDetails(
+                "VALIDATION: INVALID_APPEAL_SCORE_SCOPE: Chỉ gửi điểm theo phạm vi câu hoặc ý phúc khảo.",
+                StatusCodes.Status400BadRequest,
+                "Dữ liệu đầu vào không hợp lệ.",
+                "https://oralexam.fpt.edu.vn/errors/regrade-validation",
+                fallbackErrorCode: "INVALID_APPEAL_SCORE_SCOPE",
+                useBadRequestResult: true);
+        }
+
         var result = await _sender.Send(
-            new RegradeAppealCommand(id, lecturerId, request.NewScore, request.ReviewNotes),
+            new RegradeAppealCommand(id, lecturerId, request.NewScore, request.ReviewNotes, request.AnswerScores),
             cancellationToken);
         return AppealMutationResult(result, "regrade");
     }

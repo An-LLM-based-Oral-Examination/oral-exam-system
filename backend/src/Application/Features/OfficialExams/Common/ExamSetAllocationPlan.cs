@@ -20,6 +20,7 @@ internal sealed class ExamSetAllocationPlan
     private readonly record struct Slot(DateTime Start, DateTime End);
     private readonly Dictionary<Guid, Slot> _slots;
     private readonly List<OfficialExamSessionSet> _sets;
+    private readonly HashSet<Guid> _exposedExamSetIds;
     private readonly Dictionary<Guid, Slot> _owner = new();
     private readonly Dictionary<Guid, HashSet<Guid>> _byRoom = new();
     private readonly Dictionary<Slot, Guid> _shared = new();
@@ -27,13 +28,24 @@ internal sealed class ExamSetAllocationPlan
     public bool Shared { get; }
     public bool IsValid { get; private set; } = true;
     public const string InvalidDistribution = "CONFLICT: Bộ đề đã cấp không hợp lệ hoặc trùng giữa các ca thi. Vui lòng kiểm tra lại phân phối đề.";
+    public const string ExposedPaperAssigned = "CONFLICT: EXPOSED_EXAM_SET_ASSIGNED: Phòng thi đang chứa bộ đề đã bị lộ từ một ca sự cố hệ thống trước đó. Vui lòng phát lại bộ đề mới trước khi mở đề.";
 
-    private ExamSetAllocationPlan(string mode, Dictionary<Guid, Slot> slots, List<OfficialExamSessionSet> sets)
+    public bool HasExposedAssignment(Guid room) =>
+        _exposedExamSetIds.Count > 0
+        && _byRoom.TryGetValue(room, out var used)
+        && used.Overlaps(_exposedExamSetIds);
+
+    private ExamSetAllocationPlan(
+        string mode,
+        Dictionary<Guid, Slot> slots,
+        List<OfficialExamSessionSet> sets,
+        HashSet<Guid> exposedExamSetIds)
     {
         Shared = mode == ExamDistributionModes.SharedPerShift;
         _legacy = mode == ExamDistributionModes.Legacy;
         _slots = slots;
         _sets = sets.DistinctBy(s => s.ExamSetId).ToList();
+        _exposedExamSetIds = exposedExamSetIds;
     }
 
     public static async Task<string?> CheckDemandAsync(IApplicationDbContext db, Guid sessionId,
@@ -47,7 +59,7 @@ internal sealed class ExamSetAllocationPlan
         {
             var room = rooms[i];
             if (changes.TryGetValue(room.ShiftId, out var delta))
-                rooms[i] = room with { Assigned = room.Assigned + delta };
+                rooms[i] = room with { Assigned = Math.Max(0, room.Assigned + delta) };
         }
         var minimum = ExamPaperRules.SetDemand(mode, rooms, 0).Minimum;
         return minimum > required.Value
@@ -55,7 +67,11 @@ internal sealed class ExamSetAllocationPlan
             : null;
     }
 
-    public static async Task<ExamSetAllocationPlan> LoadAsync(IApplicationDbContext db, Guid sessionId, CancellationToken ct)
+    public static async Task<ExamSetAllocationPlan> LoadAsync(
+        IApplicationDbContext db,
+        Guid sessionId,
+        CancellationToken ct,
+        Guid? excludeTicketId = null)
     {
         var mode = await db.OfficialExamSessions.AsNoTracking().Where(s => s.Id == sessionId)
             .Select(s => s.ExamDistributionMode).SingleAsync(ct);
@@ -64,10 +80,32 @@ internal sealed class ExamSetAllocationPlan
             .Select(s => new { s.Id, Start = s.OriginalStartTime ?? s.StartTime, End = s.OriginalEndTime ?? s.EndTime })
             .ToDictionaryAsync(s => s.Id, s => new Slot(s.Start, s.End), ct);
         var sets = await OfficialExamHandedOverSetResolver.GetActiveSessionSetsAsync(db, sessionId, ct);
-        var plan = new ExamSetAllocationPlan(mode, slots, sets);
+        var exposedRaw = await db.AuditLogs.AsNoTracking()
+            .Where(a => a.EntityName == "official_exam_sessions"
+                && a.EntityId == sessionId
+                && a.Action == Commands.UpdateExamShiftStatus.UpdateExamShiftStatusCommandHandler.ExposedExamSetAuditAction)
+            .Select(a => a.NewValues)
+            .ToListAsync(ct);
+        var exposedExamSetIds = new HashSet<Guid>();
+        foreach (var raw in exposedRaw)
+        {
+            if (Guid.TryParse(raw, out var parsedId) && parsedId != Guid.Empty)
+            {
+                exposedExamSetIds.Add(parsedId);
+            }
+        }
+
+        var plan = new ExamSetAllocationPlan(mode, slots, sets, exposedExamSetIds);
         var rooms = slots.Keys.ToArray();
-        var assignments = await db.StudentExamTickets.AsNoTracking()
-            .Where(t => rooms.Contains(t.ShiftId) && t.SessionSetId.HasValue)
+        var assignmentsQuery = db.StudentExamTickets.AsNoTracking()
+            .Where(t => rooms.Contains(t.ShiftId) && t.SessionSetId.HasValue);
+        if (excludeTicketId.HasValue && excludeTicketId.Value != Guid.Empty)
+        {
+            var excludedId = excludeTicketId.Value;
+            assignmentsQuery = assignmentsQuery.Where(t => t.Id != excludedId);
+        }
+
+        var assignments = await assignmentsQuery
             .Select(t => new { t.ShiftId, SetId = t.SessionSetId!.Value })
             .ToListAsync(ct);
         var byId = sets.ToDictionary(s => s.Id);
@@ -99,20 +137,30 @@ internal sealed class ExamSetAllocationPlan
     }
 
     public List<OfficialExamSessionSet> Reserve(Guid room, int count,
-        IOfficialExamRandomGenerator? shuffle = null, Guid? preferredSet = null)
+        IOfficialExamRandomGenerator? shuffle = null, Guid? preferredSet = null, Guid? excludedExamSetId = null)
     {
         var result = new List<OfficialExamSessionSet>();
         if (count <= 0 || !IsValid || !_slots.TryGetValue(room, out var slot))
             return result;
 
+        var hasExcluded = excludedExamSetId.HasValue && excludedExamSetId.Value != Guid.Empty;
+
         if (Shared)
         {
             OfficialExamSessionSet chosen;
             if (_shared.TryGetValue(slot, out var existing))
+            {
+                if ((hasExcluded && existing == excludedExamSetId!.Value)
+                    || _exposedExamSetIds.Contains(existing))
+                    return result;
                 chosen = _sets.Single(s => s.ExamSetId == existing);
+            }
             else
             {
-                var free = _sets.Where(s => !_owner.ContainsKey(s.ExamSetId)).ToList();
+                var free = _sets.Where(s =>
+                    !_owner.ContainsKey(s.ExamSetId)
+                    && !_exposedExamSetIds.Contains(s.ExamSetId)
+                    && (!hasExcluded || s.ExamSetId != excludedExamSetId!.Value)).ToList();
                 if (free.Count == 0)
                     return result;
                 chosen = free[(shuffle ?? CryptoOfficialExamRandomGenerator.Instance).NextInt32(free.Count)];
@@ -125,6 +173,10 @@ internal sealed class ExamSetAllocationPlan
         var fresh = new List<OfficialExamSessionSet>();
         foreach (var set in _sets)
         {
+            if (_exposedExamSetIds.Contains(set.ExamSetId))
+                continue;
+            if (hasExcluded && set.ExamSetId == excludedExamSetId!.Value)
+                continue;
             if (_byRoom.TryGetValue(room, out var used) && used.Contains(set.ExamSetId))
                 continue;
             if (!_owner.TryGetValue(set.ExamSetId, out var owner))

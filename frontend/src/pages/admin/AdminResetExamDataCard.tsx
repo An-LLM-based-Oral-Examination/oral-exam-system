@@ -15,9 +15,12 @@ const RESET_TABLE_LABELS: Record<string, string> = {
   lecturer_audits: 'Bản ghi hậu kiểm giảng viên',
   grading_jobs: 'Tác vụ chấm điểm thi thật',
   appeal_requests: 'Yêu cầu phúc khảo',
+  pronunciation_assessments: 'Đánh giá phát âm chi tiết',
+  recording_takes: 'Lượt ghi âm bài thi',
   ticket_slot_states: 'Trạng thái câu hỏi theo khung đề',
   ticket_section_states: 'Trạng thái phần thi',
   exam_anti_cheat_logs: 'Nhật ký giám sát vi phạm',
+  exam_recovery_incidents: 'Biên bản sự cố & khôi phục phòng thi',
   kiosk_emergency_exit_challenges: 'Mã thoát khẩn cấp Kiosk',
   exam_question_submissions: 'Bài nộp câu hỏi thi thật',
   student_exam_tickets: 'Vé thi chính thức',
@@ -30,8 +33,8 @@ const RESET_TABLE_LABELS: Record<string, string> = {
   'ai_evaluations(official_exam)': 'Bản ghi chấm điểm AI (thi thật)',
   'dead_letter_queues(official_exam)': 'Hàng đợi chấm lỗi (thi thật)',
   'notifications(official_exam)': 'Thông báo liên quan thi thật',
-  'exam_sets(non-sample)': 'Bộ đề thi chính thức (trừ đề mẫu & Ngân hàng OFFICIAL)',
-  'exam_sets(non-sample-non-official)': 'Bộ đề thi chính thức (trừ đề mẫu & Ngân hàng OFFICIAL)',
+  'exam_sets(non-sample)': 'Bộ đề thi chính thức (trừ bộ đề đã duyệt trong ngân hàng)',
+  'exam_sets(non-sample-non-official)': 'Bộ đề thi chính thức (trừ bộ đề đã duyệt trong ngân hàng)',
   'exam_questions(paper copies & pending inline)': 'Bản sao câu hỏi & câu tạo tay chờ/không nhập kho',
   'exam_questions(paper copies & pending/excluded inline)': 'Bản sao câu hỏi & câu tạo tay chờ/không nhập kho',
 }
@@ -110,8 +113,9 @@ export function AdminResetExamDataCard({ onResetSuccess }: AdminResetExamDataCar
               Dọn dữ liệu thi thật (môi trường kiểm thử)
             </h2>
             <p className="mt-1 text-xs leading-relaxed text-[#2B476B]">
-              Xóa kỳ thi, ca thi, DSSV, vé, bài nộp, điểm và phúc khảo thi thật; giữ nguyên tài
-              khoản, môn học, CLO, khung đề, ngân hàng câu hỏi, <strong>Ngân hàng Bộ Đề đã duyệt (OFFICIAL)</strong> và <strong>Đề mẫu</strong>.
+              Xóa kỳ thi, ca thi, danh sách thí sinh, vé, bài nộp, điểm và phúc khảo thi thật; giữ
+              nguyên tài khoản, môn học, chuẩn đầu ra, khung đề, ngân hàng câu hỏi và{' '}
+              <strong>bộ đề đã duyệt trong ngân hàng</strong>.
             </p>
           </div>
         </div>

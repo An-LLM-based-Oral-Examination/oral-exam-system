@@ -181,6 +181,13 @@ export const ProctorShiftsPage = lazy(
     })),
   ),
 )
+export const ProctorOverviewPage = lazy(
+  withChunkRetry(() =>
+    import('@/pages/proctor/ProctorOverviewPage').then((module) => ({
+      default: module.ProctorOverviewPage,
+    })),
+  ),
+)
 export const ProctorAttendancePage = lazy(
   withChunkRetry(() =>
     import('@/pages/proctor/ProctorAttendancePage').then((module) => ({

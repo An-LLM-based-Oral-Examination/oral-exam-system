@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CourseBankCurationPanel } from '../CourseBankCurationPanel'
 import { courseCloService } from '@/services/courseClo.service'
 import { examPreparationService } from '@/services/examPreparation.service'
+import { questionService } from '@/services/question.service'
 
 vi.mock('@/services/courseClo.service', () => ({
   courseCloService: {
@@ -22,7 +23,10 @@ describe('CourseBankCurationPanel — direct ?view=curation error handling', () 
     vi.clearAllMocks()
   })
 
-  afterEach(cleanup)
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+  })
 
   it('surfaces getManagedCourses() failures via ExamLoadError instead of empty state and recovers on retry', async () => {
     vi.mocked(courseCloService.getManagedCourses)
@@ -58,7 +62,7 @@ describe('CourseBankCurationPanel — direct ?view=curation error handling', () 
     expect(await screen.findByText('Không có câu hỏi chờ lọc')).toBeInTheDocument()
   })
 
-  it('M3-5: formats 79.9% with one decimal instead of rounding up to 80% for YELLOW_70_79', async () => {
+  function mockComparison(withAudio = false) {
     vi.mocked(courseCloService.getManagedCourses).mockResolvedValue([
       { id: 'course-1', code: 'PRN231', name: 'Backend Development' },
     ])
@@ -73,6 +77,8 @@ describe('CourseBankCurationPanel — direct ?view=curation error handling', () 
       items: [
         {
           questionId: 'q-inline-799',
+          hasAudio: withAudio,
+          audioObjectKey: withAudio ? 'private/source.wav' : null,
           title: 'Phân tích Dependency Injection',
           content: 'Trình bày vòng đời của Scoped và Transient trong ASP.NET Core.',
           difficulty: 'medium',
@@ -91,6 +97,7 @@ describe('CourseBankCurationPanel — direct ?view=curation error handling', () 
           matches: [
             {
               comparedQuestionId: 'q-bank-1',
+              hasAudio: withAudio,
               title: 'Vòng đời DI Container',
               content: 'So sánh Scoped, Transient và Singleton.',
               difficulty: 'medium',
@@ -107,9 +114,45 @@ describe('CourseBankCurationPanel — direct ?view=curation error handling', () 
       ],
     })
 
-    render(<CourseBankCurationPanel />)
+  }
 
+  it('P0-3: loads the selected audio on demand and retries with a fresh link', async () => {
+    mockComparison(true)
+    const clip = (name: string) => ({
+      audioObjectKey: 'private/' + name,
+      downloadUrl: 'https://example.org/' + name,
+      expiresAt: new Date(Date.now() + 300_000).toISOString(),
+    })
+    const preview = vi.spyOn(questionService, 'getQuestionAudioPreviewUrl')
+      .mockResolvedValueOnce(clip('source.wav'))
+      .mockRejectedValueOnce(new Error('Unavailable'))
+      .mockResolvedValueOnce(clip('match.wav'))
+      .mockResolvedValueOnce(clip('renewed.wav'))
+    render(<CourseBankCurationPanel />)
+    const buttons = await screen.findAllByRole('button', { name: 'Nghe thử' })
+    expect(buttons).toHaveLength(2)
+    expect(preview).not.toHaveBeenCalled()
+    fireEvent.click(buttons[0])
+    const source = await screen.findByLabelText('Âm thanh câu hỏi')
+    expect(source).toHaveAttribute('src', clip('source.wav').downloadUrl)
+    fireEvent.click(buttons[1])
+    const retry = await screen.findAllByRole('button', { name: 'Tải lại' })
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Tải lại' })).toHaveLength(2))
+    fireEvent.click(screen.getAllByRole('button', { name: 'Tải lại' })[1])
+    await waitFor(() => expect(screen.getAllByLabelText('Âm thanh câu hỏi')[1])
+      .toHaveAttribute('src', clip('match.wav').downloadUrl))
+    fireEvent.error(source)
+    fireEvent.click(retry[0])
+    await waitFor(() => expect(source).toHaveAttribute('src', clip('renewed.wav').downloadUrl))
+    expect(preview.mock.calls.map(([id]) => id)).toEqual(['q-inline-799', 'q-bank-1', 'q-bank-1', 'q-inline-799'])
+    expect(screen.queryByText(/private\//)).toBeNull()
+  })
+
+  it('M3-5: formats 79.9% with one decimal instead of rounding up to 80% for YELLOW_70_79', async () => {
+    mockComparison()
+    render(<CourseBankCurationPanel />)
     expect(await screen.findByText('Cần đối chiếu · 79.9%')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Nghe thử' })).toBeNull()
     expect(screen.getByText('79.9%')).toBeInTheDocument()
     expect(screen.queryByText('80%')).toBeNull()
     expect(screen.queryByText(/·\s*80%/)).toBeNull()

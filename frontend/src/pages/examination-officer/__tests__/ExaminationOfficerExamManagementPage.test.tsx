@@ -1,6 +1,6 @@
 import { MemoryRouter } from 'react-router-dom'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExaminationOfficerExamManagementPage } from '../ExaminationOfficerExamManagementPage'
 import { toast } from '@/components/common/toastStore'
 import { classService } from '@/services/class.service'
@@ -138,13 +138,34 @@ describe('ExaminationOfficerExamManagementPage', () => {
   const dialogName = /Thiết lập đợt thi và ca\/phòng|Thêm ca\/phòng vào đợt thi/
   const actionName = /Thiết lập đợt thi (đầu tiên|mới)|Mở đợt thi .* tạo .* ca|Thêm .* ca vào đợt thi/i
 
-  const enterFirstCourse = async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Lọc theo môn học' }))
-    fireEvent.click(await screen.findByRole('option', { name: /PRN231/ }))
+  const renderCoursePage = (courseId = offering.courseId) =>
+    render(
+      <MemoryRouter initialEntries={['/?course=' + courseId]}>
+        <ExaminationOfficerExamManagementPage />
+      </MemoryRouter>,
+    )
+
+  const chooseDropdownOption = async (
+    label: string | RegExp,
+    optionName: string | RegExp,
+    index = 0,
+  ) => {
+    const trigger = screen.getAllByRole('button', { name: label })[index]
+    fireEvent.click(trigger)
+    fireEvent.click(await screen.findByRole('option', { name: optionName }))
+  }
+
+  const readDropdownOptions = async (label: string | RegExp, index = 0) => {
+    const trigger = screen.getAllByRole('button', { name: label })[index]
+    fireEvent.click(trigger)
+    const options = await screen.findAllByRole('option')
+    const labels = options.map((option) => option.textContent?.trim() ?? '')
+    fireEvent.click(trigger)
+    return labels
   }
 
   const openCreateDialog = async () => {
-    await enterFirstCourse()
+    await screen.findByPlaceholderText(/Tìm đợt thi hoặc phòng thi của PRN231/)
     const openButtonPattern = /^(Tạo đợt thi|Thiết lập đợt thi đầu tiên)$/i
     const openButtons = await screen.findAllByRole('button', { name: openButtonPattern })
     fireEvent.click(openButtons[0])
@@ -190,7 +211,13 @@ describe('ExaminationOfficerExamManagementPage', () => {
     fireEvent.click(submitButton)
   }
 
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-10-15T03:00:00Z'))
     officialExamService.batchOpenShifts = batchOpenShifts
     vi.clearAllMocks()
     listSemesters.mockResolvedValue([semester])
@@ -258,8 +285,8 @@ describe('ExaminationOfficerExamManagementPage', () => {
     })
   })
 
-  it('shows one session list and keeps courses without sessions available through the course filter', async () => {
-    listSemesterCourseOfferings.mockResolvedValueOnce([
+  it('searches by course and supports direct links to courses without sessions', async () => {
+    listSemesterCourseOfferings.mockResolvedValue([
       offering,
       {
         ...offering,
@@ -270,7 +297,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
       },
     ])
 
-    render(
+    const { unmount } = render(
       <MemoryRouter>
         <ExaminationOfficerExamManagementPage />
       </MemoryRouter>,
@@ -279,23 +306,28 @@ describe('ExaminationOfficerExamManagementPage', () => {
     await waitFor(() => expect(screen.getByText(existingSession.title)).toBeInTheDocument())
     expect(screen.getByRole('link', { name: existingSession.title })).toBeInTheDocument()
     expect(screen.queryByRole('tab', { name: 'Môn học' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Lọc theo môn học' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Lọc theo môn học' })).not.toBeInTheDocument()
+    const search = screen.getByPlaceholderText(/Tìm mã môn, tên môn/)
+    fireEvent.change(search, { target: { value: 'SWT301' } })
+    expect(screen.queryByText(existingSession.title)).not.toBeInTheDocument()
+    fireEvent.change(search, { target: { value: 'Cross-Platform' } })
+    expect(await screen.findByText(existingSession.title)).toBeInTheDocument()
     expect(screen.getByRole('tablist', { name: 'Lọc theo trạng thái đợt thi' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Tạo đợt thi' })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Tạo đợt thi' }))
     const unscopedDialog = await screen.findByRole('dialog', { name: dialogName })
-    expect(within(unscopedDialog).getByLabelText(/Môn thi trong học kỳ/)).toHaveValue('course-1')
+    expect(within(unscopedDialog).getByLabelText(/Môn thi trong học kỳ/)).toHaveTextContent(/PRN231/)
     fireEvent.click(within(unscopedDialog).getByRole('button', { name: 'Hủy' }))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Lọc theo môn học' }))
-    fireEvent.click(await screen.findByRole('option', { name: /SWT301.*0 đợt/ }))
+    unmount()
+    renderCoursePage('course-2')
     expect(await screen.findByText('Môn SWT301 chưa có đợt thi FE/RE')).toBeInTheDocument()
     const firstExamButtons = screen.getAllByRole('button', { name: 'Thiết lập đợt thi đầu tiên' })
     fireEvent.click(firstExamButtons[firstExamButtons.length - 1])
     const dialog = await screen.findByRole('dialog', { name: dialogName })
     expect(within(dialog).getByText(/SWT301 — Software Testing/)).toBeInTheDocument()
-    await waitFor(() => expect(screen.getByLabelText(/Học kỳ/)).toHaveValue('semester-1'))
+    await waitFor(() => expect(screen.getByLabelText(/Học kỳ/)).toHaveTextContent(/Fall 2026 · FA26/))
     expect(within(dialog).queryByLabelText(/Môn thi trong học kỳ/)).not.toBeInTheDocument()
     expect(within(dialog).queryByText(/Sinh viên dự kiến/i)).not.toBeInTheDocument()
     expect(listSemesters).toHaveBeenCalledWith()
@@ -331,6 +363,83 @@ describe('ExaminationOfficerExamManagementPage', () => {
     expect(screen.getByText(liveSession.title)).toBeInTheDocument()
   })
 
+  it('shows the server operational stage on the list and filters by it', async () => {
+    const auditing = {
+      ...existingSession,
+      id: 'session-audit',
+      title: 'PRN231 · Fall 2026 · Chờ chấm',
+      operationalStage: 'AWAITING_AUDIT',
+    }
+    getSessions.mockResolvedValueOnce([existingSession, auditing])
+    render(
+      <MemoryRouter>
+        <ExaminationOfficerExamManagementPage />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText(auditing.title)).toBeInTheDocument()
+    const statusTabs = within(screen.getByRole('tablist', { name: 'Lọc theo trạng thái đợt thi' }))
+    fireEvent.click(statusTabs.getByRole('tab', { name: /Chờ hậu kiểm\s*1/ }))
+    expect(screen.queryByText(existingSession.title)).not.toBeInTheDocument()
+    expect(screen.getByText(auditing.title)).toBeInTheDocument()
+    expect(screen.getAllByText('Chờ hậu kiểm')).toHaveLength(2)
+  })
+
+  it('filters by academic program and switches between course-grouped FE/RE and session views', async () => {
+    const feSession = {
+      ...existingSession,
+      courseCode: 'PRN231',
+      courseName: 'Cross-Platform Applications',
+      examAttemptType: 'FE' as const,
+      semesterId: 'semester-1',
+      academicProgramId: 'program-se',
+      academicProgramCode: 'SE',
+      academicProgramName: 'Software Engineering',
+    }
+    const reSession = {
+      ...feSession,
+      id: 'session-re',
+      title: 'PRN231 · Thi lại',
+      examAttemptType: 'RE' as const,
+    }
+    const otherProgramSession = {
+      ...existingSession,
+      id: 'session-ent',
+      courseId: 'course-ent',
+      courseCode: 'ENT104',
+      courseName: 'English Preparation 2',
+      title: 'ENT104 · Thi lần 1',
+      examAttemptType: 'FE' as const,
+      semesterId: 'semester-1',
+      academicProgramId: 'program-ent',
+      academicProgramCode: 'ENT',
+      academicProgramName: 'English Studies',
+    }
+    getSessions.mockResolvedValueOnce([feSession, reSession, otherProgramSession])
+
+    render(
+      <MemoryRouter>
+        <ExaminationOfficerExamManagementPage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('ENT104 · Thi lần 1')).toBeInTheDocument()
+    const programFilter = screen.getByRole('button', { name: 'Lọc theo ngành' })
+    fireEvent.click(programFilter)
+    fireEvent.click(await screen.findByRole('option', { name: 'SE · Software Engineering' }))
+    expect(screen.getByText(feSession.title)).toBeInTheDocument()
+    expect(screen.getByText('PRN231 · Thi lại')).toBeInTheDocument()
+    expect(screen.queryByText('ENT104 · Thi lần 1')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Theo môn học' }))
+    const courseGroup = screen.getByRole('region', { name: 'Thi lần 1' })
+    expect(courseGroup).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Thi lại' })).toBeInTheDocument()
+    expect(screen.queryByText('ENT104 · Thi lần 1')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Theo đợt thi' }))
+    expect(screen.getByText(feSession.title)).toBeInTheDocument()
+  })
+
   it('opens the unscoped create flow from the session list with a course selector', async () => {
     render(
       <MemoryRouter>
@@ -344,16 +453,14 @@ describe('ExaminationOfficerExamManagementPage', () => {
     fireEvent.click(createButton)
 
     const dialog = await screen.findByRole('dialog', { name: dialogName })
-    expect(within(dialog).getByLabelText(/Môn thi trong học kỳ/)).toHaveValue('course-1')
-    expect(within(dialog).getByRole('option', { name: /PRN231 —/ })).toBeInTheDocument()
+    const courseSelector = within(dialog).getByLabelText(/Môn thi trong học kỳ/)
+    expect(courseSelector).toHaveTextContent(/PRN231/)
+    fireEvent.click(courseSelector)
+    expect(await within(dialog).findByRole('option', { name: /PRN231 —/ })).toBeInTheDocument()
   })
 
   it('opens the create-shift dialog and closes it without submitting', async () => {
-    render(
-      <MemoryRouter>
-        <ExaminationOfficerExamManagementPage />
-      </MemoryRouter>,
-    )
+    renderCoursePage()
 
     await openCreateDialog()
     fireEvent.click(screen.getByRole('button', { name: 'Hủy' }))
@@ -371,20 +478,18 @@ describe('ExaminationOfficerExamManagementPage', () => {
         code: 'SU26',
         name: 'Summer 2026',
         startDate: '2026-05-01',
-        endDate: '2026-08-31',
+        endDate: '2026-12-31',
       },
     ])
     listSemesterCourseOfferings.mockResolvedValueOnce([offering]).mockResolvedValueOnce([])
 
-    render(
-      <MemoryRouter>
-        <ExaminationOfficerExamManagementPage />
-      </MemoryRouter>,
-    )
+    renderCoursePage()
 
     await openCreateDialog()
-    await waitFor(() => expect(screen.getByLabelText(/Học kỳ/)).toHaveValue('semester-1'))
-    fireEvent.change(screen.getByLabelText(/Học kỳ/), { target: { value: 'semester-2' } })
+    const semesterSelector = screen.getByLabelText(/Học kỳ/)
+    await waitFor(() => expect(semesterSelector).toHaveTextContent(/Fall 2026 · FA26/))
+    fireEvent.click(semesterSelector)
+    fireEvent.click(await screen.findByRole('option', { name: /Summer 2026 · SU26/ }))
 
     await waitFor(() =>
       expect(
@@ -397,22 +502,19 @@ describe('ExaminationOfficerExamManagementPage', () => {
   })
 
   it('loads eligible lecturers for the selected course and semester', async () => {
-    render(
-      <MemoryRouter>
-        <ExaminationOfficerExamManagementPage />
-      </MemoryRouter>,
-    )
+    renderCoursePage()
 
     await openCreateDialog()
     await selectCourse()
 
     await waitFor(() => expect(getCourseLecturers).toHaveBeenCalledWith('course-1'))
     goToStep2()
-    await waitFor(() =>
-      expect(screen.getAllByRole('option', { name: /Nguyễn Giám thị/ })).not.toHaveLength(0),
-    )
-    expect(screen.getAllByRole('option', { name: /Nguyễn Giám khảo/ })).not.toHaveLength(0)
-    expect(screen.queryByRole('option', { name: /Giảng viên học kỳ khác/ })).not.toBeInTheDocument()
+    const proctorOptions = await readDropdownOptions(/Giám thị phòng 1/)
+    expect(proctorOptions.some((option) => option.includes('Nguyễn Giám thị'))).toBe(true)
+    expect(proctorOptions.some((option) => option.includes('Giảng viên học kỳ khác'))).toBe(false)
+    const examinerOptions = await readDropdownOptions(/Giám khảo phòng 1/)
+    expect(examinerOptions.some((option) => option.includes('Nguyễn Giám khảo'))).toBe(true)
+    expect(examinerOptions.some((option) => option.includes('Giảng viên học kỳ khác'))).toBe(false)
   })
 
   it('falls back to accessible examination-officer staff endpoints when /courses/{id}/lecturers returns 403', async () => {
@@ -458,11 +560,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
       departmentHeadIds: ['head-1'],
     })
 
-    render(
-      <MemoryRouter>
-        <ExaminationOfficerExamManagementPage />
-      </MemoryRouter>,
-    )
+    renderCoursePage()
 
     await openCreateDialog()
     await selectCourse()
@@ -485,21 +583,23 @@ describe('ExaminationOfficerExamManagementPage', () => {
     ).not.toBeInTheDocument()
 
     // Trưởng bộ môn bị loại hoàn toàn khỏi cả Giám thị lẫn Giám khảo; Giám thị thuần chỉ nằm ở Giám thị
-    expect(proctorSelect.textContent).toContain('Nguyen Dang Hai')
-    expect(proctorSelect.textContent).toContain('Nguyen Trong Tot')
-    expect(proctorSelect.textContent).not.toContain('Tran Van Truong')
+    const proctorOptions = await readDropdownOptions(/Giám thị phòng 1/)
+    expect(proctorOptions.join(' ')).toContain('Nguyen Dang Hai')
+    expect(proctorOptions.join(' ')).toContain('Nguyen Trong Tot')
+    expect(proctorOptions.join(' ')).not.toContain('Tran Van Truong')
 
-    expect(examinerSelect.textContent).toContain('Nguyen Trong Tot')
-    expect(examinerSelect.textContent).toContain('Lê Thu Hà')
-    expect(examinerSelect.textContent).not.toContain('Tran Van Truong')
-    expect(examinerSelect.textContent).not.toContain('Nguyen Dang Hai')
+    const examinerOptions = await readDropdownOptions(/Giám khảo phòng 1/)
+    expect(examinerOptions.join(' ')).toContain('Nguyen Trong Tot')
+    expect(examinerOptions.join(' ')).toContain('Lê Thu Hà')
+    expect(examinerOptions.join(' ')).not.toContain('Tran Van Truong')
+    expect(examinerOptions.join(' ')).not.toContain('Nguyen Dang Hai')
 
     fireEvent.change(screen.getByLabelText(/Tên ca/), { target: { value: 'Ca 2' } })
     fireEvent.change(screen.getByLabelText(/Tên phòng/), { target: { value: 'Lab 402' } })
     fireEvent.change(screen.getByLabelText(/Bắt đầu/), { target: { value: '2026-11-20T13:00' } })
     fireEvent.change(screen.getByLabelText(/Kết thúc/), { target: { value: '2026-11-20T14:30' } })
-    fireEvent.change(proctorSelect, { target: { value: 'pure-proctor-1' } })
-    fireEvent.change(examinerSelect, { target: { value: 'lecturer-2' } })
+    await chooseDropdownOption(/Giám thị phòng 1/, /Nguyen Dang Hai/)
+    await chooseDropdownOption(/Giám khảo phòng 1/, /Lê Thu Hà/)
     await goToStep3AndSubmit()
 
     await waitFor(() =>
@@ -515,29 +615,23 @@ describe('ExaminationOfficerExamManagementPage', () => {
   })
 
   it('opens the missing RE attempt from the course workspace CTA', async () => {
-    render(
-      <MemoryRouter>
-        <ExaminationOfficerExamManagementPage />
-      </MemoryRouter>,
-    )
+    renderCoursePage()
 
     await openCreateDialog()
     await selectCourse()
     goToStep2()
     await waitFor(() => {
-      expect(screen.getAllByRole('option', { name: /Nguyễn Giám thị/ })).not.toHaveLength(0)
-      expect(screen.getAllByRole('option', { name: /Nguyễn Giám khảo/ })).not.toHaveLength(0)
-      expect(screen.getByLabelText(/Giám thị/)).toBeEnabled()
-      expect(screen.getByLabelText(/Giám khảo/)).toBeEnabled()
+      expect(screen.getByRole('button', { name: /Giám thị phòng 1/ })).toBeEnabled()
+      expect(screen.getByRole('button', { name: /Giám khảo phòng 1/ })).toBeEnabled()
     })
     fireEvent.change(screen.getByLabelText(/Tên ca/), { target: { value: 'Ca 1' } })
     fireEvent.change(screen.getByLabelText(/Tên phòng/), { target: { value: 'Lab 401' } })
     fireEvent.change(screen.getByLabelText(/Bắt đầu/), { target: { value: '2026-11-20T08:00' } })
     fireEvent.change(screen.getByLabelText(/Kết thúc/), { target: { value: '2026-11-20T09:30' } })
-    fireEvent.change(screen.getByLabelText(/Giám thị/), { target: { value: 'proctor-1' } })
-    fireEvent.change(screen.getByLabelText(/Giám khảo/), { target: { value: 'examiner-1' } })
+    await chooseDropdownOption(/Giám thị phòng 1/, /Nguyễn Giám thị/)
+    await chooseDropdownOption(/Giám khảo phòng 1/, /Nguyễn Giám khảo/)
     fireEvent.click(screen.getByRole('button', { name: /Tùy chỉnh/i }))
-    fireEvent.change(screen.getByLabelText('Ảnh điểm danh'), { target: { value: 'DISABLED' } })
+    await chooseDropdownOption('Ảnh điểm danh', 'Tắt kiểm tra ảnh')
     fireEvent.click(screen.getByRole('checkbox', { name: /Cho phép nhiều màn hình/ }))
     fireEvent.click(screen.getByRole('checkbox', { name: /Kiểm tra trùng thiết bị/ }))
     fireEvent.click(screen.getByRole('checkbox', { name: /Khóa phím Windows/ }))
@@ -573,27 +667,21 @@ describe('ExaminationOfficerExamManagementPage', () => {
   it('creates a technical session from the backend course configuration when no matching session exists', async () => {
     getSessions.mockResolvedValue([])
 
-    render(
-      <MemoryRouter>
-        <ExaminationOfficerExamManagementPage />
-      </MemoryRouter>,
-    )
+    renderCoursePage()
 
     await openCreateDialog()
     await selectCourse()
     goToStep2()
     await waitFor(() => {
-      expect(screen.getAllByRole('option', { name: /Nguyễn Giám thị/ })).not.toHaveLength(0)
-      expect(screen.getAllByRole('option', { name: /Nguyễn Giám khảo/ })).not.toHaveLength(0)
-      expect(screen.getByLabelText(/Giám thị/)).toBeEnabled()
-      expect(screen.getByLabelText(/Giám khảo/)).toBeEnabled()
+      expect(screen.getByRole('button', { name: /Giám thị phòng 1/ })).toBeEnabled()
+      expect(screen.getByRole('button', { name: /Giám khảo phòng 1/ })).toBeEnabled()
     })
     fireEvent.change(screen.getByLabelText(/Tên ca/), { target: { value: 'Ca 1' } })
     fireEvent.change(screen.getByLabelText(/Tên phòng/), { target: { value: 'Lab 401' } })
     fireEvent.change(screen.getByLabelText(/Bắt đầu/), { target: { value: '2026-11-20T08:00' } })
     fireEvent.change(screen.getByLabelText(/Kết thúc/), { target: { value: '2026-11-20T09:30' } })
-    fireEvent.change(screen.getByLabelText(/Giám thị/), { target: { value: 'proctor-1' } })
-    fireEvent.change(screen.getByLabelText(/Giám khảo/), { target: { value: 'examiner-1' } })
+    await chooseDropdownOption(/Giám thị phòng 1/, /Nguyễn Giám thị/)
+    await chooseDropdownOption(/Giám khảo phòng 1/, /Nguyễn Giám khảo/)
     await goToStep3AndSubmit()
 
     await waitFor(() =>
@@ -621,27 +709,21 @@ describe('ExaminationOfficerExamManagementPage', () => {
   })
 
   it('rejects 0, negative, decimal, or > 40 capacity values when creating a shift', async () => {
-    render(
-      <MemoryRouter>
-        <ExaminationOfficerExamManagementPage />
-      </MemoryRouter>,
-    )
+    renderCoursePage()
 
     await openCreateDialog()
     await selectCourse()
     goToStep2()
     await waitFor(() => {
-      expect(screen.getAllByRole('option', { name: /Nguyễn Giám thị/ })).not.toHaveLength(0)
-      expect(screen.getAllByRole('option', { name: /Nguyễn Giám khảo/ })).not.toHaveLength(0)
-      expect(screen.getByLabelText(/Giám thị/)).toBeEnabled()
-      expect(screen.getByLabelText(/Giám khảo/)).toBeEnabled()
+      expect(screen.getByRole('button', { name: /Giám thị phòng 1/ })).toBeEnabled()
+      expect(screen.getByRole('button', { name: /Giám khảo phòng 1/ })).toBeEnabled()
     })
     fireEvent.change(screen.getByLabelText(/Tên ca/), { target: { value: 'Ca 1' } })
     fireEvent.change(screen.getByLabelText(/Tên phòng/), { target: { value: 'Lab 401' } })
     fireEvent.change(screen.getByLabelText(/Bắt đầu/), { target: { value: '2026-11-20T08:00' } })
     fireEvent.change(screen.getByLabelText(/Kết thúc/), { target: { value: '2026-11-20T09:30' } })
-    fireEvent.change(screen.getByLabelText(/Giám thị/), { target: { value: 'proctor-1' } })
-    fireEvent.change(screen.getByLabelText(/Giám khảo/), { target: { value: 'examiner-1' } })
+    await chooseDropdownOption(/Giám thị phòng 1/, /Nguyễn Giám thị/)
+    await chooseDropdownOption(/Giám khảo phòng 1/, /Nguyễn Giám khảo/)
 
     const maxSeatsInput = screen.getByLabelText(/Sức chứa tối đa/)
     for (const invalidValue of ['0', '-5', '12.5', '41']) {
@@ -656,6 +738,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
   })
 
   it('keeps exam cards concise while retaining status, progress, and actions', async () => {
+    vi.setSystemTime(new Date('2026-11-21T03:00:00Z'))
     getSessions.mockResolvedValueOnce([{ ...existingSession, candidateCount: 6 }])
     getShifts.mockResolvedValue([
       {
@@ -676,13 +759,8 @@ describe('ExaminationOfficerExamManagementPage', () => {
       },
     ])
 
-    render(
-      <MemoryRouter>
-        <ExaminationOfficerExamManagementPage />
-      </MemoryRouter>,
-    )
+    renderCoursePage()
 
-    await enterFirstCourse()
     expect(await screen.findByText('PRN231 · Fall 2026 · Thi thật')).toBeInTheDocument()
     const sessionCard = screen
       .getByRole('link', { name: existingSession.title })
@@ -726,18 +804,12 @@ describe('ExaminationOfficerExamManagementPage', () => {
       },
     ])
 
-    render(
-      <MemoryRouter>
-        <ExaminationOfficerExamManagementPage />
-      </MemoryRouter>,
-    )
+    renderCoursePage()
 
     await openCreateDialog()
     await selectCourse()
     goToStep2()
-    await waitFor(() =>
-      expect(screen.getAllByRole('option', { name: /Nguyễn Giám thị/ })).not.toHaveLength(0),
-    )
+    await waitFor(() => expect(screen.getByRole('button', { name: /Giám thị phòng 1/ })).toBeEnabled())
 
     fireEvent.change(screen.getByLabelText(/Tên ca/), { target: { value: 'Ca 1' } })
     fireEvent.change(screen.getByLabelText(/Bắt đầu/), { target: { value: '2026-11-20T08:00' } })
@@ -754,24 +826,24 @@ describe('ExaminationOfficerExamManagementPage', () => {
     await waitFor(() => {
       expect(proctorSelects[1]).toBeEnabled()
       expect(examinerSelects[1]).toBeEnabled()
-      expect(within(proctorSelects[1]).getByRole('option', { name: /Trần Giám thị 2/ })).toBeEnabled()
-      expect(within(examinerSelects[1]).getByRole('option', { name: /Trần Giám khảo 2/ })).toBeEnabled()
+      expect(proctorSelects[1]).toBeEnabled()
+      expect(examinerSelects[1]).toBeEnabled()
     })
 
-    fireEvent.change(labInputs[0], { target: { value: 'Phòng 201' } })
+    await chooseDropdownOption('Phòng thi', /Phòng 201/, 0)
     fireEvent.change(seatInputs[0], { target: { value: '24' } })
-    fireEvent.change(proctorSelects[0], { target: { value: 'proctor-1' } })
-    fireEvent.change(examinerSelects[0], { target: { value: 'examiner-1' } })
+    await chooseDropdownOption(/Giám thị phòng 1/, /Nguyễn Giám thị/)
+    await chooseDropdownOption(/Giám khảo phòng 1/, /Nguyễn Giám khảo/)
 
-    fireEvent.change(labInputs[1], { target: { value: 'Phòng 202' } })
+    await chooseDropdownOption('Phòng thi', /Phòng 202/, 1)
     fireEvent.change(seatInputs[1], { target: { value: '24' } })
-    fireEvent.change(proctorSelects[1], { target: { value: 'proctor-2' } })
-    fireEvent.change(examinerSelects[1], { target: { value: 'examiner-2' } })
+    await chooseDropdownOption(/Giám thị phòng 2/, /Trần Giám thị 2/)
+    await chooseDropdownOption(/Giám khảo phòng 2/, /Trần Giám khảo 2/)
 
-    expect(proctorSelects[0]).toHaveValue('proctor-1')
-    expect(proctorSelects[1]).toHaveValue('proctor-2')
-    expect(examinerSelects[0]).toHaveValue('examiner-1')
-    expect(examinerSelects[1]).toHaveValue('examiner-2')
+    expect(proctorSelects[0]).toHaveTextContent('Nguyễn Giám thị')
+    expect(proctorSelects[1]).toHaveTextContent('Trần Giám thị 2')
+    expect(examinerSelects[0]).toHaveTextContent('Nguyễn Giám khảo')
+    expect(examinerSelects[1]).toHaveTextContent('Trần Giám khảo 2')
 
     const selectedPolicy = {
       checkInPhotoPolicy: 'DISABLED',
@@ -781,7 +853,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
       enableFocusMonitoring: false,
     }
     fireEvent.click(screen.getByRole('button', { name: /Tùy chỉnh/i }))
-    fireEvent.change(screen.getByLabelText('Ảnh điểm danh'), { target: { value: 'DISABLED' } })
+    await chooseDropdownOption('Ảnh điểm danh', 'Tắt kiểm tra ảnh')
     fireEvent.click(screen.getByRole('checkbox', { name: /Cho phép nhiều màn hình/ }))
     fireEvent.click(screen.getByRole('checkbox', { name: /Kiểm tra trùng thiết bị/ }))
     fireEvent.click(screen.getByRole('checkbox', { name: /Khóa phím Windows/ }))
@@ -823,26 +895,20 @@ describe('ExaminationOfficerExamManagementPage', () => {
   })
 
   it('creates multiple shifts in one submission and supports copying rooms/staff from Ca 1', async () => {
-    render(
-      <MemoryRouter>
-        <ExaminationOfficerExamManagementPage />
-      </MemoryRouter>,
-    )
+    renderCoursePage()
 
     await openCreateDialog()
     await selectCourse()
     goToStep2()
-    await waitFor(() =>
-      expect(screen.getAllByRole('option', { name: /Nguyễn Giám thị/ })).not.toHaveLength(0),
-    )
+    await waitFor(() => expect(screen.getByRole('button', { name: /Giám thị phòng 1/ })).toBeEnabled())
 
     // Điền Ca 1
     fireEvent.change(screen.getByLabelText(/Tên ca/), { target: { value: 'Ca 1' } })
     fireEvent.change(screen.getByLabelText(/Bắt đầu/), { target: { value: '2026-11-20T08:00' } })
     fireEvent.change(screen.getByLabelText(/Kết thúc/), { target: { value: '2026-11-20T09:00' } })
-    fireEvent.change(screen.getByLabelText(/Tên phòng/), { target: { value: 'Lab 402' } })
-    fireEvent.change(screen.getByLabelText(/Giám thị/), { target: { value: 'proctor-1' } })
-    fireEvent.change(screen.getByLabelText(/Giám khảo/), { target: { value: 'examiner-1' } })
+    await chooseDropdownOption('Phòng thi', /Lab 402/)
+    await chooseDropdownOption(/Giám thị phòng 1/, /Nguyễn Giám thị/)
+    await chooseDropdownOption(/Giám khảo phòng 1/, /Nguyễn Giám khảo/)
 
     // Thêm Ca 2 (tự nối giờ sau Ca 1 + 30 phút) và copy phòng/nhân sự từ Ca 1
     fireEvent.click(screen.getByRole('button', { name: 'Thêm ca' }))
@@ -851,7 +917,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     expect(screen.getByLabelText(/Kết thúc/)).toHaveValue('2026-11-20T10:30')
 
     fireEvent.click(screen.getByRole('button', { name: /Dùng lại từ Ca 1/i }))
-    expect(screen.getByLabelText(/Tên phòng/)).toHaveValue('Lab 402')
+    expect(screen.getByRole('button', { name: 'Phòng thi' })).toHaveTextContent('Lab 402')
 
     await goToStep3AndSubmit()
 
@@ -929,11 +995,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
       ],
     })
 
-    render(
-      <MemoryRouter>
-        <ExaminationOfficerExamManagementPage />
-      </MemoryRouter>,
-    )
+    renderCoursePage()
 
     await openCreateDialog()
     await selectCourse()
@@ -950,14 +1012,12 @@ describe('ExaminationOfficerExamManagementPage', () => {
     expect(await screen.findByText(/Hợp lệ: 20 thí sinh/)).toBeInTheDocument()
 
     goToStep2()
-    await waitFor(() =>
-      expect(screen.getAllByRole('option', { name: /Nguyễn Giám thị/ })).not.toHaveLength(0),
-    )
+    await waitFor(() => expect(screen.getByRole('button', { name: /Giám thị phòng 1/ })).toBeEnabled())
     fireEvent.change(screen.getByLabelText(/Bắt đầu/), { target: { value: '2026-11-20T08:00' } })
     fireEvent.change(screen.getByLabelText(/Kết thúc/), { target: { value: '2026-11-20T09:00' } })
     fireEvent.change(screen.getByLabelText(/Tên phòng/), { target: { value: 'Lab 402' } })
-    fireEvent.change(screen.getByLabelText(/Giám thị/), { target: { value: 'proctor-1' } })
-    fireEvent.change(screen.getByLabelText(/Giám khảo/), { target: { value: 'examiner-1' } })
+    await chooseDropdownOption(/Giám thị phòng 1/, /Nguyễn Giám thị/)
+    await chooseDropdownOption(/Giám khảo phòng 1/, /Nguyễn Giám khảo/)
 
     await goToStep3AndSubmit()
 
@@ -1013,13 +1073,8 @@ describe('ExaminationOfficerExamManagementPage', () => {
       shiftGroups: [],
     })
 
-    render(
-      <MemoryRouter>
-        <ExaminationOfficerExamManagementPage />
-      </MemoryRouter>,
-    )
+    renderCoursePage()
 
-    await enterFirstCourse()
     await waitFor(() => expect(screen.getByRole('button', { name: 'Tạo đợt thi' })).toBeInTheDocument())
     expect(screen.queryByRole('button', { name: /Khởi tạo đợt thi/i })).not.toBeInTheDocument()
 
@@ -1035,14 +1090,12 @@ describe('ExaminationOfficerExamManagementPage', () => {
     expect(await screen.findByText(/Hợp lệ: 10 thí sinh/)).toBeInTheDocument()
 
     goToStep2()
-    await waitFor(() =>
-      expect(screen.getAllByRole('option', { name: /Nguyễn Giám thị/ })).not.toHaveLength(0),
-    )
+    await waitFor(() => expect(screen.getByRole('button', { name: /Giám thị phòng 1/ })).toBeEnabled())
     fireEvent.change(screen.getByLabelText(/Bắt đầu/), { target: { value: '2026-11-20T08:00' } })
     fireEvent.change(screen.getByLabelText(/Kết thúc/), { target: { value: '2026-11-20T09:00' } })
     fireEvent.change(screen.getByLabelText(/Tên phòng/), { target: { value: 'Lab 402' } })
-    fireEvent.change(screen.getByLabelText(/Giám thị/), { target: { value: 'proctor-1' } })
-    fireEvent.change(screen.getByLabelText(/Giám khảo/), { target: { value: 'examiner-1' } })
+    await chooseDropdownOption(/Giám thị phòng 1/, /Nguyễn Giám thị/)
+    await chooseDropdownOption(/Giám khảo phòng 1/, /Nguyễn Giám khảo/)
 
     const dialog = screen.getByRole('dialog', { name: dialogName })
     fireEvent.click(within(dialog).getByRole('button', { name: /Tiếp tục: Xem lại/i }))
@@ -1144,11 +1197,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
         ],
       })
 
-      render(
-        <MemoryRouter>
-          <ExaminationOfficerExamManagementPage />
-        </MemoryRouter>,
-      )
+      renderCoursePage()
 
       await openCreateDialog()
       await selectCourse()
@@ -1162,14 +1211,12 @@ describe('ExaminationOfficerExamManagementPage', () => {
       expect(await screen.findByText(/Hợp lệ: 3 thí sinh/)).toBeInTheDocument()
 
       goToStep2()
-      await waitFor(() =>
-        expect(screen.getAllByRole('option', { name: /Nguyễn Giám thị/ })).not.toHaveLength(0),
-      )
+      await waitFor(() => expect(screen.getByRole('button', { name: /Giám thị phòng 1/ })).toBeEnabled())
       fireEvent.change(screen.getByLabelText(/Bắt đầu/), { target: { value: '2026-11-20T08:00' } })
       fireEvent.change(screen.getByLabelText(/Kết thúc/), { target: { value: '2026-11-20T09:00' } })
       fireEvent.change(screen.getByLabelText(/Tên phòng/), { target: { value: 'Phòng 101' } })
-      fireEvent.change(screen.getByLabelText(/Giám thị/), { target: { value: 'proctor-1' } })
-      fireEvent.change(screen.getByLabelText(/Giám khảo/), { target: { value: 'examiner-1' } })
+      await chooseDropdownOption(/Giám thị phòng 1/, /Nguyễn Giám thị/)
+      await chooseDropdownOption(/Giám khảo phòng 1/, /Nguyễn Giám khảo/)
 
       const dialog = screen.getByRole('dialog', { name: dialogName })
       fireEvent.click(within(dialog).getByRole('button', { name: /Tiếp tục: Xem lại/i }))
@@ -1184,7 +1231,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
         }),
       ).not.toBeInTheDocument()
       expect(
-        within(dialog).getByText(/Tự chia phòng ngẫu nhiên \(phát đề sau khi TBM bàn giao\)/),
+        within(dialog).getByText(/Tự chia phòng · Phát đề sau khi Trưởng Bộ môn bàn giao/),
       ).toBeInTheDocument()
       expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
 
@@ -1238,25 +1285,19 @@ describe('ExaminationOfficerExamManagementPage', () => {
         status: 'SCHEDULED',
       })
 
-    render(
-      <MemoryRouter>
-        <ExaminationOfficerExamManagementPage />
-      </MemoryRouter>,
-    )
+    renderCoursePage()
 
     await openCreateDialog()
     await selectCourse()
     goToStep2()
-    await waitFor(() =>
-      expect(screen.getAllByRole('option', { name: /Nguyễn Giám thị/ })).not.toHaveLength(0),
-    )
+    await waitFor(() => expect(screen.getByRole('button', { name: /Giám thị phòng 1/ })).toBeEnabled())
 
     fireEvent.change(screen.getByLabelText(/Tên ca/), { target: { value: 'Ca 1' } })
     fireEvent.change(screen.getByLabelText(/Bắt đầu/), { target: { value: '2026-11-20T08:00' } })
     fireEvent.change(screen.getByLabelText(/Kết thúc/), { target: { value: '2026-11-20T09:00' } })
     fireEvent.change(screen.getByLabelText(/Tên phòng/), { target: { value: 'Lab 402' } })
-    fireEvent.change(screen.getByLabelText(/Giám thị/), { target: { value: 'proctor-1' } })
-    fireEvent.change(screen.getByLabelText(/Giám khảo/), { target: { value: 'examiner-1' } })
+    await chooseDropdownOption(/Giám thị phòng 1/, /Nguyễn Giám thị/)
+    await chooseDropdownOption(/Giám khảo phòng 1/, /Nguyễn Giám khảo/)
 
     fireEvent.click(screen.getByRole('button', { name: 'Thêm ca' }))
     fireEvent.click(screen.getByRole('button', { name: /Dùng lại từ Ca 1/i }))
@@ -1300,26 +1341,18 @@ describe('ExaminationOfficerExamManagementPage', () => {
       departmentHeadIds: ['head-1'],
     })
 
-    render(
-      <MemoryRouter>
-        <ExaminationOfficerExamManagementPage />
-      </MemoryRouter>,
-    )
+    renderCoursePage()
 
     await openCreateDialog()
     await selectCourse()
 
     goToStep2()
-    await waitFor(() =>
-      expect(screen.getAllByRole('option', { name: /Giám thị 1/ })).not.toHaveLength(0),
-    )
-
     const dialog = screen.getByRole('dialog', { name: dialogName })
     const fields = within(dialog)
     fireEvent.click(fields.getByRole('button', { name: /Thêm phòng/i }))
     await waitFor(() => {
-      expect(fields.getAllByRole('combobox', { name: /^Giám thị/ })).toHaveLength(2)
-      expect(fields.getAllByRole('combobox', { name: /^Giám khảo/ })).toHaveLength(2)
+      expect(fields.getAllByRole('button', { name: /^Giám thị phòng/ })).toHaveLength(2)
+      expect(fields.getAllByRole('button', { name: /^Giám khảo phòng/ })).toHaveLength(2)
     })
 
     const autoFill = fields.getByRole('button', { name: /Tự điền nhanh Giám thị & Giám khảo/i })
@@ -1327,14 +1360,14 @@ describe('ExaminationOfficerExamManagementPage', () => {
     fireEvent.click(autoFill)
 
     await waitFor(() => {
-      const proctorSelects = screen.getAllByLabelText(/Giám thị/) as HTMLSelectElement[]
-      const examinerSelects = screen.getAllByLabelText(/Giám khảo/) as HTMLSelectElement[]
+      const proctorSelects = fields.getAllByRole('button', { name: /^Giám thị phòng/ })
+      const examinerSelects = fields.getAllByRole('button', { name: /^Giám khảo phòng/ })
 
       expect(proctorSelects).toHaveLength(2)
-      expect(proctorSelects[0].value).toBe('proctor-1')
-      expect(proctorSelects[1].value).toBe('proctor-2')
-      expect(examinerSelects[0].value).toBe('examiner-1')
-      expect(examinerSelects[1].value).toBe('examiner-2')
+      expect(proctorSelects[0]).toHaveTextContent('Giám thị 1')
+      expect(proctorSelects[1]).toHaveTextContent('Giám thị 2')
+      expect(examinerSelects[0]).toHaveTextContent('Giám khảo 1')
+      expect(examinerSelects[1]).toHaveTextContent('Giám khảo 2')
       expect(proctorSelects[0].textContent).not.toContain('Trưởng BM SE')
       expect(examinerSelects[0].textContent).not.toContain('Trưởng BM SE')
     })
@@ -1348,11 +1381,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
       }),
     )
 
-    render(
-      <MemoryRouter>
-        <ExaminationOfficerExamManagementPage />
-      </MemoryRouter>,
-    )
+    renderCoursePage()
 
     await openCreateDialog()
     await selectCourse()
@@ -1419,8 +1448,15 @@ describe('ExaminationOfficerExamManagementPage', () => {
     )
 
     expect(await screen.findByText(/Chưa có đợt thi trong kỳ FA26/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Xem tất cả học kỳ' }))
-    await enterFirstCourse()
+    fireEvent.click(screen.getByRole('button', { name: 'Lọc theo học kỳ' }))
+    const closedSemesterOption = await screen.findByRole('option', {
+      name: 'SU26 · Summer 2026 (Đã đóng)',
+    })
+    fireEvent.click(closedSemesterOption)
+    expect(await screen.findByText('SWP391 · Summer 2026 · Thi thật')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Lọc theo học kỳ' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Tất cả học kỳ' }))
     expect(await screen.findByText('SWP391 · Summer 2026 · Thi thật')).toBeInTheDocument()
     unmount()
 
@@ -1481,11 +1517,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
       ],
     })
 
-    render(
-      <MemoryRouter>
-        <ExaminationOfficerExamManagementPage />
-      </MemoryRouter>,
-    )
+    renderCoursePage()
 
     await openCreateDialog()
     await selectCourse()
@@ -1526,8 +1558,8 @@ describe('ExaminationOfficerExamManagementPage', () => {
       code: 'SU26',
       name: 'Summer 2026',
       startDate: '2026-05-01',
-      endDate: '2026-08-31',
-      isActive: false,
+      endDate: '2026-12-31',
+      isActive: true,
     }
     const su26Offering = {
       ...offering,
@@ -1541,17 +1573,14 @@ describe('ExaminationOfficerExamManagementPage', () => {
       semesterId === 'semester-2' ? [su26Offering] : [offering],
     )
 
-    render(
-      <MemoryRouter>
-        <ExaminationOfficerExamManagementPage />
-      </MemoryRouter>,
-    )
+    renderCoursePage()
 
     await openCreateDialog()
     await selectCourse()
 
     const dialog = within(screen.getByRole('dialog', { name: dialogName }))
-    fireEvent.change(dialog.getByLabelText(/Học kỳ/), { target: { value: 'semester-2' } })
+    fireEvent.click(dialog.getByLabelText(/Học kỳ/))
+    fireEvent.click(await dialog.findByRole('option', { name: /Summer 2026 · SU26/ }))
 
     // Locked course stays preserved without redundant #exam-course select and shows warning because SU26 does not offer PRN231
     await waitFor(() =>
@@ -1562,10 +1591,10 @@ describe('ExaminationOfficerExamManagementPage', () => {
     expect(dialog.queryByLabelText(/Môn thi trong học kỳ/)).not.toBeInTheDocument()
     expect(dialog.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeDisabled()
 
-    // Close dialog -> main course filter still reflects the FA26 offering rather than the modal's SU26 offering.
+    // Closing the modal preserves the original course scope.
     fireEvent.click(dialog.getByRole('button', { name: 'Hủy' }))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: dialogName })).not.toBeInTheDocument())
-    expect(screen.getByRole('button', { name: 'Lọc theo môn học' })).toHaveTextContent('PRN231')
+    expect(screen.getByPlaceholderText(/Tìm đợt thi hoặc phòng thi của PRN231/)).toBeInTheDocument()
     expect(screen.queryByText('SWT301')).not.toBeInTheDocument()
   })
 
@@ -1583,11 +1612,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
       addedAt: '2026-12-12T08:00:00Z',
     })
 
-    render(
-      <MemoryRouter>
-        <ExaminationOfficerExamManagementPage />
-      </MemoryRouter>,
-    )
+    renderCoursePage()
 
     await openCreateDialog()
     await selectCourse()
@@ -1641,11 +1666,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     })
     createShift.mockRejectedValueOnce(new Error('Tạm mất kết nối máy chủ'))
 
-    render(
-      <MemoryRouter>
-        <ExaminationOfficerExamManagementPage />
-      </MemoryRouter>,
-    )
+    renderCoursePage()
 
     await openCreateDialog()
     await selectCourse()
@@ -1685,8 +1706,8 @@ describe('ExaminationOfficerExamManagementPage', () => {
       code: 'SU26',
       name: 'Summer 2026',
       startDate: '2026-05-01',
-      endDate: '2026-08-31',
-      isActive: false,
+      endDate: '2026-12-31',
+      isActive: true,
     }
     let resolveSlowSu26!: (value: (typeof offering)[]) => void
     listSemesters.mockResolvedValue([semester, otherSemester])
@@ -1699,19 +1720,17 @@ describe('ExaminationOfficerExamManagementPage', () => {
       return Promise.resolve([offering])
     })
 
-    render(
-      <MemoryRouter>
-        <ExaminationOfficerExamManagementPage />
-      </MemoryRouter>,
-    )
+    renderCoursePage()
 
     await openCreateDialog()
     await selectCourse()
 
     const dialog = within(screen.getByRole('dialog', { name: dialogName }))
-    fireEvent.change(dialog.getByLabelText(/Học kỳ/), { target: { value: 'semester-2' } })
+    fireEvent.click(dialog.getByLabelText(/Học kỳ/))
+    fireEvent.click(await dialog.findByRole('option', { name: /Summer 2026 · SU26/ }))
     // Switch right back to FA26 while SU26 request is still in-flight
-    fireEvent.change(dialog.getByLabelText(/Học kỳ/), { target: { value: 'semester-1' } })
+    fireEvent.click(dialog.getByLabelText(/Học kỳ/))
+    fireEvent.click(await dialog.findByRole('option', { name: /Fall 2026 · FA26/ }))
 
     // Now resolve the stale SU26 response -> must NOT overwrite FA26 offerings or clear staff
     resolveSlowSu26([
@@ -1730,13 +1749,12 @@ describe('ExaminationOfficerExamManagementPage', () => {
     expect(dialog.getByText(/Danh sách thí sinh dự thi/i)).toBeInTheDocument()
     expect(dialog.queryByLabelText(/Môn thi trong học kỳ/)).not.toBeInTheDocument()
     goToStep2()
-    await waitFor(() =>
-      expect(screen.getAllByRole('option', { name: /Nguyễn Giám thị/ })).not.toHaveLength(0),
-    )
+    await waitFor(() => expect(screen.getByRole('button', { name: /Giám thị phòng 1/ })).toBeEnabled())
 
     // Cancel while a second slow request is in-flight -> reopening must NOT stick on loading
     fireEvent.click(dialog.getByRole('button', { name: /Quay lại/i }))
-    fireEvent.change(dialog.getByLabelText(/Học kỳ/), { target: { value: 'semester-2' } })
+    fireEvent.click(dialog.getByLabelText(/Học kỳ/))
+    fireEvent.click(await dialog.findByRole('option', { name: /Summer 2026 · SU26/ }))
     fireEvent.click(dialog.getByRole('button', { name: 'Hủy' }))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: dialogName })).not.toBeInTheDocument())
 
@@ -1749,24 +1767,20 @@ describe('ExaminationOfficerExamManagementPage', () => {
   })
 
   it('pauses on Step 3 review without auto-submitting when clicking Tiếp tục: Xem lại in Step 2', async () => {
-    render(
-      <MemoryRouter>
-        <ExaminationOfficerExamManagementPage />
-      </MemoryRouter>,
-    )
+    renderCoursePage()
 
     await openCreateDialog()
     await selectCourse()
     goToStep2()
-    await waitFor(() => expect(screen.getByLabelText(/Giám thị/)).toBeEnabled())
+    await waitFor(() => expect(screen.getByRole('button', { name: /Giám thị phòng 1/ })).toBeEnabled())
 
     const dialog = screen.getByRole('dialog', { name: dialogName })
     fireEvent.change(screen.getByLabelText(/Tên ca/), { target: { value: 'Ca 1' } })
     fireEvent.change(screen.getByLabelText(/Tên phòng/), { target: { value: 'Phòng 101' } })
     fireEvent.change(screen.getByLabelText(/Bắt đầu/), { target: { value: '2026-11-20T08:00' } })
     fireEvent.change(screen.getByLabelText(/Kết thúc/), { target: { value: '2026-11-20T09:00' } })
-    fireEvent.change(screen.getByLabelText(/Giám thị/), { target: { value: 'proctor-1' } })
-    fireEvent.change(screen.getByLabelText(/Giám khảo/), { target: { value: 'examiner-1' } })
+    await chooseDropdownOption(/Giám thị phòng 1/, /Nguyễn Giám thị/)
+    await chooseDropdownOption(/Giám khảo phòng 1/, /Nguyễn Giám khảo/)
 
     // Bấm Tiếp tục: Xem lại ở Bước 2 -> phải dừng lại ở Bước 3, KHÔNG tự gọi createShift
     const reviewButton = within(dialog).getByRole('button', { name: /Tiếp tục: Xem lại/i })
@@ -1779,13 +1793,8 @@ describe('ExaminationOfficerExamManagementPage', () => {
   })
 
   it('exposes a contextual add-shift entry for an existing attempt', async () => {
-    render(
-      <MemoryRouter>
-        <ExaminationOfficerExamManagementPage />
-      </MemoryRouter>,
-    )
+    renderCoursePage()
 
-    await enterFirstCourse()
     const addShiftLink = await screen.findByRole('link', { name: /Thêm ca\/phòng/i })
     expect(addShiftLink).toHaveAttribute(
       'href',
@@ -1818,11 +1827,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
       rows: [],
     })
 
-    render(
-      <MemoryRouter>
-        <ExaminationOfficerExamManagementPage />
-      </MemoryRouter>,
-    )
+    renderCoursePage()
 
     await openCreateDialog()
     await selectCourse()

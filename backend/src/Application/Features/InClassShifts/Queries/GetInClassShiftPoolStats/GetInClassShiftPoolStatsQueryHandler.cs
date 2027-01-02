@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.InClassShifts.DTOs;
+using OralExamination.Application.Features.Practice.Common;
 using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.InClassShifts.Queries.GetInClassShiftPoolStats;
@@ -37,6 +38,7 @@ public sealed class GetInClassShiftPoolStatsQueryHandler(
         var classEntity = await context.Classes
             .AsNoTracking()
             .Include(c => c.Course)
+                .ThenInclude(c => c.AcademicProgram)
             .Include(c => c.CourseOffering)
             .FirstOrDefaultAsync(c => c.Id == request.ClassId, cancellationToken);
 
@@ -49,6 +51,10 @@ public sealed class GetInClassShiftPoolStatsQueryHandler(
         {
             return Result<InClassShiftPoolStatsResponse>.Failure(InClassShiftErrors.LecturerNotAuthorized);
         }
+
+        var isEnglishCourse = SpeechCourseLanguage.IsEnglishAcademicCourse(
+            classEntity.Course.AcademicProgram?.Code,
+            classEntity.Course.Code);
 
         var activeClos = await context.CourseClos
             .AsNoTracking()
@@ -64,8 +70,28 @@ public sealed class GetInClassShiftPoolStatsQueryHandler(
             })
             .ToListAsync(cancellationToken);
 
+        var activeQuestionTypes = await context.CourseQuestionTypes
+            .AsNoTracking()
+            .Where(qt => qt.CourseId == classEntity.CourseId && qt.IsActive)
+            .OrderBy(qt => qt.DisplayOrder)
+            .ThenBy(qt => qt.Name)
+            .ThenBy(qt => qt.Id)
+            .Select(qt => new
+            {
+                qt.Id,
+                qt.Code,
+                qt.Name,
+                qt.ArchetypeCode
+            })
+            .ToListAsync(cancellationToken);
+
+        var nonPart4Types = activeQuestionTypes
+            .Where(qt => !PracticeQuestionDtoHelper.IsPart4Archetype(qt.ArchetypeCode))
+            .ToList();
+
         var approvedQuestions = await context.PracticeQuestions
             .AsNoTracking()
+            .Include(q => q.QuestionType)
             .Where(q =>
                 q.CourseId == classEntity.CourseId &&
                 q.ApprovalStatus == ApprovalStatus.Approved &&
@@ -74,7 +100,9 @@ public sealed class GetInClassShiftPoolStatsQueryHandler(
             .Select(q => new
             {
                 q.CloId,
-                q.Difficulty
+                q.QuestionTypeId,
+                q.Difficulty,
+                ArchetypeCode = q.QuestionType != null ? q.QuestionType.ArchetypeCode : null
             })
             .ToListAsync(cancellationToken);
 
@@ -86,8 +114,17 @@ public sealed class GetInClassShiftPoolStatsQueryHandler(
             c => c.Id,
             _ => (Easy: 0, Medium: 0, Hard: 0));
 
+        var typeCountsMap = nonPart4Types.ToDictionary(
+            qt => qt.Id,
+            _ => (Easy: 0, Medium: 0, Hard: 0));
+
         foreach (var q in approvedQuestions)
         {
+            if (PracticeQuestionDtoHelper.IsPart4Archetype(q.ArchetypeCode))
+            {
+                continue;
+            }
+
             if (!InClassShiftPoolConfig.TryNormalizeDifficulty(q.Difficulty, out var diff))
             {
                 continue;
@@ -116,6 +153,17 @@ public sealed class GetInClassShiftPoolStatsQueryHandler(
                     _ => current
                 };
             }
+
+            if (q.QuestionTypeId.HasValue && typeCountsMap.TryGetValue(q.QuestionTypeId.Value, out var qtCurrent))
+            {
+                typeCountsMap[q.QuestionTypeId.Value] = diff switch
+                {
+                    "easy" => (qtCurrent.Easy + 1, qtCurrent.Medium, qtCurrent.Hard),
+                    "medium" => (qtCurrent.Easy, qtCurrent.Medium + 1, qtCurrent.Hard),
+                    "hard" => (qtCurrent.Easy, qtCurrent.Medium, qtCurrent.Hard + 1),
+                    _ => qtCurrent
+                };
+            }
         }
 
         var bankCountsDto = new InClassDifficultyCountsDto(
@@ -137,6 +185,20 @@ public sealed class GetInClassShiftPoolStatsQueryHandler(
             })
             .ToList();
 
+        var questionTypeStatDtos = nonPart4Types
+            .Select(qt =>
+            {
+                var (easy, medium, hard) = typeCountsMap[qt.Id];
+                return new InClassPoolQuestionTypeStatsDto(
+                    qt.Id,
+                    qt.Code,
+                    qt.Name,
+                    qt.ArchetypeCode,
+                    new InClassDifficultyCountsDto(easy, medium, hard, easy + medium + hard));
+            })
+            .Where(dto => dto.Counts.Total > 0)
+            .ToList();
+
         var response = new InClassShiftPoolStatsResponse(
             classEntity.Id,
             classEntity.Code,
@@ -145,7 +207,9 @@ public sealed class GetInClassShiftPoolStatsQueryHandler(
             classEntity.Course.Code,
             classEntity.Course.Name,
             bankCountsDto,
-            cloStatDtos);
+            cloStatDtos,
+            isEnglishCourse,
+            questionTypeStatDtos);
 
         return Result<InClassShiftPoolStatsResponse>.Success(response);
     }

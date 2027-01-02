@@ -71,9 +71,25 @@ public sealed class DeleteOfficialExamSessionCommandHandler(IApplicationDbContex
             return Result.Failure($"NOT_FOUND: {OfficialExamErrors.SessionNotFound}");
         }
 
+        if (string.Equals(session.Status, "concluded", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(session.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+        {
+            return Result.Failure("CONFLICT: SESSION_CONCLUDED_OR_CANCELLED: Chỉ có thể xóa đợt thi đang ở trạng thái Đã lên lịch.");
+        }
+
         if (!string.Equals(session.Status, "scheduled", StringComparison.OrdinalIgnoreCase))
         {
             return Result.Failure("CONFLICT: Chỉ có thể xóa đợt thi đang ở trạng thái Đã lên lịch.");
+        }
+
+        var semesterOpenError = await Common.OfficialExamSchedulingHelper.ValidateSemesterOpenForSetupAsync(
+            context,
+            session.SemesterId,
+            session.CourseId,
+            cancellationToken);
+        if (semesterOpenError is not null)
+        {
+            return Result.Failure(semesterOpenError);
         }
 
         var sessionShifts = await context.RealExamSessionShifts

@@ -1,10 +1,11 @@
+import { compareQueuedIssues, deliveryLabels } from '@/lib/examRecoveryRules'
+import { ErrorState } from '@/components/common/ErrorState'
 import { RecoveryCause } from '../official-exams/RecoveryCause'
 import { useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useLocation, useSearchParams } from 'react-router-dom'
 import {
   ChevronDown,
   ChevronRight,
-  CircleAlert,
   History,
   RefreshCw,
   SearchX,
@@ -13,7 +14,6 @@ import {
   X,
 } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
-import { useIncidentCount } from '@/hooks/useIncidentCenter'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { StatusTabs } from '@/components/common/StatusTabs'
 import { ListPagination } from '@/components/common/ListPagination'
@@ -30,14 +30,14 @@ import { ApproveIncidentsDialog } from './ApproveIncidentsDialog'
 
 const labels = {
   pending: 'Chờ xử lý',
-  waiting: 'Chờ vào lại',
+  waiting: 'Chờ vào lại / gửi bài',
   done: 'Đã xử lý',
   denied: 'Từ chối',
   history: 'Lịch sử',
 }
 const emptyStates = {
   pending: ['Không có sự cố chờ xử lý', 'Các yêu cầu mới từ phòng thi sẽ xuất hiện tại đây.'],
-  waiting: ['Không có yêu cầu chờ vào lại', 'Hiện chưa có thí sinh đang chờ vào lại phòng thi.'],
+  waiting: ['Không còn yêu cầu đang chờ', 'Chưa có sinh viên chờ vào lại hoặc chờ gửi bài.'],
   done: ['Chưa có sự cố đã xử lý', 'Các yêu cầu đã được xử lý sẽ xuất hiện tại đây.'],
   denied: ['Chưa có yêu cầu bị từ chối', 'Các yêu cầu bị từ chối sẽ xuất hiện tại đây.'],
   history: ['Chưa có lịch sử sự cố', 'Lịch sử xử lý sự cố sẽ xuất hiện tại đây.'],
@@ -45,7 +45,7 @@ const emptyStates = {
 const kinds: Record<string, string> = {
   SESSION_INTERRUPTED: 'Gián đoạn thi',
   DISCIPLINE: 'Đề nghị đình chỉ',
-  SYNC_TIMEOUT: 'Quá hạn đồng bộ',
+  ...deliveryLabels,
   STORAGE_ERROR: 'Lỗi lưu bài',
   VERSION_CONFLICT: 'Xung đột bản nháp',
 }
@@ -64,7 +64,7 @@ function optionLabel(key: Filter, value: string, row: IncidentRow) {
   if (key === 'sessionId') return row.sessionTitle
   if (key === 'startTime')
     return new Date(value).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })
-  if (key === 'kind') return kinds[value] ?? value
+  if (key === 'kind') return kinds[value] ?? 'Sự cố khác'
   return value
 }
 function WaitTime({ since }: { since: string }) {
@@ -88,11 +88,13 @@ function WaitTime({ since }: { since: string }) {
   )
 }
 export function IncidentCenter() {
-  const pending = useIncidentCount()
   const [expanded, setExpanded] = useState(false)
   const [params, setParams] = useSearchParams()
   const focus = params.get('incident')
-  const [rows, setRows] = useState<IncidentRow[]>([])
+  const shiftId = params.get('shiftId')
+  const [allRows, setRows] = useState<IncidentRow[]>([])
+  const rows = shiftId ? allRows.filter((row) => row.shiftId === shiftId) : allRows
+  const roomLabel = [rows[0]?.roomLab, rows[0]?.shiftName].filter(Boolean).join(' · ') || 'Phòng đã chọn'
   const [tab, setTab] = useState<keyof typeof labels>('pending')
   const history = tab === 'history'
   const [error, setError] = useState('')
@@ -102,6 +104,13 @@ export function IncidentCenter() {
   const [filter, setFilter] = useState<Partial<Record<Filter, string>>>({})
   const [checked, check] = useState<string[]>([])
   const [preview, setPreview] = useState<IncidentRow[]>()
+  const [selectionScope, setSelectionScope] = useState(shiftId)
+  if (selectionScope !== shiftId) {
+    setSelectionScope(shiftId)
+    check([])
+    setPage(1)
+    setPreview(undefined)
+  }
   useEffect(() => {
     let epoch = 0
     const load = async () => {
@@ -154,16 +163,31 @@ export function IncidentCenter() {
     refresh()
   }
   const focused = rows.find((row) => row.id === focus)
+  const interruptionId = useLocation().state?.interruptionId
+  const origin = focused?.kind === 'DISCIPLINE' && interruptionId
+    ? rows.find((row) =>
+        row.id === interruptionId && row.kind === 'SESSION_INTERRUPTED' &&
+        row.ticketId === focused.ticketId && row.shiftId === focused.shiftId,
+      )
+    : undefined
   const term = searchable(search)
   const activeKeys = keys.filter((key) => filter[key])
   const activeAdvancedKeys = activeKeys.filter((key) => key !== 'kind')
-  const hasFilters = Boolean(term || activeKeys.length)
+  const hasFilters = Boolean(shiftId || term || activeKeys.length)
   const [emptyTitle, emptyDescription] = emptyStates[tab]
   function changeFilter(key: Filter, value: string) {
     setFilter({ ...filter, [key]: value })
     resetSelection()
   }
+  function removeRoomFilter() {
+    if (shiftId) {
+      const next = new URLSearchParams(params)
+      next.delete('shiftId')
+      setParams(next, { replace: true })
+    }
+  }
   function clearFilters() {
+    removeRoomFilter()
     setFilter({})
     setSearch('')
     resetSelection()
@@ -182,6 +206,8 @@ export function IncidentCenter() {
         label={filters[key]}
         value={value}
         buttonClassName={eoUi.filterButton}
+        matchTriggerWidth
+        followTrigger
         wrapOptions
         options={[
           { value: '', label: filters[key] },
@@ -210,19 +236,17 @@ export function IncidentCenter() {
     .filter((row) =>
       history ? row.bucket === 'done' || row.bucket === 'denied' : row.bucket === tab,
     )
-    .sort(
-      (a, b) => (Date.parse(a.queuedAt) - Date.parse(b.queuedAt)) * (tab === 'pending' ? 1 : -1),
-    )
+    .sort(tab === 'pending' ? compareQueuedIssues : (a, b) => Date.parse(b.queuedAt) - Date.parse(a.queuedAt))
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize)),
     current = Math.min(page, pages)
   const visible = filtered.slice((current - 1) * pageSize, current * pageSize)
   const shared = filtered.filter(
-    (row) => row.kind === 'SESSION_INTERRUPTED' && row.groupId && row.status === 'FORWARDED',
+    (row) => row.kind === 'SESSION_INTERRUPTED' && row.groupId && row.status === 'FORWARDED' && !row.pendingDisciplineId,
   )
   const selected = shared.filter((row) => checked.includes(row.id))
-  const content = (
+  return (
     <section className={eoUi.card} aria-label="Xử lý sự cố thi">
-      <div className="space-y-3 border-b border-blue-200 bg-sky-50 px-4 py-3">
+      <div className="border-b border-[#CBD8E6] bg-[#F4FBFD] px-3 py-3 sm:px-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <StatusTabs
             variant="pills"
@@ -250,23 +274,29 @@ export function IncidentCenter() {
               resetSelection()
             }}
           />
+          <button type="button" onClick={refresh} disabled={loading} className={eoUi.contentPageActionOutline}>
+            <RefreshCw aria-hidden="true" className={loading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới
+          </button>
         </div>
         {(rows.length > 0 || hasFilters) && (
           <>
-            <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,15rem)_auto]">
-              <SearchField
-                value={search}
-                aria-label="Tìm sự cố"
-                placeholder="Tìm theo MSSV, họ tên, phòng thi…"
-                className={eoUi.inputField}
-                onChange={(event) => {
-                  setSearch(event.target.value)
-                  resetSelection()
-                }}
-              />
+            <div className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,15rem)_auto]">
+              <div className="relative min-w-0 max-md:col-span-2">
+                <SearchField
+                  value={search}
+                  aria-label="Tìm sự cố"
+                  placeholder="MSSV, họ tên, phòng thi…"
+                  className={eoUi.inputField}
+                  onChange={(event) => {
+                    setSearch(event.target.value)
+                    resetSelection()
+                  }}
+                />
+              </div>
               {filterMenu('kind')}
               <Button
                 variant="outline"
+                aria-controls="incident-filters"
                 aria-expanded={expanded}
                 onClick={() => setExpanded(!expanded)}
               >
@@ -276,13 +306,25 @@ export function IncidentCenter() {
                 <ChevronDown className={expanded ? 'size-4 rotate-180' : 'size-4'} />
               </Button>
             </div>
-            {expanded && (
-              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-                {advancedKeys.map(filterMenu)}
+            <div id="incident-filters" className="exam-fold" aria-hidden={!expanded} inert={!expanded}>
+              <div>
+                <div className="grid gap-2 pt-2 sm:grid-cols-2 xl:grid-cols-4">
+                  {advancedKeys.map(filterMenu)}
+                </div>
               </div>
-            )}
+            </div>
             {hasFilters && (
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="exam-enter mt-2 flex flex-wrap items-center gap-2">
+                {shiftId && (
+                  <button
+                    className={`${eoUi.pillBrand} max-w-full cursor-pointer hover:bg-blue-100`}
+                    aria-label={`Bỏ lọc ${roomLabel}`}
+                    onClick={removeRoomFilter}
+                  >
+                    <span className="truncate">{roomLabel}</span>
+                    <X className="size-3.5 shrink-0" />
+                  </button>
+                )}
                 {activeKeys.map((key) => {
                   const value = filter[key] || ''
                   const row = rows.find((item) => item[key] === value)
@@ -308,15 +350,7 @@ export function IncidentCenter() {
         )}
       </div>
       {error && (
-        <div role="alert">
-          <EmptyState
-            icon={CircleAlert}
-            className="m-4 border-rose-200 bg-rose-50 [&>svg]:text-rose-700"
-            title="Không thể tải danh sách sự cố"
-            description={error}
-            action={<Button variant="outline" onClick={refresh}>Thử lại</Button>}
-          />
-        </div>
+        <ErrorState className="m-4" title="Không tải được danh sách sự cố" onRetry={refresh} />
       )}
       {focus && !focused && !loading && !error && (
         <div role="alert" className="flex items-center gap-2 px-4 py-2 text-sm">
@@ -326,10 +360,9 @@ export function IncidentCenter() {
           </Button>
         </div>
       )}
-      {filtered.length > 0 && (
+      {filtered.length > 0 && (shared.length > 0 || hasFilters) && (
         <div className="flex flex-wrap items-center gap-2 p-3 text-sm text-blue-950">
-          <strong>{filtered.length} yêu cầu</strong>
-          {tab === 'pending' && <span className="text-xs text-slate-600">· Chờ lâu nhất trước</span>}
+          <strong className="text-sm font-semibold">{filtered.length} {tab === 'pending' ? 'yêu cầu chờ xử lý' : 'yêu cầu'}</strong>
           {shared.length > 0 && (
             <div className="ml-auto flex flex-wrap items-center gap-3">
               <label className="flex items-center gap-2">
@@ -367,9 +400,9 @@ export function IncidentCenter() {
           />
         )
       ) : (
-        <div className="overflow-x-auto">
-          <table aria-label="Danh sách sự cố" className="w-full text-left text-sm text-blue-950">
-            <thead className="bg-blue-50 text-xs text-slate-700">
+        <div key={tab} className="exam-enter overflow-x-auto">
+          <table aria-label="Danh sách sự cố" className="exam-incidents w-full text-left text-sm text-blue-950">
+            <thead className="border-b border-slate-200 bg-slate-50 text-xs text-slate-700">
               <tr>
                 {[
                   'Phòng / Ghế',
@@ -389,7 +422,7 @@ export function IncidentCenter() {
               {visible.map((row) => (
                 <tr
                   key={row.id}
-                  className="cursor-pointer hover:bg-sky-50"
+                  className="cursor-pointer focus-within:bg-sky-50 hover:bg-sky-50"
                   onClick={(e) => {
                     if (!(e.target as HTMLElement).closest('input,button,label')) select(row.id)
                   }}
@@ -426,11 +459,14 @@ export function IncidentCenter() {
                   </td>
                   <td className="px-4 py-3">
                     <strong>{row.fullName}</strong>
-                    <p className="font-mono text-xs text-slate-600">{row.studentCode}</p>
+                    <p className="mt-0.5 text-xs text-slate-600">{row.studentCode}</p>
                   </td>
                   <td className="px-4 py-3">
-                    {isArchivedRecording(row.kind) ? 'Sự cố ghi âm' : (kinds[row.kind] ?? row.kind)}
+                    {isArchivedRecording(row.kind) ? 'Sự cố ghi âm' : (kinds[row.kind] ?? 'Sự cố khác')}
                     {row.kind === 'SESSION_INTERRUPTED' && <RecoveryCause compact cause={row.cause} />}
+                    {row.kind === 'SESSION_INTERRUPTED' && row.pendingDisciplineId && (
+                      <p className="text-xs font-medium text-amber-800">Chờ xem xét đình chỉ</p>
+                    )}
                     {shared.includes(row) && (
                       <p className="text-xs text-slate-600">
                         {row.batchEligible ? 'Sự cố chung' : row.exclusion || 'Xem xét riêng'}
@@ -449,10 +485,19 @@ export function IncidentCenter() {
                         }[row.bucket]
                       }
                     >
-                      {isArchivedRecording(row.kind) ? 'Đã lưu trữ' : labels[row.bucket]}
+                      {row.status === 'EXPIRED' ? 'Đã hết hạn' : isArchivedRecording(row.kind)
+                        ? 'Đã lưu trữ'
+                        : row.status === 'LATE_ALLOWED'
+                          ? 'Chờ gửi bài'
+                          : row.status === 'UPLOAD_REJECTED'
+                            ? 'Cần duyệt lại'
+                            : row.bucket === 'waiting'
+                              ? 'Chờ vào lại'
+                              : labels[row.bucket]}
                     </span>
                   </td>
                   <td className="px-4 py-3">
+                    <span className="text-xs text-slate-600 lg:hidden">{tab === 'pending' ? 'Đã chờ ' : 'Tiếp nhận '}</span>
                     {row.bucket === 'pending' ? (
                       <WaitTime since={row.queuedAt} />
                     ) : (
@@ -511,6 +556,7 @@ export function IncidentCenter() {
           <IncidentReview
             key={focused.id}
             row={focused}
+            backToInterruption={origin ? () => select(origin.id) : undefined}
             close={() => select()}
             complete={complete}
           />
@@ -525,24 +571,5 @@ export function IncidentCenter() {
         />
       )}
     </section>
-  )
-  return (
-    <div className={eoUi.page}>
-      <header className={eoUi.pageHeader}>
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className={eoUi.pageTitle}>Xử lý sự cố thi</h2>
-            <span className={eoUi.bannerPill}>{pending} yêu cầu chờ xử lý</span>
-          </div>
-          <p className={eoUi.pageSubtitle}>
-            Tiếp nhận và xử lý các yêu cầu phát sinh trong quá trình thi.
-          </p>
-        </div>
-        <button type="button" onClick={refresh} disabled={loading} className={eoUi.bannerBtnOutline}>
-          <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới
-        </button>
-      </header>
-      {content}
-    </div>
   )
 }

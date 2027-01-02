@@ -14,9 +14,12 @@ using OralExamination.Domain.Entities;
 
 namespace OralExamination.Application.Features.OfficialExams.Commands.ImportSessionCandidates;
 
-public sealed class CommitSessionCandidateImportCommandHandler(IApplicationDbContext context)
+public sealed class CommitSessionCandidateImportCommandHandler(
+    IApplicationDbContext context,
+    TimeProvider? clock = null)
     : IRequestHandler<CommitSessionCandidateImportCommand, Result<CandidateRosterImportCommitResponse>>
 {
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     public async Task<Result<CandidateRosterImportCommitResponse>> Handle(
         CommitSessionCandidateImportCommand request,
         CancellationToken cancellationToken)
@@ -57,7 +60,8 @@ public sealed class CommitSessionCandidateImportCommandHandler(IApplicationDbCon
             request.SessionId,
             request.Mode,
             request.Rows,
-            cancellationToken);
+            cancellationToken,
+            _clock);
 
         if (!evaluationResult.IsSuccess)
         {
@@ -71,7 +75,7 @@ public sealed class CommitSessionCandidateImportCommandHandler(IApplicationDbCon
                 $"UNPROCESSABLE: Danh sách thí sinh có {eval.Preview.InvalidCount} dòng không hợp lệ. Vui lòng sửa toàn bộ lỗi trước khi xác nhận lưu.");
         }
 
-        var nowUtc = DateTime.UtcNow;
+        var nowUtc = _clock.GetUtcNow().UtcDateTime;
         IReadOnlyList<Guid> toInsert;
         int importedCount;
         var revokedTicketCount = 0;

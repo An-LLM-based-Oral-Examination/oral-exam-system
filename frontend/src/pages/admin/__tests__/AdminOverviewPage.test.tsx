@@ -141,9 +141,9 @@ describe('AdminOverviewPage', () => {
       </MemoryRouter>,
     )
 
-    const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('Dịch vụ người dùng tạm thời quá tải.')
-    expect(screen.getByText('1/2')).toBeInTheDocument()
+    expect(await screen.findByText('1/2')).toBeInTheDocument()
+    expect(screen.queryByText('Dịch vụ người dùng tạm thời quá tải.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.getByText('Tình trạng học thuật cần lưu ý')).toBeInTheDocument()
   })
 
@@ -183,5 +183,24 @@ describe('AdminOverviewPage', () => {
       'href',
       '/admin/dlq',
     )
+  })
+
+  it('sanitizes runtime-diagnostics error text inside grading issues card', async () => {
+    vi.mocked(adminService.getRuntimeDiagnostics).mockRejectedValueOnce({
+      status: 403,
+      detail: 'FORBIDDEN: Bạn không có quyền xem thống kê vận hành (OFFICIAL_EXAM).',
+    })
+
+    render(
+      <MemoryRouter>
+        <AdminOverviewPage />
+      </MemoryRouter>,
+    )
+
+    expect(
+      await screen.findByText('Bạn không có quyền xem thống kê vận hành.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/FORBIDDEN:/i)).toBeNull()
+    expect(screen.queryByText(/OFFICIAL_EXAM/i)).toBeNull()
   })
 })

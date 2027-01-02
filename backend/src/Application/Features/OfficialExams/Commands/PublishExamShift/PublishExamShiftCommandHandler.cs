@@ -12,9 +12,12 @@ using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Commands.PublishExamShift;
 
-public sealed class PublishExamShiftCommandHandler(IApplicationDbContext context)
+public sealed class PublishExamShiftCommandHandler(
+    IApplicationDbContext context,
+    TimeProvider? clock = null)
     : IRequestHandler<PublishExamShiftCommand, Result>
 {
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     public Task<Result> Handle(PublishExamShiftCommand request, CancellationToken cancellationToken) =>
         context.ExecuteShiftMutationAsync(request.ShiftId, true,
             ct => HandleLockedAsync(request, ct), cancellationToken);
@@ -45,20 +48,36 @@ public sealed class PublishExamShiftCommandHandler(IApplicationDbContext context
             return Result.Failure(OfficialExamErrors.ShiftNotScheduledForPublish);
         }
 
-        var sessionStatus = shift.Session?.Status
-            ?? await context.OfficialExamSessions
-                .AsNoTracking()
-                .Where(s => s.Id == shift.SessionId)
-                .Select(s => s.Status)
-                .FirstOrDefaultAsync(cancellationToken);
+        var sessionMeta = await context.OfficialExamSessions
+            .AsNoTracking()
+            .Where(s => s.Id == shift.SessionId)
+            .Select(s => new { s.Status, s.SemesterId, s.CourseId })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        var sessionStatus = shift.Session?.Status ?? sessionMeta?.Status;
 
         if (string.Equals(sessionStatus, "concluded", StringComparison.OrdinalIgnoreCase)
             || string.Equals(sessionStatus, "cancelled", StringComparison.OrdinalIgnoreCase))
         {
-            return Result.Failure("CONFLICT: Kỳ thi đã kết thúc hoặc đã hủy, không thể mở đề thi.");
+            return Result.Failure("CONFLICT: SESSION_CONCLUDED_OR_CANCELLED: Kỳ thi đã kết thúc hoặc đã hủy, không thể mở đề thi.");
         }
 
-        if (shift.EndTime != default && DateTime.UtcNow >= OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime))
+        if (sessionMeta is not null)
+        {
+            var semesterOpenError = await OfficialExamSchedulingHelper.ValidateSemesterOpenForSetupAsync(
+                context,
+                sessionMeta.SemesterId,
+                sessionMeta.CourseId,
+                cancellationToken,
+                _clock);
+            if (semesterOpenError is not null)
+            {
+                return Result.Failure(semesterOpenError);
+            }
+        }
+
+        var nowUtc = _clock.GetUtcNow().UtcDateTime;
+        if (shift.EndTime != default && nowUtc >= OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime))
         {
             return Result.Failure(
                 "CONFLICT: Ca thi đã quá giờ kết thúc dự kiến nên không thể mở đề thi. Vui lòng cập nhật lại khung giờ ca thi ở Bước 2 hoặc hủy ca.");
@@ -82,6 +101,8 @@ public sealed class PublishExamShiftCommandHandler(IApplicationDbContext context
         }
 
         var plan = await ExamSetAllocationPlan.LoadAsync(context, shift.SessionId, cancellationToken);
+        if (plan.HasExposedAssignment(shift.Id))
+            return Result.Failure(ExamSetAllocationPlan.ExposedPaperAssigned);
         if (!plan.IsValid)
             return Result.Failure(ExamSetAllocationPlan.InvalidDistribution);
 
@@ -128,7 +149,7 @@ public sealed class PublishExamShiftCommandHandler(IApplicationDbContext context
         }
 
         shift.IsExamPublished = true;
-        shift.PublishedAt = DateTime.UtcNow;
+        shift.PublishedAt = nowUtc;
 
         await context.SaveChangesAsync(cancellationToken);
         return Result.Success();

@@ -1,3 +1,5 @@
+import api from '@/services/api.client'
+import { courseQuestionTypeService } from '@/services/courseQuestionType.service'
 import { Sidebar } from '@/components/layout/Sidebar'
 import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -208,6 +210,10 @@ describe('Production Hardening — TBM Slice', () => {
       { id: 'c-offterm', code: 'SWP391', name: 'Software Development Project' },
     ])
     vi.mocked(questionReviewRequestService.list).mockImplementation(async (query) => {
+      if (query.status !== 'PENDING') {
+        const totalCount = query.status === 'IN_PROGRESS' ? 0 : query.status === 'COMPLETED' ? 14 : 15
+        return { items: [], page: 1, pageSize: 10, totalCount }
+      }
       if ((query.page ?? 1) > 1) {
         return { items: [], page: query.page ?? 3, pageSize: 10, totalCount: 1 }
       }
@@ -249,6 +255,10 @@ describe('Production Hardening — TBM Slice', () => {
     )
 
     expect(await screen.findByText('Trần Thị B')).toBeTruthy()
+    for (const [label, count] of [['Chưa xử lý', '1'], ['Đang xử lý', '0'], ['Đã xử lý', '14'], ['Tất cả', '15']]) {
+      const tab = await screen.findByRole('tab', { name: new RegExp('^' + label) })
+      expect(within(tab).getByText(count)).toBeVisible()
+    }
     expect(courseCloService.getManagedCourses).toHaveBeenCalledTimes(1)
     expect(courseCloService.getCurrentSemesterManagedCourses).not.toHaveBeenCalled()
 
@@ -269,7 +279,7 @@ describe('Production Hardening — TBM Slice', () => {
     ).toBeTruthy()
   })
 
-  it('CourseConfigurationDialog clarifies MF-01/MF-02 scope, retries on error, and allows clearing numeric inputs', async () => {
+  it('CourseConfigurationDialog retries loading the mock blueprint and allows clearing points', async () => {
     const onClose = vi.fn()
     vi.mocked(courseService.getConfiguration)
       .mockRejectedValueOnce({ status: 503, detail: 'Máy chủ tạm bận' })
@@ -286,56 +296,26 @@ describe('Production Hardening — TBM Slice', () => {
         mockExamTotalQuestions: 3,
         mockExamDifficultyDistribution: '{"easy":1,"medium":1,"hard":1}',
       })
-    vi.mocked(courseService.updateConfiguration).mockResolvedValue({
-      courseId: 'course-1',
-      courseCode: 'PRN231',
-      courseName: 'Backend Development',
-      transcriptBufferSeconds: 90,
-      maxFollowUpQuestions: 2,
-      hasFollowUp: true,
-      examInputMode: 'VoiceWithTranscriptEdit',
-      isActive: true,
-      mockExamDurationMinutes: 20,
-      mockExamTotalQuestions: 4,
-      mockExamDifficultyDistribution: '{"easy":2,"medium":1,"hard":1}',
-    })
+    vi.spyOn(api, 'get').mockResolvedValueOnce({ data: [] })
+    vi.spyOn(courseQuestionTypeService, 'list').mockResolvedValueOnce([])
 
     render(<CourseConfigurationDialog courseId="course-1" onClose={onClose} />)
 
-    expect(screen.getByText(/áp dụng cho luyện tập và thi thử. Khung đề thi chính thức được cấu hình riêng/i)).toBeTruthy()
-    expect(screen.queryByText(/MF-01|MF-02|MF-04 v3/)).toBeNull()
+    expect(screen.getByText('Cấu hình thi thử')).toBeVisible()
 
     const loadAlert = await screen.findByRole('alert')
     expect(loadAlert).toHaveTextContent('Máy chủ tạm bận')
-    fireEvent.click(within(loadAlert).getByRole('button', { name: /Thử lại/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Thử lại/ }))
 
-    const bufferInput = (await screen.findByLabelText(
-      /Kiểm tra nhận diện/i,
-    )) as HTMLInputElement
-    expect(bufferInput.value).toBe('60')
-
-    fireEvent.change(bufferInput, { target: { value: '' } })
-    expect(bufferInput.value).toBe('')
-
-    fireEvent.submit(bufferInput.closest('form')!)
-    expect(await screen.findByRole('alert')).toHaveTextContent('từ 10 đến 300 giây')
+    const points = await screen.findAllByLabelText('Điểm')
+    expect(points).toHaveLength(3)
+    const save = screen.getByRole('button', { name: 'Lưu khung đề' })
+    expect(save).toBeEnabled()
+    fireEvent.change(points[0], { target: { value: '' } })
+    expect(points[0]).toHaveValue(null)
+    expect(save).toBeDisabled()
     expect(courseService.updateConfiguration).not.toHaveBeenCalled()
-
-    fireEvent.change(bufferInput, { target: { value: '90' } })
-    fireEvent.change(screen.getByLabelText('Số câu độ khó Dễ'), { target: { value: '2' } })
-    fireEvent.submit(bufferInput.closest('form')!)
-
-    await waitFor(() => {
-      expect(courseService.updateConfiguration).toHaveBeenCalledWith(
-        'course-1',
-        expect.objectContaining({
-          transcriptBufferSeconds: 90,
-          mockExamDurationMinutes: 20,
-          mockExamTotalQuestions: 4,
-          mockExamDifficultyDistribution: '{"easy":2,"medium":1,"hard":1}',
-        }),
-      )
-    })
+    fireEvent.click(screen.getByText('Đóng', { selector: 'button' }))
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
@@ -426,7 +406,14 @@ describe('Production Hardening — TBM Slice', () => {
         notes: null,
         requestedAt: '2026-10-01T00:00:00Z',
         handedOverAt: null,
-        assignments: [],
+        assignments: [{
+          id: 'assignment-1', lecturerId: 'lecturer-1', lecturerName: 'Giảng viên',
+          structureId: 'struct-1', setCount: 2, deadline: '2099-12-30T12:00:00Z',
+          assignedAt: '2026-10-02T00:00:00Z', notes: null,
+          blueprint: { name: 'PRN231', version: 1, totalQuestions: 2, durationMinutes: 30,
+            easyCount: 1, mediumCount: 1, hardCount: 0, cloIds: [] },
+          draft: 1, pending: 0, needsRevision: 0, rejected: 0, approved: 1, handedOver: 0,
+        }],
       },
     ])
     vi.mocked(officialExamService.getSessions).mockResolvedValue([
@@ -650,7 +637,15 @@ describe('Production Hardening — TBM Slice', () => {
             maxSimilarityScore: 0.85,
             maxSimilarityPercent: 85,
             highestBand: 'RED_80_PLUS',
-            matches: [],
+            hasAudio: true,
+            items: [{ id: 'i1', orderIndex: 1, promptText: 'Ví dụ về DI' }],
+            matches: [{
+              comparedQuestionId: 'bank-1', title: 'DI', content: 'Mô tả DI',
+              difficulty: 'medium', bloomLevel: 'Understand', bankCurationStatus: 'CURATED_INTO_BANK',
+              isFromExistingBank: true, sourceSetCodes: [], similarityScore: 0.85,
+              similarityPercent: 85, band: 'RED_80_PLUS', hasAudio: true,
+              items: [{ id: 'i2', orderIndex: 1, promptText: 'Ứng dụng DI' }],
+            }],
           },
           {
             questionId: 'q-2',
@@ -693,6 +688,9 @@ describe('Production Hardening — TBM Slice', () => {
     )
 
     expect(await screen.findByText('Dependency Injection cơ bản')).toBeInTheDocument()
+    expect(screen.getAllByText('Có âm thanh')).toHaveLength(2)
+    expect(screen.getByText('Ví dụ về DI')).toBeVisible()
+    expect(screen.getByText('Ứng dụng DI')).toBeVisible()
     // Exactly 1 element with id="dh-exam-panel-curation" (no duplicate inside panel)
     expect(document.querySelectorAll('#dh-exam-panel-curation')).toHaveLength(1)
 
@@ -818,10 +816,10 @@ describe('Production Hardening — TBM Slice', () => {
       </MemoryRouter>,
     )
 
-    expect(await screen.findByRole('button', { name: /Cấu hình Luyện tập & Thi thử/i })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: /Cấu hình thi thử/i })).toBeTruthy()
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Lỗi tải học kỳ mở môn')
-    fireEvent.click(within(alert).getByRole('button', { name: 'Thử lại' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }))
     await waitFor(() => expect(screen.queryByText('Lỗi tải học kỳ mở môn')).toBeNull())
   })
 })

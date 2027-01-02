@@ -1,3 +1,4 @@
+import { isLanguageCourse } from '@/lib/courseLanguage'
 import type { QuestionArchetype, SlotGradingMode } from '@/types/mf04V3.types'
 
 export type ArchetypeBadgeTone = 'slate' | 'blue' | 'emerald' | 'amber' | 'violet' | 'cyan' | 'rose'
@@ -430,14 +431,7 @@ export function isEnglishCourseCode(
   courseCode?: string | null,
   academicProgramCode?: string | null,
 ): boolean {
-  if (
-    academicProgramCode &&
-    /^(?:ENT|PEN|ENG)(?:$|[_-]|\d{3}(?!\d))/i.test(academicProgramCode.trim())
-  ) {
-    return true
-  }
-  if (!courseCode) return false
-  return /^(?:ENT|PEN|ENG)(?:$|[_-]|\d{3}(?!\d))/i.test(courseCode.trim())
+  return isLanguageCourse(courseCode, academicProgramCode)
 }
 
 const ENGLISH_AUDIO_NATIVE_STIMULUS_CODES = new Set([

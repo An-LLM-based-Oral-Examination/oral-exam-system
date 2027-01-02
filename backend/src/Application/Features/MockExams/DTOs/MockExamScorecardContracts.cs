@@ -1,3 +1,4 @@
+using OralExamination.Application.Common.Models;
 using System;
 using System.Collections.Generic;
 
@@ -36,7 +37,84 @@ public record MockExamQuestionScoreDto(
     bool IsFollowUp = false,
     Guid? AnswerId = null,
     Guid? ParentAnswerId = null,
-    string? CloCode = null
+    string? CloCode = null,
+    Guid? QuestionItemId = null,
+    string InputModality = "VOICE",
+    Guid? QuestionTypeId = null,
+    string? QuestionTypeCode = null,
+    string? QuestionTypeName = null,
+    string? ArchetypeCode = null
+)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ResultSection? Section { get; init; }
+    public decimal? MaxPoints => IsFollowUp ? null : Section?.MaxPoints;
+    public decimal? EarnedPoints => MaxPoints is decimal max ? Common.MockExamPoints.Earned(Score, max) : null;
+    public Guid? SectionId => Section?.Id;
+    public int? SectionOrderIndex => Section?.Order;
+    public string? SectionTitle => Section?.Title;
+
+    public static List<MockExamQuestionScoreDto> WithSections(IEnumerable<MockExamQuestionScoreDto> scores, string? json)
+    {
+        var slots = ResultSection.Read(json);
+        var rows = scores.ToList();
+        if (slots.Length == 0) return rows;
+
+        var mains = rows.Where(x => !x.IsFollowUp).ToList();
+        return rows.Select(row =>
+        {
+            var main = row.IsFollowUp
+                ? mains.FirstOrDefault(x => row.ParentAnswerId.HasValue
+                    ? x.AnswerId == row.ParentAnswerId : x.QuestionId == row.QuestionId)
+                : row;
+            return row with { Section = slots.ElementAtOrDefault((main?.OrderIndex ?? 0) - 1) };
+        }).ToList();
+    }
+}
+
+/// <summary>
+/// Chi tiết điểm từng câu hỏi con trong một Slot của bài thi thử 2 tầng.
+/// </summary>
+public record MockExamItemScorecardDto(
+    Guid AnswerId,
+    Guid? QuestionItemId,
+    int OrderIndex,
+    string PromptText,
+    string InputModality,
+    string? Transcript,
+    decimal Score,
+    string? Feedback,
+    bool HasClozeAudio = false
+);
+
+/// <summary>
+/// Chi tiết điểm quy đổi theo trọng số MaxPoints của từng Slot trong bài thi thử 2 tầng.
+/// </summary>
+public record MockExamSlotScorecardDto(
+    Guid SlotId,
+    int SlotOrder,
+    Guid QuestionId,
+    Guid QuestionTypeId,
+    string? QuestionTypeCode,
+    string QuestionTypeName,
+    string ArchetypeCode,
+    decimal MaxPoints,
+    decimal EarnedPoints,
+    decimal RawScore10,
+    string? Feedback,
+    List<MockExamItemScorecardDto> ItemBreakdowns
+);
+
+/// <summary>
+/// Chi tiết điểm tổng hợp theo Phần (Section) trong bảng điểm bài thi thử 2 tầng.
+/// </summary>
+public record MockExamSectionScorecardDto(
+    Guid SectionId,
+    int OrderIndex,
+    string SectionTitle,
+    decimal MaxPoints,
+    decimal EarnedPoints,
+    List<MockExamSlotScorecardDto> Slots
 );
 
 /// <summary>
@@ -60,5 +138,8 @@ public record MockExamScorecardDto(
     bool IsGradingPending = false,
     int TranscriptBufferSeconds = 60,
     int MaxFollowUps = 0,
-    string ExamInputMode = "VoiceWithTranscriptEdit"
+    string ExamInputMode = "VoiceWithTranscriptEdit",
+    List<MockExamSectionScorecardDto>? SectionBreakdowns = null,
+    List<MockExamSectionDto>? Sections = null,
+    string? AcademicProgramCode = null
 );

@@ -370,7 +370,7 @@ describe('Package 2 — Student Check-in Photo Capture, Contract v2.2 & RBAC Vie
 
       const firstSeat = await screen.findByRole('button', { name: /SE180101/ })
       fireEvent.click(screen.getByRole('button', { name: /SE180102/ }))
-      expect(screen.getByText('Chưa chụp ảnh đối chiếu')).toBeInTheDocument()
+      expect(screen.queryByText('Chưa chụp ảnh đối chiếu')).not.toBeInTheDocument()
       expect(screen.queryByRole('button', { name: /Xem ảnh/i })).not.toBeInTheDocument()
       fireEvent.click(firstSeat)
 
@@ -433,6 +433,7 @@ describe('Package 2 — Student Check-in Photo Capture, Contract v2.2 & RBAC Vie
         },
       ])
       vi.spyOn(officialExamService, 'getAuditEvidence').mockResolvedValue([evidenceItem])
+      vi.spyOn(officialExamService, 'getShiftOverview').mockResolvedValue(null as never)
       const photoUrlSpy = vi.spyOn(officialExamService, 'getCheckInPhotoUrl').mockResolvedValue({
         ticketId: 'ticket-aud-1',
         previewUrl: 'https://r2.example.com/audit-preview.jpg',

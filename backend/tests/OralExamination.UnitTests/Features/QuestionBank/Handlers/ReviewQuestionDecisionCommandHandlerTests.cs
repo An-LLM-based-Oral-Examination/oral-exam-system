@@ -125,6 +125,7 @@ public class ReviewQuestionDecisionCommandHandlerTests
         var handler = new ReviewQuestionDecisionCommandHandler(context);
 
         var question = CreateExamQuestion(course.Id);
+        question.QuestionType = new CourseQuestionType { CourseId = course.Id, Name = "Oral", CreatedBy = reviewer.Id };
         context.ExamQuestions.Add(question);
         await context.SaveChangesAsync();
 
@@ -259,14 +260,14 @@ public class ReviewQuestionDecisionCommandHandlerTests
         result.Error.Should().Be("Không tìm thấy câu hỏi tương ứng.");
     }
 
-    [Fact(DisplayName = "6. HARD VERIFICATION GATE: Chặn phê duyệt (APPROVED) khi Model Answer < 50 ký tự")]
-    public async Task Handle_Should_Return_Failure_When_Approving_Question_With_Short_Sample_Answer()
+    [Fact(DisplayName = "6. HARD VERIFICATION GATE: Chặn phê duyệt (APPROVED) khi Model Answer trống")]
+    public async Task Handle_Should_Return_Failure_When_Approving_Question_With_Blank_Sample_Answer()
     {
         using var context = CreateDbContext();
         var (reviewer, course) = await SeedReviewerAndCourseAsync(context, role: "department_head");
         var handler = new ReviewQuestionDecisionCommandHandler(context);
 
-        var question = CreateExamQuestion(course.Id, sampleAnswer: "Câu trả lời quá ngắn dưới 50 ký tự.");
+        var question = CreateExamQuestion(course.Id, sampleAnswer: "   ");
         context.ExamQuestions.Add(question);
         await context.SaveChangesAsync();
 
@@ -281,7 +282,7 @@ public class ReviewQuestionDecisionCommandHandlerTests
         var result = await handler.Handle(command, CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Contain("Model Answer < 50 ký tự");
+        result.Error.Should().Contain("thiếu câu trả lời mẫu");
 
         var unchangedQuestion = await context.ExamQuestions.FindAsync(question.Id);
         unchangedQuestion.Should().NotBeNull();

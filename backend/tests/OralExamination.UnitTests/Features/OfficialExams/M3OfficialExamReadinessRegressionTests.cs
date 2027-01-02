@@ -189,7 +189,7 @@ public sealed class M3OfficialExamReadinessRegressionTests
         var officer = CreateUser(UserRole.ExaminationOfficer, "eo19");
         var student1 = CreateUser(UserRole.Student, "sv19a", "SE190001");
         var student2 = CreateUser(UserRole.Student, "sv19b", "SE190002");
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN231", SemesterId = semester.Id, IsActive = true };
         var targetStructureId = Guid.NewGuid();
         var otherStructureId = Guid.NewGuid();
@@ -224,7 +224,7 @@ public sealed class M3OfficialExamReadinessRegressionTests
             Session = sessionFe,
             ShiftName = "Ca FE",
             RoomLab = "Lab 101",
-            StartTime = DateTime.UtcNow.AddMinutes(-10),
+            StartTime = DateTime.UtcNow.AddMinutes(30),
             EndTime = DateTime.UtcNow.AddHours(2),
             Status = ExamShiftWindow.Scheduled,
             MaxSeats = 24
@@ -367,6 +367,7 @@ public sealed class M3OfficialExamReadinessRegressionTests
         db.ExamSets.Add(sharedSet);
         db.OfficialExamSessionSets.Add(sharedSessionSet);
         db.StudentExamTickets.Add(unSetTicket);
+        shiftFe.StartTime = DateTime.UtcNow.AddMinutes(-5);
         shiftFe.Status = ExamShiftWindow.InProgress;
         shiftFe.IsExamPublished = true;
         await db.SaveChangesAsync();
@@ -385,7 +386,7 @@ public sealed class M3OfficialExamReadinessRegressionTests
         await using var db = CreateDbContext();
         var officer = CreateUser(UserRole.ExaminationOfficer, "eo19s");
         var student = CreateUser(UserRole.Student, "sv19s", "SE190099");
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "SWD392", SemesterId = semester.Id, IsActive = true };
         var targetStructureId = Guid.NewGuid();
         var otherStructureId = Guid.NewGuid();
@@ -529,7 +530,7 @@ public sealed class M3OfficialExamReadinessRegressionTests
 
         var unlockHandler = new UnlockExamTicketDeviceCommandHandler(db);
         var unlockRes = await unlockHandler.Handle(
-            new UnlockExamTicketDeviceCommand(officer.Id, ticket.Id, "Giám thị xác nhận lỗi kỹ thuật, cho phép đổi máy thi tiếp."),
+            new UnlockExamTicketDeviceCommand(officer.Id, ticket.Id, "Giám thị xác nhận lỗi kỹ thuật, cho phép đổi máy thi tiếp.", RequireDeviceChange: true),
             CancellationToken.None);
 
         unlockRes.IsSuccess.Should().BeTrue(unlockRes.Error);
@@ -714,7 +715,7 @@ public sealed class M3OfficialExamReadinessRegressionTests
         var examiner = CreateUser(UserRole.Lecturer, "gv22", fullName: "Giám khảo 22");
         var student1 = CreateUser(UserRole.Student, "sv22a", "SE220001");
         var student2 = CreateUser(UserRole.Student, "sv22b", "SE220002");
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "Cross-Platform .NET", SemesterId = semester.Id, DepartmentHeadUserId = deptHead.Id, IsActive = true };
         var session = new OfficialExamSession
         {
@@ -811,7 +812,7 @@ public sealed class M3OfficialExamReadinessRegressionTests
         var officer = CreateUser(UserRole.ExaminationOfficer, "eo22c");
         var lecturer = CreateUser(UserRole.Lecturer, "gv22c");
         var student = CreateUser(UserRole.Student, "sv22c", "SE220003");
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course
         {
             Id = Guid.NewGuid(),

@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { onTestFinished, describe, expect, it, vi } from 'vitest'
 import { ShiftTimeRangePicker } from '../ShiftTimeRangePicker'
 import { CreateSingleShiftDialog } from '../SingleShiftDialog'
 import { RequestExamPreparationDialog } from '../RequestExamPreparationDialog'
@@ -12,6 +12,7 @@ import {
   DEFAULT_SUGGESTED_SHIFT_GAP_MINUTES,
   findShiftGapConflicts,
   formatShiftTimeSummaryVi,
+  getBlueprintDurationError,
   getDefaultShiftWindow,
   getLocalTodayDate,
   isWithinTurnaroundGap,
@@ -26,6 +27,17 @@ import {
 import { officialExamService } from '@/services/officialExam.service'
 
 describe('EO Shift Staff & Time UX Helpers', () => {
+  it('requires an attached blueprint duration without turning an advisory duration into a blocker', () => {
+    expect(
+      getBlueprintDurationError('2026-12-20T08:00', '2026-12-20T08:59', 60),
+    ).toContain('ngắn hơn Khung đề đã gắn')
+    expect(getBlueprintDurationError('2026-12-20T08:00', '2026-12-20T09:00', 60)).toBeNull()
+    expect(
+      getBlueprintDurationError('2026-12-20T08:00:30', '2026-12-20T09:00:00', 60),
+    ).toContain('59 phút')
+    expect(getBlueprintDurationError('2026-12-20T08:00', '2026-12-20T08:45', null)).toBeNull()
+  })
+
   it('computes local today date and clamps default shift window to semester bounds', () => {
     const morningLocal = new Date(2026, 10, 28, 0, 15, 0)
     expect(getLocalTodayDate(morningLocal)).toBe('2026-11-28')
@@ -137,11 +149,19 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     const pools = await resolveShiftStaffPools('course-swd', 'sem-fa26', [])
     expect(spy).toHaveBeenCalledWith({ courseId: 'course-swd', semesterId: 'sem-fa26' })
     expect(pools.proctors).toEqual([
-      { userId: 'proctor-real-1', fullName: 'Giám thị Hải', detail: 'haind@fpt.edu.vn' },
+      {
+        userId: 'proctor-real-1',
+        fullName: 'Giám thị Hải',
+        detail: 'haind@fpt.edu.vn',
+        teachingClassOverlapCount: 0,
+        hasTeachingClassOverlap: false,
+      },
       {
         userId: 'lec-swd-1',
         fullName: 'Nguyễn Trọng Tốt',
         detail: 'GV môn SWD392 · totnt@fpt.edu.vn',
+        teachingClassOverlapCount: 0,
+        hasTeachingClassOverlap: false,
       },
     ])
     expect(pools.examiners).toEqual([
@@ -149,6 +169,8 @@ describe('EO Shift Staff & Time UX Helpers', () => {
         userId: 'lec-swd-1',
         fullName: 'Nguyễn Trọng Tốt',
         detail: 'GV môn SWD392 · totnt@fpt.edu.vn',
+        teachingClassOverlapCount: 0,
+        hasTeachingClassOverlap: false,
       },
     ])
     spy.mockRestore()
@@ -1346,8 +1368,59 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     )
 
     expect(
-      screen.getByText(/Khung đề hiện tại của môn là 60 phút — bạn vẫn có thể tạo ca 45 phút/i),
+      screen.getByText(/Ca thi hiện có 45 phút, ngắn hơn khung đề tham chiếu 60 phút/i),
     ).toBeInTheDocument()
+  })
+
+  it('blocks duration presets below the attached blueprint while retaining the advisory warning mode', () => {
+    render(
+      <ShiftTimeRangePicker
+        startId="attached-start"
+        endId="attached-end"
+        startTime="2026-12-20T08:00"
+        endTime="2026-12-20T08:45"
+        mode="create"
+        minDurationMinutes={45}
+        recommendedDurationMinutes={60}
+        requiredDurationMinutes={60}
+        onChange={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: '45p' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '60p' })).toBeEnabled()
+    expect(screen.getByText(/ngắn hơn Khung đề đã gắn/i)).toBeInTheDocument()
+  })
+
+  it('ShiftTimeRangePicker warns when a shift meets blueprint duration but lacks the recommended 15-minute buffer', () => {
+    const onChange = vi.fn()
+    const { rerender } = render(
+      <ShiftTimeRangePicker
+        startId="buffer-start"
+        endId="buffer-end"
+        startTime="2026-12-20T08:00"
+        endTime="2026-12-20T09:10"
+        minDurationMinutes={45}
+        recommendedDurationMinutes={60}
+        onChange={onChange}
+      />,
+    )
+
+    expect(screen.getByText(/chỉ còn 10 phút đệm/i)).toBeInTheDocument()
+
+    rerender(
+      <ShiftTimeRangePicker
+        startId="buffer-start"
+        endId="buffer-end"
+        startTime="2026-12-20T08:00"
+        endTime="2026-12-20T09:15"
+        minDurationMinutes={45}
+        recommendedDurationMinutes={60}
+        onChange={onChange}
+      />,
+    )
+
+    expect(screen.queryByText(/chỉ còn .* phút đệm/i)).not.toBeInTheDocument()
   })
 
   it('RequestExamPreparationDialog locks SHARED_PER_SHIFT set count to shift count and submits exact value', async () => {
@@ -1386,7 +1459,47 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     updateSpy.mockRestore()
   })
 
+  it('RequestExamPreparationDialog allows increasing the requested set count after handover when unique distribution has room', async () => {
+    const updateSpy = vi.spyOn(examPreparationService, 'updateCount').mockResolvedValueOnce({} as never)
+    const onRequested = vi.fn()
+
+    render(
+      <RequestExamPreparationDialog
+        open
+        sessionId="sess-swt301"
+        sessionTitle="SWT301 · FA26 · Thi thật"
+        existing={{
+          sessionId: 'sess-swt301',
+          requiredSetCount: 2,
+          deadline: '2026-12-25T10:00:00Z',
+          notes: null,
+        }}
+        suggestedRequiredSetCount={3}
+        minRequiredSetCount={2}
+        maxRequiredSetCount={4}
+        distributionMode="UNIQUE_PER_STUDENT"
+        activeShiftCount={2}
+        onClose={vi.fn()}
+        onRequested={onRequested}
+      />,
+    )
+
+    const input = screen.getByLabelText(/Số bộ đề cần chuẩn bị/i) as HTMLInputElement
+    expect(input).toHaveValue(2)
+    fireEvent.change(input, { target: { value: '3' } })
+    fireEvent.click(screen.getByRole('button', { name: /Lưu số bộ đề/i }))
+
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'sess-swt301' }), 3)
+      expect(onRequested).toHaveBeenCalledTimes(1)
+    })
+    updateSpy.mockRestore()
+  })
+
   it('Package D + E1 + E5: SingleShiftDialog sorts semesters newest-first, auto-selects first offering, uses ExamRoomSelect, and auto-fills non-busy staff', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    vi.setSystemTime(new Date('2026-10-15T03:00:00Z'))
     const onCourseChange = vi.fn()
     const baseForm = createInitialShiftForm({ startDate: '2026-09-01', endDate: '2026-12-31' })
     baseForm.semesterId = 'sem-new'
@@ -1485,11 +1598,16 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     )
 
     // E5: Semesters sorted newest first & auto-selects first offering
-    const semesterSelect = screen.getByLabelText(/Học kỳ/) as HTMLSelectElement
-    const semesterValues = Array.from(semesterSelect.querySelectorAll('option')).map(
-      (opt) => opt.value,
+    fireEvent.click(screen.getByRole('button', { name: 'Học kỳ *' }))
+    const semesterListbox = screen.getByRole('listbox', { name: 'Học kỳ *' })
+    const semesterLabels = within(semesterListbox)
+      .getAllByRole('option')
+      .map((option) => option.textContent?.replace(/\s+/g, ' ').trim())
+    expect(semesterLabels).toEqual(['Chọn học kỳ đang mở', 'Fall 2026 · FA26'])
+    expect(within(semesterListbox).getByRole('option', { name: /Fall 2026 · FA26/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
     )
-    expect(semesterValues).toEqual(['', 'sem-new', 'sem-old'])
     await waitFor(() => expect(onCourseChange).toHaveBeenCalledWith('course-1'))
 
     // E1: Auto-fill picks non-busy staff (p-free, e-free)
@@ -1574,12 +1692,13 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     )
 
     fireEvent.click(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i }))
-    const roomSelect = screen.getByLabelText(/Tên phòng/) as HTMLSelectElement
-    expect(roomSelect.tagName).toBe('SELECT')
+    const roomSelect = screen.getByLabelText(/Tên phòng/)
+    expect(roomSelect.tagName).toBe('BUTTON')
     expect(screen.getByText(/Đang bận cùng khung giờ.*Ca trùng giờ/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Giám thị phòng 1/i }))
     expect(
-      screen.getByRole('option', { name: /Giám thị Bận — Bận ca khác cùng giờ/i }),
-    ).toBeInTheDocument()
+      screen.getByRole('option', { name: /Giám thị Bận.*Bận ca khác cùng giờ/i }),
+    ).toBeEnabled()
     expect(
       screen.getByText(/Đang bận ca khác cùng giờ \(Ca trùng giờ \(Phòng 101\)\)/i),
     ).toBeInTheDocument()
@@ -1725,7 +1844,7 @@ describe('EO Shift Staff & Time UX Helpers', () => {
       }),
     ).not.toBeInTheDocument()
     expect(
-      screen.getByText(/Tự chia phòng ngẫu nhiên \(phát đề sau khi TBM bàn giao\)/),
+      screen.getByText(/Tự chia phòng · Phát đề sau khi Trưởng Bộ môn bàn giao/),
     ).toBeInTheDocument()
 
     // Once TBM hands over >= 3 sets, the checkbox reappears enabled & checked by default
@@ -1741,7 +1860,7 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     })
     expect(checkbox).toBeEnabled()
     expect(checkbox).toBeChecked()
-    expect(screen.getByText(/Tự chia phòng ngẫu nhiên & phát bộ đề đã bàn giao/)).toBeInTheDocument()
+    expect(screen.getByText(/Tự chia phòng · Phát bộ đề đã bàn giao/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Yêu cầu TBM làm đề/i })).not.toBeInTheDocument()
   })
 

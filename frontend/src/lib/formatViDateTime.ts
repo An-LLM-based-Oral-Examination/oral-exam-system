@@ -1,3 +1,12 @@
+const clock = new Intl.DateTimeFormat('vi-VN', {
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+})
+
+export function formatViClock(value: string) {
+  const time = Date.parse(value)
+  return Number.isFinite(time) ? clock.format(time) : '—'
+}
+
 /** Preserve each screen's date precision and time zone. */
 export function formatViDateTime(date: Date, options?: Intl.DateTimeFormatOptions) {
   if (!Number.isFinite(date.getTime())) return date.toLocaleString('vi-VN', options)

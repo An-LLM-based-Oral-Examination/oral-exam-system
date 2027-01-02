@@ -295,8 +295,8 @@ public class CreateDraftQuestionCommandHandlerTests
         result.Error.Should().Be("Tổng điểm các tiêu chí con trong Barem Rubric bắt buộc phải bằng chính xác 10.00 điểm.");
     }
 
-    [Fact(DisplayName = "7. Handle trả về Failure khi Model Answer được cung cấp nhưng ngắn hơn 50 ký tự")]
-    public async Task Handle_Should_Return_Failure_When_SampleAnswer_Is_Under_50_Characters()
+    [Fact(DisplayName = "7. Handle trả về Failure khi Model Answer để trống")]
+    public async Task Handle_Should_Return_Failure_When_SampleAnswer_Is_Blank()
     {
         using var context = CreateDbContext();
         var (lecturer, course) = await SeedUserAndCourseAsync(context);
@@ -305,14 +305,14 @@ public class CreateDraftQuestionCommandHandlerTests
         var command = CreateCommand(
             course.Id,
             lecturer.Id,
-            sampleAnswer: "Câu trả lời quá ngắn dưới 50 ký tự.",
+            sampleAnswer: "   ",
             cloId: ResolveDefaultCloId(context, course.Id),
             questionTypeId: ResolveDefaultQuestionTypeId(context, course.Id));
 
         var result = await handler.Handle(command, CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Be("Câu trả lời mẫu (Model Answer) khi cung cấp bắt buộc phải từ 50 ký tự trở lên.");
+        result.Error.Should().Be("Câu trả lời mẫu (Model Answer) không được để trống.");
     }
 
     [Fact(DisplayName = "8. R8 MF-03: Handle từ chối UsageScope 'both' để bảo đảm cô lập 100% giữa kho ExamQuestions và PracticeQuestions")]
@@ -409,7 +409,7 @@ public class CreateDraftQuestionCommandHandlerTests
             lecturer.Id,
             usageScope: usageScope,
             cloId: null,
-            questionTypeId: usageScope == "official_exam" ? ResolveDefaultQuestionTypeId(context, course.Id) : null) with
+            questionTypeId: ResolveDefaultQuestionTypeId(context, course.Id)) with
         {
             Difficulty = "",
             BloomLevel = ""

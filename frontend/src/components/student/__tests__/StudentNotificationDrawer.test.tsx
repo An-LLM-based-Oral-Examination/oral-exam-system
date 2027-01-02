@@ -109,7 +109,8 @@ describe('StudentNotificationDrawer', () => {
 
     const errorProps = { ...createBaseProps(), error: 'Mất kết nối máy chủ.' }
     rerender(<StudentNotificationDrawer {...errorProps} />)
-    expect(screen.getByRole('alert')).toHaveTextContent('Mất kết nối máy chủ.')
+    expect(screen.getByRole('alert')).toContainElement(screen.getByText('Không tải được danh sách thông báo'))
+    expect(screen.queryByText(errorProps.error)).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }))
     expect(errorProps.onRetry).toHaveBeenCalledTimes(1)
 

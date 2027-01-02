@@ -3,6 +3,8 @@ using OralExamination.Domain.Common;
 
 namespace OralExamination.Domain.Entities;
 
+public sealed record ReviewedAnswer(Guid ExamQuestionId, Guid? QuestionItemId, decimal Score, Guid[] SubmissionIds);
+
 public partial class AppealRequest
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -12,6 +14,10 @@ public partial class AppealRequest
     public Guid? SubmissionId { get; set; }
     public Guid? TargetQuestionId { get; set; }
     public Guid? TargetItemId { get; set; }
+    public ReviewedAnswer[] ReadAnswerScores() => AnswerScoresJson is null ? [] :
+        System.Text.Json.JsonSerializer.Deserialize<ReviewedAnswer[]>(AnswerScoresJson) ?? [];
+
+    public string? AnswerScoresJson { get; set; }
     public string Reason { get; set; } = null!;
     public string Status { get; set; } = "SUBMITTED_TO_EXAM_OFFICE";
     public Guid? AssignedTo { get; set; }

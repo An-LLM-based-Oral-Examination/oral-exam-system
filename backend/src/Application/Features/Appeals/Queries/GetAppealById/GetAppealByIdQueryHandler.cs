@@ -30,9 +30,13 @@ public sealed class GetAppealByIdQueryHandler : IRequestHandler<GetAppealByIdQue
         var query = _context.AppealRequests
             .AsNoTracking()
             .Include(a => a.Session)
+                .ThenInclude(s => s!.Course)
+                    .ThenInclude(c => c.AcademicProgram)
             .Include(a => a.Ticket)
                 .ThenInclude(t => t.Shift)
                     .ThenInclude(s => s.Session)
+                        .ThenInclude(sess => sess!.Course)
+                            .ThenInclude(c => c.AcademicProgram)
             .Include(a => a.Ticket)
                 .ThenInclude(t => t.LecturerAudit)
             .Include(a => a.Student)
@@ -40,7 +44,7 @@ public sealed class GetAppealByIdQueryHandler : IRequestHandler<GetAppealByIdQue
             .Include(a => a.ReviewedByUser)
             .AsQueryable();
 
-        if (actor.Role == UserRole.Lecturer)
+        if (actor.Role is UserRole.Lecturer or UserRole.DepartmentHead)
         {
             query = query.AsSplitQuery()
                 .Include(a => a.Ticket).ThenInclude(t => t.Submissions).ThenInclude(s => s.GradingJob);
@@ -58,7 +62,8 @@ public sealed class GetAppealByIdQueryHandler : IRequestHandler<GetAppealByIdQue
             UserRole.Student => appeal.StudentId == actor.Id,
             UserRole.Lecturer => appeal.AssignedTo == actor.Id,
             UserRole.DepartmentHead => await AppealAuthorization.OwnsSessionCourseAsync(
-                _context, appeal.SessionId, actor.Id, cancellationToken),
+                    _context, appeal.SessionId, actor.Id, cancellationToken)
+                || appeal.AssignedTo == actor.Id,
             UserRole.ExaminationOfficer => true,
             _ => false
         };
@@ -75,6 +80,6 @@ public sealed class GetAppealByIdQueryHandler : IRequestHandler<GetAppealByIdQue
             coursesById: coursesById,
             semestersById: semestersById,
             includeInitialExaminerIds: actor.Role == UserRole.ExaminationOfficer,
-            includePaperStatus: actor.Role == UserRole.Lecturer));
+            includePaperStatus: actor.Role is UserRole.Lecturer or UserRole.DepartmentHead));
     }
 }

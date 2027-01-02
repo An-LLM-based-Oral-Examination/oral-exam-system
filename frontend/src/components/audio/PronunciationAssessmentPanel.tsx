@@ -36,7 +36,7 @@ const NOTICE_BY_STATUS: Record<Exclude<PronunciationAssessmentStatus, 'AVAILABLE
   SERVICE_ERROR: {
     tone: 'warning',
     title: 'Chưa có kết quả chấm phát âm',
-    detail: 'Hãy nghe bản ghi và chấm thủ công. Hệ thống không quy đổi kết quả thiếu thành điểm 0.',
+    detail: 'Nghe lại để chấm thủ công.',
     icon: <AlertTriangle className="size-4" aria-hidden="true" />,
   },
   NO_SPEECH: {

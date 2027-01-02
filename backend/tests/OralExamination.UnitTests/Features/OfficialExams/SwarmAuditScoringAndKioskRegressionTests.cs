@@ -505,7 +505,7 @@ public sealed class SwarmAuditScoringAndKioskRegressionTests
         var activeStudent = MakeUser(UserRole.Student, "sv-act", "SE188051", isActive: true);
         var inactiveStudent = MakeUser(UserRole.Student, "sv-inact", "SE188052", isActive: false);
 
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(1)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWP391", Name = "Capstone", Credits = 3, SemesterId = semester.Id, IsActive = true };
         var shortBlueprint = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = officer.Id, Name = "20m", StructureKind = ExamStructureKind.Official, DurationMinutes = 20, IsActive = true };
         var longBlueprint = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = officer.Id, Name = "45m", StructureKind = ExamStructureKind.Official, DurationMinutes = 45, IsActive = true };
@@ -581,7 +581,7 @@ public sealed class SwarmAuditScoringAndKioskRegressionTests
         db.TicketSectionStates.AddRange(secState1, secState2);
         await db.SaveChangesAsync();
 
-        var suspend = await new SuspendExamTicketCommandHandler(db).Handle(
+        var suspend = await new SuspendExamTicketCommandHandler(db, new FixedTimeProvider(shift.StartTime.AddMinutes(5))).Handle(
             new SuspendExamTicketCommand(officer.Id, allocatedTicket.Id, "Vi phạm quy chế nghiêm trọng, đình chỉ vĩnh viễn.", 4), default);
         suspend.IsSuccess.Should().BeTrue(suspend.Error);
         var closedStates = await db.TicketSectionStates.AsNoTracking().Where(s => s.TicketId == allocatedTicket.Id).ToListAsync();

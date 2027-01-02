@@ -287,12 +287,12 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
             ShiftName = "Ca Sprint 0",
             RoomLab = "Lab 501",
             MaxSeats = 24,
-            StartTime = now.AddMinutes(-20),
+            StartTime = now.AddMinutes(-5),
             EndTime = now.AddMinutes(40),
             ProctorUserId = _assignedProctor.Id,
             ExaminerUserId = _assignedExaminer.Id,
             IsExamPublished = true,
-            PublishedAt = now.AddMinutes(-20),
+            PublishedAt = now.AddMinutes(-5),
             Status = "in_progress"
         };
 
@@ -478,8 +478,20 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
             var actionAuth = action.GetCustomAttribute<AuthorizeAttribute>(inherit: false);
             actionAuth.Should().NotBeNull($"Action {action.Name} bắt buộc phải có [Authorize(Roles=...)] tường minh");
             actionAuth!.Roles.Should().NotBeNullOrWhiteSpace($"Action {action.Name} bắt buộc phải liệt kê Roles tối thiểu");
-            actionAuth.Roles!.Split(',', StringSplitOptions.TrimEntries)
-                .Should().NotContain(UserRole.Admin, $"Action {action.Name} tuyệt đối không cho phép Admin");
+            var roles = actionAuth.Roles!.Split(',', StringSplitOptions.TrimEntries);
+            if (action.Name == nameof(OfficialExamsController.ExportSessionExcel))
+            {
+                roles.Should().BeEquivalentTo(new[]
+                {
+                    UserRole.ExaminationOfficer,
+                    UserRole.DepartmentHead,
+                    UserRole.Admin
+                });
+            }
+            else
+            {
+                roles.Should().NotContain(UserRole.Admin, $"Action {action.Name} tuyệt đối không cho phép Admin");
+            }
         }
 
         var submitMethod = typeof(OfficialExamsController).GetMethod(nameof(OfficialExamsController.SubmitExamSetReview))!;
@@ -814,17 +826,17 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
         };
         var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
         course.SemesterId = semester.Id;
-        // Only OFFICIAL (not handed over via OfficialExamSessionSet) and sample set exist -> must NOT be picked!
+        // Only OFFICIAL (not handed over via OfficialExamSessionSet) and inactive set exist -> must NOT be picked!
         var officialOnlySet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "OFF-01", Status = ExamSetStatus.Official, IsActive = true };
-        var sampleSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "SAMPLE-01", Status = ExamSetStatus.Official, IsSampleSet = true, IsActive = true };
+        var inactiveSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "INACTIVE-01", Status = ExamSetStatus.Official, IsSampleSet = false, IsActive = false };
         var session = new OfficialExamSession { Id = Guid.NewGuid(), SemesterId = semester.Id, CourseId = course.Id, ExamStructureId = structure.Id, Title = "Session", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow) };
-        var sampleSessionSet = new OfficialExamSessionSet
+        var inactiveSessionSet = new OfficialExamSessionSet
         {
             Id = Guid.NewGuid(),
             SessionId = session.Id,
             SemesterId = semester.Id,
             CourseId = course.Id,
-            ExamSetId = sampleSet.Id,
+            ExamSetId = inactiveSet.Id,
             StructureId = structure.Id,
             SourceType = SessionSetSourceType.FromBank,
             HandedOverBy = officer.Id,
@@ -837,9 +849,9 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
         db.Courses.Add(course);
         db.ExamStructures.Add(structure);
         db.ExamQuestions.Add(approvedQuestion);
-        db.ExamSets.AddRange(officialOnlySet, sampleSet);
+        db.ExamSets.AddRange(officialOnlySet, inactiveSet);
         db.OfficialExamSessions.Add(session);
-        db.OfficialExamSessionSets.Add(sampleSessionSet);
+        db.OfficialExamSessionSets.Add(inactiveSessionSet);
         db.RealExamSessionShifts.Add(shift);
         await db.SaveChangesAsync();
 

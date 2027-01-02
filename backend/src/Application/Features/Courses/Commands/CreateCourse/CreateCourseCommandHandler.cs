@@ -76,7 +76,7 @@ public sealed class CreateCourseCommandHandler : IRequestHandler<CreateCourseCom
             if (!string.Equals(deptHead.Role, UserRole.DepartmentHead, StringComparison.OrdinalIgnoreCase))
             {
                 return Result<CourseDto>.Failure(
-                    $"VALIDATION: Người dùng '{deptHead.FullName}' không có vai trò Trưởng bộ môn ({UserRole.DepartmentHead}).");
+                    $"VALIDATION: Người dùng '{deptHead.FullName}' không có vai trò Trưởng bộ môn.");
             }
 
             deptHeadId = deptHead.Id;

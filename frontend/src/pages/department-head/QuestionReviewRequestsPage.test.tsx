@@ -91,6 +91,8 @@ describe('Question review requests', () => {
   it('shows requests and links to the request instead of a standalone question', async () => {
     mount('/department-head/question-review')
     await screen.findByText('Nguyễn An')
+    expect(screen.getByText('Nhờ rà soát nội dung')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Ghi chú' })).toBeNull()
     expect(screen.getByRole('link', { name: 'Xem chi tiết' }).getAttribute('href')).toBe(
       '/department-head/question-review/request-1',
     )
@@ -105,11 +107,12 @@ describe('Question review requests', () => {
     mount('/department-head/question-review?status=IN_PROGRESS&course=c1&keyword=An&page=2')
     fireEvent.click(await screen.findByRole('button', { name: 'Thử lại' }))
     expect(await screen.findByText('Nguyễn An')).toBeInTheDocument()
-    expect(service.list).toHaveBeenCalledTimes(2)
-    expect(service.list).toHaveBeenLastCalledWith(
-      expect.objectContaining({ status: 'IN_PROGRESS', courseId: 'c1', keyword: 'An', page: 2 }),
-      expect.any(AbortSignal),
-    )
+    const queries = vi.mocked(service.list).mock.calls.map(([query]) => query)
+    const active = { status: 'IN_PROGRESS', courseId: 'c1', keyword: 'An', page: 2 }
+    expect(queries.filter((query) => query.status === active.status)).toEqual([active, active])
+    for (const status of ['PENDING', 'COMPLETED', '']) {
+      expect(queries).toContainEqual({ ...active, status, page: 1 })
+    }
     expect(screen.getByRole('searchbox', { name: 'Tìm yêu cầu' })).toHaveValue('An')
     expect(screen.queryByRole('alert')).toBeNull()
   })
@@ -153,6 +156,20 @@ describe('Question review requests', () => {
         version: 3,
       }),
     )
+  })
+
+  it('opens a request and its question even when criteria are missing', async () => {
+    vi.mocked(service.detail).mockResolvedValue({
+      ...detail,
+      items: detail.items.map(item => ({
+        ...item,
+        question: item.question && { ...item.question, criteria: null },
+      })),
+    })
+    mount('/department-head/question-review/request-1')
+    await screen.findByText('Nhờ rà soát nội dung')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Xem chi tiết' })[0])
+    expect(screen.getByText('Nội dung chi tiết')).toBeTruthy()
   })
 
   it('opens the complete snapshot and requires a reason for revision', async () => {

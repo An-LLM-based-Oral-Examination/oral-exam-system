@@ -27,7 +27,9 @@ public sealed record AddSessionCandidatesResponse(
     IReadOnlyList<string> NotFoundStudentCodes,
     int TotalCandidateCount,
     int RecommendedTotalRooms,
-    DateTime AddedAt);
+    DateTime AddedAt,
+    IReadOnlyList<string>? UnenrolledWarningCodes = null,
+    IReadOnlyList<string>? PassedInFeCodes = null);
 
 public sealed record OfficialExamStudentLookupDto(
     Guid StudentId,
@@ -107,7 +109,7 @@ public sealed class AddSessionCandidatesCommandHandler(IApplicationDbContext con
         var session = await context.OfficialExamSessions
             .AsNoTracking()
             .Where(s => s.Id == sessionId)
-            .Select(s => new { s.Id, s.Status, s.ExamAttemptType })
+            .Select(s => new { s.Id, s.Status, s.ExamAttemptType, s.SemesterId, s.CourseId })
             .FirstOrDefaultAsync(cancellationToken);
 
         if (session is null)
@@ -115,11 +117,35 @@ public sealed class AddSessionCandidatesCommandHandler(IApplicationDbContext con
             return Result<AddSessionCandidatesResponse>.Failure($"NOT_FOUND: {OfficialExamErrors.SessionNotFound}");
         }
 
+        if (string.Equals(session.Status, "concluded", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(session.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+        {
+            return Result<AddSessionCandidatesResponse>.Failure(
+                "CONFLICT: SESSION_CONCLUDED_OR_CANCELLED: Đợt thi đã kết thúc hoặc đã hủy nên không thể thêm thí sinh.");
+        }
+
         if (!string.Equals(session.Status, "scheduled", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(session.Status, "in_progress", StringComparison.OrdinalIgnoreCase))
         {
             return Result<AddSessionCandidatesResponse>.Failure(
                 "CONFLICT: Chỉ có thể thêm thí sinh khi đợt thi đang ở trạng thái Đã lên lịch hoặc Đang diễn ra.");
+        }
+
+        var effectiveSemesterId = session.SemesterId != Guid.Empty
+            ? session.SemesterId
+            : await context.Courses.AsNoTracking()
+                .Where(c => c.Id == session.CourseId)
+                .Select(c => c.SemesterId)
+                .FirstOrDefaultAsync(cancellationToken);
+
+        var semesterOpenError = await OfficialExamSchedulingHelper.ValidateSemesterOpenForSetupAsync(
+            context,
+            effectiveSemesterId,
+            session.CourseId,
+            cancellationToken);
+        if (semesterOpenError is not null)
+        {
+            return Result<AddSessionCandidatesResponse>.Failure(semesterOpenError);
         }
 
         var activeStudents = await context.Users
@@ -238,6 +264,24 @@ public sealed class AddSessionCandidatesCommandHandler(IApplicationDbContext con
             await context.SaveChangesAsync(cancellationToken);
         }
 
+        var enrolledStudentIds = effectiveSemesterId != Guid.Empty
+            ? (await OfficialExamSchedulingHelper.GetEligibleEnrolledStudentIdsAsync(
+                context, session.CourseId, effectiveSemesterId, cancellationToken)).ToHashSet()
+            : new HashSet<Guid>();
+
+        var unenrolledWarningCodes = resolvedStudents
+            .Where(kv => !enrolledStudentIds.Contains(kv.Key))
+            .Select(kv => kv.Value)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(c => c, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var passedInFeCodes = string.Equals(session.ExamAttemptType, OfficialExamAttemptType.RetakeExam, StringComparison.OrdinalIgnoreCase)
+            && effectiveSemesterId != Guid.Empty
+            ? await FeRetakeCrossCheckHelper.GetPassedInFeStudentCodesAsync(
+                context, session.CourseId, effectiveSemesterId, resolvedIds, cancellationToken)
+            : Array.Empty<string>();
+
         return Result<AddSessionCandidatesResponse>.Success(new AddSessionCandidatesResponse(
             session.Id,
             session.ExamAttemptType,
@@ -247,7 +291,9 @@ public sealed class AddSessionCandidatesCommandHandler(IApplicationDbContext con
             notFoundCodes,
             totalCandidateCount,
             recommendedTotalRooms,
-            nowUtc));
+            nowUtc,
+            unenrolledWarningCodes,
+            passedInFeCodes));
     }
 }
 
@@ -286,7 +332,12 @@ public sealed class SearchOfficialExamStudentsQueryHandler(IApplicationDbContext
 
             sessionId = session.Id;
             sessionCourseId = session.CourseId;
-            sessionSemesterId = session.SemesterId;
+            sessionSemesterId = session.SemesterId != Guid.Empty
+                ? session.SemesterId
+                : await context.Courses.AsNoTracking()
+                    .Where(c => c.Id == session.CourseId)
+                    .Select(c => c.SemesterId)
+                    .FirstOrDefaultAsync(cancellationToken);
         }
 
         var studentsQuery = context.Users

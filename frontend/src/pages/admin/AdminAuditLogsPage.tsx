@@ -1,3 +1,4 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { formatViDateTime } from '@/lib/formatViDateTime'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -379,20 +380,7 @@ export function AdminAuditLogsPage() {
           </div>
 
           {actorsError ? (
-            <div
-              role="status"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900"
-            >
-              <span>Không tải được danh sách người thực hiện để lọc nhanh; nhật ký kiểm toán vẫn hiển thị bình thường.</span>
-              <button
-                type="button"
-                onClick={() => void loadActors()}
-                disabled={actorsLoading}
-                className="inline-flex min-h-11 items-center rounded-lg px-2 font-semibold text-[#1C4D8D] underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:opacity-50"
-              >
-                Tải lại danh bạ
-              </button>
-            </div>
+            <ErrorState compact title="Không tải được danh sách người thực hiện" onRetry={() => void loadActors()} disabled={actorsLoading} />
           ) : null}
 
           {showAdvancedCodes ? (
@@ -408,11 +396,11 @@ export function AdminAuditLogsPage() {
               className="flex flex-col gap-2 border-t border-[#A8CBE8] pt-3 sm:flex-row sm:items-center"
             >
               <input
-                aria-label="Nhập chính xác mã thực thể"
+                aria-label="Nhập chính xác mã đối tượng"
                 type="text"
                 value={customEntity}
                 onChange={(event) => setCustomEntity(event.target.value)}
-                placeholder="Mã thực thể (vd: users)"
+                placeholder="Nhập mã đối tượng tra cứu"
                 className={cn(adminUi.input, 'flex-1 font-mono placeholder:font-sans')}
               />
               <input
@@ -420,7 +408,7 @@ export function AdminAuditLogsPage() {
                 type="text"
                 value={customAction}
                 onChange={(event) => setCustomAction(event.target.value)}
-                placeholder="Mã hành động (vd: USER_CREATED)"
+                placeholder="Nhập mã hành động tra cứu"
                 className={cn(
                   adminUi.input,
                   'flex-1 font-mono uppercase placeholder:font-sans placeholder:normal-case',

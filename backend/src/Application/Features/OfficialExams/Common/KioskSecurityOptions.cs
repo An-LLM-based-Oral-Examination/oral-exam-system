@@ -6,6 +6,43 @@ public sealed class KioskSecurityOptions
     public const int DefaultEmergencyExitLifetimeSeconds = 120;
 
     public string MinimumSupportedVersion { get; init; } = DefaultMinimumSupportedVersion;
+    private readonly string? _requiredVersion;
+    public string? RequiredVersion
+    {
+        get => _requiredVersion;
+        init => _requiredVersion = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    }
+
+    private static bool IsBuild(string? value) => value is { Length: <= 64 }
+        && System.Text.RegularExpressions.Regex.IsMatch(value, @"\A[0-9]+\.[0-9]+\.[0-9]+\z")
+        && Version.TryParse(value, out _);
+
+    public string? TicketBuild(string? clientVersion)
+    {
+        const string prefix = "desktop-kiosk-";
+        var build = clientVersion?.StartsWith(prefix, StringComparison.Ordinal) == true
+            ? clientVersion[prefix.Length..] : clientVersion;
+        if (!IsBuild(build) || !KioskVersionPolicy.IsSupported(build, MinimumSupportedVersion))
+            return null;
+        return RequiredVersion is null || RequiredVersion == build ? build : null;
+    }
+
+    public string? ValidateEntry(string? clientVersion)
+    {
+        if (!EnforceMinimumVersion) return null;
+        if (!IsBuild(MinimumSupportedVersion)) return "CONFLICT: KIOSK_VERSION_UNAVAILABLE";
+        if (RequiredVersion is null)
+            return TicketBuild(clientVersion) is not null
+                ? null : KioskVersionPolicy.UpgradeRequiredError(MinimumSupportedVersion);
+
+        if (!IsBuild(RequiredVersion) ||
+            !KioskVersionPolicy.IsSupported(RequiredVersion, MinimumSupportedVersion))
+            return "CONFLICT: KIOSK_VERSION_UNAVAILABLE";
+
+        return clientVersion == RequiredVersion || clientVersion == $"desktop-kiosk-{RequiredVersion}"
+            ? null : KioskVersionPolicy.UpgradeRequiredError(RequiredVersion);
+    }
+
     public bool EnforceMinimumVersion { get; init; }
     public int EmergencyExitLifetimeSeconds { get; init; } = DefaultEmergencyExitLifetimeSeconds;
     public bool RequireCheckInPhoto { get; init; }

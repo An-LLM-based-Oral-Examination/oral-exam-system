@@ -64,7 +64,7 @@ public sealed class TeamAuditAllNineFixesRegressionTests
         var shift = new RealExamSessionShift
         {
             Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca 1", RoomLab = "Lab 101",
-            StartTime = DateTime.UtcNow.AddMinutes(-10), EndTime = DateTime.UtcNow.AddMinutes(50),
+            StartTime = DateTime.UtcNow.AddMinutes(-5), EndTime = DateTime.UtcNow.AddMinutes(50),
             MaxSeats = 24, ProctorUserId = assignedLecturer.Id, Status = ExamShiftWindow.InProgress,
             IsExamPublished = true
         };
@@ -132,7 +132,7 @@ public sealed class TeamAuditAllNineFixesRegressionTests
         await using var db = CreateDbContext();
         var officer = new User { Id = Guid.NewGuid(), Email = "eo@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
         var head = new User { Id = Guid.NewGuid(), Email = "head@fpt.edu.vn", FullName = "Head", Role = UserRole.DepartmentHead, IsActive = true };
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "ENT104", Name = "English", DepartmentHeadUserId = head.Id, IsActive = true };
         var structure = new ExamStructure
         {
@@ -222,19 +222,20 @@ public sealed class TeamAuditAllNineFixesRegressionTests
         // Sau hết 120s ân hạn mà không có incident mở / HOLD / RESUME_READY -> giải phóng đóng ca
         (await RecoveryGate.BlocksClose(db, shift.Id, default, endUtc.AddSeconds(121))).Should().BeFalse();
 
-        // Nếu có bù giờ (ExamDeadlineUtc > EndTime) -> tôn trọng hạn bù giờ + 120s
+        // Gói 2 + 3: CompensatedSeconds bị kẹp cứng tại Shift.EndTime, và quá Shift.EndTime + 120s luôn giải phóng đóng ca
         ticket.CompensatedSeconds = 300;
-        ticket.ExamDeadlineUtc = endUtc.AddSeconds(300);
+        ticket.ExamDeadlineUtc = endUtc;
         await db.SaveChangesAsync();
-        (await RecoveryGate.BlocksClose(db, shift.Id, default, endUtc.AddSeconds(360))).Should().BeTrue();
-        (await RecoveryGate.BlocksClose(db, shift.Id, default, endUtc.AddSeconds(421))).Should().BeFalse();
+        (await RecoveryGate.BlocksClose(db, shift.Id, default, endUtc.AddSeconds(100))).Should().BeTrue();
+        (await RecoveryGate.BlocksClose(db, shift.Id, default, endUtc.AddSeconds(121))).Should().BeFalse();
 
-        // Nếu ở HOLD -> vẫn chặn kể cả sau ân hạn
+        // Nếu ở HOLD -> chặn trong [StartTime, Shift.EndTime + 120s], nhưng sau Shift.EndTime + 120s phải giải phóng đóng ca
         ticket.ResumeState = "HOLD";
         await db.SaveChangesAsync();
-        (await RecoveryGate.BlocksClose(db, shift.Id, default, endUtc.AddHours(2))).Should().BeTrue();
+        (await RecoveryGate.BlocksClose(db, shift.Id, default, endUtc.AddSeconds(100))).Should().BeTrue();
+        (await RecoveryGate.BlocksClose(db, shift.Id, default, endUtc.AddHours(2))).Should().BeFalse();
 
-        // Nếu có incident OPEN -> vẫn chặn kể cả sau ân hạn
+        // Nếu có incident OPEN -> chặn trong [StartTime, Shift.EndTime + 120s], nhưng sau Shift.EndTime + 120s phải giải phóng đóng ca
         ticket.ResumeState = "ACTIVE";
         db.ExamRecoveryIncidents.Add(new ExamRecoveryIncident
         {
@@ -242,7 +243,8 @@ public sealed class TeamAuditAllNineFixesRegressionTests
             DetectedAt = endUtc, ReportedAt = endUtc
         });
         await db.SaveChangesAsync();
-        (await RecoveryGate.BlocksClose(db, shift.Id, default, endUtc.AddHours(2))).Should().BeTrue();
+        (await RecoveryGate.BlocksClose(db, shift.Id, default, endUtc.AddSeconds(100))).Should().BeTrue();
+        (await RecoveryGate.BlocksClose(db, shift.Id, default, endUtc.AddHours(2))).Should().BeFalse();
     }
 
     [Fact]
@@ -250,7 +252,7 @@ public sealed class TeamAuditAllNineFixesRegressionTests
     {
         await using var db = CreateDbContext();
         var officer = new User { Id = Guid.NewGuid(), Email = "eo@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
-        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "NET", IsActive = true };
         var structure = new ExamStructure
         {

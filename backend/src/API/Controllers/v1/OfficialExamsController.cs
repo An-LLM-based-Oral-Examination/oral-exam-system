@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Mvc.ModelBinding;
 using OralExamination.Application.Common.Interfaces;
 using API.Common;
 using OralExamination.Application.Features.OfficialExams.Commands.UnlockExamTicketDevice;
+using OralExamination.Application.Features.OfficialExams.Commands.ResolveTicketReconciliation;
 using OralExamination.Application.Features.OfficialExams.Commands.KioskEmergencyExit;
 using OralExamination.Application.Features.OfficialExams.Commands.UpdateExamShift;
 using OralExamination.Application.Features.OfficialExams.Commands.UpdateExamShiftStatus;
@@ -34,7 +35,9 @@ using OralExamination.Application.Features.OfficialExams.Commands.UpdateOfficial
 using OralExamination.Application.Features.OfficialExams.Commands.OpenExamShift;
 using OralExamination.Application.Features.OfficialExams.Commands.OverrideExamScore;
 using OralExamination.Application.Features.OfficialExams.Commands.PublishGrades;
+using OralExamination.Application.Features.OfficialExams.Commands.PublishSessionGrades;
 using OralExamination.Application.Features.OfficialExams.Commands.PublishExamShift;
+using OralExamination.Application.Features.OfficialExams.Commands.UnpublishExamShift;
 using OralExamination.Application.Features.OfficialExams.Commands.LogAntiCheatEvent;
 using OralExamination.Application.Features.OfficialExams.Commands.CreateExamSet;
 using OralExamination.Application.Features.OfficialExams.Commands.SubmitExamSetForReview;
@@ -48,8 +51,10 @@ using OralExamination.Application.Features.OfficialExams.Commands.ReorganizeSess
 using OralExamination.Application.Features.OfficialExams.Commands.AutoAllocateSessionStudents;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Application.Features.OfficialExams.Commands.StartExamTicket;
+using OralExamination.Application.Features.OfficialExams.Queries.ExportSessionExcel;
 using OralExamination.Application.Features.OfficialExams.Queries.ExportShiftExcel;
 using OralExamination.Application.Features.OfficialExams.Queries.ExportShiftPdf;
+using OralExamination.Application.Features.OfficialExams.Queries.GetRetakeCandidatesFromFe;
 using OralExamination.Application.Features.OfficialExams.Queries.GetAntiCheatLogs;
 using OralExamination.Application.Features.OfficialExams.Queries.GetAuditEvidence;
 using OralExamination.Application.Features.OfficialExams.Queries.GetOfficialExamAudioPlaybackUrl;
@@ -152,6 +157,7 @@ public class OfficialExamsController : ControllerBase
         [FromQuery] string? status = null,
         [FromQuery] Guid? semesterId = null,
         [FromQuery] string? examAttemptType = null,
+        [FromQuery] Guid? academicProgramId = null,
         CancellationToken cancellationToken = default)
     {
         var result = await _sender.Send(
@@ -161,7 +167,8 @@ public class OfficialExamsController : ControllerBase
                 semesterId,
                 examAttemptType,
                 GetActorId() ?? Guid.Empty,
-                GetActorRole()),
+                GetActorRole(),
+                academicProgramId),
             cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
     }
@@ -178,6 +185,8 @@ public class OfficialExamsController : ControllerBase
         [FromQuery] Guid? proctorUserId = null,
         [FromQuery] Guid? examinerUserId = null,
         [FromQuery] string? status = null,
+        [FromQuery] Guid? semesterId = null,
+        [FromQuery] Guid? academicProgramId = null,
         CancellationToken cancellationToken = default)
     {
         var resolvedSessionId = sessionId ?? querySessionId;
@@ -188,7 +197,9 @@ public class OfficialExamsController : ControllerBase
                 status,
                 examinerUserId,
                 GetActorId() ?? Guid.Empty,
-                GetActorRole()),
+                GetActorRole(),
+                semesterId,
+                academicProgramId),
             cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
     }
@@ -230,7 +241,7 @@ public class OfficialExamsController : ControllerBase
             var notFoundProblem = new ProblemDetails
             {
                 Type = "https://oralexam.fpt.edu.vn/errors/shift-not-found",
-                Title = "Not Found",
+                Title = "Không tìm thấy ca thi.",
                 Status = StatusCodes.Status404NotFound,
                 Detail = cleanDetail
             };
@@ -286,50 +297,108 @@ public class OfficialExamsController : ControllerBase
             });
         }
 
-        var command = new OverrideExamScoreCommand(
-            actorId,
-            resolvedTicketId,
-            request.AuditedScore,
-            request.OverrideReason ?? string.Empty,
-            request.CriterionDetails ?? request.CriteriaScores,
-            request.SubmissionId);
+        var result = request.IsAuditConfirmation
+            ? await _sender.Send(
+                new ConfirmTicketAuditCommand(
+                    actorId,
+                    resolvedTicketId,
+                    request.AuditedScore,
+                    request.OverrideReason,
+                    request.SubmissionId,
+                    request.CriterionDetails ?? request.CriteriaScores,
+                    request.AcceptedPronunciationIds),
+                cancellationToken)
+            : await _sender.Send(
+                new OverrideExamScoreCommand(
+                    actorId,
+                    resolvedTicketId,
+                    request.AuditedScore ?? 0m,
+                    request.OverrideReason ?? string.Empty,
+                    request.CriterionDetails ?? request.CriteriaScores,
+                    request.SubmissionId,
+                    IsAuditConfirmation: false,
+                    AcceptedPronunciationIds: request.AcceptedPronunciationIds),
+                cancellationToken);
 
-        var result = await _sender.Send(command, cancellationToken);
-        if (!result.IsSuccess)
+        return result.IsSuccess ? Ok(result.Value) : MapAuditScoreProblem(result.Error);
+    }
+
+    /// <summary>
+    /// Giám khảo hoặc Trưởng bộ môn lưu xác nhận kết quả hậu kiểm vé thi (chuyển sang AUDITED, giữ IsLocked = false để vẫn chỉnh sửa lại được trước khi khóa sổ toàn ca — KT-14).
+    /// </summary>
+    [HttpPost("tickets/{ticketId:guid}/confirm-audit")]
+    [HttpPost("/api/v1/audit/tickets/{ticketId:guid}/confirm")]
+    [Authorize(Roles = "lecturer,department_head")]
+    [ProducesResponseType(typeof(OverrideExamScoreResponseDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ConfirmTicketAudit(
+        [FromRoute] Guid? ticketId,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] ConfirmTicketAuditRequest? request = null,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetCurrentUserId();
+        if (actorId == Guid.Empty)
         {
-            var statusCode = result.Error switch
-            {
-                var err when err.StartsWith("LOCKED:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status403Forbidden,
-                var err when err.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status403Forbidden,
-                var err when err.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status404NotFound,
-                var err when err.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status409Conflict,
-                var err when err.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status422UnprocessableEntity,
-                _ => StatusCodes.Status400BadRequest
-            };
-
-            var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(result.Error);
-            var problem = new ProblemDetails
-            {
-                Status = statusCode,
-                Title = statusCode switch
-                {
-                    StatusCodes.Status403Forbidden => "Thao tác bị từ chối.",
-                    StatusCodes.Status404NotFound => "Không tìm thấy vé thi.",
-                    StatusCodes.Status409Conflict => "Xung đột trạng thái hậu kiểm.",
-                    StatusCodes.Status422UnprocessableEntity => "Dữ liệu hậu kiểm không thể xử lý.",
-                    _ => "Dữ liệu hậu kiểm không hợp lệ."
-                },
-                Detail = cleanDetail,
-                Type = $"https://oralexam.fpt.edu.vn/errors/override-score-{statusCode}"
-            };
-            if (extractedCode is not null)
-            {
-                problem.Extensions["errorCode"] = extractedCode;
-            }
-            return StatusCode(statusCode, problem);
+            return Unauthorized();
         }
 
-        return Ok(result.Value);
+        var resolvedTicketId = ticketId ?? request?.TicketId ?? Guid.Empty;
+        if (resolvedTicketId == Guid.Empty)
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Status = StatusCodes.Status400BadRequest,
+                Title = "Dữ liệu đầu vào không hợp lệ.",
+                Detail = "Mã vé thi (TicketId) không được để trống.",
+                Type = "https://oralexam.fpt.edu.vn/errors/invalid-ticket-id"
+            });
+        }
+
+        var command = new ConfirmTicketAuditCommand(
+            actorId,
+            resolvedTicketId,
+            request?.AuditedScore,
+            request?.OverrideReason,
+            request?.SubmissionId,
+            request?.CriterionDetails ?? request?.CriteriaScores,
+            request?.AcceptedPronunciationIds);
+
+        var result = await _sender.Send(command, cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : MapAuditScoreProblem(result.Error);
+    }
+
+    private IActionResult MapAuditScoreProblem(string error)
+    {
+        var statusCode = error switch
+        {
+            var err when err.StartsWith("LOCKED:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status403Forbidden,
+            var err when err.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status403Forbidden,
+            var err when err.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status404NotFound,
+            var err when err.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status409Conflict,
+            var err when err.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status422UnprocessableEntity,
+            _ => StatusCodes.Status400BadRequest
+        };
+
+        var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(error);
+        var problem = new ProblemDetails
+        {
+            Status = statusCode,
+            Title = statusCode switch
+            {
+                StatusCodes.Status403Forbidden => "Thao tác bị từ chối.",
+                StatusCodes.Status404NotFound => "Không tìm thấy vé thi.",
+                StatusCodes.Status409Conflict => "Xung đột trạng thái hậu kiểm.",
+                StatusCodes.Status422UnprocessableEntity => "Dữ liệu hậu kiểm không thể xử lý.",
+                _ => "Dữ liệu hậu kiểm không hợp lệ."
+            },
+            Detail = cleanDetail,
+            Type = $"https://oralexam.fpt.edu.vn/errors/override-score-{statusCode}"
+        };
+        if (extractedCode is not null)
+        {
+            problem.Extensions["errorCode"] = extractedCode;
+        }
+
+        return StatusCode(statusCode, problem);
     }
 
     /// <summary>
@@ -355,7 +424,7 @@ public class OfficialExamsController : ControllerBase
             });
         }
 
-        var result = await _sender.Send(new LockExamTicketCommand(GetCurrentUserId(), resolvedTicketId), cancellationToken);
+        var result = await _sender.Send(new LockExamTicketCommand(GetCurrentUserId(), resolvedTicketId, request?.AcceptedPronunciationIds), cancellationToken);
         if (!result.IsSuccess)
         {
             var statusCode = result.Error switch
@@ -399,7 +468,10 @@ public class OfficialExamsController : ControllerBase
     /// </summary>
     [HttpPost("shifts/{shiftId:guid}/publish-grades")]
     [Authorize(Roles = "examination_officer")]
-    public async Task<IActionResult> PublishGrades(Guid shiftId, CancellationToken cancellationToken = default)
+    public async Task<IActionResult> PublishGrades(
+        Guid shiftId,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] PublishGradesRequest? request = null,
+        CancellationToken cancellationToken = default)
     {
         var lecturerId = GetAuthenticatedUserId();
         if (lecturerId == Guid.Empty)
@@ -407,7 +479,7 @@ public class OfficialExamsController : ControllerBase
             return Unauthorized();
         }
 
-        var command = new PublishGradesCommand(shiftId, lecturerId);
+        var command = new PublishGradesCommand(shiftId, lecturerId, request?.ConfirmEarlyPartialPublish ?? false);
         var result = await _sender.Send(command, cancellationToken);
 
         if (!result.IsSuccess)
@@ -419,14 +491,20 @@ public class OfficialExamsController : ControllerBase
                 PublishGradesErrors.AlreadyPublished
                     or PublishGradesErrors.IncompleteGrades
                     or PublishGradesErrors.ShiftNotEnded
-                    or PublishGradesErrors.GradingNotFinalized => StatusCodes.Status409Conflict,
+                    or PublishGradesErrors.GradingNotFinalized
+                    or PublishGradesErrors.Unresolved05AReconciliation => StatusCodes.Status409Conflict,
+                var err when err.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status404NotFound,
+                var err when err.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status403Forbidden,
+                var err when err.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status409Conflict,
                 _ => StatusCodes.Status422UnprocessableEntity
             };
 
             var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(result.Error);
             var problem = new ProblemDetails
             {
-                Type = $"https://oralexam.fpt.edu.vn/errors/publish-grades-{statusCode}",
+                Type = OfficialExamProblemHelper.BuildErrorTypeUri(
+                    extractedCode,
+                    $"https://oralexam.fpt.edu.vn/errors/publish-grades-{statusCode}"),
                 Title = statusCode switch
                 {
                     StatusCodes.Status403Forbidden => "Không được phép.",
@@ -448,6 +526,57 @@ public class OfficialExamsController : ControllerBase
     }
 
     /// <summary>
+    /// Cán bộ Khảo thí công bố điểm nguyên tử cho toàn bộ các phòng/ca thi trong một đợt thi (KT-07).
+    /// </summary>
+    [HttpPost("sessions/{sessionId:guid}/publish-grades")]
+    [Authorize(Roles = "examination_officer")]
+    [ProducesResponseType(typeof(PublishSessionGradesResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> PublishSessionGrades(
+        Guid sessionId,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null)
+        {
+            return Unauthorized();
+        }
+
+        var result = await _sender.Send(new PublishSessionGradesCommand(sessionId, actorId.Value), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
+    }
+
+    /// <summary>
+    /// Xuất bảng điểm tổng hợp toàn đợt thi ra tệp Excel (.xlsx) bao gồm tất cả các phòng chưa hủy (KT-07).
+    /// </summary>
+    [HttpGet("sessions/{sessionId:guid}/export-excel")]
+    [Authorize(Roles = "examination_officer,department_head,admin")]
+    public async Task<IActionResult> ExportSessionExcel(
+        Guid sessionId,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null)
+        {
+            return Unauthorized();
+        }
+
+        var result = await _sender.Send(
+            new ExportSessionExcelQuery(sessionId, actorId.Value, GetActorRole()),
+            cancellationToken);
+
+        if (!result.IsSuccess)
+        {
+            return OfficialExamWorkflowProblem(result.Error);
+        }
+
+        return File(result.Value.FileContents, result.Value.ContentType, result.Value.FileName);
+    }
+
+    /// <summary>
     /// Xuất biên bản bảng điểm khảo thí ca thi ra tệp Excel (.xlsx) kèm mã niêm phong SHA-256 (BE-V01).
     /// </summary>
     [HttpGet("shifts/{shiftId:guid}/export-excel")]
@@ -462,7 +591,7 @@ public class OfficialExamsController : ControllerBase
             {
                 Status = StatusCodes.Status400BadRequest,
                 Title = "Dữ liệu đầu vào không hợp lệ.",
-                Detail = "ShiftId không được để trống.",
+                Detail = "Mã ca thi không được để trống.",
                 Type = "https://oralexam.fpt.edu.vn/errors/invalid-shift-id"
             });
         }
@@ -519,7 +648,7 @@ public class OfficialExamsController : ControllerBase
             {
                 Status = StatusCodes.Status400BadRequest,
                 Title = "Dữ liệu đầu vào không hợp lệ.",
-                Detail = "ShiftId không được để trống.",
+                Detail = "Mã ca thi không được để trống.",
                 Type = "https://oralexam.fpt.edu.vn/errors/invalid-shift-id"
             });
         }
@@ -597,6 +726,8 @@ public class OfficialExamsController : ControllerBase
     public async Task<IActionResult> GetShiftStaff(
         [FromQuery] Guid? courseId = null,
         [FromQuery] Guid? semesterId = null,
+        [FromQuery] Guid? sessionId = null,
+        [FromQuery] Guid? shiftId = null,
         CancellationToken cancellationToken = default)
     {
         var actorId = GetActorId();
@@ -606,7 +737,7 @@ public class OfficialExamsController : ControllerBase
         }
 
         var result = await _sender.Send(
-            new GetOfficialExamShiftStaffQuery(actorId.Value, courseId, semesterId),
+            new GetOfficialExamShiftStaffQuery(actorId.Value, courseId, semesterId, sessionId, shiftId),
             cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
@@ -818,6 +949,33 @@ public class OfficialExamsController : ControllerBase
 
         var result = await _sender.Send(
             new GetSessionCandidatesQuery(actorId.Value, sessionId, search, allocatedOnly, pageNumber, pageSize),
+            cancellationToken);
+
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
+    }
+
+    /// <summary>
+    /// Lấy tự động danh sách thí sinh đủ điều kiện thi lại (vắng, đình chỉ hoặc điểm &lt; 5.00) từ đợt thi lần 1 (FE) đã công bố (KT-06).
+    /// </summary>
+    [HttpGet("sessions/{reSessionId:guid}/retake-candidates-from-fe")]
+    [Authorize(Roles = "examination_officer")]
+    [ProducesResponseType(typeof(RetakeCandidatesFromFeResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> GetRetakeCandidatesFromFe(
+        Guid reSessionId,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null)
+        {
+            return Unauthorized();
+        }
+
+        var result = await _sender.Send(
+            new GetRetakeCandidatesFromFeQuery(actorId.Value, reSessionId),
             cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
@@ -1439,7 +1597,8 @@ public class OfficialExamsController : ControllerBase
             request.SeatNumber,
             request.IpAddress,
             request.StudentCode,
-            request.AllowWithoutExamSet), cancellationToken);
+            request.AllowWithoutExamSet,
+            request.Reason), cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
     }
@@ -1478,7 +1637,8 @@ public class OfficialExamsController : ControllerBase
                 GetActorRole(),
                 ticketId,
                 request.TargetShiftId,
-                request.SeatNumber),
+                request.SeatNumber,
+                request.Reason),
             cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
@@ -1635,7 +1795,8 @@ public class OfficialExamsController : ControllerBase
             remoteIp,
             DateTime.UtcNow,
             deviceId,
-            kioskVersion, SealedRetry: Request.Headers["X-Kiosk-Sealed"].ToString() == "1"), cancellationToken);
+            kioskVersion, SealedRetry: Request.Headers["X-Kiosk-Sealed"].ToString() == "1",
+            FinalDelivery: Request.Headers["X-Kiosk-Final"].ToString() == "1"), cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
     }
@@ -1660,7 +1821,8 @@ public class OfficialExamsController : ControllerBase
             ResolveDeviceId(),
             ResolveKioskSessionToken(),
             ResolveKioskVersion(),
-            Request.Headers["X-Kiosk-Recovery"].ToString() is "1" or "2", RequireApproval: Request.Headers["X-Kiosk-Recovery"].ToString() == "2"), cancellationToken);
+            Request.Headers["X-Kiosk-Recovery"].ToString() is "1" or "2", RequireApproval: Request.Headers["X-Kiosk-Recovery"].ToString() == "2",
+            SupportsRoleplay: Request.Headers["X-Roleplay-Protocol"].ToString() == "1"), cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
     }
@@ -1718,7 +1880,49 @@ public class OfficialExamsController : ControllerBase
                 request.Reason ?? string.Empty,
                 request.DataReconciliationConfirmed || request.ReconciliationConfirmed,
                 request.ReconciliationNote,
-                request.RequireDeviceChange),
+                request.RequireDeviceChange,
+                request.ForceDeadDeviceReplacement),
+            cancellationToken);
+
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
+    }
+
+    /// <summary>
+    /// Giám khảo được phân công chấm ca thi, Trưởng Bộ Môn hoặc Cán bộ Khảo thí xử lý đối soát hồ sơ bất thường 05-A.
+    /// </summary>
+    [HttpPost("tickets/{ticketId:guid}/resolve-reconciliation")]
+    [Authorize(Roles = "lecturer,department_head,examination_officer")]
+    [ProducesResponseType(typeof(ResolveTicketReconciliationResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> ResolveTicketReconciliation(
+        [FromRoute] Guid ticketId,
+        [FromBody] ResolveTicketReconciliationRequest? request,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null)
+        {
+            return Unauthorized();
+        }
+
+        if (request is null)
+        {
+            return OfficialExamWorkflowProblem(
+                "UNPROCESSABLE: INVALID_RESOLUTION_DECISION — Vui lòng chọn quyết định đối soát.");
+        }
+
+        var result = await _sender.Send(
+            new ResolveTicketReconciliationCommand(
+                ticketId,
+                actorId.Value,
+                GetActorRole(),
+                request.ResolutionDecision ?? string.Empty,
+                request.Reason ?? string.Empty,
+                request.RecoveryChecked),
             cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
@@ -1845,7 +2049,7 @@ public class OfficialExamsController : ControllerBase
             DateTime.UtcNow,
             ResolveDeviceId(),
             ResolveKioskSessionToken(),
-            ResolveKioskVersion()), cancellationToken);
+            ResolveKioskVersion(), SupportsRoleplay: Request.Headers["X-Roleplay-Protocol"].ToString() == "1"), cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
     }
@@ -1911,6 +2115,33 @@ public class OfficialExamsController : ControllerBase
     }
 
     /// <summary>
+    /// Cán bộ Khảo thí thu hồi trạng thái mở đề khi ca thi đang SCHEDULED và chưa có vé nào điểm danh/gắn thiết bị (KT-03).
+    /// </summary>
+    [HttpPost("shifts/{shiftId:guid}/unpublish")]
+    [Authorize(Roles = "examination_officer")]
+    [ProducesResponseType(typeof(UnpublishExamShiftResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> UnpublishShift(
+        Guid shiftId,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null)
+        {
+            return Unauthorized();
+        }
+
+        var result = await _sender.Send(
+            new UnpublishExamShiftCommand(shiftId, actorId.Value, GetActorRole()),
+            cancellationToken);
+
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
+    }
+
+    /// <summary>
     /// Cán bộ Khảo thí điều khiển chuyển đổi trạng thái ca thi (scheduled -> in_progress -> completed, hoặc cancelled).
     /// </summary>
     [HttpPut("shifts/{id:guid}/status")]
@@ -1931,7 +2162,47 @@ public class OfficialExamsController : ControllerBase
         if (actorId is null) return Unauthorized();
         var actorRole = GetActorRole();
         var result = await _sender.Send(new UpdateExamShiftStatusCommand(
-            actorId.Value, actorRole, id, request?.Status ?? string.Empty, request?.Reason), cancellationToken);
+            actorId.Value,
+            actorRole,
+            id,
+            request?.Status ?? string.Empty,
+            request?.Reason,
+            request?.CancelDueToSystemFault ?? false), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
+    }
+
+    /// <summary>
+    /// Khảo thí hủy khẩn cấp cả phòng thi gặp sự cố hệ thống diện rộng (trước khi công bố điểm/khóa vé),
+    /// lưu biên bản kiểm toán, khóa bộ đề đã lộ và trả thí sinh về danh sách chờ xếp sang ca mới.
+    /// </summary>
+    [HttpPost("shifts/{id:guid}/cancel-system-fault")]
+    [Authorize(Roles = "examination_officer")]
+    [ProducesResponseType(typeof(ExamShiftResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> CancelShiftForSystemFault(
+        Guid id,
+        [FromBody] CancelShiftSystemFaultRequest? request,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null) return Unauthorized();
+        if (request is null)
+            return OfficialExamWorkflowProblem("BAD_REQUEST: Nội dung biên bản hủy phòng do sự cố hệ thống không được để trống.");
+
+        var result = await _sender.Send(
+            new UpdateExamShiftStatusCommand(
+                actorId.Value,
+                GetActorRole(),
+                id,
+                ExamShiftWindow.Cancelled,
+                request.Reason,
+                CancelDueToSystemFault: true),
+            cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
     }
 
@@ -1985,7 +2256,7 @@ public class OfficialExamsController : ControllerBase
 
         if (resolvedStudentId == Guid.Empty)
         {
-            return OfficialExamWorkflowProblem("BAD_REQUEST: StudentId không được để trống.");
+            return OfficialExamWorkflowProblem("BAD_REQUEST: Mã sinh viên không được để trống.");
         }
 
         var command = new LogAntiCheatEventCommand(
@@ -2381,10 +2652,14 @@ public class OfficialExamsController : ControllerBase
                 or OfficialExamErrors.ExamSetAlreadyApproved
                 or OfficialExamErrors.ExamSetAlreadyHandedOver
                 or OfficialExamErrors.ExamSetStatusInvalid
+                or OfficialExamErrors.ShiftAlreadyEndedForDeviceSwitch
+                or OfficialExamErrors.Unresolved05AReconciliation
+                or OfficialExamErrors.NoPending05AReconciliation
                 or PublishGradesErrors.AlreadyPublished
                 or PublishGradesErrors.IncompleteGrades
                 or PublishGradesErrors.ShiftNotEnded
-                or PublishGradesErrors.GradingNotFinalized =>
+                or PublishGradesErrors.GradingNotFinalized
+                or PublishGradesErrors.Unresolved05AReconciliation =>
                 (StatusCodes.Status409Conflict, error),
             _ when error.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase) =>
                 (StatusCodes.Status422UnprocessableEntity, error["UNPROCESSABLE:".Length..].Trim()),
@@ -2459,11 +2734,22 @@ public sealed record OverrideExamScoreRequest
 {
     public Guid? TicketId { get; init; }
     public Guid? SubmissionId { get; init; }
-    public decimal AuditedScore { get; init; }
+    public decimal? AuditedScore { get; init; }
     public string OverrideReason { get; init; } = string.Empty;
     public IReadOnlyList<OverrideCriterionScoreDto>? CriterionDetails { get; init; }
     public IReadOnlyList<OverrideCriterionScoreDto>? CriteriaScores { get; init; }
+    public bool IsAuditConfirmation { get; set; }
+    public IReadOnlyList<Guid>? AcceptedPronunciationIds { get; set; }
 }
+
+public sealed record ConfirmTicketAuditRequest(
+    decimal? AuditedScore = null,
+    string? OverrideReason = null,
+    Guid? SubmissionId = null,
+    IReadOnlyList<OverrideCriterionScoreDto>? CriterionDetails = null,
+    IReadOnlyList<OverrideCriterionScoreDto>? CriteriaScores = null,
+    IReadOnlyList<Guid>? AcceptedPronunciationIds = null,
+    Guid? TicketId = null);
 
 public sealed class CandidateRosterImportFormRequest
 {
@@ -2478,5 +2764,6 @@ public sealed class TicketRosterImportFormRequest
 
 public sealed record LockExamTicketRequest
 {
+    public Guid[]? AcceptedPronunciationIds { get; init; }
     public Guid? TicketId { get; init; }
 }

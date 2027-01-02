@@ -338,7 +338,8 @@ public class R2AudioUploadSecurityTests
 
         var handler = new OralExamination.Application.Features.OfficialExams.Commands.CreateQuestionAudioUploadAuthorization.CreateQuestionAudioUploadAuthorizationCommandHandler(context, mockStorage.Object);
 
-        var withinGrace = await handler.Handle(
+        // Gói 3 (03-B / 04-A): Không cho phép mở ghi âm mới (Seal == null, không LATE_ALLOWED) sau Shift.EndTime
+        var brandNewAfterShiftEnd = await handler.Handle(
             new OralExamination.Application.Features.OfficialExams.Commands.CreateQuestionAudioUploadAuthorization.CreateQuestionAudioUploadAuthorizationCommand(
                 student.Id,
                 ticket.Id,
@@ -349,7 +350,22 @@ public class R2AudioUploadSecurityTests
                 sessionToken,
                 shift.EndTime.AddMinutes(1)),
             CancellationToken.None);
-        withinGrace.IsSuccess.Should().BeTrue();
+        brandNewAfterShiftEnd.IsSuccess.Should().BeFalse();
+        brandNewAfterShiftEnd.Error.Should().Be(OfficialExamErrors.ShiftNotOpen);
+
+        // Còn trước Shift.EndTime -> được phép cấp URL upload bình thường; quá +120s luôn bị chặn
+        var withinShift = await handler.Handle(
+            new OralExamination.Application.Features.OfficialExams.Commands.CreateQuestionAudioUploadAuthorization.CreateQuestionAudioUploadAuthorizationCommand(
+                student.Id,
+                ticket.Id,
+                questionId,
+                0,
+                null,
+                boundDeviceId,
+                sessionToken,
+                shift.EndTime.AddSeconds(-30)),
+            CancellationToken.None);
+        withinShift.IsSuccess.Should().BeTrue(withinShift.Error);
 
         var afterGrace = await handler.Handle(
             new OralExamination.Application.Features.OfficialExams.Commands.CreateQuestionAudioUploadAuthorization.CreateQuestionAudioUploadAuthorizationCommand(

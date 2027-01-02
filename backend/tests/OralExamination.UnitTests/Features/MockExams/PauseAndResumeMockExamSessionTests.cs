@@ -1,6 +1,5 @@
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
-using OralExamination.Application.Features.MockExams.Commands;
 using OralExamination.Application.Features.MockExams.Queries.ResumeMockExamSession;
 using OralExamination.Domain.Entities;
 using OralExamination.Infrastructure.Persistence;
@@ -10,51 +9,6 @@ namespace OralExamination.UnitTests.Features.MockExams;
 
 public sealed class PauseAndResumeMockExamSessionTests
 {
-    [Fact]
-    public async Task Pause_OwnedInProgressSession_SetsPausedAtAndReturnsRemainingSeconds()
-    {
-        await using var context = CreateDbContext();
-        var session = SeedSession(context, "in_progress", expiresAt: DateTime.UtcNow.AddMinutes(10));
-        await context.SaveChangesAsync();
-
-        var remaining = await new PauseMockExamSessionCommandHandler(context)
-            .Handle(new PauseMockExamSessionCommand(session.Id, session.StudentId), CancellationToken.None);
-
-        remaining.IsSuccess.Should().BeTrue(because: remaining.Error);
-        remaining.Value.Should().BeInRange(590, 600);
-        session.PausedAt.Should().NotBeNull();
-    }
-
-    [Fact]
-    public async Task Pause_WrongOwner_ReturnsForbiddenWithoutMutation()
-    {
-        await using var context = CreateDbContext();
-        var session = SeedSession(context, "completed", expiresAt: DateTime.UtcNow.AddMinutes(10));
-        await context.SaveChangesAsync();
-
-        var result = await new PauseMockExamSessionCommandHandler(context)
-            .Handle(new PauseMockExamSessionCommand(session.Id, Guid.NewGuid()), CancellationToken.None);
-
-        result.IsSuccess.Should().BeFalse();
-        result.Error.Should().StartWith("FORBIDDEN:");
-        session.PausedAt.Should().BeNull();
-    }
-
-    [Fact]
-    public async Task Pause_FinishedOwnedSession_ReturnsConflictWithoutMutation()
-    {
-        await using var context = CreateDbContext();
-        var session = SeedSession(context, "completed", expiresAt: DateTime.UtcNow.AddMinutes(10));
-        await context.SaveChangesAsync();
-
-        var result = await new PauseMockExamSessionCommandHandler(context)
-            .Handle(new PauseMockExamSessionCommand(session.Id, session.StudentId), CancellationToken.None);
-
-        result.IsSuccess.Should().BeFalse();
-        result.Error.Should().StartWith("CONFLICT:");
-        session.PausedAt.Should().BeNull();
-    }
-
     [Fact]
     public async Task Resume_MissingSession_ReturnsFailure()
     {
@@ -84,7 +38,7 @@ public sealed class PauseAndResumeMockExamSessionTests
     }
 
     [Fact]
-    public async Task Resume_PausedOwnedSession_ExtendsExpiryAndReturnsActiveSession()
+    public async Task Resume_LegacySession_KeepsOriginalExpiry()
     {
         await using var context = CreateDbContext();
         var pausedAt = DateTime.UtcNow.AddMinutes(-2);
@@ -100,8 +54,7 @@ public sealed class PauseAndResumeMockExamSessionTests
         result.Value.SessionId.Should().Be(session.Id);
         result.Value.Questions.Should().BeEmpty();
         result.Value.Answers.Should().BeEmpty();
-        session.PausedAt.Should().BeNull();
-        session.ExpiresAt.Should().BeAfter(originalExpiry.AddMinutes(1));
+        session.ExpiresAt.Should().Be(originalExpiry);
     }
 
     private static MockExamSession SeedSession(OralExamDbContext context, string status, DateTime expiresAt)

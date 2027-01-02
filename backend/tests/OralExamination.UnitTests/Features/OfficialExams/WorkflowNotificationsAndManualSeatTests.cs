@@ -94,9 +94,29 @@ public sealed class WorkflowNotificationsAndManualSeatTests
             (await db.AuditLogs.CountAsync(a => a.Action == "UPDATE_PREPARATION_COUNT")).Should().Be(0);
             (await db.Notifications.CountAsync(n => n.UserId == head.Id)).Should().Be(1);
         }
+        // P0-2: Khi đã bàn giao `actual` bộ đề -> không được hạ thấp hơn số bộ đã bàn giao, còn tăng lên (nếu mode cho phép) vẫn hợp lệ
+        for (var i = 0; i < actual; i++)
+        {
+            db.OfficialExamSessionSets.Add(new OfficialExamSessionSet
+            {
+                Id = Guid.NewGuid(),
+                SessionId = session.Id,
+                SemesterId = session.SemesterId,
+                CourseId = course.Id,
+                ExamSetId = Guid.NewGuid(),
+                StructureId = Guid.NewGuid(),
+                SourceType = SessionSetSourceType.FromBank,
+                HandedOverBy = head.Id,
+                HandedOverAt = DateTime.UtcNow
+            });
+        }
         session.HandedOverAt = DateTime.UtcNow;
         await db.SaveChangesAsync();
-        (await workflow.Handle(update with { Request = new(initialCount, deadline) }, default)).IsSuccess.Should().BeFalse();
+        (await workflow.Handle(update with { Request = new(Math.Max(1, actual - 1), deadline) }, default)).IsSuccess.Should().BeFalse();
+        if (actual < initialCount)
+        {
+            (await workflow.Handle(update with { Request = new(initialCount, deadline) }, default)).IsSuccess.Should().BeTrue();
+        }
     }
 
     [Fact]
@@ -106,7 +126,7 @@ public sealed class WorkflowNotificationsAndManualSeatTests
         var officer = new User { Email = "eo@fpt.edu.vn", FullName = "Cán bộ Khảo thí", Role = UserRole.ExaminationOfficer, IsActive = true };
         var head = new User { Email = "dh@fpt.edu.vn", FullName = "Trưởng BM SE", Role = UserRole.DepartmentHead, IsActive = true };
         var lecturer = new User { Email = "gv@fpt.edu.vn", FullName = "Giảng viên A", Role = UserRole.Lecturer, IsActive = true };
-        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var program = new AcademicProgram { Code = "SE", Name = "Software Engineering", DepartmentHeadUserId = head.Id, IsActive = true };
         var course = new Course { Code = "SWD392", Name = "Software Architecture", SemesterId = semester.Id, AcademicProgramId = program.Id, DepartmentHeadUserId = head.Id, IsActive = true };
         var clo = new CourseClo { CourseId = course.Id, CloCode = "CLO1", Description = "Design architecture", BloomLevel = "Apply", IsActive = true };
@@ -338,7 +358,7 @@ public sealed class WorkflowNotificationsAndManualSeatTests
         var proctor = new User { Email = "gt@fpt.edu.vn", FullName = "Giám thị", Role = UserRole.Proctor, IsActive = true };
         var examiner = new User { Email = "gk@fpt.edu.vn", FullName = "Giám khảo", Role = UserRole.Lecturer, IsActive = true };
         var student = new User { Email = "sv@fpt.edu.vn", FullName = "Sinh viên 1", StudentCode = "SE180123", Role = UserRole.Student, IsActive = true };
-        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Code = "SWP391", Name = "Software Project", SemesterId = semester.Id, IsActive = true };
         var session = new OfficialExamSession { CourseId = course.Id, SemesterId = semester.Id, Title = "SWP391 · Thi lần 1", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(5)), Status = "scheduled" };
         var shift = new RealExamSessionShift
@@ -387,7 +407,7 @@ public sealed class WorkflowNotificationsAndManualSeatTests
         var examiner = new User { Email = "gk3@fpt.edu.vn", FullName = "Giám khảo 3", Role = UserRole.Lecturer, IsActive = true };
         var student1 = new User { Email = "sv31@fpt.edu.vn", FullName = "SV 31", StudentCode = "SE180301", Role = UserRole.Student, IsActive = true };
         var student2 = new User { Email = "sv32@fpt.edu.vn", FullName = "SV 32", StudentCode = "SE180302", Role = UserRole.Student, IsActive = true };
-        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var course = new Course { Code = "SWP391", Name = "Project", SemesterId = semester.Id, IsActive = true };
         var session = new OfficialExamSession { CourseId = course.Id, SemesterId = semester.Id, Title = "SWP391 · Thi lần 1", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(5)), Status = "scheduled" };
         var publishedShift = new RealExamSessionShift
@@ -442,7 +462,7 @@ public sealed class WorkflowNotificationsAndManualSeatTests
         var activeOfficer = new User { Email = "eo-active@fpt.edu.vn", FullName = "Khảo thí mới", Role = UserRole.ExaminationOfficer, IsActive = true };
         var head = new User { Email = "dh-fb@fpt.edu.vn", FullName = "Trưởng BM", Role = UserRole.DepartmentHead, IsActive = true };
         var lecturer = new User { Email = "gv-fb@fpt.edu.vn", FullName = "Giảng viên", Role = UserRole.Lecturer, IsActive = true };
-        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(90)), IsActive = true };
         var program = new AcademicProgram { Code = "SE", Name = "SE", DepartmentHeadUserId = head.Id, IsActive = true };
         var course = new Course { Code = "SWD392", Name = "Architecture", SemesterId = semester.Id, AcademicProgramId = program.Id, DepartmentHeadUserId = head.Id, IsActive = true };
         var session = new OfficialExamSession

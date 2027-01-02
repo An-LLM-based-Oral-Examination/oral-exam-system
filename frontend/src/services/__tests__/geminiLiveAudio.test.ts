@@ -162,6 +162,9 @@ describe('geminiLiveAudio — Pure helpers & PCM conversion', () => {
       }),
     ).toBeNull()
 
+    expect(getDefaultPersonaForCourse('PEN401')).toBe('ent_examiner')
+    expect(getDefaultPersonaForCourse('COM101', undefined, 'ENT27')).toBe('ent_examiner')
+    expect(getDefaultPersonaForCourse('ENTERPRISE101')).toBe('se_tech_lead')
     expect(getDefaultPersonaForCourse('ENT104', 'English Preparation')).toBe('ent_examiner')
     expect(getDefaultPersonaForCourse('SWR302', 'Software Requirement')).toBe('se_client')
     expect(getDefaultPersonaForCourse('PRN231', 'Cross-Platform .NET')).toBe('se_tech_lead')

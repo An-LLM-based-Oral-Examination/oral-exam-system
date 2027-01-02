@@ -1,3 +1,4 @@
+import type { ResultSection } from '@/lib/resultSection'
 /**
  * Hợp đồng MF-02 — thi thử vấn đáp bấm giờ có hạn ngạch.
  */
@@ -37,6 +38,8 @@ export interface StartMockExamRequest {
 }
 
 export interface StartMockExamResponse {
+  oralParts?: { title: string; minutes: number; questionCount: number }[]
+  sections?: import('./mockEnglish').MockSection[]
   englishStt?: boolean
   sessionId: string
   courseId: string
@@ -58,6 +61,9 @@ export interface StartMockExamResponse {
 }
 
 export interface SubmitMockExamAnswerRequest {
+  sectionAutoSave?: boolean
+  questionItemId?: string | null
+  inputModality?: 'VOICE' | 'TEXT'
   questionId: string
   answerId?: string | null
   file?: Blob | null
@@ -100,7 +106,9 @@ export interface MockExamCriterionScore {
   comment: string | null
 }
 
-export interface MockExamQuestionScore {
+export interface MockExamQuestionScore extends ResultSection {
+  maxPoints?: number
+  earnedPoints?: number
   questionId: string
   orderIndex: number
   title: string
@@ -121,6 +129,8 @@ export interface MockExamQuestionScore {
 }
 
 export interface MockExamScorecard {
+  academicProgramCode?: string | null
+  sectionBreakdowns?: import('./mockEnglish').MockSectionScore[]
   sessionId: string
   courseId: string
   courseCode: string
@@ -178,8 +188,6 @@ export interface StoredMockExamAnswer {
 
 export interface StoredMockExamSession extends StartMockExamResponse {
   answers: StoredMockExamAnswer[]
-  /** Số giây còn lại được chốt khi sinh viên rời phòng thi. */
-  pausedRemainingSeconds?: number
   /** Chỉ số câu xa nhất đã mở (làm hoặc bỏ qua). Không nhảy tới câu chưa xem. */
   furthestQuestionIndex?: number
   activeFollowUp?: MockExamActiveFollowUp | null

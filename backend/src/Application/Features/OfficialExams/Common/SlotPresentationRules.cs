@@ -15,7 +15,11 @@ public sealed record ItemGroupRule(
     int? MissingEndingScorePercent = null,
     int? FullCreditAccuracyThreshold = null,
     bool AutoApproveClearMatches = false);
-public sealed record RoleplayRules(int MinCues, int MaxCues);
+public sealed record RoleplayRules(int MinCues, int MaxCues, string? ResponseMode = null)
+{
+    public static bool IsConversationMode(string? value) =>
+        value is "TEXT_ONLY" or "AUDIO_ONLY" or "AUDIO_AND_TEXT";
+}
 
 public static class SlotPresentationRules
 {
@@ -132,6 +136,10 @@ public static class SlotPresentationRules
         {
             if (code != "AI_ROLEPLAY" && archetype != QuestionArchetype.AiRoleplay)
                 return "Chỉ bài đóng vai mới được cấu hình số gợi ý hội thoại.";
+            if (roleplayRules.ResponseMode is { } responseMode &&
+                (!RoleplayRules.IsConversationMode(responseMode) ||
+                 (!string.IsNullOrEmpty(archetype) && archetype != QuestionArchetype.AiRoleplay)))
+                return "Chế độ phản hồi không hợp lệ cho bài đóng vai.";
             if (roleplayRules.MinCues < 0 || roleplayRules.MaxCues > 10 || roleplayRules.MinCues > roleplayRules.MaxCues)
                 return "Số gợi ý phải nằm trong khoảng 0 đến 10 và tối thiểu không được vượt tối đa.";
         }

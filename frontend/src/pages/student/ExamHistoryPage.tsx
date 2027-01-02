@@ -1,6 +1,9 @@
+import { ExamResultOverview } from '@/components/common/ExamResultOverview'
+import { ScorecardTotal } from '@/components/common/ScorecardTotal'
+import { ExamResultQuestion } from '@/components/common/ExamResultQuestion'
+import { examResultStyles } from '@/components/common/examResultStyles'
 import { formatViDateTime } from '@/lib/formatViDateTime'
 import { ErrorState } from '@/components/common/ErrorState'
-import { countWords } from '@/lib/mf04V4Archetypes'
 import { StatusTabs } from '@/components/common/StatusTabs'
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
@@ -9,7 +12,6 @@ import {
   AlertCircle,
   CalendarDays,
   CheckCircle2,
-  ChevronDown,
   FileCheck2,
   FileText,
   LoaderCircle,
@@ -42,7 +44,6 @@ import apiClient from '@/services/api.client'
 import { appealsService } from '@/services/appeals.service'
 import { officialExamService } from '@/services/officialExam.service'
 import { EmptyState } from '@/components/common/EmptyState'
-import { QuestionImage } from '@/components/question/QuestionImage'
 import type { Appeal } from '@/types/appeal.types'
 import type {
   StudentOfficialExamGrade,
@@ -93,23 +94,8 @@ function buildQuestionNumberById(
   return map
 }
 
-function isWrittenScorecardRow(question: StudentOfficialExamQuestionScorecard): boolean {
-  return (
-    question.archetypeCode === 'TEXT_WRITING' ||
-    question.gradingMode === 'TEXT_RUBRIC' ||
-    Boolean(question.writtenAnswerText?.trim())
-  )
-}
-
 function isSubItemScorecardRow(question: StudentOfficialExamQuestionScorecard): boolean {
   return question.questionItemOrderIndex != null
-}
-
-function buildScorecardRowKey(
-  question: StudentOfficialExamQuestionScorecard,
-  idx: number,
-): string {
-  return `${question.questionId}-${question.questionItemId ?? 'main'}-${idx}`
 }
 
 function matchesAppealToScorecardRow(
@@ -500,6 +486,7 @@ export function OfficialExamScorecardView({
     })
   }, [grade.detailedScorecard, hasSectionMetadata, resolvedScorecardWeights])
 
+  const sectionStart = useRef<HTMLDivElement>(null)
   const [activeSectionKey, setActiveSectionKey] = useState(() => groupedSections[0]?.key ?? 'default-section')
   const selectedSectionKey = groupedSections.some((section) => section.key === activeSectionKey)
     ? activeSectionKey
@@ -538,7 +525,7 @@ export function OfficialExamScorecardView({
       grade.detailedScorecard.map((q, idx) => {
         const parentNumber = questionNumberById.get(q.questionId) ?? idx + 1
         const prefix = isSubItemScorecardRow(q)
-          ? `Câu ${parentNumber} · Ý ${q.questionItemOrderIndex}`
+          ? `Câu ${parentNumber} · ${q.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' ? 'Từ' : 'Ý'} ${q.questionItemOrderIndex}`
           : `Câu ${parentNumber}`
         const title = q.questionItemPrompt?.trim() || q.questionTitle
         const resolved = resolvedScorecardWeights[idx]
@@ -608,54 +595,46 @@ export function OfficialExamScorecardView({
   return (
     <div className="space-y-3">
       <div hidden={focusAppeal && ticketAppeals.length === 0}>
-      <section aria-label="Tổng quan kết quả" className="mb-[12px] grid gap-3 rounded-2xl border border-[#9EB7D2] bg-gradient-to-br from-[#EDF7FC] to-white p-3.5 shadow-[0_5px_14px_-7px_rgba(15,40,84,0.26)] sm:p-4 md:grid-cols-[minmax(0,1fr)_minmax(210px,auto)]">
-        <div className="min-w-0 self-center space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2">
+      <ExamResultOverview
+        title={ticket.sessionTitle || ticket.courseName}
+        tags={(
+          <>
             {(grade.courseCode || ticket.courseCode) && (
               <span className={ds.infoChip}>{grade.courseCode || ticket.courseCode}</span>
             )}
-            <ExamParticipationTag ticket={ticket} grade={grade} />
-          </div>
-          <h3 className="break-words text-lg font-bold text-[#0F2854] sm:text-xl">
-            {ticket.sessionTitle || ticket.courseName}
-          </h3>
-          {ticket.shiftName && ticket.shiftName !== ticket.sessionTitle && (
-            <p className="text-sm font-medium text-[#1E3A5F]">
-              {ticket.shiftName.replace(/(\d{1,2}[:h]\d{2})\s*[-–]\s*(?=\d{1,2}[:h]\d{2})/gi, '$1 - ')}
-            </p>
-          )}
-          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#1E3A5F]">
-            <span className="inline-flex items-center gap-1.5">
-              <MapPin className="size-3.5 shrink-0 text-[#4988C4]" aria-hidden="true" />
-              {formatRoomLabel(ticket.roomLab)}
-            </span>
-            {grade.publishedAt && (
-              <span className="inline-flex items-center gap-1.5 tabular-nums">
-                <CalendarDays className="size-3.5 shrink-0 text-[#4988C4]" aria-hidden="true" />
-                Công bố lúc {formatDateTime(grade.publishedAt)}
+            {ticket.roomLab?.trim() && (
+              <span className="inline-flex items-center gap-1 text-sm font-semibold text-[#214873]">
+                <MapPin className="size-4" aria-hidden="true" />
+                {formatRoomLabel(ticket.roomLab)}
               </span>
             )}
-          </div>
-        </div>
-
-        <div className="self-center space-y-2 rounded-xl border border-[#A9C9E5] bg-gradient-to-br from-[#D7F1F8] to-[#F4FBFD] px-4 py-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">Điểm chính thức</p>
-            {isAcknowledged ? (
-              <span className={ds.successChip}>Đã xác nhận</span>
-            ) : hasOpenAppeal ? (
-              <span className={officialWarningChip}>Đang phúc khảo</span>
-            ) : grade.internalAppeal.canAcknowledge ? (
-              <span className={officialWarningChip}>Chờ xác nhận</span>
-            ) : null}
-          </div>
-          <p className="text-3xl leading-none font-black tracking-tight tabular-nums text-[#0F2854]">
-            {grade.totalScore === null ? '—' : grade.totalScore.toFixed(2)}
-            {grade.totalScore !== null && <span className="ml-1 text-sm font-semibold">/10</span>}
+            <ExamParticipationTag ticket={ticket} grade={grade} />
+          </>
+        )}
+        score={(
+          <ScorecardTotal
+            variant="exam"
+            label="Điểm chính thức"
+            score={grade.totalScore}
+            status={isAcknowledged ? (
+                <span className={ds.successChip}>Đã xác nhận</span>
+              ) : hasOpenAppeal ? (
+                <span className={officialWarningChip}>Đang phúc khảo</span>
+              ) : grade.internalAppeal.canAcknowledge ? (
+                <span className={officialWarningChip}>Chờ xác nhận</span>
+              ) : null}
+            action={onAcknowledge && nonCancelledTicketAppeals.length === 0 && (
+              <OfficialGradeConfirmButton grade={grade} busy={busy} onClick={onAcknowledge} />
+            )}
+          />
+        )}
+      >
+        {ticket.shiftName && ticket.shiftName !== ticket.sessionTitle && (
+          <p className="text-sm font-medium text-[#1E3A5F]">
+            {ticket.shiftName.replace(/(\d{1,2}[:h]\d{2})\s*[-–]\s*(?=\d{1,2}[:h]\d{2})/gi, '$1 - ')}
           </p>
-          {onAcknowledge && nonCancelledTicketAppeals.length === 0 && <OfficialGradeConfirmButton grade={grade} busy={busy} onClick={onAcknowledge} />}
-        </div>
-      </section>
+        )}
+      </ExamResultOverview>
 
       {ticketAppeals.length > 0 && (
         <section
@@ -705,36 +684,43 @@ export function OfficialExamScorecardView({
           </p>
         ) : (
           <>
+            <div ref={sectionStart} />
             {groupedSections.length > 1 && (
-              <StatusTabs
-                label="Các phần của bài thi"
-                className="mb-[12px] flex flex-wrap gap-1 overflow-visible [&>button]:min-w-0 [&>button]:max-w-full [&>button]:whitespace-normal [&>button]:text-left"
-                value={selectedSectionKey ?? ''}
-                options={groupedSections.map((group, index) => {
-                  if (group.orderIndex === null && !group.title) {
-                    return { value: group.key, label: 'Chưa phân phần' }
-                  }
-                  const label = `Phần ${group.orderIndex ?? index + 1}`
-                  const score = group.sectionWeighted
-                  const max = group.sectionMaxPoints
-                  const formatPoints = (points: number) => points.toLocaleString('vi-VN', { maximumFractionDigits: 2 })
-                  return {
-                    value: group.key,
-                    label: score !== null && max !== null
-                      ? (
-                          <>
-                            {label}
-                            <span aria-hidden="true">·</span>
-                            <span className="shrink-0 whitespace-nowrap rounded-full bg-[#E2F3E8] px-1.5 py-0.5 font-bold tabular-nums text-[#17613A]">
-                              {formatPoints(score)}/{formatPoints(max)} đ
-                            </span>
-                          </>
-                        )
-                      : label,
-                  }
-                })}
-                onChange={setActiveSectionKey}
-              />
+              <div className={examResultStyles.sectionTabs}>
+                <StatusTabs
+                  label="Các phần của bài thi"
+                  className="flex flex-nowrap gap-1 overflow-x-auto overflow-y-hidden border-b-0 shadow-[inset_0_-2px_0_#1C4D8D] [&>button]:shrink-0 [&>button]:whitespace-nowrap [&>button[aria-selected=true]]:mb-0 [&>button[aria-selected=true]]:border-b-white"
+                  value={selectedSectionKey ?? ''}
+                  options={groupedSections.map((group, index) => {
+                    if (group.orderIndex === null && !group.title) {
+                      return { value: group.key, label: 'Chưa phân phần' }
+                    }
+                    const label = `Phần ${group.orderIndex ?? index + 1}`
+                    const score = group.sectionWeighted
+                    const max = group.sectionMaxPoints
+                    const formatPoints = (points: number) => points.toLocaleString('vi-VN', { maximumFractionDigits: 2 })
+                    return {
+                      value: group.key,
+                      label: score !== null && max !== null
+                        ? (
+                            <>
+                              {label}
+                              <span aria-hidden="true">·</span>
+                              <span className="shrink-0 whitespace-nowrap rounded-full bg-[#E2F3E8] px-1.5 py-0.5 font-bold tabular-nums text-[#17613A]">
+                                {formatPoints(score)}/{formatPoints(max)} đ
+                              </span>
+                            </>
+                          )
+                        : label,
+                    }
+                  })}
+                  onChange={(key) => {
+                    if (key === selectedSectionKey) return
+                    sectionStart.current?.scrollIntoView?.({ block: 'nearest' })
+                    setActiveSectionKey(key)
+                  }}
+                />
+              </div>
             )}
             {groupedSections.filter((group) => group.key === selectedSectionKey).map((group) => (
               <div key={group.key} className="space-y-2">
@@ -745,18 +731,14 @@ export function OfficialExamScorecardView({
                 )}
                 {groupedSections.length === 1 && group.sectionMaxPoints !== null && group.sectionWeighted !== null && (
                   <div className="flex justify-end">
-                      <span className="rounded-full bg-white px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#1C4D8D] tabular-nums">
-                        Phần: {group.sectionWeighted.toFixed(2)}/{group.sectionMaxPoints.toFixed(2)} đ
-                      </span>
+                    <span className="rounded-full bg-white px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#1C4D8D] tabular-nums">
+                      Phần: {group.sectionWeighted.toFixed(2)}/{group.sectionMaxPoints.toFixed(2)} đ
+                    </span>
                   </div>
                 )}
 
                 {Array.from(questionsBySlot).map(([key, items], index) => {
                   const { question: first, idx: firstIndex } = items[0]
-                  const hasSubItems = items.some(({ question }) => isSubItemScorecardRow(question))
-                  const content = items.map(({ question }) => question.questionContent?.trim()).find(Boolean)
-                  const image = items.find(({ question }) => question.questionImageUrl?.trim())?.question
-                  const title = first.questionTitle?.trim()
                   const scores = items.map(({ idx }) => resolvedScorecardWeights[idx])
                   const total = scores.every((score) => score.maxPoints != null && score.weightedScore != null)
                     ? scores.reduce((sum, score) => ({
@@ -766,143 +748,18 @@ export function OfficialExamScorecardView({
                     : null
                   const number = questionNumberById.get(first.questionId) ?? firstIndex + 1
                   return (
-                    <details key={key} open={index === 0} className="group overflow-hidden rounded-xl border border-[#9EB7D2] bg-white">
-                      <summary className="flex cursor-pointer list-none items-center gap-3 bg-[#F4FBFD] px-4 py-3 hover:bg-[#E7F3FB] [&::-webkit-details-marker]:hidden">
-                        <span className="min-w-0 flex-1 break-words text-sm font-bold text-[#0F2854]">
-                          Câu {number}{title && title !== content ? ' · ' + title : ''}
+                    <ExamResultQuestion
+                      key={key}
+                      number={number}
+                      open={index === 0}
+                      rows={items.map(item => item.question)}
+                      formatRowScore={i => formatRowScore(items[i].idx)}
+                      points={total && (
+                        <span className="shrink-0 rounded-full border border-[#80C9AF] bg-[#E1F8EE] px-2.5 py-1 text-sm font-extrabold tabular-nums text-[#086047]">
+                          {total.earned.toFixed(2)}/{total.max.toFixed(2)} đ
                         </span>
-                        {hasSubItems && <span className={ds.infoChip}>{items.length} ý</span>}
-                        {total ? (
-                          <span className="shrink-0 text-sm font-bold tabular-nums text-[#117560]">
-                            {total.earned.toFixed(2)}/{total.max.toFixed(2)} đ
-                          </span>
-                        ) : !hasSubItems && (
-                          <span className="shrink-0 text-sm font-bold tabular-nums text-[#1C4D8D]">
-                            {first.score.toFixed(1)}/10
-                          </span>
-                        )}
-                        <ChevronDown className="size-4 shrink-0 text-[#1C4D8D] group-open:rotate-180" aria-hidden="true" />
-                      </summary>
-                      {(content || image) && (
-                        <div className="flex flex-wrap items-start gap-2.5 border-t border-[#9EB7D2] px-4 pt-3.5 pb-3">
-                          {content && (
-                            <div className="min-w-0 flex-[1_1_16rem]">
-                              {hasSubItems && (
-                                <p className="mb-1 text-xs font-bold text-[#1C4D8D]">Ngữ liệu / Đề bài gốc</p>
-                              )}
-                              <p className="whitespace-pre-wrap break-words text-[17px] leading-relaxed font-semibold text-[#0F2854]">{content}</p>
-                            </div>
-                          )}
-                          {image && (
-                            <QuestionImage
-                              imageUrl={image.questionImageUrl}
-                              imageAlt={image.questionImageDescription}
-                              triggerLabel="Xem ảnh"
-                            />
-                          )}
-                        </div>
                       )}
-                      {items.map(({ question, idx }) => {
-                        const isWritten = isWrittenScorecardRow(question)
-                        const writtenText = question.writtenAnswerText?.trim() ?? ''
-                        const hasAnswer = isWritten ? writtenText : question.studentTranscript?.trim()
-                        const isUnanswered = !hasAnswer && question.score === 0 && question.criteriaScores.length === 0
-                        const prompt = question.questionItemPrompt?.trim()
-                        return (
-                          <div
-                            key={buildScorecardRowKey(question, idx)}
-                            className={cn('space-y-3 px-4 pb-4', (hasSubItems || !(content || image)) && 'border-t border-[#B8CEE5] pt-3')}
-                          >
-                            {isSubItemScorecardRow(question) && (
-                              <div className="flex flex-wrap items-start gap-x-2.5 gap-y-1.5 sm:flex-nowrap">
-                                <span className={cn(ds.infoChip, 'shrink-0')}>Ý {question.questionItemOrderIndex}</span>
-                                {prompt && prompt !== content && (
-                                  <p className="order-last min-w-0 w-full whitespace-pre-wrap break-words text-base leading-relaxed font-semibold text-[#0F2854] sm:order-none sm:flex-1">
-                                    {prompt}
-                                  </p>
-                                )}
-                                {(items.length > 1 || !total) && (
-                                  <span className="ml-auto shrink-0 text-sm leading-6 font-bold tabular-nums text-[#1C4D8D]">
-                                    {formatRowScore(idx)}
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                            <div>
-                              <p className="text-sm font-bold text-[#1C4D8D] underline decoration-[#9EB7D2] underline-offset-2">
-                                {isWritten ? 'Bài viết của bạn' : 'Câu trả lời của bạn:'}
-                              </p>
-                              {isWritten && writtenText && <span className="text-xs font-semibold text-[#526D8F]">{countWords(writtenText)} từ</span>}
-                              <p className="mt-2 whitespace-pre-wrap break-words text-base leading-relaxed text-[#0F2854]">
-                                {hasAnswer || 'Không ghi nhận nội dung trả lời cho câu hỏi này.'}
-                              </p>
-                            </div>
-
-                            <div className="rounded-xl border border-[#d9f3ea] bg-[#f4fbf8] p-3">
-                              <p className="flex items-center gap-1.5 text-xs font-bold text-[#14765e]">
-                                <MessageSquareText className="size-3.5" />
-                                Nhận xét đánh giá
-                              </p>
-                              <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-line text-[#1E3A5F]">
-                                {question.strengths?.trim() ||
-                                  (isUnanswered
-                                    ? 'Thí sinh không có câu trả lời cho câu hỏi này (0.00 điểm).'
-                                    : 'Đã chấm điểm theo tiêu chí đánh giá.')}
-                              </p>
-                              {question.lecturerOverrideReason?.trim() && (
-                                <p className="mt-2 rounded-lg bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1C4D8D]">
-                                  Ghi chú hậu kiểm của Giảng viên: {question.lecturerOverrideReason}
-                                </p>
-                              )}
-                            </div>
-
-                            {question.criteriaScores.length > 0 && (
-                              <details className="group/criteria space-y-2 border-t border-[#E2EAF2] pt-3">
-                                <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs font-bold text-[#0F2854] [&::-webkit-details-marker]:hidden">
-                                  <ChevronDown className="size-3.5 group-open/criteria:rotate-180" aria-hidden="true" />
-                                  Tiêu chí chấm
-                                </summary>
-                                {question.criteriaScores.map((criterion, cIdx) => {
-                                  const ratio =
-                                    criterion.maxScore > 0
-                                      ? Math.min(
-                                          100,
-                                          Math.max(0, (criterion.score / criterion.maxScore) * 100),
-                                        )
-                                      : 0
-                                  return (
-                                    <div
-                                      key={`${criterion.criterionName}-${cIdx}`}
-                                      className="rounded-lg border border-[#C9D9E8] bg-[#F8FBFD] px-3 py-2"
-                                    >
-                                      <div className="flex items-start justify-between gap-3">
-                                        <p className="text-sm font-semibold text-[#1E3A5F]">
-                                          {criterion.criterionName}
-                                        </p>
-                                        <p className="shrink-0 text-xs font-bold tabular-nums text-[#1C4D8D]">
-                                          {criterion.score.toFixed(1)}/{criterion.maxScore.toFixed(1)}
-                                        </p>
-                                      </div>
-                                      <div className="mt-2 overflow-hidden rounded-full progress-track">
-                                        <div
-                                          className="h-full rounded-full progress-fill"
-                                          style={{ width: `${ratio}%` }}
-                                        />
-                                      </div>
-                                      {criterion.comment && (
-                                        <p className="mt-2 text-sm leading-relaxed text-[#1E3A5F]">
-                                          {criterion.comment}
-                                        </p>
-                                      )}
-                                    </div>
-                                  )
-                                })}
-                              </details>
-                            )}
-                          </div>
-                        )
-                      })}
-                    </details>
+                    />
                   )
                 })}
               </div>
@@ -1061,7 +918,7 @@ function OfficialExamLists({
   appeals: Appeal[]
   onOpen: (id: string) => void
 }) {
-  const [statusFilter, setStatusFilter] = useState<'all' | 'upcoming' | 'live' | 'awaiting' | 'published'>('all')
+  const [statusFilter, setStatusFilter] = useState<'all' | 'upcoming' | 'live' | 'awaiting' | 'published'>('upcoming')
   const [page, setPage] = useState(1)
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
@@ -1070,11 +927,11 @@ function OfficialExamLists({
   }, [])
   const statusOf = (ticket: LiveOfficialExamSummary) => officialTicketStatus(ticket, now)
   const filters = [
-    { value: 'all', label: 'Tất cả', dotClass: 'bg-[#4988C4]', count: tickets.length },
     { value: 'upcoming', label: 'Sắp tới', dotClass: 'bg-[#d99a10]', count: tickets.filter((ticket) => statusOf(ticket) === 'upcoming').length },
     { value: 'live', label: 'Đang diễn ra', dotClass: 'bg-[#4988C4]', count: tickets.filter((ticket) => statusOf(ticket) === 'live').length },
     { value: 'awaiting', label: 'Chờ công bố điểm', dotClass: 'bg-[#d99a10]', count: tickets.filter((ticket) => statusOf(ticket) === 'awaiting').length },
     { value: 'published', label: 'Đã có điểm', dotClass: 'bg-[#16836a]', count: tickets.filter((ticket) => statusOf(ticket) === 'published').length },
+    { value: 'all', label: 'Tất cả', dotClass: 'bg-[#4988C4]', count: tickets.length },
   ] as const
   const latestByTicket = new Map<string, Appeal>()
   for (const appeal of appeals) {
@@ -1243,7 +1100,7 @@ function OfficialExamLists({
           })}
         </ul>
       )}
-      {rows.length > 0 && (
+      {rows.length > 0 && pageCount > 1 && (
         <ListPagination compact label="Phân trang lịch thi chính thức" page={currentPage} pageCount={pageCount} onPageChange={setPage} />
       )}
     </div>
@@ -1535,7 +1392,7 @@ export function StudentOfficialExamsPage() {
           align="center"
           maxHeight="max-h-[min(88vh,720px)]"
           onClose={closeAppealsDialog}
-          footer={!loading && !appealsUnavailable && appeals.length > 0 ? (
+          footer={!loading && !appealsUnavailable && appealsPageCount > 1 ? (
             <DialogFooter className="justify-center bg-white sm:justify-center">
               <CompactPagination
                 label="Phân trang đơn phúc khảo"
@@ -1608,10 +1465,10 @@ export function StudentOfficialExamsPage() {
               </DialogFooter>
             ) : undefined}
           onClose={closeDetailModal}
-          size="2xl"
+          size="2xl-wide"
           align="center"
           maxHeight="max-h-[92dvh]"
-          bodyClassName="bg-[#F8FBFD] p-3.5 sm:p-4"
+          bodyClassName={examResultStyles.body}
         >
           {modalLoading ? (
             <div className="flex min-h-[260px] flex-col items-center justify-center gap-2 text-sm font-semibold text-[#1C4D8D]">

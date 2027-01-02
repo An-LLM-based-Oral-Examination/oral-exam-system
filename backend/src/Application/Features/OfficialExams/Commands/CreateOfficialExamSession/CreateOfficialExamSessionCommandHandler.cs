@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
@@ -14,13 +15,16 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
 {
     private readonly IApplicationDbContext _context;
     private readonly IValidator<CreateOfficialExamSessionCommand> _validator;
+    private readonly TimeProvider _clock;
 
     public CreateOfficialExamSessionCommandHandler(
         IApplicationDbContext context,
-        IValidator<CreateOfficialExamSessionCommand> validator)
+        IValidator<CreateOfficialExamSessionCommand> validator,
+        TimeProvider? clock = null)
     {
         _context = context;
         _validator = validator;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public async Task<Result<OfficialExamSessionResponse>> Handle(CreateOfficialExamSessionCommand request, CancellationToken cancellationToken)
@@ -49,7 +53,9 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
             {
                 item.Id,
                 item.Code,
+                item.AcademicProgramId,
                 ProgramCode = item.AcademicProgram == null ? null : item.AcademicProgram.Code,
+                ProgramName = item.AcademicProgram == null ? null : item.AcademicProgram.Name,
                 item.Name,
                 item.SemesterId,
                 item.HasFollowUp,
@@ -97,7 +103,14 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
 
         if (semester is not null && !semester.IsActive)
         {
-            return Result<OfficialExamSessionResponse>.Failure("UNPROCESSABLE: Học kỳ được chọn không còn hoạt động.");
+            return Result<OfficialExamSessionResponse>.Failure("UNPROCESSABLE: SEMESTER_CLOSED_OR_ENDED: Học kỳ được chọn không còn hoạt động.");
+        }
+
+        var todayVn = OfficialExamSchedulingHelper.GetTodayVietnam(_clock);
+        if (semester is not null && semester.EndDate != default && semester.EndDate < todayVn)
+        {
+            return Result<OfficialExamSessionResponse>.Failure(
+                $"UNPROCESSABLE: SEMESTER_CLOSED_OR_ENDED: Học kỳ {semester.Code} đã kết thúc vào ngày {semester.EndDate:dd/MM/yyyy}, không thể khởi tạo đợt thi mới.");
         }
 
         if (semester is not null
@@ -146,10 +159,14 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
                 $"CONFLICT: Môn {course.Code} đã có đợt {attemptDisplayLabel} trong học kỳ này. Nếu muốn tạo lại, vui lòng xóa đợt {attemptDisplayLabel} hiện có trước khi xuất bản mở ca thi.");
         }
 
-        if (request.ExamStructureId.HasValue && request.ExamStructureId.Value != Guid.Empty)
+        Guid? resolvedExamStructureId = request.ExamStructureId.HasValue && request.ExamStructureId.Value != Guid.Empty
+            ? request.ExamStructureId.Value
+            : null;
+
+        if (resolvedExamStructureId.HasValue)
         {
             var structureMatchesCourse = await _context.ExamStructures.AnyAsync(
-                structure => structure.Id == request.ExamStructureId.Value
+                structure => structure.Id == resolvedExamStructureId.Value
                     && structure.CourseId == request.CourseId
                     && structure.StructureKind == ExamStructureKind.Official
                     && structure.IsActive,
@@ -159,6 +176,18 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
                 return Result<OfficialExamSessionResponse>.Failure(OfficialExamErrors.StructureNotFound);
             }
         }
+        else
+        {
+            resolvedExamStructureId = await _context.ExamStructures
+                .AsNoTracking()
+                .Where(structure => structure.CourseId == request.CourseId
+                    && structure.StructureKind == ExamStructureKind.Official
+                    && structure.IsActive)
+                .OrderByDescending(structure => structure.Version)
+                .ThenByDescending(structure => structure.CreatedAt)
+                .Select(structure => (Guid?)structure.Id)
+                .FirstOrDefaultAsync(cancellationToken);
+        }
 
         var session = new OfficialExamSession
         {
@@ -166,7 +195,7 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
             ExamDistributionMode = ExamDistributionModes.Resolve(course.ProgramCode, course.Code),
             SemesterId = effectiveSemesterId,
             ExamAttemptType = normalizedAttemptType,
-            ExamStructureId = request.ExamStructureId,
+            ExamStructureId = resolvedExamStructureId,
             Title = request.Title!.Trim(),
             ExamDate = request.ExamDate,
             Status = "scheduled",
@@ -210,7 +239,10 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
             course.Name,
             0,
             0,
-            ExamDistributionMode: session.ExamDistributionMode));
+            ExamDistributionMode: session.ExamDistributionMode,
+            AcademicProgramId: course.AcademicProgramId,
+            AcademicProgramCode: course.ProgramCode,
+            AcademicProgramName: course.ProgramName));
     }
 
     private static bool IsSessionAttemptUniqueConflict(DbUpdateException ex)

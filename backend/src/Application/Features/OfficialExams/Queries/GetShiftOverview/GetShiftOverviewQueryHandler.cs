@@ -124,6 +124,8 @@ public sealed class GetShiftOverviewQueryHandler(
             .Include(t => t.Submissions)
                 .ThenInclude(s => s.GradingJob)
             .Include(t => t.Submissions)
+                .ThenInclude(s => s.RecordingTakes)
+            .Include(t => t.Submissions)
                 .ThenInclude(s => s.AiEvaluations)
             .Where(t => t.ShiftId == shift.Id)
             .OrderBy(t => t.SeatNumber)
@@ -161,6 +163,28 @@ public sealed class GetShiftOverviewQueryHandler(
                 .Select(g => new { TicketId = g.Key, Count = g.Count() })
                 .ToDictionaryAsync(x => x.TicketId, x => x.Count, cancellationToken);
 
+        var pending05AByTicket = await OfficialExamReconciliation05AHelper
+            .GetPendingRequiredAuditIdsAsync(context, ticketIds, cancellationToken);
+
+        var isAssignedExaminer = string.Equals(actor.Role, UserRole.Lecturer, StringComparison.OrdinalIgnoreCase)
+            && shift.ExaminerUserId.HasValue
+            && shift.ExaminerUserId.Value == actor.Id;
+        var canViewReconciliationDetails = actor.Role is UserRole.ExaminationOfficer or UserRole.DepartmentHead
+            || isAssignedExaminer;
+        var pendingIds = canViewReconciliationDetails
+            ? pending05AByTicket.Keys.ToArray() : Array.Empty<Guid>();
+        var auditIds = pendingIds.SelectMany(id => pending05AByTicket[id]).ToArray();
+        var pendingIncidents = pendingIds.Length == 0 ? [] : await context.OperationalIncidents()
+            .AsNoTracking().Where(i => pendingIds.Contains(i.TicketId)).ToListAsync(cancellationToken);
+        var verifiedIds = await PostShiftDelivery.VerifiedIds(context, pendingIncidents, cancellationToken);
+        var forwardedIds = pendingIncidents.Select(i => i.Id).ToArray();
+        var evidence = pendingIds.Length == 0 ? [] : await context.AuditLogs.AsNoTracking()
+            .Where(l => auditIds.Contains(l.Id) || (l.EntityName == "exam_recovery_incidents"
+                && l.Action == "FORWARD" && l.EntityId.HasValue && forwardedIds.Contains(l.EntityId.Value)))
+            .OrderByDescending(l => l.CreatedAt)
+            .Select(l => new { l.Id, l.EntityId, l.CreatedAt, l.NewValues }).ToListAsync(cancellationToken);
+        var losses = pendingIds.Length == 0 ? [] : await OfficialExamReconciliation05AHelper
+            .GetTicketsWithDeadDevicePendingLossAsync(context, pendingIds, cancellationToken);
         var recentAuditLogsRaw = await context.AuditLogs
             .AsNoTracking()
             .Include(a => a.User)
@@ -253,6 +277,29 @@ public sealed class GetShiftOverviewQueryHandler(
             var hasNoAnswers = !isProctor && OfficialExamTicketScoreHelper.HasNoAnswers(ticket);
             var answeredSubmissionCount = isProctor ? 0 : OfficialExamTicketScoreHelper.CountSubstantiveAnswers(ticket);
 
+            OfficerReconciliationDto? reconciliation = null;
+            if (canViewReconciliationDetails && pending05AByTicket.TryGetValue(ticket.Id, out var ids))
+            {
+                var reasons = evidence.Where(l => ids.Contains(l.Id)).ToList();
+                var incidents = pendingIncidents.Where(i => i.TicketId == ticket.Id).ToList();
+                var verification = evidence.FirstOrDefault(l => incidents.Any(i => i.Id == l.EntityId))?.NewValues;
+                var roots = examSetQuestions?.SelectMany(q => q.ExamQuestion.Items.OrderBy(i => i.OrderIndex)
+                    .Select(i => (Guid?)i.Id).DefaultIfEmpty().Select(item => (q.ExamQuestionId, item)));
+                var receipts = roots == null ? null : OfficialExamReconciliation05AHelper.BuildManifest(
+                    roots, ticket.Submissions, incidents, losses.Contains(ticket.Id), ticket.PendingAnswerCount);
+                var delivery = incidents.Where(i => verifiedIds.Contains(i.Id) && PostShiftDelivery.Waiting(i))
+                    .OrderBy(i => i.Status == "LATE_ALLOWED").FirstOrDefault();
+                var suggestedDecision = delivery == null && actor.Role == UserRole.ExaminationOfficer
+                    ? OfficialExamReconciliation05AHelper.OfficerDecision(ticket)
+                    : null;
+                reconciliation = new OfficerReconciliationDto(
+                    suggestedDecision,
+                    receipts?.Count(r => r.State == OfficialExamReconciliation05AHelper.StateReceived),
+                    receipts?.Count(r => r.State == OfficialExamReconciliation05AHelper.StateMissingEvidence),
+                    OfficialExamReconciliation05AHelper.CauseLabel(reasons.FirstOrDefault()?.NewValues),
+                    RecoveryHandler.SafeReadReason(verification), reasons.Select(l => l.CreatedAt).ToArray(),
+                    delivery == null ? null : delivery.Status == "LATE_ALLOWED" ? "APPROVED" : "PENDING", delivery?.Id);
+            }
             studentDtos.Add(new ShiftOverviewStudentDto(
                 TicketId: ticket.Id,
                 StudentId: ticket.StudentId,
@@ -270,7 +317,9 @@ public sealed class GetShiftOverviewQueryHandler(
                 HasDeviceLocked: !string.IsNullOrWhiteSpace(ticket.DeviceId),
                 DeviceId: ticket.DeviceId,
                 DeviceUnlockCount: ticket.DeviceUnlockCount,
-                CheckedInAt: string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase)
+                CheckedInAt: isAbsent
+                    || string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase)
+                    || ticket.CheckedInAt == default
                     ? null
                     : ticket.CheckedInAt,
                 SubmittedAt: ticket.SubmittedAt,
@@ -284,7 +333,9 @@ public sealed class GetShiftOverviewQueryHandler(
                 HasCheckInPhoto: !string.IsNullOrWhiteSpace(ticket.CheckInPhotoObjectKey),
                 CheckInPhotoCapturedAtUtc: ticket.CheckInPhotoCapturedAt,
                 HasNoAnswers: hasNoAnswers,
-                AnsweredSubmissionCount: answeredSubmissionCount));
+                AnsweredSubmissionCount: answeredSubmissionCount,
+                HasPending05AReconciliation: pending05AByTicket.ContainsKey(ticket.Id),
+                Reconciliation: reconciliation));
         }
 
         var now = _clock.GetUtcNow().UtcDateTime;
@@ -294,14 +345,97 @@ public sealed class GetShiftOverviewQueryHandler(
             .Where(t => t.GradesPublishedAt.HasValue)
             .Select(t => t.GradesPublishedAt)
             .Max();
+        var maxEnd = ExamShiftWindow.MaxEndForShift(shift, tickets);
         var isEnded = string.Equals(shift.Status, ExamShiftWindow.Completed, StringComparison.OrdinalIgnoreCase)
             || (string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
                 && shift.EndTime != default
-                && now >= OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime).Add(ExamShiftWindow.SubmissionGracePeriod));
+                && now >= maxEnd.Add(ExamShiftWindow.SubmissionGracePeriod));
 
         var allTicketsHaveCompleteScore = tickets.Count > 0 && tickets.All(OfficialExamTicketScoreHelper.HasCompleteScore);
         var allTicketsReadyToFinalize = tickets.Count > 0 && tickets.All(t =>
-            OfficialExamTicketScoreHelper.HasCompleteScore(t) || OfficialExamTicketScoreHelper.IsEligibleForAbsentMarking(t));
+            (OfficialExamTicketScoreHelper.HasCompleteScore(t) || OfficialExamTicketScoreHelper.IsEligibleForAbsentMarking(t))
+            && !OfficialExamTicketScoreHelper.HasPendingAiRoleplayOutageReview(t));
+
+        var hasUnlockedExistingAbsent = tickets.Any(t => !t.IsLocked && OfficialExamTicketScoreHelper.IsAbsent(t));
+        var allNonAbsentTicketsLocked = tickets
+            .Where(t => !OfficialExamTicketScoreHelper.IsEligibleForAbsentMarking(t)
+                && !(!t.IsLocked && OfficialExamTicketScoreHelper.IsAbsent(t)))
+            .All(t => t.IsLocked);
+        var shouldSealAbsentTicketsNow = string.Equals(actor.Role, UserRole.ExaminationOfficer, StringComparison.OrdinalIgnoreCase)
+            || shift.GradingFinalizedAt.HasValue
+            || allNonAbsentTicketsLocked;
+        var canSealExistingUnlockedAbsent = hasUnlockedExistingAbsent && shouldSealAbsentTicketsNow;
+
+        decimal? highestScore = null;
+        decimal? lowestScore = null;
+        decimal? averageScore = null;
+        var zeroScoreCount = 0;
+        var overriddenCount = 0;
+
+        if (!isProctor)
+        {
+            var validFinalScores = studentDtos
+                .Where(s => s.FinalScore is >= 0m and <= 10m)
+                .Select(s => s.FinalScore!.Value)
+                .ToList();
+
+            if (validFinalScores.Count > 0)
+            {
+                highestScore = validFinalScores.Max();
+                lowestScore = validFinalScores.Min();
+                averageScore = Math.Round(validFinalScores.Average(), 2, MidpointRounding.AwayFromZero);
+                zeroScoreCount = validFinalScores.Count(score => score == 0m);
+            }
+
+            overriddenCount = tickets.Count(t =>
+                t.LecturerAudit is not null
+                && !OfficialExamTicketScoreHelper.IsAbsent(t)
+                && !OfficialExamTicketScoreHelper.IsSuspended(t)
+                && !(t.LecturerAudit.OverrideReason?.StartsWith("[KIOSK_LOCKED]", StringComparison.OrdinalIgnoreCase) ?? false)
+                && Math.Abs(t.LecturerAudit.AuditedScore - t.LecturerAudit.OriginalAiScore) > 0.005m);
+        }
+
+        var examinerTeachingOverlapCount = 0;
+        if (!isProctor
+            && shift.ExaminerUserId.HasValue
+            && shift.ExaminerUserId.Value != Guid.Empty
+            && tickets.Count > 0)
+        {
+            var shiftCourseId = shift.Session?.CourseId ?? Guid.Empty;
+            if (shiftCourseId != Guid.Empty)
+            {
+                Guid? effectiveShiftSemesterId = shift.Session is not null && shift.Session.SemesterId != Guid.Empty
+                    ? shift.Session.SemesterId
+                    : (shift.Session?.Course is not null && shift.Session.Course.SemesterId != Guid.Empty
+                        ? shift.Session.Course.SemesterId
+                        : null);
+                var shiftStudentIds = tickets.Select(t => t.StudentId).Distinct().ToList();
+
+                examinerTeachingOverlapCount = await (
+                    from enrollment in context.ClassEnrollments.AsNoTracking()
+                    join cls in context.Classes.AsNoTracking() on enrollment.ClassId equals cls.Id
+                    where shiftStudentIds.Contains(enrollment.StudentId)
+                        && enrollment.Status == "enrolled"
+                        && cls.IsActive
+                        && cls.CourseId == shiftCourseId
+                        && cls.LecturerId == shift.ExaminerUserId.Value
+                        && (!effectiveShiftSemesterId.HasValue
+                            || cls.SemesterId == Guid.Empty
+                            || cls.SemesterId == effectiveShiftSemesterId.Value)
+                    select enrollment.StudentId)
+                    .Distinct()
+                    .CountAsync(cancellationToken);
+            }
+        }
+
+        var (pendingHours, isOverdueSla) = isProctor
+            ? ((double?)null, false)
+            : OfficialExamOperationalStageHelper.ComputeShiftPendingSla(
+                shift.Status,
+                isGradesPublished,
+                shift.EndTime,
+                maxEnd,
+                now);
 
         var summary = new ShiftOverviewSummaryDto(
             TotalTickets: tickets.Count,
@@ -316,10 +450,16 @@ public sealed class GetShiftOverviewQueryHandler(
             AbsentCount: studentDtos.Count(s => s.IsAbsent),
             SuspendedCount: studentDtos.Count(s => s.IsSuspended),
             CanReassignStaff: !isCancelled && !isGradesPublished,
-            CanMarkAbsent: isEnded && !isCancelled && !isGradesPublished && tickets.Any(OfficialExamTicketScoreHelper.IsEligibleForAbsentMarking),
-            CanFinalizeGrading: isEnded && !isCancelled && !isGradesPublished && allTicketsReadyToFinalize && !shift.GradingFinalizedAt.HasValue,
-            CanPublishGrades: isEnded && !isCancelled && !isGradesPublished && shift.GradingFinalizedAt.HasValue && allTicketsHaveCompleteScore && tickets.All(t => t.IsLocked),
-            NoAnswerCount: isProctor ? 0 : studentDtos.Count(s => s.HasNoAnswers));
+            CanMarkAbsent: isEnded && !isCancelled && !isGradesPublished && (tickets.Any(OfficialExamTicketScoreHelper.IsEligibleForAbsentMarking) || canSealExistingUnlockedAbsent),
+            CanFinalizeGrading: isEnded && !isCancelled && !isGradesPublished && pending05AByTicket.Count == 0 && allTicketsReadyToFinalize && !shift.GradingFinalizedAt.HasValue,
+            CanPublishGrades: isEnded && !isCancelled && !isGradesPublished && pending05AByTicket.Count == 0 && shift.GradingFinalizedAt.HasValue && allTicketsHaveCompleteScore && tickets.All(t => t.IsLocked),
+            NoAnswerCount: isProctor ? 0 : studentDtos.Count(s => s.HasNoAnswers),
+            HighestScore: highestScore,
+            LowestScore: lowestScore,
+            AverageScore: averageScore,
+            ZeroScoreCount: zeroScoreCount,
+            OverriddenCount: overriddenCount,
+            Pending05AReconciliationCount: pending05AByTicket.Count);
 
         var auditLogDtos = recentAuditLogsRaw
             .Select(a =>
@@ -378,7 +518,10 @@ public sealed class GetShiftOverviewQueryHandler(
             Summary: summary,
             Students: studentDtos,
             RecentAuditLogs: auditLogDtos,
-            GradingFinalizedAt: shift.GradingFinalizedAt));
+            GradingFinalizedAt: shift.GradingFinalizedAt,
+            ExaminerTeachingOverlapCount: examinerTeachingOverlapCount,
+            PendingHours: pendingHours,
+            IsOverdueSla: isOverdueSla));
     }
 
     private static string? FormatAuditLogDetail(string? newValues, string? oldValues)

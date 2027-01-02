@@ -38,9 +38,10 @@ public sealed record SubmitOfficialExamResponse(
     string Status,
     DateTime SubmittedAt,
     int SubmissionCount,
-    bool IsKioskLocked = true);
+    bool IsKioskLocked = true,
+    IReadOnlyList<RequiredAnswerReceipt>? RequiredAnswers = null);
 
-public sealed record OfflineSeal(string Key, long ElapsedMs, string Signature);
+public sealed record OfflineSeal(string Key, long ElapsedMs, string Signature, int FollowUpIndex = 0, Guid? ParentSubmissionId = null);
 
 public sealed record CreateQuestionAudioUploadAuthorizationRequest(
     int FollowUpIndex = 0,
@@ -81,7 +82,8 @@ public sealed record SubmitOfficialQuestionAnswerResponse(
     Guid? QuestionItemId = null,
     string? WrittenAnswerText = null,
     int RecordingCount = 0,
-    string? PlaybackUrl = null);
+    string? PlaybackUrl = null,
+    string? WritingSha256 = null);
 
 public sealed record OfficialExamNextFollowUpResponse(
     bool HasMoreFollowUp,
@@ -92,7 +94,9 @@ public sealed record OfficialExamNextFollowUpResponse(
     string? FollowUpPrompt,
     Guid? QuestionItemId = null,
     bool IsProcessing = false,
-    string? Outcome = null);
+    string? Outcome = null,
+    string RoleplayPlaybackState = "NOT_PLAYED",
+    int RetryAttempts = 0);
 
 public static class OfficialExamFollowUpOutcome
 {
@@ -110,4 +114,11 @@ public sealed record OfficialExamSubmissionStatusResponse(
     int TotalSubmissions,
     int PendingSubmissions,
     int GradedSubmissions,
-    int FailedSubmissions);
+    int FailedSubmissions,
+    string? ExamConfigVersion = null,
+    IReadOnlyList<RequiredAnswerReceipt>? RequiredAnswers = null,
+    string? StorageNamespace = null);
+
+public sealed record RequiredAnswerReceipt(
+    Guid QuestionId, Guid? QuestionItemId, int FollowUpIndex, string State,
+    Guid? SubmissionId = null, string? Sha256 = null, string? AnswerKind = null);

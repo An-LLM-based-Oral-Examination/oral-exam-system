@@ -301,14 +301,12 @@ describe('MF-04 Shift Lifecycle Controls (Staff Reassign, Unsuspend, Overview, A
 
     const proctorSelect = await screen.findByLabelText(/Giám thị coi thi/i)
     const examinerSelect = screen.getByLabelText(/Giám khảo hậu kiểm/i)
-    await waitFor(() =>
-      expect(screen.getByRole('option', { name: /Đỗ Giám Thị 2/ })).toBeInTheDocument(),
-    )
-
-    fireEvent.change(proctorSelect, { target: { value: 'p2' } })
+    fireEvent.click(proctorSelect)
+    fireEvent.click(await screen.findByRole('option', { name: /Đỗ Giám Thị 2/ }))
     expect(screen.getByText(/Đang bận ca khác cùng giờ/i)).toBeInTheDocument()
 
-    fireEvent.change(examinerSelect, { target: { value: 'e2' } })
+    fireEvent.click(examinerSelect)
+    fireEvent.click(screen.getByRole('option', { name: /Hoàng Giám Khảo 2/ }))
     fireEvent.change(screen.getByLabelText(/Lý do điều chỉnh nhân sự/i), {
       target: { value: 'Giảng viên phụ trách bận đột xuất.' },
     })
@@ -560,7 +558,7 @@ describe('MF-04 Shift Lifecycle Controls (Staff Reassign, Unsuspend, Overview, A
     expect(screen.getByRole('tab', { name: /^Vắng thi/i })).toBeInTheDocument()
 
     // Finalize button is blocked until unmarked SCHEDULED absent student is marked 0đ
-    const finalizeBtn = screen.getByRole('button', { name: /Hoàn tất hậu kiểm/i })
+    const finalizeBtn = screen.getByRole('button', { name: 'Hoàn tất & Khóa sổ toàn ca' })
     expect(finalizeBtn).toBeDisabled()
 
     // Check AI đã chấm tab shows reassuring banner
@@ -586,12 +584,16 @@ describe('MF-04 Shift Lifecycle Controls (Staff Reassign, Unsuspend, Overview, A
 
     // Now Finalize button becomes enabled!
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: /Hoàn tất hậu kiểm/i })).toBeEnabled(),
+      expect(screen.getByRole('button', { name: 'Hoàn tất & Khóa sổ toàn ca' })).toBeEnabled(),
     )
-    fireEvent.click(screen.getByRole('button', { name: /Hoàn tất hậu kiểm/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Hoàn tất & Khóa sổ toàn ca' }))
     const dialog = await screen.findByRole('alertdialog')
-    expect(within(dialog).getByText(/Hoàn tất hậu kiểm toàn ca/i)).toBeInTheDocument()
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Hoàn tất hậu kiểm' }))
+    expect(within(dialog).getByText('Hoàn tất hậu kiểm & Khóa sổ toàn ca?')).toBeInTheDocument()
+    const summary = within(dialog).getByLabelText('Đối chiếu điểm cả phòng')
+    for (const label of ['Điểm cao nhất', 'Điểm thấp nhất', 'Số bài 0đ (gồm vắng, đình chỉ)', 'Số bài chỉnh điểm']) {
+      expect(within(summary).getByText(label)).toBeInTheDocument()
+    }
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Hoàn tất & Khóa sổ toàn ca' }))
     await waitFor(() =>
       expect(officialExamService.finalizeShiftGrading).toHaveBeenCalledWith('shift-audit-1'),
     )
@@ -607,8 +609,8 @@ describe('MF-04 Shift Lifecycle Controls (Staff Reassign, Unsuspend, Overview, A
       shiftName: 'Ca 1 - Sáng',
       roomLab: 'LAB-301',
       shiftStatus: 'in_progress',
-      startTime: '2026-11-20T08:00:00.000Z',
-      endTime: '2026-11-20T09:30:00.000Z',
+      startTime: new Date(Date.now() - 60_000).toISOString(),
+      endTime: new Date(Date.now() + 3_600_000).toISOString(),
       totalSeats: 24,
       assignedTicketsCount: 1,
       checkedInCount: 1,
@@ -732,6 +734,12 @@ describe('MF-04 Shift Lifecycle Controls (Staff Reassign, Unsuspend, Overview, A
     )
 
     expect(await screen.findByRole('button', { name: 'Chỉnh sửa phòng và lịch' })).toBeDisabled()
+    const more = screen.getByRole('button', { name: /Thao tác khác tại/ })
+    fireEvent.click(more)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(more).toHaveAttribute('aria-expanded', 'false')
+    expect(more).toHaveFocus()
+    fireEvent.click(more)
     const reassignBtn = screen.getByRole('button', { name: /Đổi Giám thị \/ Giám khảo/i })
     expect(reassignBtn).toBeEnabled()
 
@@ -880,8 +888,13 @@ describe('MF-04 Shift Lifecycle Controls (Staff Reassign, Unsuspend, Overview, A
       </MemoryRouter>,
     )
 
+    const viewRoom = await screen.findByRole('button', { name: /^Xem thông tin / })
+    expect(screen.queryByText('Giam Thi 1')).not.toBeInTheDocument()
+    fireEvent.click(viewRoom)
+    expect(await screen.findByRole('dialog', { name: /Thông tin phòng thi/ })).toBeInTheDocument()
     expect(await screen.findByText('Giam Thi 1')).toBeInTheDocument()
     expect(screen.getByText('Ly Minh Chau')).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Đóng', { selector: 'button' }))
     const step4ReassignBtn = screen.getByRole('button', { name: /Đổi Giám thị \/ Giám khảo/i })
     expect(step4ReassignBtn).toBeEnabled()
     fireEvent.click(step4ReassignBtn)
@@ -1010,8 +1023,9 @@ describe('MF-04 Shift Lifecycle Controls (Staff Reassign, Unsuspend, Overview, A
     expect((await screen.findAllByText(/LAB-102/)).length).toBeGreaterThan(0)
     expect(screen.queryByRole('button', { name: /Đổi Giám thị \/ Giám khảo/i })).not.toBeInTheDocument()
 
-    const groupSelect = screen.getByLabelText('Ca thi cần xem')
-    fireEvent.change(groupSelect, { target: { value: 'Ca Hủy' } })
+    const groupSelect = screen.getByRole('button', { name: 'Ca thi cần xem' })
+    fireEvent.click(groupSelect)
+    fireEvent.click(screen.getByRole('option', { name: 'Ca 1 (đã hủy)' }))
     expect((await screen.findAllByText(/LAB-101/)).length).toBeGreaterThan(0)
     expect(screen.queryByRole('button', { name: /Đổi Giám thị \/ Giám khảo/i })).not.toBeInTheDocument()
   })

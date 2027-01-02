@@ -120,7 +120,8 @@ public class ExamStructuresController(ISender sender) : ControllerBase
             request.BloomDistribution,
             request.IsActive,
             request.RequiredSetCount,
-            request.SlotDefinitions);
+            request.SlotDefinitions,
+            request.Sections);
 
         var result = await _sender.Send(command, cancellationToken);
         if (!result.IsSuccess)
@@ -151,7 +152,8 @@ public class ExamStructuresController(ISender sender) : ControllerBase
             request.BloomDistribution,
             request.IsActive,
             request.RequiredSetCount,
-            request.SlotDefinitions);
+            request.SlotDefinitions,
+            request.Sections);
 
         var result = await _sender.Send(command, cancellationToken);
         if (!result.IsSuccess)
@@ -164,13 +166,24 @@ public class ExamStructuresController(ISender sender) : ControllerBase
 
     private IActionResult StructureProblem(string error)
     {
-        var statusCode = error switch
+        var normalized = error ?? string.Empty;
+        var statusCode = normalized switch
         {
             var err when err.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status403Forbidden,
             var err when err.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status404NotFound,
             var err when err.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status409Conflict,
+            var err when err.StartsWith("VALIDATION:", StringComparison.OrdinalIgnoreCase)
+                || err.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase)
+                || err.StartsWith("INVARIANT:", StringComparison.OrdinalIgnoreCase)
+                || err.Contains("PART4_ARCHETYPE_NOT_ALLOWED_IN_PRACTICE_BANK", StringComparison.OrdinalIgnoreCase)
+                || err.Contains("BLUEPRINT_POINTS_SUM_INVALID", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status422UnprocessableEntity,
             _ => StatusCodes.Status400BadRequest
         };
+
+        var specificCode = Mf03ProblemHelper.ExtractSpecificErrorCode(normalized);
+        var errorType = !string.IsNullOrWhiteSpace(specificCode)
+            ? $"https://oralexam.fpt.edu.vn/errors/{specificCode.ToLowerInvariant().Replace('_', '-')}"
+            : $"https://oralexam.fpt.edu.vn/errors/exam-structure-{statusCode}";
 
         return StatusCode(statusCode, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
         {
@@ -180,10 +193,11 @@ public class ExamStructuresController(ISender sender) : ControllerBase
                 StatusCodes.Status403Forbidden => "Không được phép.",
                 StatusCodes.Status404NotFound => "Không tìm thấy tài nguyên.",
                 StatusCodes.Status409Conflict => "Xung đột trạng thái cấu trúc đề thi.",
+                StatusCodes.Status422UnprocessableEntity => "Dữ liệu cấu trúc đề thi không hợp lệ.",
                 _ => "Dữ liệu cấu trúc đề thi không hợp lệ."
             },
-            Detail = ApiErrorMessageSanitizer.CleanDetail(error),
-            Type = $"https://oralexam.fpt.edu.vn/errors/exam-structure-{statusCode}"
-        }, error));
+            Detail = ApiErrorMessageSanitizer.CleanDetail(normalized),
+            Type = errorType
+        }, normalized));
     }
 }

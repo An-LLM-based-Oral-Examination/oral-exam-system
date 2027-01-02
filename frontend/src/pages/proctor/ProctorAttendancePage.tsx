@@ -1,5 +1,8 @@
-import { ErrorState } from '@/components/common/ErrorState'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { revealLog } from '@/components/official-exams/room/revealLog'
+import '@/components/official-exams/room/examMotion.css'
+import { SectionLoadError } from '@/components/common/ErrorState'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import {
   AlertTriangle,
   Armchair,
@@ -13,6 +16,7 @@ import {
 } from 'lucide-react'
 import { proctorService } from '@/services/proctor.service'
 import {
+  DeliveryCheck,
   ExamRecoveryPanel,
   type RecoveryBlock,
 } from '@/components/official-exams/ExamRecoveryPanel'
@@ -42,6 +46,7 @@ import {
 } from '@/components/official-exams/TicketCheckInPhotoDialog'
 import { ds } from '@/design/system'
 import { formatSuspensionReason } from '@/components/examination-officer/eoFormatters'
+import { canSuspendTicket, useDisciplineWindow } from '@/hooks/useDisciplineWindow'
 import { attendanceRoles } from '@/lib/task09Permissions'
 import { userMessage } from '@/lib/userMessage'
 import { RoomMonitorHeader, RoomStatusFilter } from '@/components/official-exams/room/RoomMonitor'
@@ -69,6 +74,17 @@ import { ReportIssue } from './RoomActions'
 import { GroupReport } from './GroupReport'
 import { useRoomReviews } from './useRoomReviews'
 import { RoomReviews } from './RoomReviews'
+function useShiftEndReached(endTime?: string) {
+  const end = Date.parse(endTime ?? '')
+  const subscribe = useCallback((notify: () => void) => {
+    const delay = end - Date.now()
+    if (!(delay > 0 && delay <= 2_147_483_647)) return () => {}
+    const timer = window.setTimeout(notify, delay)
+    return () => window.clearTimeout(timer)
+  }, [end])
+  return useSyncExternalStore(subscribe, () => Date.now() >= end)
+}
+
 type ExtendedAntiCheatLog = ExamAntiCheatLog & {
   isLocked?: boolean
   remainingStrikes?: number
@@ -87,6 +103,7 @@ const violationSeverityOptions = ['MEDIUM', 'HIGH', 'CRITICAL'].map((value) => (
   label: formatSeverityLabel(value),
 }))
 
+// Follow only a user-opened log. Realtime updates must not move the inspector.
 function isLockTriggeringAlert(alert: ExamAntiCheatLog): boolean {
   const extended = alert as ExtendedAntiCheatLog
   if (extended.isLocked === true) return true
@@ -117,10 +134,15 @@ const NON_EDITABLE_ATTENDANCE_STATUSES = new Set([
 
 function getProctorShiftPriorityRank(shift: ExamShift): number {
   const normalized = (shift.status ?? '').trim().toUpperCase()
-  if (normalized === 'IN_PROGRESS' || normalized === 'ACTIVE') return 0
+  if (isActiveProctorShift(shift)) return 0
   if (normalized === 'SCHEDULED') return 1
   if (normalized === 'COMPLETED' || normalized === 'CLOSED') return 2
   return 3
+}
+
+function isActiveProctorShift(shift: ExamShift): boolean {
+  const normalizedStatus = (shift.status ?? '').trim().toUpperCase()
+  return normalizedStatus === 'IN_PROGRESS' || normalizedStatus === 'ACTIVE'
 }
 
 function sortProctorShiftsByPriority(
@@ -150,10 +172,11 @@ function sortProctorShiftsByPriority(
 
 export function ProctorAttendancePage() {
   const { user } = useAuth()
+  const location = useLocation()
   const [availableShifts, setAvailableShifts] = useState<ExamShift[]>([])
   const [loadingShifts, setLoadingShifts] = useState(false)
   const [shiftsError, setShiftsError] = useState('')
-  const [shiftId, setShiftId] = useState('')
+  const [shiftId, setShiftId] = useState(() => new URLSearchParams(location.search).get('shiftId')?.trim() ?? '')
   const [sync, setSync] = useState<RecoveryBlock>()
   const recovery = sync?.shiftId === shiftId ? sync : undefined
   const [monitor, setMonitor] = useState<ShiftAttendanceMonitor | null>(null)
@@ -166,11 +189,6 @@ export function ProctorAttendancePage() {
   >('all')
   const [reload, setReload] = useState(0)
   const [notice, setNotice] = useState<ExamAntiCheatLog | null>(null)
-  useEffect(() => {
-    if (!notice) return
-    const id = setTimeout(() => setNotice(null), 7500)
-    return () => clearTimeout(id)
-  }, [notice])
   const [acknowledgedAlertByTicket, setAcknowledgedAlertByTicket] = useState<
     Record<string, string>
   >({})
@@ -187,7 +205,7 @@ export function ProctorAttendancePage() {
     null,
   )
   const [directVerificationNote, setDirectVerificationNote] = useState('')
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(Boolean(shiftId))
   const [busy, setBusy] = useState(false)
   const loadEpochRef = useRef(0)
   const shiftsEpochRef = useRef(0)
@@ -277,6 +295,11 @@ export function ProctorAttendancePage() {
   }, [])
 
   const activeMonitorStatusUpper = (monitor?.shiftStatus ?? '').trim().toUpperCase()
+  const endReached = useShiftEndReached(monitor?.endTime)
+  const receiptUnavailable = recovery?.blockedDevices === null
+  const atClose = ['ENDING', 'CLOSED', 'COMPLETED'].includes(activeMonitorStatusUpper) ||
+    (endReached && ['IN_PROGRESS', 'ACTIVE'].includes(activeMonitorStatusUpper))
+  const disciplineOpen = useDisciplineWindow(activeMonitorStatusUpper, monitor?.startTime, monitor?.endTime)
   const isShiftReviewPollingActive =
     activeMonitorStatusUpper === 'IN_PROGRESS' ||
     activeMonitorStatusUpper === 'COMPLETED' ||
@@ -335,10 +358,12 @@ export function ProctorAttendancePage() {
         if (epoch !== shiftsEpochRef.current) return
         const normalizedList = Array.isArray(list) ? sortProctorShiftsByPriority(list) : []
         setAvailableShifts(normalizedList)
-        if (!initialShiftId && normalizedList.length > 0) {
-          const priorityShiftId = normalizedList[0].id
-          setShiftId(priorityShiftId)
-          void loadAttendanceFor(priorityShiftId)
+        if (!initialShiftId) {
+          const activeShifts = normalizedList.filter(isActiveProctorShift)
+          if (activeShifts.length === 1) {
+            setShiftId(activeShifts[0].id)
+            void loadAttendanceFor(activeShifts[0].id)
+          }
         }
       } catch (loadShiftsError) {
         if (epoch !== shiftsEpochRef.current) return
@@ -361,10 +386,10 @@ export function ProctorAttendancePage() {
   useEffect(() => {
     if (!canView) return
     const timer = window.setTimeout(() => {
-      const params = new URLSearchParams(window.location.search)
-      const initialShiftId = params.get('shiftId') ?? ''
+      const params = new URLSearchParams(location.search)
+      const initialShiftId = params.get('shiftId')?.trim() ?? ''
+      setShiftId(initialShiftId)
       if (initialShiftId) {
-        setShiftId(initialShiftId)
         void loadAttendanceFor(initialShiftId)
       }
       void loadAvailableShifts(initialShiftId)
@@ -375,7 +400,7 @@ export function ProctorAttendancePage() {
       shiftsEpochRef.current += 1
       loadingShiftIdRef.current = null
     }
-  }, [canView, loadAttendanceFor, loadAvailableShifts])
+  }, [canView, loadAttendanceFor, loadAvailableShifts, location.search])
 
   const mergedAlerts = useMemo(() => {
     const seen = new Map<string, ExamAntiCheatLog>()
@@ -439,7 +464,7 @@ export function ProctorAttendancePage() {
       flags: {
         attendance: seat.isCheckedIn,
         unchecked: !seat.isCheckedIn,
-        active: meta.active,
+        active: meta.active && !!seat.examStartedAt,
         done: meta.received,
         alerts: unread,
         support: meta.help,
@@ -447,6 +472,10 @@ export function ProctorAttendancePage() {
     }
   })
   const results = room.filter(({ seat }) => matchesSeat(seat, term))
+  const showReceiptWarning = atClose && room.some(({ seat, meta }) =>
+    meta.waitingForReceipt ||
+    (receiptUnavailable && !meta.suspended && seat.status !== 'ABSENT' && !!seat.examStartedAt),
+  )
   const filters = [
     [
       'attendance',
@@ -466,6 +495,10 @@ export function ProctorAttendancePage() {
   )
   const noticeSeat = notice && renderedSeats.find((s) => s.ticketId === notice.ticketId)
   function chooseSeat(seat: ProctorSeatItem) {
+    if (!matches.has(seat.seatNumber)) {
+      setFilter('all')
+      setSeatQuery('')
+    }
     if (selectedSeatNumber !== seat.seatNumber) resetViolationDraft()
     setSelectedSeatNumber(seat.seatNumber)
     setViolationDetailsError('')
@@ -476,15 +509,23 @@ export function ProctorAttendancePage() {
 
   const selectedSeat =
     renderedSeats.find((seat) => seat.seatNumber === selectedSeatNumber && isAssignedSeat(seat)) ??
-    renderedSeats.find(isAssignedSeat) ??
+    renderedSeats.find((seat) => matches.has(seat.seatNumber)) ??
     null
+  // Pin the first match until the next explicit search or filter change.
+  // Live attendance updates must not move the action buttons to another student.
+  if (selectedSeat && selectedSeatNumber == null) setSelectedSeatNumber(selectedSeat.seatNumber)
   const showSeatSheet = seatSheetOpen && selectedSeat?.seatNumber === selectedSeatNumber
   const selectedSeatAlerts = useMemo(() => {
     if (!selectedSeat?.ticketId) return []
     return mergedAlerts.filter((alert) => alert.ticketId === selectedSeat.ticketId)
   }, [mergedAlerts, selectedSeat])
 
+  const attendanceRestriction = monitor?.isAttendanceLocked
+    ? 'Sổ điểm danh đã khóa.'
+    : monitor?.isAttendanceWindowOpen === false ? 'Chưa đến giờ điểm danh.' : ''
+
   const updateSeat = async (seat: ProctorSeatItem, present: boolean) => {
+    if (attendanceRestriction || (!present && seat.examStartedAt)) return
     if (!seat.ticketId || !canRecordAttendance || actionPendingRef.current || busy) return
     actionPendingRef.current = true
     setBusy(true)
@@ -500,6 +541,7 @@ export function ProctorAttendancePage() {
       await loadAttendanceFor(monitor?.shiftId || shiftId, { force: true })
     } catch (actionError) {
       toast.error(getErrorMessage(actionError))
+      void refreshAttendanceQuietly(shiftId)
     } finally {
       actionPendingRef.current = false
       setBusy(false)
@@ -604,6 +646,7 @@ export function ProctorAttendancePage() {
   }
 
   const currentShift = availableShifts.find((item) => item.id === shiftId) ?? null
+  const activeShifts = availableShifts.filter(isActiveProctorShift)
   const shiftHeaderName =
     monitor?.shiftName ??
     currentShift?.shiftName ??
@@ -615,7 +658,7 @@ export function ProctorAttendancePage() {
   const shiftHeaderStatusUpper = shiftHeaderStatus.trim().toUpperCase()
   const seatReviews =
     reviews?.data
-      .filter((review) => review.ticketId === selectedSeat?.ticketId)
+      .filter((review) => review.ticketId === selectedSeat?.ticketId && review.status !== 'OPEN')
       .sort((a, b) => Date.parse(b.queuedAt) - Date.parse(a.queuedAt)) ?? []
   const pendingDisciplineTicketIds = new Set(
     (reviews?.data ?? [])
@@ -626,12 +669,9 @@ export function ProctorAttendancePage() {
     (r) => r.kind === 'DISCIPLINE' && r.status === 'FORWARDED',
   )
   const canRequestSuspension =
-    ['IN_PROGRESS', 'COMPLETED', 'CLOSED'].includes(activeMonitorStatusUpper) &&
-    ['IN_PROGRESS', 'SUBMITTED', 'AI_GRADED', 'AUDITED'].includes(
-      selectedSeat?.status?.toUpperCase() ?? '',
-    ) &&
-    !selectedSeat?.isSuspended &&
-    !selectedSeat?.isLocked &&
+    disciplineOpen &&
+    selectedSeat?.status?.toUpperCase() === 'IN_PROGRESS' &&
+    canSuspendTicket(selectedSeat ?? undefined) &&
     !hasPendingDisciplineReview
 
   function afterIssue() {
@@ -664,6 +704,7 @@ export function ProctorAttendancePage() {
             seatStatusUpper === 'AUDITED' ||
             seatStatusUpper === 'PUBLISHED'
           const isSeatAttendanceLocked =
+            Boolean(attendanceRestriction) ||
             isShiftAttendanceClosed ||
             selectedSeat.isSuspended ||
             NON_EDITABLE_ATTENDANCE_STATUSES.has(seatStatusUpper)
@@ -678,7 +719,7 @@ export function ProctorAttendancePage() {
             !selectedSeat.deviceId &&
             !(selectedSeat.deviceUnlockCount && selectedSeat.deviceUnlockCount > 0) &&
             !selectedSeat.isSuspended &&
-            !isShiftAttendanceClosed,
+            !attendanceRestriction && !isShiftAttendanceClosed,
           )
           const statusMeta = seatState(selectedSeat, recovery)
           const row = recovery?.tickets?.get(selectedSeat.ticketId ?? '')
@@ -686,6 +727,7 @@ export function ProctorAttendancePage() {
           return (
             <>
               <StudentHeader
+                key={'header-' + selectedSeat.ticketId}
                 selectedSeat={selectedSeat}
                 statusMeta={statusMeta}
                 showSeatSheet={showSeatSheet}
@@ -693,7 +735,8 @@ export function ProctorAttendancePage() {
 
               <div
                 key={selectedSeat.ticketId}
-                className="min-h-0 space-y-3 overflow-y-auto p-3 lg:flex-1"
+                onClick={event => revealLog(event.currentTarget, event.target)}
+                className="proctor-seat-detail min-h-0 space-y-3 overflow-y-auto p-3 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-right-1 motion-safe:duration-200 lg:flex-1"
               >
                 {selectedSeat.directCheckInVerificationStatus === 'PENDING' ? (
                   <div className="rounded-xl border border-[#e8c781] bg-[#fff9eb] p-3 text-sm text-[#744900]">
@@ -746,7 +789,7 @@ export function ProctorAttendancePage() {
                 {statusMeta.received && statusMeta.suspended ? (
                   <p className="text-sm font-semibold">Đã nộp bài.</p>
                 ) : statusMeta.waitingForReceipt ? (
-                  <p className="text-sm text-amber-900">
+                  <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
                     Chưa xác nhận nộp bài. Sinh viên cần ở lại phòng.
                   </p>
                 ) : !seatReviews.some(
@@ -784,7 +827,7 @@ export function ProctorAttendancePage() {
                       )
                     })()
                   : null}
-                {hasPendingDisciplineReview && !selectedSeat.isSuspended ? (
+                {hasPendingDisciplineReview && !selectedSeat.isSuspended && !seatReviews.some(item => item.kind === 'DISCIPLINE' && item.status === 'FORWARDED') ? (
                   <p
                     role="status"
                     className="shrink-0 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-2 text-xs font-semibold text-amber-900"
@@ -792,10 +835,24 @@ export function ProctorAttendancePage() {
                     Đang chờ Khảo thí xem xét đề nghị đình chỉ.
                   </p>
                 ) : null}
+                {canRecordAttendance &&
+                  row?.incidents.map((item) => (
+                    <DeliveryCheck
+                      key={item.id}
+                      item={item}
+                      disabled={
+                        busy ||
+                        shiftHeaderStatusUpper !== 'IN_PROGRESS' ||
+                        isSeatHardLocked ||
+                        !!selectedSeat.isSuspended
+                      }
+                      refresh={afterIssue}
+                    />
+                  ))}
                 <RoomReviews items={seatReviews} />
-                <MonitoringEventList logs={selectedSeatAlerts} />
+                {selectedSeatAlerts.length > 0 && <MonitoringEventList logs={selectedSeatAlerts} />}
               </div>
-              <div className="shrink-0 border-t border-slate-200 bg-white p-3">
+              <div className="shrink-0 border-t border-slate-200 bg-slate-50 p-3 empty:hidden">
                 {canRecordAttendance && selectedSeat.ticketId && !selectedSeat.isCheckedIn ? (
                   <div className="shrink-0 space-y-1.5">
                     <div className="grid grid-cols-2 gap-2">
@@ -833,9 +890,9 @@ export function ProctorAttendancePage() {
                     </div>
                     {isSeatAttendanceLocked ? (
                       <p className="rounded-xl border border-[#f2d091] bg-[#fff9eb] px-2.5 py-2 text-xs font-semibold text-[#8c5a00]">
-                        {isShiftAttendanceClosed
+                        {attendanceRestriction || (isShiftAttendanceClosed
                           ? 'Ca thi đã kết thúc hoặc bị hủy — không thể cập nhật điểm danh.'
-                          : 'Vé đã nộp/khóa — không thể điểm danh.'}
+                          : 'Vé đã nộp/khóa — không thể điểm danh.')}
                       </p>
                     ) : null}
                   </div>
@@ -889,8 +946,24 @@ export function ProctorAttendancePage() {
         })()
       : null
 
+  // Show the complete room once, without flashing the empty shift selector or a partial header.
+  if (shiftId && loading && !monitor) {
+    return (
+      <div key="room-loading" className="motion-safe:animate-in motion-safe:fade-in motion-safe:duration-200" role="status">
+        <span className="sr-only">Đang tải sơ đồ phòng thi…</span>
+        <div aria-hidden="true" className="space-y-2">
+          <div className="h-36 rounded-2xl border border-[#C6DCF6] bg-[#F4FAFF]" />
+          <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,31%)]">
+            <div className="h-10 max-w-80 rounded-xl bg-white" />
+            <div className="hidden h-96 rounded-2xl bg-white lg:block" />
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   return (
-    <div lang="vi" className="space-y-2 pb-1">
+    <div lang="vi" className="exam-motion space-y-3 pb-1 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 motion-safe:duration-200">
       <RoomMonitorHeader
         id="proctor-shift-title"
         title={shiftHeaderName}
@@ -900,6 +973,8 @@ export function ProctorAttendancePage() {
         status={shiftHeaderStatus}
         interrupted={['offline', 'reconnecting'].includes(antiCheatHub.status)}
         back={<BackLink to="/proctor">Ca coi thi</BackLink>}
+        sectionClassName="shadow-md"
+        headerClassName="border-b border-[#CBD8E6] bg-none bg-[#F4FBFD] px-4 py-3 sm:px-5 sm:py-4"
         actions={
           <>
             {canRecordAttendance &&
@@ -914,6 +989,12 @@ export function ProctorAttendancePage() {
                   onSent={afterIssue}
                 />
               )}
+            {receiptUnavailable && !showReceiptWarning && !isMonitorShiftClosed && (
+              <span role="status" title="Chưa cập nhật được trạng thái nộp bài. Hãy làm mới.">
+                <AlertTriangle aria-hidden="true" className="size-5 text-amber-700" />
+                <span className="sr-only">Chưa cập nhật được trạng thái nộp bài. Hãy làm mới.</span>
+              </span>
+            )}
             <Button
               variant="outline"
               disabled={loading || !shiftId}
@@ -922,14 +1003,20 @@ export function ProctorAttendancePage() {
                 void loadAttendanceFor(shiftId, { force: true })
               }}
             >
-              <RefreshCw className={cn('size-4', loading && 'animate-spin')} />
+              <RefreshCw className={cn('size-4', loading && 'animate-spin motion-reduce:animate-none')} />
               Làm mới
             </Button>
           </>
         }
       >
-        {monitor && <RoomStatusFilter items={filters} value={filter} onChange={setFilter} />}
+        {monitor && <RoomStatusFilter items={filters} value={filter} onChange={(next) => { setFilter(next); setSelectedSeatNumber(null) }} />}
       </RoomMonitorHeader>
+      {monitor?.attendanceOpensAtUtc && monitor.attendanceClosesAtUtc && (
+        <p role="status" className="rounded-xl border bg-white px-3 py-2 text-sm">
+          Điểm danh từ {formatClock(monitor.attendanceOpensAtUtc)} đến {formatClock(monitor.attendanceClosesAtUtc)}.
+          {attendanceRestriction && <strong> {attendanceRestriction}</strong>}
+        </p>
+      )}
       {pendingDisciplineTicketIds.size > 0 && (
         <p
           role="status"
@@ -943,15 +1030,15 @@ export function ProctorAttendancePage() {
           Chưa cập nhật được trạng thái yêu cầu. Vui lòng làm mới phòng thi.
         </p>
       )}
-      {recovery?.blockedDevices === null && (
-        <p role="status" className="text-sm text-amber-900">
-          Chưa thể kiểm tra kết quả nộp bài. Vui lòng giữ sinh viên tại phòng.
+      {showReceiptWarning && (
+        <p role="status" className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          Chỉ giữ lại sinh viên chưa được xác nhận nộp bài để kiểm tra.
         </p>
       )}
       {noticeSeat && notice && (
         <div
           role="status"
-          className="fixed right-5 bottom-5 z-40 max-w-[90vw] rounded-xl border border-amber-300 bg-white p-3 text-sm shadow-lg"
+          className="fixed right-5 bottom-5 z-40 max-w-[90vw] motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 motion-safe:duration-200 rounded-xl border border-amber-300 bg-white p-3 text-sm shadow-lg"
         >
           <strong>Ghế {noticeSeat.seatNumber}</strong> · {formatEventTypeLabel(notice.eventType)}{' '}
           <button
@@ -968,28 +1055,7 @@ export function ProctorAttendancePage() {
       )}
 
       {shiftsError ? (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-500 bg-[#fdecec] px-4 py-3 text-sm font-semibold text-[#b8344b]"
-        >
-          <span>{shiftsError}</span>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={loadingShifts}
-            onClick={() => void loadAvailableShifts(shiftId)}
-            className="min-h-11"
-          >
-            <RefreshCw
-              className={cn(
-                'size-4 shrink-0',
-                loadingShifts && 'animate-spin motion-reduce:animate-none',
-              )}
-              aria-hidden="true"
-            />
-            Thử lại
-          </Button>
-        </div>
+        <SectionLoadError heading="Danh sách ca coi thi" title={shiftsError} onRetry={() => void loadAvailableShifts(shiftId)} disabled={loadingShifts} />
       ) : null}
 
       {monitor && monitor.shiftId === shiftId && (
@@ -1006,26 +1072,47 @@ export function ProctorAttendancePage() {
           live={monitor.shiftStatus.toLowerCase() === 'in_progress'}
         />
       )}
-      {loading && !monitor ? (
-        <LoadingState label="Đang tải sơ đồ phòng thi…" className="min-h-48" />
+      {(loading || loadingShifts) && !monitor && !shiftId ? (
+        <LoadingState label="Đang tải ca coi thi…" className="min-h-48" />
+
+      ) : !shiftId && activeShifts.length > 1 ? (
+        <EmptyState
+          icon={Armchair}
+          title="Chọn ca đang diễn ra"
+          description="Bạn có nhiều ca đang diễn ra. Chọn đúng ca để mở sơ đồ phòng thi."
+          action={activeShifts.map((shift) => (
+            <Link
+              key={shift.id}
+              to={`/proctor/attendance?shiftId=${encodeURIComponent(shift.id)}`}
+              className={cn(ds.outlineButton, 'min-h-11 max-w-full no-underline')}
+            >
+              {shift.shiftName} · {shift.roomLab}
+            </Link>
+          ))}
+        />
       ) : !shiftId ? (
         <EmptyState
           icon={Armchair}
-          title="Chưa chọn ca thi"
-          description="Quay lại danh sách ca của tôi và chọn một ca để mở sơ đồ ghế phòng thi."
+          title="Không có ca đang diễn ra"
+          description="Xem Lịch phân công để tìm ca sắp tới, hoặc Lịch sử coi thi để xem lại ca đã kết thúc."
           action={
-            <BackLink
-              to="/proctor"
-              className={cn(ds.primaryButton, 'no-underline hover:no-underline')}
-            >
-              Về danh sách ca
-            </BackLink>
+            <>
+              <BackLink
+                to="/proctor"
+                className={cn(ds.primaryButton, 'no-underline hover:no-underline')}
+              >
+                Về danh sách ca
+              </BackLink>
+              <Link to="/proctor/history" className={cn(ds.outlineButton, 'min-h-10 no-underline')}>
+                Xem lịch sử coi thi
+              </Link>
+            </>
           }
         />
       ) : !monitor ? (
-        <ErrorState title="Không tải được sơ đồ ca" onRetry={() => void loadAttendanceFor(shiftId, { force: true })} />
+        <SectionLoadError heading="Sơ đồ phòng thi" title="Không tải được sơ đồ ca" onRetry={() => void loadAttendanceFor(shiftId, { force: true })} />
       ) : (
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,31%)] lg:items-start">
+        <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,31%)] lg:items-start">
           {renderedSeats.length === 0 ? (
             <EmptyState
               icon={Armchair}
@@ -1040,7 +1127,7 @@ export function ProctorAttendancePage() {
               recovery={recovery}
               matches={matches}
               query={seatQuery}
-              onQuery={setSeatQuery}
+              onQuery={(next) => { setSeatQuery(next); setSelectedSeatNumber(null) }}
               filtered={filter !== 'all'}
               reset={() => {
                 setSeatQuery('')
@@ -1097,9 +1184,9 @@ export function ProctorAttendancePage() {
             />
           )}
 
-          {seatDetails && !showSeatSheet ? (
+          {!showSeatSheet && renderedSeats.some(isAssignedSeat) ? (
             <StudentInspector label="Chi tiết thí sinh" desktopOnly>
-              {seatDetails}
+              {seatDetails ?? <p className="p-4 text-sm font-medium text-slate-600">Không có thí sinh được chọn</p>}
             </StudentInspector>
           ) : null}
         </div>
@@ -1285,9 +1372,9 @@ export function ProctorAttendancePage() {
               Thí sinh này đã có đề nghị đình chỉ đang chờ Khảo thí xem xét.
             </p>
           ) : (canRequestSuspension || requestSuspension) && (
-            <fieldset className="space-y-2 text-sm text-blue-950" disabled={busy}>
+            <fieldset className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 px-3 pb-3 text-sm text-blue-950" disabled={busy}>
               <legend className="font-semibold">Hình thức xử lý</legend>
-              <label className="flex items-center gap-2">
+              <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white p-2.5 has-checked:border-blue-700 has-checked:bg-blue-50">
                 <input
                   type="radio"
                   name="discipline"
@@ -1296,7 +1383,7 @@ export function ProctorAttendancePage() {
                 />
                 Chỉ ghi nhận biên bản
               </label>
-              <label className="flex items-center gap-2">
+              <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white p-2.5 has-checked:border-blue-700 has-checked:bg-blue-50">
                 <input
                   type="radio"
                   name="discipline"

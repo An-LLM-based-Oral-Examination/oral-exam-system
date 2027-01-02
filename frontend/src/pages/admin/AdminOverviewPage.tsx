@@ -1,4 +1,6 @@
-import { RefreshButton } from '@/components/common/RefreshButton'
+import { EmptyState } from '@/components/common/EmptyState'
+import { clarifyToastText } from '@/lib/userMessage'
+import { usePageLoadFailure } from '@/components/common/usePageRefresh'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
@@ -29,7 +31,6 @@ import {
 import { AdminPageHeader } from '@/pages/admin/components/AdminPageHeader'
 import { AdminResetExamDataCard } from '@/pages/admin/AdminResetExamDataCard'
 import { AdminStatCard } from '@/pages/admin/components/AdminStatCard'
-import { AdminStateBanner } from '@/pages/admin/components/AdminStateBanner'
 import { adminUi } from '@/pages/admin/components/adminUi'
 import { AnimatedNumber } from '@/components/examination-officer/PortalVipPrimitives'
 
@@ -125,17 +126,15 @@ export function AdminOverviewPage() {
     const loadedSemesters = semestersRes.status === 'fulfilled' ? semestersRes.value : null
     const loadedCourses = coursesRes.status === 'fulfilled' ? coursesRes.value : null
 
-    setSemesters(loadedSemesters)
-    setCourses(loadedCourses)
-    setCounts({
-      usersTotal: usersRes.status === 'fulfilled' ? usersRes.value.totalCount : null,
-      semestersTotal: loadedSemesters ? loadedSemesters.length : null,
-      activeSemesters: loadedSemesters
-        ? loadedSemesters.filter((item) => item.isActive).length
-        : null,
-      coursesTotal: loadedCourses ? loadedCourses.length : null,
-      activeCourses: loadedCourses ? loadedCourses.filter((item) => item.isActive).length : null,
-    })
+    if (loadedSemesters) setSemesters(loadedSemesters)
+    if (loadedCourses) setCourses(loadedCourses)
+    setCounts(previous => ({
+      usersTotal: usersRes.status === 'fulfilled' ? usersRes.value.totalCount : previous.usersTotal,
+      semestersTotal: loadedSemesters?.length ?? previous.semestersTotal,
+      activeSemesters: loadedSemesters?.filter(item => item.isActive).length ?? previous.activeSemesters,
+      coursesTotal: loadedCourses?.length ?? previous.coursesTotal,
+      activeCourses: loadedCourses?.filter(item => item.isActive).length ?? previous.activeCourses,
+    }))
 
     if (usersRes.status === 'rejected') {
       firstOverviewError = extractProblemDetails(
@@ -159,7 +158,6 @@ export function AdminOverviewPage() {
       setDlqFlows(runtimeRes.value.deadLetterQueue.byFlowType)
       setDlqError(null)
     } else {
-      setDlqFlows(null)
       setDlqError(
         extractProblemDetails(
           runtimeRes.reason,
@@ -180,6 +178,7 @@ export function AdminOverviewPage() {
       overviewRequestRef.current += 1
     }
   }, [loadAllOverview])
+  usePageLoadFailure(!overviewLoading && Boolean(overviewError || dlqError), loadAllOverview)
 
   const adminDlqPending =
     dlqFlows !== null ? dlqFlows.practice + dlqFlows.mockExam + dlqFlows.inClassExam : null
@@ -212,14 +211,7 @@ export function AdminOverviewPage() {
         icon={LayoutDashboard}
         title="Tổng quan quản trị đào tạo"
         description="Tài khoản, học kỳ, môn học và bài chấm cần xử lý lại."
-        actions={
-          <RefreshButton label="Làm mới tổng quan" onClick={() => void loadAllOverview()} busy={overviewLoading} />
-        }
       />
-
-      {overviewError ? (
-        <AdminStateBanner problem={overviewError} onRetry={() => void loadAllOverview()} />
-      ) : null}
 
       {/* KPI Strip */}
       <section aria-label="Chỉ số tổng quan quản trị" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -487,8 +479,8 @@ export function AdminOverviewPage() {
                   ) : null}
                 </div>
 
-                {dlqError ? (
-                  <p className="text-xs font-medium text-rose-800">{dlqError.detail}</p>
+                {dlqError && !dlqFlows ? (
+                  <EmptyState compact title={clarifyToastText(dlqError.detail) || 'Chưa thể hiển thị dữ liệu'} />
                 ) : dlqFlows ? (
                   <div className="flex flex-wrap gap-2 text-xs font-semibold text-[#1E3A5F] tabular-nums">
                     <span className="rounded-lg border-[1.5px] border-[#7EAAD6] bg-white px-2.5 py-1 shadow-2xs">
@@ -509,15 +501,7 @@ export function AdminOverviewPage() {
                 )}
               </div>
 
-              {dlqError ? (
-                <button
-                  type="button"
-                  onClick={() => void loadAllOverview()}
-                  className={cn(adminUi.btnSecondary, 'shrink-0')}
-                >
-                  Thử lại
-                </button>
-              ) : (
+              {(!dlqError || dlqFlows) && (
                 <Link
                   to={ROUTE_PATHS.admin.dlq}
                   className={cn(

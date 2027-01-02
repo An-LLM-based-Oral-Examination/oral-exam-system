@@ -1,3 +1,4 @@
+import { PageRefreshAction } from '@/components/common/PageRefresh'
 import {
   PortalHeader,
   PortalSidebar,
@@ -33,7 +34,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { lockBodyScroll, resetBodyScrollLock } from '@/design/bodyScrollLock'
 import { cn } from '@/lib/utils'
 import { resolveNotificationRoute } from '@/utils/notificationDeepLink'
-import { IncidentCount, useOfficerInbox } from '@/hooks/useIncidentCenter'
+import { PendingIncidents, useOfficerInbox } from '@/hooks/useIncidentCenter'
 import {
   CommandPaletteTrigger,
   PortalCommandPalette,
@@ -263,6 +264,7 @@ function OfficerNavbar({
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        <PageRefreshAction />
         <CommandPaletteTrigger onClick={onOpenPalette} label="Tìm nhanh phân hệ Khảo thí" />
         {hasNotifications && (
           <button
@@ -646,7 +648,7 @@ export function ExaminationOfficerLayout({ children }: { children?: ReactNode })
   const [mobileOpen, setMobileOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const badges = useOfficerSidebarBadges(isOfficer, location.pathname)
-  const { count, notice } = useOfficerInbox(isOfficer)
+  const { count, items: pendingIncidents, notice } = useOfficerInbox(isOfficer)
   const openInbox = useNavigate()
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -821,9 +823,9 @@ export function ExaminationOfficerLayout({ children }: { children?: ReactNode })
           className="px-4 py-5 focus:outline-none sm:px-6 xl:px-7"
         >
           <div key={viewTransitionKey} className="mx-auto w-full max-w-[1380px]">
-            <IncidentCount.Provider value={count}>
+            <PendingIncidents.Provider value={pendingIncidents}>
               <DialogScope name={currentPageLabel}>{children ?? <Outlet />}</DialogScope>
-            </IncidentCount.Provider>
+            </PendingIncidents.Provider>
           </div>
         </main>
       </div>

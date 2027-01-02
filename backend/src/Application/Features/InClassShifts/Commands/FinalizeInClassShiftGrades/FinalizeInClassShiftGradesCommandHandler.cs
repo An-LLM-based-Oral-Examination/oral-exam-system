@@ -82,9 +82,35 @@ public sealed class FinalizeInClassShiftGradesCommandHandler(
                         ShouldAutoSubmit: false);
                 }
 
-                var hasPendingSubmission = shift.Submissions.Any(submission => !submission.FinalScore.HasValue);
+                var allAssignedQuestionIds = shift.Participants
+                    .Where(p => p.Status is not ("ABSENT" or "SUSPENDED"))
+                    .SelectMany(p =>
+                    {
+                        var ids = EnterInClassShiftCommandHandler.ParseGuidList(p.AssignedQuestionIdsJson);
+                        if (ids.Count == 0 && p.AssignedQuestionId.HasValue)
+                        {
+                            ids.Add(p.AssignedQuestionId.Value);
+                        }
+                        return ids;
+                    })
+                    .Distinct()
+                    .ToList();
+
+                var multiItemIdsByQuestion = await InClassScoreAggregator.LoadMultiItemIdsByQuestionAsync(
+                    context,
+                    allAssignedQuestionIds,
+                    ct);
+
+                var itemWeightsById = await InClassScoreAggregator.LoadItemWeightsByIdAsync(
+                    context,
+                    shift.Submissions.Select(s => s.QuestionItemId),
+                    ct);
+
+                var suspended = shift.Participants.Where(p => p.Status == "SUSPENDED").Select(p => p.StudentId).ToHashSet();
+                var hasPendingSubmission = shift.Submissions.Any(submission =>
+                    !suspended.Contains(submission.StudentId) && !submission.FinalScore.HasValue);
                 var hasIncompleteParticipant = shift.Participants
-                    .Where(participant => !string.Equals(participant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase))
+                    .Where(participant => participant.Status is not ("ABSENT" or "SUSPENDED"))
                     .Any(participant =>
                     {
                         var assignedIds = EnterInClassShiftCommandHandler.ParseGuidList(participant.AssignedQuestionIdsJson);
@@ -99,13 +125,16 @@ public sealed class FinalizeInClassShiftGradesCommandHandler(
                                 submission.StudentId == participant.StudentId && !submission.IsFollowUp);
                         }
 
-                        var submittedMainIds = shift.Submissions
+                        var requiredSlots = InClassScoreAggregator.BuildRequiredMainSlots(
+                            assignedIds,
+                            multiItemIdsByQuestion);
+
+                        var submittedMainSlots = shift.Submissions
                             .Where(submission => submission.StudentId == participant.StudentId && !submission.IsFollowUp)
-                            .Select(submission => submission.QuestionId)
-                            .Distinct()
+                            .Select(submission => new InClassRequiredSlot(submission.QuestionId, submission.QuestionItemId))
                             .ToHashSet();
 
-                        return assignedIds.Any(questionId => !submittedMainIds.Contains(questionId));
+                        return requiredSlots.Any(slot => !submittedMainSlots.Contains(slot));
                     });
 
                 if (hasPendingSubmission || hasIncompleteParticipant)
@@ -117,25 +146,20 @@ public sealed class FinalizeInClassShiftGradesCommandHandler(
 
                 foreach (var participant in shift.Participants)
                 {
-                    if (string.Equals(participant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase))
+                    if (participant.Status is "ABSENT" or "SUSPENDED")
                     {
                         continue;
                     }
 
-                    var effectiveQuestionScores = shift.Submissions
+                    var studentSubs = shift.Submissions
                         .Where(submission => submission.StudentId == participant.StudentId)
-                        .GroupBy(submission => submission.QuestionId)
-                        .Select(group => group
-                            .Select(submission => submission.FinalScore ?? submission.AiScore)
-                            .Where(score => score.HasValue)
-                            .Select(score => score!.Value)
-                            .DefaultIfEmpty(0m)
-                            .Max())
                         .ToList();
 
-                    participant.TotalFinalScore = effectiveQuestionScores.Count == 0
-                        ? 0m
-                        : Math.Round(effectiveQuestionScores.Average(), 2, MidpointRounding.AwayFromZero);
+                    var (_, computedFinal) = InClassScoreAggregator.ComputeParticipantTotals(
+                        studentSubs,
+                        itemWeightsById);
+
+                    participant.TotalFinalScore = computedFinal ?? 0m;
                     participant.Status = "FINALIZED";
                     participant.FinishedAt ??= nowUtc;
                 }

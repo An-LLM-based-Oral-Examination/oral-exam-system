@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Application.Features.OfficialExams.Commands.ImportExamRoster;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Entities;
@@ -24,6 +25,10 @@ public sealed class BulkExamTicketImportPostgresTests(PostgresFixture fixture)
         await using (var seed = database.CreateContext())
         {
             var data = await TestData.OfficialAsync(seed);
+            data.Ticket.Shift.StartTime = DateTime.UtcNow.AddHours(1);
+            data.Ticket.Shift.EndTime = DateTime.UtcNow.AddHours(2);
+            data.Ticket.Shift.Status = ExamShiftWindow.Scheduled;
+            data.Ticket.Status = ExamTicketStatus.Scheduled;
             shiftId = data.Ticket.ShiftId;
             var officer = new User { Email = $"{Guid.NewGuid():N}@officer.test", FullName = "Import officer", Role = UserRole.ExaminationOfficer, IsActive = true };
             var student = new User { Email = $"{Guid.NewGuid():N}@student.test", FullName = "Rollback student", StudentCode = "SEIMPROLL", Role = UserRole.Student, IsActive = true };
@@ -93,6 +98,10 @@ public sealed class BulkExamTicketImportPostgresTests(PostgresFixture fixture)
         await using (var seed = database.CreateContext())
         {
             var data = await TestData.OfficialAsync(seed);
+            data.Ticket.Shift.StartTime = DateTime.UtcNow.AddHours(1);
+            data.Ticket.Shift.EndTime = DateTime.UtcNow.AddHours(2);
+            data.Ticket.Shift.Status = ExamShiftWindow.Scheduled;
+            data.Ticket.Status = ExamTicketStatus.Scheduled;
             shiftId = data.Ticket.ShiftId;
             var officer = new User { Email = $"{Guid.NewGuid():N}@officer.test", FullName = "Import officer", Role = UserRole.ExaminationOfficer, IsActive = true };
             var firstStudent = new User { Email = $"{Guid.NewGuid():N}@student.test", FullName = "Import student 1", StudentCode = "SEIMP001", Role = UserRole.Student, IsActive = true };

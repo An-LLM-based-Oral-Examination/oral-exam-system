@@ -33,10 +33,12 @@ public sealed class GetAppealsQueryHandler : IRequestHandler<GetAppealsQuery, Re
             .AsNoTracking()
             .Include(a => a.Session)
                 .ThenInclude(s => s!.Course)
+                    .ThenInclude(c => c.AcademicProgram)
             .Include(a => a.Ticket)
                 .ThenInclude(t => t.Shift)
                     .ThenInclude(s => s.Session)
                         .ThenInclude(sess => sess!.Course)
+                            .ThenInclude(c => c.AcademicProgram)
             .Include(a => a.Ticket)
                 .ThenInclude(t => t.LecturerAudit)
             .Include(a => a.Student)
@@ -60,7 +62,8 @@ public sealed class GetAppealsQueryHandler : IRequestHandler<GetAppealsQuery, Re
             UserRole.DepartmentHead => query.Where(appeal =>
                 (appeal.Ticket != null && appeal.Ticket.Shift != null && appeal.Ticket.Shift.Session != null
                     && ownedCourseIds.Contains(appeal.Ticket.Shift.Session.CourseId))
-                || (appeal.Session != null && ownedCourseIds.Contains(appeal.Session.CourseId))),
+                || (appeal.Session != null && ownedCourseIds.Contains(appeal.Session.CourseId))
+                || appeal.AssignedTo == actor.Id),
             UserRole.ExaminationOfficer => query,
             _ => query.Where(_ => false)
         };
@@ -109,7 +112,7 @@ public sealed class GetAppealsQueryHandler : IRequestHandler<GetAppealsQuery, Re
             query = query.Where(a => a.AssignedTo == request.AssignedTo.Value);
         }
 
-        if (actor.Role == UserRole.Lecturer)
+        if (actor.Role is UserRole.Lecturer or UserRole.DepartmentHead)
         {
             query = query.AsSplitQuery()
                 .Include(a => a.Ticket).ThenInclude(t => t.Submissions).ThenInclude(s => s.GradingJob);
@@ -130,7 +133,7 @@ public sealed class GetAppealsQueryHandler : IRequestHandler<GetAppealsQuery, Re
             coursesById: coursesById,
             semestersById: semestersById,
             includeInitialExaminerIds: includeInitialExaminerIds,
-            includePaperStatus: actor.Role == UserRole.Lecturer)).ToList();
+            includePaperStatus: actor.Role is UserRole.Lecturer or UserRole.DepartmentHead)).ToList();
 
         return Result<List<AppealResponseDto>>.Success(dtos);
     }

@@ -67,6 +67,7 @@ public static class MockExamAnswerOrdering
                     : (a.OrderIndex > 0 ? a.OrderIndex : int.MaxValue);
             })
             .ThenBy(a => a.IsFollowUp)
+            .ThenBy(a => a.QuestionItem?.OrderIndex ?? int.MaxValue)
             .ThenBy(a => a.AnsweredAt)
             .ThenBy(a => a.Id)
             .ToList();

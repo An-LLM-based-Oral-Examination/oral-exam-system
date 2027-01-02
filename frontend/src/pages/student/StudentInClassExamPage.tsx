@@ -1,3 +1,9 @@
+import { WordRecording } from '@/components/common/ClozeWord'
+import { ExamResultOverview } from '@/components/common/ExamResultOverview'
+import { ExamResultQuestion } from '@/components/common/ExamResultQuestion'
+import { examResultStyles } from '@/components/common/examResultStyles'
+import { ScorecardTotal } from '@/components/common/ScorecardTotal'
+import { ResultQuestions } from '@/components/common/ResultQuestions'
 import { participationDone, canJoinStudentShift } from '@/lib/studentExamSchedule'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { HubConnectionState } from '@microsoft/signalr'
@@ -46,6 +52,12 @@ const OTP_LENGTH = 6
 
 function sanitizeOtp(value: string) {
   return value.replace(/\D/g, '').slice(0, OTP_LENGTH)
+}
+
+function shiftListTitle(title: string, courseName?: string | null) {
+  const suffix = courseName?.trim() && ' - ' + courseName.trim()
+  if (suffix && title.length > suffix.length && title.endsWith(suffix)) return title.slice(0, -suffix.length)
+  return title.replace(/^(Kiểm tra Vấn đáp Quá trình [A-Z]+[0-9]+) - .+$/i, '$1')
 }
 
 const MIC_STATUS: Record<MicState, { title: string; helper: string; color: string; dot: string }> = {
@@ -113,6 +125,7 @@ const MY_PARTICIPATION_STATUS: Record<string, { label: string; chip: string }> =
   AUDITED: { label: 'Đã hậu kiểm', chip: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]' },
   FINALIZED: { label: 'Đã khóa · Chốt điểm', chip: 'border-[#9EB7D2] bg-[#eef5fb] text-[#0F2854]' },
   COMPLETED: { label: 'Đã nộp bài', chip: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]' },
+  SUSPENDED: { label: 'Đình chỉ', chip: 'border-rose-300 bg-rose-50 text-rose-800' },
   ABSENT: { label: 'Vắng mặt', chip: 'border-[#f0c5c9] bg-[#fff5f6] text-[#a43c47]' },
 }
 
@@ -140,14 +153,6 @@ function getErrorMessage(error: unknown) {
 
 function canViewPublishedResults(shift: InClassShift) {
   return shift.status === 'FINALIZED' || Boolean(shift.isLocked)
-}
-
-function resultRowStatusLabel(statusRaw: string, shiftLocked: boolean): string {
-  if (shiftLocked) return 'Đã khóa · Chốt điểm'
-  const upper = statusRaw.trim().toUpperCase()
-  if (upper === 'AUDITED') return 'Đã hậu kiểm'
-  if (upper === 'AI_GRADED' || upper === 'GRADED') return 'Đã chấm AI'
-  return 'Đang chấm AI'
 }
 
 type StatusFilter = 'ALL' | InClassShiftStatus
@@ -245,10 +250,6 @@ export function StudentInClassExamPage() {
   const [resultsShift, setResultsShift] = useState<InClassShift | null>(null)
   const [results, setResults] = useState<StudentExamResult[]>([])
   const [resultsLoading, setResultsLoading] = useState(false)
-  const [selectedResultId, setSelectedResultId] = useState('')
-  const activeResultId = results.some((item) => item.submissionId === selectedResultId)
-    ? selectedResultId
-    : results[0]?.submissionId ?? ''
   const hubConnectedRef = useRef(false)
   const micStatus = MIC_STATUS[micState]
 
@@ -417,6 +418,10 @@ export function StudentInClassExamPage() {
   )
 
   const openJoin = useCallback((shift: InClassShift, mode: 'enter' | 'resume' = 'enter') => {
+    if (shift.myParticipationStatus?.toUpperCase() === 'SUSPENDED') {
+      setError('Bạn đã bị đình chỉ trong ca này.')
+      return
+    }
     if ((shift.myParticipationStatus ?? '').toUpperCase() === 'ABSENT') {
       setError('Bạn đã được đánh dấu vắng mặt trong ca này và không thể tham gia.')
       return
@@ -640,7 +645,6 @@ export function StudentInClassExamPage() {
   const openResults = useCallback(async (shift: InClassShift) => {
     if (!canViewPublishedResults(shift)) return
     setResultsLoading(true)
-    setSelectedResultId('')
     setError('')
     setResultsShift(shift)
     try {
@@ -661,7 +665,7 @@ export function StudentInClassExamPage() {
     if (!target) return
 
     const timer = window.setTimeout(() => {
-      const isAbsent = target.myParticipationStatus?.toUpperCase() === 'ABSENT'
+      const isAbsent = ['ABSENT', 'SUSPENDED'].includes(target.myParticipationStatus?.toUpperCase() ?? '')
       if (resultId && target.status === 'FINALIZED' && participationDone(target.myParticipationStatus)) {
         void openResults(target)
       } else if (
@@ -863,31 +867,80 @@ export function StudentInClassExamPage() {
   const currentPage = Math.min(shiftPage, pageCount)
   const pageStart = (currentPage - 1) * pageSize
   const visibleShifts = filteredShifts.slice(pageStart, pageStart + pageSize)
-  const effectiveQuestionScores: number[] = []
-  const resultsByQuestion = new Map<string, StudentExamResult[]>()
-  results.forEach((item) => {
-    const key = item.questionId || item.submissionId
-    const bucket = resultsByQuestion.get(key) ?? []
-    bucket.push(item)
-    resultsByQuestion.set(key, bucket)
-  })
-  resultsByQuestion.forEach((group) => {
-    const rowScores = group
-      .map((item) => item.finalScore ?? item.aiScore)
+  const computeQuestionGroupScore = (group: StudentExamResult[]): number | null => {
+    const mainRows = group.filter((row) => !row.isFollowUp)
+    const followUpRows = group.filter((row) => row.isFollowUp)
+    const hasMultiItemRows = mainRows.some((row) => Boolean(row.questionItemId))
+
+    let baseScore: number | null = null
+    if (hasMultiItemRows) {
+      let weightedSum = 0
+      let totalWeight = 0
+      for (const row of mainRows) {
+        const score = row.finalScore ?? row.aiScore
+        if (score == null) continue
+        const weight =
+          typeof row.questionItemWeight === 'number' && row.questionItemWeight > 0
+            ? row.questionItemWeight
+            : 1
+        weightedSum += score * weight
+        totalWeight += weight
+      }
+      if (totalWeight > 0) {
+        baseScore = Math.round((weightedSum / totalWeight) * 100) / 100
+      }
+    } else {
+      const mainScores = mainRows
+        .map((row) => row.finalScore ?? row.aiScore)
+        .filter((score): score is number => score != null)
+      if (mainScores.length > 0) {
+        baseScore = Math.max(...mainScores)
+      }
+    }
+
+    const followUpScores = followUpRows
+      .map((row) => row.finalScore ?? row.aiScore)
       .filter((score): score is number => score != null)
-    if (rowScores.length > 0) {
-      effectiveQuestionScores.push(Math.max(...rowScores))
+    if (baseScore == null) {
+      return followUpScores.length > 0 ? Math.max(...followUpScores) : null
+    }
+    return followUpScores.length > 0 ? Math.max(baseScore, ...followUpScores) : baseScore
+  }
+
+  const effectiveQuestionScores: number[] = []
+  const questionGroups = new Map<string, StudentExamResult[]>()
+  for (const result of results) {
+    const key = result.questionId || result.submissionId
+    const group = questionGroups.get(key) ?? []
+    group.push(result)
+    questionGroups.set(key, group)
+  }
+  questionGroups.forEach((group, key) => {
+    const sorted = [...group].sort((left, right) => {
+      const leftIsFu = left.isFollowUp ? 1 : 0
+      const rightIsFu = right.isFollowUp ? 1 : 0
+      if (leftIsFu !== rightIsFu) return leftIsFu - rightIsFu
+      const leftItem = left.questionItemOrderIndex ?? 0
+      const rightItem = right.questionItemOrderIndex ?? 0
+      if (leftItem !== rightItem) return leftItem - rightItem
+      return (left.followUpIndex ?? 0) - (right.followUpIndex ?? 0)
+    })
+    questionGroups.set(key, sorted)
+    const groupScore = computeQuestionGroupScore(sorted)
+    if (groupScore != null) {
+      effectiveQuestionScores.push(groupScore)
     }
   })
-  const examScoreLabel =
+  const examScore =
     typeof resultsShift?.myFinalScore === 'number' && Number.isFinite(resultsShift.myFinalScore)
-      ? resultsShift.myFinalScore.toFixed(2)
+      ? resultsShift.myFinalScore
       : effectiveQuestionScores.length === 0
-        ? '—'
+        ? null
         : (
             effectiveQuestionScores.reduce((sum, score) => sum + score, 0) /
             Math.max(resultsShift?.questionCount || 1, effectiveQuestionScores.length)
-          ).toFixed(2)
+          )
+  const isResultFinalized = resultsShift?.status === 'FINALIZED' || resultsShift?.isLocked
   const examLecturerNote = [
     ...new Set(results.map((item) => item.lecturerNotes?.trim()).filter((note): note is string => Boolean(note))),
   ].join(' ')
@@ -994,7 +1047,7 @@ export function StudentInClassExamPage() {
               setShiftPage(1)
             }} />
         </div>
-          {!loading && shiftLoadError && <SectionListError title="Không tải được danh sách ca kiểm tra" onRetry={() => void load()} />}
+          {!loading && shiftLoadError && <SectionListError hasRefresh title="Không tải được danh sách ca kiểm tra" onRetry={() => void load()} />}
           {loading ? (
             <SectionListLoading label="Đang tải ca kiểm tra…" />
           ) : filteredShifts.length === 0 ? (
@@ -1047,7 +1100,7 @@ export function StudentInClassExamPage() {
                         </span>
                         {!classId && <span className={ds.infoChip}>{shift.className}</span>}
                       </div>
-                      <h3 className="mt-1.5 text-base leading-snug font-bold wrap-anywhere text-[#0F2854]">{shift.title}</h3>
+                      <h3 className="mt-1.5 text-base leading-snug font-bold wrap-anywhere text-[#0F2854]">{shiftListTitle(shift.title, classDetails?.find(item => item.classId === shift.classId)?.courseName)}</h3>
                       <div className="mt-2 flex flex-wrap items-center gap-1.5 tabular-nums">
                         <span className={factClass}><Clock3 className="size-3.5 shrink-0" aria-hidden="true" />{formatExamWindow(shift)}</span>
                         <span className={factClass}>Làm bài {examDurationMinutesOf(shift)} phút</span>
@@ -1063,7 +1116,7 @@ export function StudentInClassExamPage() {
                         {canSeeScores ? (
                           <button type="button" onClick={() => void openResults(shift)} className={cn(ds.outlineButton, ds.listRowAction)}>
                             <Lock className="size-3.5" />
-                            {shift.status === 'FINALIZED' ? 'Xem kết quả chốt' : 'Xem điểm & nhận xét'}
+                            Xem kết quả
                           </button>
                         ) : (
                           <div className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border border-[#e6d3ad] bg-[#fdf7ea] px-4 text-sm font-bold text-[#8d6118]">
@@ -1072,6 +1125,8 @@ export function StudentInClassExamPage() {
                           </div>
                         )}
                       </div>
+                    ) : myStatusKey === 'SUSPENDED' ? (
+                      <span className="font-semibold text-rose-800">Đình chỉ · 0 điểm</span>
                     ) : myStatusKey === 'ABSENT' ? (
                       <div className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 text-sm font-bold text-[#a43c47]">
                         Vắng mặt · Không thể tham gia
@@ -1102,7 +1157,7 @@ export function StudentInClassExamPage() {
               })}
             </ul>
           )}
-          {!loading && filteredShifts.length > 0 && (
+          {!loading && filteredShifts.length > 0 && pageCount > 1 && (
             <ListPagination compact
               label="Phân trang ca kiểm tra"
               page={currentPage}
@@ -1120,10 +1175,14 @@ export function StudentInClassExamPage() {
           icon={KeyRound}
           onClose={closeJoin}
           busy={entering}
-          size="md"
+          size="sm"
+          spacing="custom"
+          headerClassName="px-4 py-3"
+          bodyClassName="bg-white px-4 py-3"
+          maxHeight="max-h-[min(90dvh,640px)] rounded-2xl"
           align="center"
           footer={(
-            <DialogFooter className="bg-white">
+            <DialogFooter variant="calm" className="flex-row flex-wrap justify-end bg-[#F7FAFD] px-4 py-3 [&>button]:px-3 max-sm:[&>button]:grow">
               <button type="button" disabled={entering} onClick={closeJoin} className={ds.outlineButton}>
                 Hủy
               </button>
@@ -1151,7 +1210,7 @@ export function StudentInClassExamPage() {
             {joinMode === 'enter' && (
             <div
               className={cn(
-                'rounded-2xl border px-4 py-4',
+                'rounded-xl border px-3 py-2.5',
                 otpError
                   ? 'border-[#c2415b] bg-[#fff7f8]'
                   : otpComplete
@@ -1182,7 +1241,7 @@ export function StudentInClassExamPage() {
               </div>
 
               <div
-                className="mt-3 flex items-center justify-center gap-2 sm:gap-2.5"
+                className="mx-auto mt-2 grid max-w-80 grid-cols-6 gap-1.5 sm:gap-2"
                 role="group"
                 aria-label={`Nhập mã vào phòng ${OTP_LENGTH} chữ số`}
               >
@@ -1204,7 +1263,7 @@ export function StudentInClassExamPage() {
                     maxLength={1}
                     disabled={entering}
                     className={cn(
-                      'size-11 rounded-xl border bg-white text-center font-mono text-xl font-black tracking-wide text-[#0F2854] outline-none transition sm:size-12 sm:text-2xl',
+                      'h-11 w-full min-w-0 rounded-lg border bg-white text-center font-mono text-xl font-black tracking-wide text-[#0F2854] outline-none transition sm:text-2xl',
                       'shadow-[0_1px_0_#fff_inset,0_4px_10px_rgba(15,40,84,0.06)]',
                       'focus:border-[#1C4D8D] focus:ring-2 focus:ring-[#4988C4]/25',
                       digit
@@ -1231,7 +1290,7 @@ export function StudentInClassExamPage() {
 
             <div
               className={cn(
-                'rounded-2xl border p-3.5',
+                'rounded-xl border px-3 py-2.5',
                 micState === 'ready'
                   ? 'border-[#b7e4cf] bg-[#e8f8f1]'
                   : micError
@@ -1241,7 +1300,7 @@ export function StudentInClassExamPage() {
                     : 'border-[#9EB7D2] bg-[#F4FBFD]',
               )}
             >
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0">
                   <p className={cn('flex items-center gap-2 text-sm font-bold', micStatus.color)}>
                     <span className={cn('size-2 shrink-0 rounded-full', micStatus.dot)} />
@@ -1313,105 +1372,100 @@ export function StudentInClassExamPage() {
       {resultsShift && (
         <FormDialog
           titleId="in-class-results-title"
-          eyebrow="Chi tiết lớp học"
-          title={resultsShift.title}
-          icon={ClipboardCheck}
+          title="Chi tiết kiểm tra trên lớp"
           onClose={() => setResultsShift(null)}
-          size="2xl"
+          size="2xl-wide"
+          bodyClassName={examResultStyles.body}
           align="center"
           maxHeight="max-h-[92dvh]"
         >
           {resultsLoading ? (
-            <p className="flex items-center gap-2 text-sm text-[#1E3A5F]"><LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" /> Đang tải kết quả...</p>
+            <div className="flex min-h-[260px] flex-col items-center justify-center gap-2 text-sm font-semibold text-[#1C4D8D]"><LoaderCircle className="size-6 animate-spin" />Đang tải kết quả…</div>
           ) : results.length === 0 ? (
             <EmptyState compact icon={ClipboardCheck} title="Chưa có bài nộp trong ca này" />
           ) : (
-            <div className="space-y-3">
-              <div className="rounded-xl bg-[#D7F1F8] px-3 py-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-[11px] font-bold tracking-[0.06em] text-[#1E3A5F] uppercase">
-                    Điểm cả bài
-                  </p>
-                  <span className="rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2.5 py-0.5 text-xs font-bold text-[#1C4D8D]">
-                    {resultsShift.status === 'FINALIZED' || resultsShift.isLocked
-                      ? 'Đã khóa · Chốt điểm'
-                      : 'Chờ giảng viên chốt sổ'}
+            <div className="min-w-0 space-y-3 wrap-anywhere">
+              <ExamResultOverview
+                tags={(
+                  <>
+                    <span className={ds.infoChip}>{resultsShift.courseCode}</span>
+                    <span className={ds.infoChip}>{resultsShift.className}</span>
+                    <span className="text-sm font-semibold text-[#214873]">
+                      {resultsShift.questionCount} câu chính · {resultsShift.examDurationMinutes ?? resultsShift.durationMinutes} phút
+                    </span>
+                  </>
+                )}
+                title={(
+                  <span className="flex flex-wrap items-center gap-2">
+                    {resultsShift.title}
+                    <span className={cn(
+                      'inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold',
+                      isResultFinalized
+                        ? 'border-[#80C9AF] bg-[#E1F8EE] text-[#086047]'
+                        : 'border-[#F3DDB0] bg-[#FFF8EB] text-[#8A5511]',
+                    )}>
+                      {isResultFinalized ? <Lock className="size-3" aria-hidden /> : <Clock3 className="size-3" aria-hidden />}
+                      {isResultFinalized ? 'Đã khóa · Chốt điểm' : 'Chờ giảng viên chốt sổ'}
+                    </span>
                   </span>
+                )}
+                score={<ScorecardTotal variant="exam" label="Điểm kiểm tra" score={examScore} />}
+              >
+                <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm font-medium text-[#1E3A5F]">
+                  <p><strong>Thời gian:</strong> {formatExamWindow(resultsShift)}</p>
+                  {examLecturerNote && (
+                    <p className="min-w-0 flex-[1_1_12rem] whitespace-pre-line">
+                      <strong>Nhận xét của giảng viên:</strong> {examLecturerNote}
+                    </p>
+                  )}
                 </div>
-                <p className="mt-0.5 font-mono text-xl font-black text-[#0F2854] tabular-nums">
-                  {examScoreLabel}
-                </p>
-                {examLecturerNote ? (
-                  <p className="mt-2 text-sm leading-relaxed text-[#1C4D8D]">
-                    Giảng viên: {examLecturerNote}
-                  </p>
-                ) : null}
-              </div>
-              <StatusTabs
-                label="Các câu trong bài kiểm tra"
-                className="overflow-x-auto flex-nowrap [&>button]:shrink-0"
-                value={activeResultId}
-                options={results.map((item, index) => ({
-                  value: item.submissionId,
-                  label: `Câu ${item.mainOrderIndex ?? index + 1}${item.isFollowUp ? ` · Phụ #${item.followUpIndex || 1}` : ''}`,
-                }))}
-                onChange={setSelectedResultId}
-              />
-              <ul>
-                {results.map((item, index) => {
-                  if (item.submissionId !== activeResultId) return null
-                  const displayScore = item.finalScore ?? item.aiScore
-                  const mainNo = item.mainOrderIndex ?? index + 1
+              </ExamResultOverview>
+              <ResultQuestions
+                sectionTabsClassName={examResultStyles.sectionTabs}
+                items={Array.from(questionGroups)}
+                questionCount={resultsShift?.questionCount}
+                getScore={([, rows]) => computeQuestionGroupScore(rows)}
+                getKey={([key]) => key}
+                getSection={([, rows]) => rows[0]}
+              >
+                {([, rows], index, first, points) => {
+                  const main = rows[0]
+                  const mainNo = main.mainOrderIndex ?? index + 1
                   return (
-                    <li
-                      key={item.submissionId}
-                      className="rounded-2xl border border-[#9EB7D2] bg-white p-3.5"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="text-[11px] font-bold tracking-[0.04em] text-[#1C4D8D] uppercase">
-                          {item.isFollowUp
-                            ? `Câu ${mainNo} · Phụ #${item.followUpIndex || 1}`
-                            : `Câu ${mainNo}`}
-                        </p>
-                        <div className="flex items-center gap-2">
-                          <span className="rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2 py-0.5 text-[11px] font-semibold text-[#1E3A5F]">
-                            {resultRowStatusLabel(
-                              item.status,
-                              resultsShift.status === 'FINALIZED' || Boolean(resultsShift.isLocked),
-                            )}
-                          </span>
-                          {displayScore != null && (
-                            <span className="font-mono text-sm font-bold text-[#0F2854] tabular-nums">
-                              {displayScore.toFixed(1)}/10
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <h3 className="mt-1 text-sm font-bold text-[#0F2854]">{item.title}</h3>
-                      {item.isFollowUp && item.followUpPrompt && (
-                        <p className="mt-1.5 rounded-xl bg-[#F4FBFD] px-3 py-2 text-xs leading-relaxed font-medium text-[#1C4D8D]">
-                          Câu hỏi phụ AI: {item.followUpPrompt}
-                        </p>
-                      )}
-                      {item.transcript && (
-                        <p className="mt-2 whitespace-pre-wrap rounded-xl bg-[#E7F3FB] p-3 text-sm leading-relaxed text-[#0F2854]">
-                          {item.transcript}
-                        </p>
-                      )}
-                      {item.aiFeedback && (
-                        <p className="mt-2 text-sm leading-relaxed text-[#1E3A5F]">
-                          AI: {item.aiFeedback}
-                        </p>
-                      )}
-                      {item.lecturerNotes && (
-                        <p className="mt-1.5 text-sm leading-relaxed text-[#1C4D8D]">
-                          Hậu kiểm GV: {item.lecturerNotes}
-                        </p>
-                      )}
-                    </li>
+                    <ExamResultQuestion
+                      number={mainNo}
+                      open={first}
+                      points={points}
+                      pending={computeQuestionGroupScore(rows) == null}
+                      formatRowScore={i => (rows[i].finalScore ?? rows[i].aiScore)?.toFixed(1) + '/10'}
+                      rows={rows.map((item, i) => {
+                        const written = item.archetypeCode === 'TEXT_WRITING' || item.inputModality === 'TEXT'
+                        const cloze = item.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' || item.hasClozeAudio
+                        const score = item.finalScore ?? item.aiScore
+                        return {
+                          submissionId: item.submissionId,
+                          questionTitle: main.title,
+                          questionContent: main.content,
+                          questionItemOrderIndex: item.isFollowUp ? null :
+                            item.questionItemOrderIndex ?? (item.questionItemId || cloze ? i + 1 : null),
+                          questionItemPrompt: item.isFollowUp && item.followUpPrompt
+                            ? 'Câu hỏi phụ AI: ' + item.followUpPrompt : item.questionItemPromptText,
+                          followUpLabel: item.isFollowUp ? 'Câu ' + mainNo + ' · Phụ #' + (item.followUpIndex || 1) : undefined,
+                          archetypeCode: written ? 'TEXT_WRITING' : cloze ? 'ORAL_CLOZE_READ_ALOUD' :
+                            item.archetypeCode === 'AI_ROLEPLAY' ? 'AI_ROLEPLAY' : null,
+                          writtenAnswerText: written ? item.transcript : null,
+                          studentTranscript: item.transcript,
+                          score: score ?? 0,
+                          pending: score == null,
+                          strengths: item.aiFeedback,
+                          criteriaScores: item.criteriaScores ?? [],
+                          recording: item.hasClozeAudio && <WordRecording kind="class" id={item.submissionId} />,
+                        }
+                      })}
+                    />
                   )
-                })}
-              </ul>
+                }}
+              </ResultQuestions>
             </div>
           )}
         </FormDialog>

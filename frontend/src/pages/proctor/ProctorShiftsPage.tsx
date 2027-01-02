@@ -1,5 +1,8 @@
+import '@/components/official-exams/room/examMotion.css'
+import { notifyLoadFailure } from '@/components/common/usePageRefresh'
+import { ErrorState } from '@/components/common/ErrorState'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { ArrowRight, CalendarDays, Clock3, DoorOpen, RefreshCw, Ticket } from 'lucide-react'
 import { useAuth } from '@/hooks/useAuth'
 import { canonicalRole } from '@/routes/routeAccess'
@@ -11,8 +14,9 @@ import { LoadingState } from '@/components/common/LoadingState'
 import { StatusTabs } from '@/components/common/StatusTabs'
 import { ds } from '@/design/system'
 import { userMessage } from '@/lib/userMessage'
+import { ROUTE_PATHS } from '@/routes/routePaths'
 
-type StatusFilter = 'all' | 'active' | 'scheduled' | 'done'
+type StatusFilter = 'all' | 'active' | 'scheduled' | 'done' | 'cancelled'
 
 function normalizeStatus(status?: string | null) {
   return (status ?? '').trim().toUpperCase()
@@ -42,11 +46,20 @@ function isDoneStatus(status?: string | null) {
   return normalized === 'COMPLETED' || normalized === 'CLOSED' || normalized === 'PUBLISHED'
 }
 
+function isCancelledStatus(status?: string | null) {
+  return normalizeStatus(status) === 'CANCELLED'
+}
+
+function isHistoryStatus(status?: string | null) {
+  return isDoneStatus(status) || isCancelledStatus(status)
+}
+
 function shiftPriorityRank(shift: ExamShift): number {
   if (isActiveStatus(shift.status)) return 0
   if (isScheduledStatus(shift.status)) return 1
   if (isDoneStatus(shift.status)) return 2
-  return 3
+  if (isCancelledStatus(shift.status)) return 3
+  return 4
 }
 
 function sortShifts(shifts: ExamShift[]): ExamShift[] {
@@ -103,6 +116,10 @@ function statusChip(status?: string | null) {
   return <span className={ds.mutedChip}>{formatShiftStatusLabel(status)}</span>
 }
 
+function preloadRoom() {
+  void import('./ProctorAttendancePage').catch(() => undefined)
+}
+
 function ctaLabel(status?: string | null) {
   if (isActiveStatus(status)) return 'Vào phòng thi'
   if (isScheduledStatus(status)) return 'Vào điểm danh'
@@ -111,6 +128,8 @@ function ctaLabel(status?: string | null) {
 
 export function ProctorShiftsPage() {
   const { user } = useAuth()
+  const location = useLocation()
+  const isHistoryPage = location.pathname === ROUTE_PATHS.proctor.history
   const userId = user?.id
   const userRole = user?.role
   const [shifts, setShifts] = useState<ExamShift[]>([])
@@ -119,6 +138,9 @@ export function ProctorShiftsPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const epochRef = useRef(0)
 
+  useEffect(() => {
+    if (error && shifts.length) notifyLoadFailure()
+  }, [error, shifts.length])
   const load = useCallback(async () => {
     if (!userId) return
     const epoch = ++epochRef.current
@@ -149,25 +171,75 @@ export function ProctorShiftsPage() {
     }
   }, [load])
 
-  const counts = useMemo(
-    () => ({
-      all: shifts.length,
-      active: shifts.filter((s) => isActiveStatus(s.status)).length,
-      scheduled: shifts.filter((s) => isScheduledStatus(s.status)).length,
-      done: shifts.filter((s) => isDoneStatus(s.status)).length,
-    }),
-    [shifts],
+  const pageShifts = useMemo(
+    () => shifts.filter((shift) => isHistoryStatus(shift.status) === isHistoryPage),
+    [shifts, isHistoryPage],
   )
 
+  const counts = useMemo(
+    () => ({
+      all: pageShifts.length,
+      active: pageShifts.filter((shift) => isActiveStatus(shift.status)).length,
+      scheduled: pageShifts.filter((shift) => isScheduledStatus(shift.status)).length,
+      done: pageShifts.filter((shift) => isDoneStatus(shift.status)).length,
+      cancelled: pageShifts.filter((shift) => isCancelledStatus(shift.status)).length,
+    }),
+    [pageShifts],
+  )
+
+  const statusOptions: {
+    value: StatusFilter
+    label: string
+    count: number
+    dotClass: string
+    countIdleClass?: string
+  }[] = [
+    { value: 'all', label: 'Tất cả', count: counts.all, dotClass: 'bg-[#9EB7D2]' },
+    ...(isHistoryPage
+      ? [
+          {
+            value: 'done' as const,
+            label: 'Đã kết thúc',
+            count: counts.done,
+            dotClass: 'bg-[#1a9a72]',
+            countIdleClass: 'bg-[#e8f7f1] text-[#197158]',
+          },
+          {
+            value: 'cancelled' as const,
+            label: 'Đã hủy',
+            count: counts.cancelled,
+            dotClass: 'bg-[#c2415b]',
+            countIdleClass: 'bg-[#ffe9ed] text-[#a43c47]',
+          },
+        ]
+      : [
+          {
+            value: 'active' as const,
+            label: 'Đang diễn ra',
+            count: counts.active,
+            dotClass: 'bg-[#d4a017]',
+            countIdleClass: 'bg-[#fff4df] text-[#8d6118]',
+          },
+          {
+            value: 'scheduled' as const,
+            label: 'Sắp tới',
+            count: counts.scheduled,
+            dotClass: 'bg-[#4988C4]',
+            countIdleClass: 'bg-[#e8eef6] text-[#1C4D8D]',
+          },
+        ]),
+  ]
+
   const filtered = useMemo(() => {
-    if (statusFilter === 'active') return shifts.filter((s) => isActiveStatus(s.status))
-    if (statusFilter === 'scheduled') return shifts.filter((s) => isScheduledStatus(s.status))
-    if (statusFilter === 'done') return shifts.filter((s) => isDoneStatus(s.status))
-    return shifts
-  }, [shifts, statusFilter])
+    if (statusFilter === 'active') return pageShifts.filter((shift) => isActiveStatus(shift.status))
+    if (statusFilter === 'scheduled') return pageShifts.filter((shift) => isScheduledStatus(shift.status))
+    if (statusFilter === 'done') return pageShifts.filter((shift) => isDoneStatus(shift.status))
+    if (statusFilter === 'cancelled') return pageShifts.filter((shift) => isCancelledStatus(shift.status))
+    return pageShifts
+  }, [pageShifts, statusFilter])
 
   return (
-    <div lang="vi" className={ds.page}>
+    <div lang="vi" className={cn(ds.page, 'exam-motion exam-enter')}>
       <section className={ds.section} aria-labelledby="proctor-shifts-title">
         <div
           className={cn(
@@ -181,10 +253,11 @@ export function ProctorShiftsPage() {
                 <CalendarDays className={ds.sectionIcon} aria-hidden="true" />
               </span>
               <h1 id="proctor-shifts-title" className={ds.sectionTitle}>
-                Ca coi thi của tôi
+                {isHistoryPage
+                  ? 'Lịch sử coi thi'
+                  : 'Lịch phân công'}
               </h1>
             </div>
-            <p className={ds.sectionHint}>Các ca bạn được phân công coi thi tại phòng</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -207,53 +280,13 @@ export function ProctorShiftsPage() {
             label="Lọc theo trạng thái ca"
             value={statusFilter}
             onChange={setStatusFilter}
-            options={[
-              { value: 'all', label: 'Tất cả', count: counts.all, dotClass: 'bg-[#9EB7D2]' },
-              {
-                value: 'active',
-                label: 'Đang diễn ra',
-                count: counts.active,
-                dotClass: 'bg-[#d4a017]',
-                countIdleClass: 'bg-[#fff4df] text-[#8d6118]',
-              },
-              {
-                value: 'scheduled',
-                label: 'Sắp tới',
-                count: counts.scheduled,
-                dotClass: 'bg-[#4988C4]',
-                countIdleClass: 'bg-[#e8eef6] text-[#1C4D8D]',
-              },
-              {
-                value: 'done',
-                label: 'Đã kết thúc',
-                count: counts.done,
-                dotClass: 'bg-[#1a9a72]',
-                countIdleClass: 'bg-[#e8f7f1] text-[#197158]',
-              },
-            ]}
+            options={statusOptions}
           />
         </div>
 
         <div className={cn(ds.sectionBody, 'p-3 sm:p-5 sm:pt-3')}>
-          {error ? (
-            <div
-              role="alert"
-              className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm font-semibold text-[#a43c47]"
-            >
-              <span>{error}</span>
-              <button
-                type="button"
-                onClick={() => void load()}
-                disabled={loading}
-                className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[#c2415b] bg-white px-3 text-xs font-bold text-[#a43c47] transition hover:bg-[#ffe9ed] disabled:opacity-50"
-              >
-                <RefreshCw
-                  className={cn('size-3.5', loading && 'animate-spin motion-reduce:animate-none')}
-                  aria-hidden="true"
-                />
-                Thử lại
-              </button>
-            </div>
+          {error && !shifts.length ? (
+            <ErrorState hasRefresh title={error} onRetry={() => void load()} disabled={loading} />
           ) : null}
 
           {loading ? (
@@ -263,58 +296,71 @@ export function ProctorShiftsPage() {
               icon={CalendarDays}
               title={
                 statusFilter === 'all'
-                  ? 'Chưa có ca thi được phân công'
+                  ? isHistoryPage ? 'Chưa có ca trong lịch sử coi thi' : 'Chưa có ca coi thi hiện tại'
                   : 'Không có ca trong bộ lọc này'
               }
               description={
                 statusFilter === 'all'
-                  ? 'Liên hệ Khảo thí nếu bạn được phân công coi thi nhưng chưa thấy ca nào.'
+                  ? isHistoryPage
+                    ? 'Các ca đã kết thúc hoặc bị hủy sẽ xuất hiện tại đây.'
+                    : 'Ca đang diễn ra hoặc sắp tới sẽ xuất hiện tại đây. Xem Lịch sử coi thi để tìm ca đã kết thúc.'
                   : 'Thử chọn trạng thái khác hoặc làm mới danh sách.'
+              }
+              action={
+                statusFilter === 'all' && !isHistoryPage ? (
+                  <Link to={ROUTE_PATHS.proctor.history} className={cn(ds.outlineButton, 'min-h-10 no-underline')}>
+                    Xem lịch sử coi thi
+                    <ArrowRight className="size-3.5" aria-hidden="true" />
+                  </Link>
+                ) : null
               }
             />
           ) : (
-            <ul className="divide-y divide-[#CBD8E6] overflow-hidden rounded-xl border border-[#CBD8E6]">
+            <ul key={statusFilter} className="exam-enter grid grid-cols-1 gap-3 md:grid-cols-2">
               {filtered.map((shift) => (
                 <li
                   key={shift.id}
                   className={cn(
-                    'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(7.5rem,auto)_8.75rem] sm:gap-x-4 sm:px-4 sm:py-3.5',
-                    isActiveStatus(shift.status) && 'bg-[#F1F8FE]',
+                    'flex min-w-0 flex-col rounded-2xl border border-[#CBD8E6] bg-white p-4 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:border-[#9EB7D2] hover:shadow-md motion-reduce:transform-none',
+                    isActiveStatus(shift.status) && 'border-[#4988C4] bg-[#F4FAFE] shadow-[0_4px_14px_rgba(28,77,141,0.12)]',
                   )}
                 >
-                  <div className="col-span-2 min-w-0 sm:col-span-1">
-                    <h3 className="text-base leading-snug font-bold break-words text-[#0F2854] sm:text-lg">
+                  <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+                    <h3 className="min-w-0 flex-1 text-base leading-snug font-bold break-words text-[#0F2854] sm:text-lg">
                       {shift.shiftName}
                     </h3>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-semibold text-[#1E3A5F] sm:text-sm">
-                      <span className="inline-flex min-w-0 items-center gap-1.5">
-                        <DoorOpen className="size-3.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
-                        <span className="break-words">{shift.roomLab}</span>
-                      </span>
-                      <span className="inline-flex items-center gap-1.5 tabular-nums">
-                        <Clock3 className="size-3.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
-                        {formatDateLabel(shift.startTime)} ·{' '}
-                        {formatTimeRange(shift.startTime, shift.endTime)}
-                      </span>
-                      {shift.assignedTicketsCount != null ? (
-                        <span className="inline-flex items-center gap-1.5 tabular-nums">
-                          <Ticket className="size-3.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
-                          {shift.assignedTicketsCount} vé
-                        </span>
-                      ) : null}
-                    </div>
+                    <div className="shrink-0">{statusChip(shift.status)}</div>
                   </div>
-                  <div className="justify-self-start">{statusChip(shift.status)}</div>
+                  <div className="mt-3 mb-4 flex flex-1 flex-wrap items-center gap-x-3 gap-y-2 text-xs font-semibold text-[#1E3A5F] sm:text-sm">
+                    <span className="inline-flex min-w-0 items-center gap-1.5">
+                      <DoorOpen className="size-3.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                      <span className="break-words">{shift.roomLab}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 tabular-nums">
+                      <Clock3 className="size-3.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                      {formatDateLabel(shift.startTime)} ·{' '}
+                      {formatTimeRange(shift.startTime, shift.endTime)}
+                    </span>
+                    {shift.assignedTicketsCount != null ? (
+                      <span className="inline-flex items-center gap-1.5 tabular-nums">
+                        <Ticket className="size-3.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                        {shift.assignedTicketsCount} vé
+                      </span>
+                    ) : null}
+                  </div>
                   <Link
+                    onPointerEnter={preloadRoom}
+                    onFocus={preloadRoom}
+                    onPointerDown={preloadRoom}
                     to={`/proctor/attendance?shiftId=${encodeURIComponent(shift.id)}`}
                     aria-label={`${ctaLabel(shift.status)}: ${shift.shiftName}`}
                     className={cn(
                       isActiveStatus(shift.status) ? ds.primaryButton : ds.outlineButton,
-                      'min-h-11 px-2.5 text-xs whitespace-nowrap no-underline sm:w-full',
+                      'group mt-auto min-h-10 self-end px-4 text-sm whitespace-nowrap no-underline',
                     )}
                   >
                     {ctaLabel(shift.status)}
-                    <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
+                    <ArrowRight className="size-3.5 shrink-0 motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5" aria-hidden="true" />
                   </Link>
                 </li>
               ))}

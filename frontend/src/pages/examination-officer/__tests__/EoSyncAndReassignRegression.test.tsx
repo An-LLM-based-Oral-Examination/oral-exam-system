@@ -6,6 +6,7 @@ import { ExaminationOfficerExamDetailPage } from '@/pages/examination-officer/Ex
 import { officialExamService } from '@/services/officialExam.service'
 import { examPreparationService } from '@/services/examPreparation.service'
 import { courseService } from '@/services/course.service'
+import { classService } from '@/services/class.service'
 import type { ExamShift, OfficialExamSession } from '@/types/officialExam.types'
 
 vi.mock('@/hooks/useAuth', () => ({
@@ -40,9 +41,25 @@ vi.mock('@/services/course.service', () => ({
   },
 }))
 
+vi.mock('@/services/class.service', () => ({
+  classService: {
+    listSemesters: vi.fn(),
+  },
+}))
+
 describe('EO Sync & ReassignShiftStaffDialog Regression', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(classService.listSemesters).mockResolvedValue([
+      {
+        id: 'sem-1',
+        code: 'FA26',
+        name: 'Fall 2026',
+        startDate: '2099-09-01',
+        endDate: '2099-12-31',
+        isActive: true,
+      },
+    ])
   })
 
   it('ReassignShiftStaffDialog locks Proctor select on completed shifts while allowing Examiner reassignment', async () => {
@@ -93,10 +110,11 @@ describe('EO Sync & ReassignShiftStaffDialog Regression', () => {
       screen.getByText(/Ca thi đã kết thúc: Giám thị coi thi được giữ cố định/i),
     ).toBeInTheDocument()
 
-    const examinerSelect = container.querySelector('#reassign-shift-examiner') as HTMLSelectElement
+    const examinerSelect = container.querySelector('#reassign-shift-examiner') as HTMLButtonElement
     expect(examinerSelect).not.toBeNull()
     expect(examinerSelect).toBeEnabled()
-    fireEvent.change(examinerSelect, { target: { value: 'examiner-2' } })
+    fireEvent.click(examinerSelect)
+    fireEvent.click(screen.getByRole('option', { name: /Giám khảo B/ }))
 
     const reasonInput = screen.getByLabelText(/Lý do/i)
     fireEvent.change(reasonInput, { target: { value: 'Đổi giám khảo hậu kiểm' } })

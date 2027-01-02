@@ -324,7 +324,8 @@ public partial class GeminiAiGradingService : IAiGradingService, IAudioNativeGra
         return FollowUpPromptBuilder.IsEnglishCourse(
             request.CourseCode,
             request.Criteria?.Select(c => c.Name),
-            activeQuestion);
+            activeQuestion,
+            request.AcademicProgramCode);
     }
 
     public Task<AiGradingResult> GradeAnswerAsync(AiGradingRequest request, CancellationToken cancellationToken = default) =>
@@ -732,6 +733,13 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
             pass1.Result.CotTrace = AppendCotMarker(pass1.Result.CotTrace, AudioNativeFallbackMarker);
         }
 
+        if (request.EnableCrossFamilyCouncil || request.EnableBorderlineDualPass)
+        {
+            var firstModel = GeminiResponseModel(response, jsonResponse);
+            pass1.Result.CotTrace = AppendCotMarker(pass1.Result.CotTrace,
+                FormattableString.Invariant($"[GEMINI_PASS] Model={firstModel} Score={pass1.Result.Score:0.00}"));
+        }
+
         if (AiGradingReliabilityEvaluator.ShouldRunDualPass(
                 request,
                 pass1.Result.Score,
@@ -1033,7 +1041,8 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
         object responseSchema,
         int maxOutputTokens,
         bool includeThinkingConfig,
-        string thinkingLevel = "medium")
+        string thinkingLevel = "medium",
+        string? systemInstruction = null)
     {
         object generationConfig;
         if (IsGemini36OrNewer(modelName))
@@ -1094,14 +1103,15 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
             };
         }
 
-        var payload = new
+        var payload = new Dictionary<string, object>
         {
-            contents = new[]
-            {
-                new { parts = messageParts }
-            },
-            generationConfig
+            ["contents"] = new[] { new { parts = messageParts } },
+            ["generationConfig"] = generationConfig
         };
+        if (systemInstruction is not null)
+        {
+            payload["systemInstruction"] = new { parts = new[] { new { text = systemInstruction } } };
+        }
 
         return JsonSerializer.Serialize(payload, JsonOptions);
     }
@@ -1112,7 +1122,9 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
         List<string> candidateUrls,
         CancellationToken cancellationToken,
         bool hasInlineAudio = false,
-        string? thinkingLevelOverride = null)
+        string? thinkingLevelOverride = null,
+        object? responseSchema = null,
+        string? systemInstruction = null)
     {
         HttpResponseMessage? response = null;
         string lastError = "Tất cả Gemini API Key đều không hợp lệ hoặc đã bị vô hiệu hóa.";
@@ -1122,7 +1134,10 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
         var effectiveThinkingLevel = string.IsNullOrWhiteSpace(thinkingLevelOverride)
             ? _councilThinkingLevel
             : DualModelGradingOptions.NormalizeThinkingLevel(thinkingLevelOverride);
-        var shouldBypassHandlerRetry = _candidateApiKeys.Count > 1;
+        // FollowUpRetry owns the transient retry budget shared by STT and dialogue.
+        // Never multiply it by the number of models, keys and HTTP handler retries.
+        var isDialogue = ReferenceEquals(responseSchema, DialogueSchema);
+        var shouldBypassHandlerRetry = isDialogue || _candidateApiKeys.Count > 1;
         var primaryModelForCooldown = candidateUrls.Count > 0
             ? ResolveGeminiModelName(candidateUrls[0])
             : DefaultGeminiModel;
@@ -1152,6 +1167,11 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                 }
 
                 var modelName = ResolveGeminiModelName(targetUrl);
+                if (isDialogue && _keyHealthTracker.IsInCooldown(GeminiProviderName, activeApiKey, modelName))
+                {
+                    lastTransientStatusCode ??= HttpStatusCode.ServiceUnavailable;
+                    continue;
+                }
                 var includeThinkingConfig = ShouldIncludeThinkingConfigForModel(modelName);
                 var maxOutputTokens = IsGemini36OrNewer(modelName) || IsGemini35OrFlashLiteLatest(modelName)
                     ? Math.Max(2048, _councilMaxOutputTokens)
@@ -1166,10 +1186,11 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                             messageParts,
                             modelName,
                             temperature,
-                            GradingResponseSchema,
-                            maxOutputTokens,
+                            responseSchema ?? GradingResponseSchema,
+                            isDialogue ? 1024 : maxOutputTokens,
                             includeThinkingConfig,
-                            effectiveThinkingLevel);
+                            effectiveThinkingLevel,
+                            systemInstruction);
 
                         HttpResponseMessage attemptResponse;
                         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -1211,6 +1232,7 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                             _keyHealthTracker.MarkCooldown(GeminiProviderName, activeApiKey, modelName, CouncilCooldownDuration);
                             lastTransientStatusCode = statusCode;
                             attemptResponse.Dispose();
+                            if (isDialogue) return (null, lastError, statusCode);
                             break;
                         }
 
@@ -1287,6 +1309,7 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                         lastTransientStatusCode = HttpStatusCode.RequestTimeout;
                         lastObservedStatusCode = HttpStatusCode.RequestTimeout;
                         _logger.LogWarning("Gemini API request timed out after {TimeoutSeconds}s on {TargetUrl}.", (int)_geminiDefensiveTimeout.TotalSeconds, targetUrl);
+                        if (isDialogue) return (null, lastError, HttpStatusCode.RequestTimeout);
                         break;
                     }
                     catch (HttpRequestException ex)
@@ -1294,6 +1317,16 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                         var redactedMsg = ProviderKeyHealthTracker.RedactApiKeys(ex.Message);
                         lastObservedStatusCode ??= ex.StatusCode;
                         lastError = $"Gemini API network error ({targetUrl}): {redactedMsg}";
+                        // ExternalDependencyHttpHandler converts 503/429 responses to
+                        // exceptions. Treat them like direct HTTP responses, not dead keys.
+                        if (isDialogue && ex.InnerException is not BrokenCircuitException &&
+                            ExternalDependencyResilience.IsTransient(ex))
+                        {
+                            var status = ex.StatusCode ?? HttpStatusCode.ServiceUnavailable;
+                            _keyHealthTracker.MarkCooldown(GeminiProviderName, activeApiKey, modelName, CouncilCooldownDuration);
+                            _logger.LogWarning("Gemini dialogue unavailable for {Model} (HTTP {StatusCode}).", modelName, (int)status);
+                            return (null, lastError, status);
+                        }
                         _logger.LogError("Gemini API network error on {TargetUrl}: {Message}", targetUrl, redactedMsg);
 
                         if (ex.StatusCode is HttpStatusCode.Unauthorized
@@ -1767,7 +1800,7 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                                 parsed,
                                 request,
                                 sanitizedTranscript,
-                                model);
+                                GradingModelIdentity.Read(jsonResponse, "modelVersion", model));
                         }
 
                         var statusCode = attemptResponse.StatusCode;
@@ -2216,6 +2249,13 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
             IsZeroRefusal: false);
     }
 
+    private static string GeminiResponseModel(HttpResponseMessage response, string json)
+    {
+        var path = response.RequestMessage?.RequestUri?.AbsolutePath;
+        return GradingModelIdentity.Read(json, "modelVersion",
+            path?.Contains("/models/", StringComparison.OrdinalIgnoreCase) == true ? ResolveGeminiModelName(path) : null);
+    }
+
     private async Task ApplyConditionalDualPassAsync(
         EvaluatedPassResult pass1,
         object[] messageParts,
@@ -2288,7 +2328,9 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                 dualPassDelta: effectiveDeltaForConfidence,
                 enableBorderlineDualPass: request.EnableBorderlineDualPass);
 
-            var dualPassTrace = $"[DUAL_PASS] Lượt 1: {pass1.Result.Score:0.00}, Lượt 2: {pass2Normalized.Score:0.00}, Δ={delta:0.00}.";
+            var verificationModel = GeminiResponseModel(pass2Response, pass2Json);
+            var dualPassTrace = FormattableString.Invariant(
+                $"[DUAL_PASS] Lượt 1: {pass1.Result.Score:0.00}, Lượt 2: {pass2Normalized.Score:0.00}, Δ={delta:0.00}. Model={verificationModel}");
             pass1.Result.CotTrace = string.IsNullOrWhiteSpace(pass1.Result.CotTrace)
                 ? dualPassTrace
                 : $"{pass1.Result.CotTrace}\n{dualPassTrace}";
@@ -2577,7 +2619,8 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                     null,
                     request?.Transcript,
                     request?.OriginalAnswerTranscript,
-                    request?.PreviousFollowUpPrompts);
+                    request?.PreviousFollowUpPrompts,
+                    academicProgramCode: request?.AcademicProgramCode);
             }
             else
             {
@@ -2770,7 +2813,8 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                 null,
                 request.Transcript,
                 request.OriginalAnswerTranscript,
-                request.PreviousFollowUpPrompts);
+                request.PreviousFollowUpPrompts,
+                academicProgramCode: request.AcademicProgramCode);
         }
         else
         {

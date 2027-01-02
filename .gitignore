@@ -71,6 +71,7 @@ backend/wwwroot/uploads/
 
 # Local Thesis Reports & Heavy Diagram Binaries (Excluded from VPS/Git; active team specs are tracked)
 /docs/*
+!/docs/BAN_GIAO_DONG_BO_TOAN_NHOM_2026_12_30.md
 !/docs/KE_HOACH_CHIA_VIEC_VA_DAC_TA_NANG_CAP_2026_12_26.md
 !/docs/Task QuangThanh.md
 

@@ -118,10 +118,28 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
             return Result<ReorganizeSessionShiftsResponse>.Failure($"NOT_FOUND: {OfficialExamErrors.SessionNotFound}");
         }
 
+        if (string.Equals(session.Status, "concluded", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(session.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+        {
+            return Result<ReorganizeSessionShiftsResponse>.Failure(
+                "CONFLICT: SESSION_CONCLUDED_OR_CANCELLED: Kỳ thi đã kết thúc hoặc đã hủy, không thể tổ chức lại ca thi.");
+        }
+
         if (!string.Equals(session.Status, "scheduled", StringComparison.OrdinalIgnoreCase))
         {
             return Result<ReorganizeSessionShiftsResponse>.Failure(
                 "CONFLICT: Chỉ có thể tổ chức lại ca thi khi đợt thi đang ở trạng thái Đã lên lịch.");
+        }
+
+        var semesterOpenError = await OfficialExamSchedulingHelper.ValidateSemesterOpenForSetupAsync(
+            context,
+            session.SemesterId,
+            session.CourseId,
+            cancellationToken,
+            _clock);
+        if (semesterOpenError is not null)
+        {
+            return Result<ReorganizeSessionShiftsResponse>.Failure(semesterOpenError);
         }
 
         var allSessionShifts = await context.RealExamSessionShifts
@@ -132,6 +150,7 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
             .ThenBy(shift => shift.Id)
             .ToListAsync(cancellationToken);
 
+        var nowUtc = _clock.GetUtcNow().UtcDateTime;
         var sessionShiftById = allSessionShifts.ToDictionary(shift => shift.Id);
         var distinctSourceIds = request.SourceShiftIds.Distinct().ToList();
         var sourceShifts = new List<RealExamSessionShift>(distinctSourceIds.Count);
@@ -154,6 +173,13 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
             {
                 return Result<ReorganizeSessionShiftsResponse>.Failure(
                     $"CONFLICT: Phòng thi '{matchedShift.RoomLab}' không còn ở trạng thái Đã lên lịch.");
+            }
+
+            if (matchedShift.StartTime != default
+                && OfficialExamSchedulingHelper.NormalizeUtc(matchedShift.StartTime) <= nowUtc)
+            {
+                return Result<ReorganizeSessionShiftsResponse>.Failure(
+                    $"CONFLICT: SHIFT_LOCKED_AFTER_START_OR_PUBLISH: Phòng thi '{matchedShift.RoomLab}' đã bước vào giờ bắt đầu thi nên không thể tách/gộp/giải tán. Nếu phòng chưa thi, vui lòng dời giờ bắt đầu sang tương lai hoặc hủy phòng.");
             }
 
             sourceShifts.Add(matchedShift);
@@ -286,10 +312,10 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
             targetEndUtc = OfficialExamSchedulingHelper.NormalizeUtc(canonicalTarget.OriginalEndTime ?? canonicalTarget.EndTime);
             existingTargetGroupRooms = matchingTargetRooms;
 
-            if (targetEndUtc <= nowUtc)
+            if (targetEndUtc <= nowUtc || targetStartUtc <= nowUtc)
             {
                 return Result<ReorganizeSessionShiftsResponse>.Failure(
-                    "CONFLICT: Ca thi đích đã quá giờ kết thúc dự kiến, không thể dồn thêm phòng vào.");
+                    "CONFLICT: SHIFT_LOCKED_AFTER_START_OR_PUBLISH: Ca thi đích đã bước vào giờ bắt đầu hoặc đã quá giờ kết thúc, không thể dồn thêm phòng vào.");
             }
         }
         else
@@ -327,6 +353,17 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
         {
             return Result<ReorganizeSessionShiftsResponse>.Failure(
                 $"UNPROCESSABLE: SHIFT_DURATION_TOO_SHORT: Độ dài ca thi ({(int)Math.Floor(durationMinutes)} phút) phải tối thiểu {OfficialExamRules.MinShiftDurationMinutes} phút.");
+        }
+
+        var blueprintMinutes = await ExamPaperRules.ResolveBlueprintDurationMinutesAsync(
+            context,
+            session.Id,
+            session.ExamStructureId,
+            cancellationToken);
+        if (blueprintMinutes.HasValue && durationMinutes < blueprintMinutes.Value)
+        {
+            return Result<ReorganizeSessionShiftsResponse>.Failure(
+                ExamPaperRules.BuildShortShiftDurationError(durationMinutes, blueprintMinutes.Value));
         }
 
         var semesterWindowError = await OfficialExamSchedulingHelper.ValidateShiftWithinSemesterAsync(
@@ -386,6 +423,26 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
             targetStartUtc,
             targetEndUtc,
             cancellationToken);
+
+        if (sourceTickets.Count > 0)
+        {
+            var movedStudentIds = sourceTickets.Select(t => t.StudentId).Distinct().ToList();
+            var busyStudents = await OfficialExamSchedulingHelper.LoadStudentsBusyWindowsAsync(
+                context,
+                movedStudentIds,
+                session.Id,
+                targetStartUtc,
+                targetEndUtc,
+                excludeTicketId: null,
+                cancellationToken);
+            if (busyStudents.Count > 0)
+            {
+                var firstBusy = busyStudents.Values.SelectMany(x => x).OrderBy(x => x.StartTimeUtc).First();
+                var shiftOfStudent = sourceTickets.First(t => t.StudentId == firstBusy.StudentId).ShiftId;
+                var msg = $"STUDENT_SHIFT_TIME_CONFLICT: Thí sinh '{firstBusy.StudentCode}' đã có lịch thi môn {firstBusy.CourseCode} tại {firstBusy.RoomLab} ({OfficialExamSchedulingHelper.FormatVietnamTimeRange(firstBusy.StartTimeUtc, firstBusy.EffectiveEndUtc)}) trùng khung giờ đích.";
+                conflictResult.Conflicts.Add(new ReorganizeShiftConflictDto(shiftOfStudent, "studentSchedule", msg));
+            }
+        }
 
         if (!request.DryRun && conflictResult.Conflicts.Count > 0)
         {
@@ -524,6 +581,14 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
             await context.SaveChangesAsync(cancellationToken);
         }
 
+        var bufferWarning = await ExamPaperRules.ResolveTightShiftBufferWarningAsync(
+            context,
+            session.Id,
+            blueprintMinutes,
+            session.CourseId,
+            simulatedShiftWindows.Select(s => (s.EndTime - s.StartTime).TotalMinutes),
+            cancellationToken);
+
         return Result<ReorganizeSessionShiftsResponse>.Success(new ReorganizeSessionShiftsResponse(
             session.Id,
             isMerge ? ShiftReorganizeOperations.MergeIntoShift : ShiftReorganizeOperations.SplitToNewShift,
@@ -538,7 +603,8 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
             CurrentRequiredSetCount: demandSummary.CurrentRequiredSetCount,
             MinimumRequiredSetCount: demandSummary.MinimumRequiredSetCount,
             Conflicts: conflictResult.Conflicts,
-            RoomPreviews: roomPreviews));
+            RoomPreviews: roomPreviews,
+            BufferWarning: bufferWarning));
     }
 
     private async Task<Result<ReorganizeSessionShiftsResponse>> HandleDissolveAsync(
@@ -621,19 +687,13 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
                         $"NOT_FOUND: Phòng nhận '{recipientId}' không tồn tại hoặc không thuộc đợt thi này.");
                 }
 
-                if (recipientShift.IsExamPublished
-                    || recipientShift.PublishedAt.HasValue
-                    || !string.Equals(recipientShift.Status, ExamShiftWindow.Scheduled, StringComparison.OrdinalIgnoreCase))
+                var recipientLockError = OfficialExamSchedulingHelper.ValidatePreStartEditableShift(
+                    recipientShift,
+                    nowUtc,
+                    $"Phòng nhận '{recipientShift.RoomLab}'");
+                if (recipientLockError is not null)
                 {
-                    return Result<ReorganizeSessionShiftsResponse>.Failure(
-                        $"CONFLICT: Phòng nhận '{recipientShift.RoomLab}' đã công bố đề hoặc không còn ở trạng thái Đã lên lịch.");
-                }
-
-                if (recipientShift.EndTime != default
-                    && OfficialExamSchedulingHelper.NormalizeUtc(recipientShift.EndTime) <= nowUtc)
-                {
-                    return Result<ReorganizeSessionShiftsResponse>.Failure(
-                        $"CONFLICT: Phòng nhận '{recipientShift.RoomLab}' đã quá giờ kết thúc dự kiến.");
+                    return Result<ReorganizeSessionShiftsResponse>.Failure(recipientLockError);
                 }
 
                 recipientShifts.Add(recipientShift);
@@ -654,10 +714,27 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
 
         var conflicts = new List<ReorganizeShiftConflictDto>();
         var recipientStates = new List<RecipientRoomAllocationState>(recipientShifts.Count);
+        var plannedTicketMoves = new List<(StudentExamTicket Ticket, RecipientRoomAllocationState Room, int SeatNumber)>(sourceTickets.Count);
 
         if (normalizedMode == DissolveStudentModes.RedistributeToShifts && recipientShifts.Count > 0)
         {
             var recipientIdSet = recipientShifts.Select(shift => shift.Id).ToHashSet();
+            var busyMap = new Dictionary<Guid, List<OfficialExamSchedulingHelper.StudentBusyExamWindow>>();
+            if (sourceTickets.Count > 0)
+            {
+                var minRecStart = recipientShifts.Min(s => OfficialExamSchedulingHelper.NormalizeUtc(s.StartTime));
+                var maxRecEnd = recipientShifts.Max(s => OfficialExamSchedulingHelper.NormalizeUtc(s.EndTime));
+                var movedStudentIds = sourceTickets.Select(t => t.StudentId).Distinct().ToList();
+                busyMap = await OfficialExamSchedulingHelper.LoadStudentsBusyWindowsAsync(
+                    context,
+                    movedStudentIds,
+                    session.Id,
+                    minRecStart,
+                    maxRecEnd,
+                    excludeTicketId: null,
+                    cancellationToken);
+            }
+
             var existingRecipientTickets = await context.StudentExamTickets
                 .AsNoTracking()
                 .Where(ticket => recipientIdSet.Contains(ticket.ShiftId))
@@ -681,18 +758,17 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
                     occupiedSeats));
             }
 
-            var totalAvailableSeats = recipientStates.Sum(state => state.AvailableSeatCount);
-            if (totalAvailableSeats < sourceTickets.Count && request.ExpandRecipientMaxSeatsUpTo.HasValue)
-            {
-                var clampedCap = Math.Clamp(
-                    request.ExpandRecipientMaxSeatsUpTo.Value,
-                    OfficialExamRules.MinSeat,
-                    OfficialExamRules.MaxSeat);
+            var clampedExpandCap = request.ExpandRecipientMaxSeatsUpTo.HasValue
+                ? Math.Clamp(request.ExpandRecipientMaxSeatsUpTo.Value, OfficialExamRules.MinSeat, OfficialExamRules.MaxSeat)
+                : (int?)null;
 
+            var totalAvailableSeats = recipientStates.Sum(state => state.AvailableSeatCount);
+            if (totalAvailableSeats < sourceTickets.Count && clampedExpandCap.HasValue)
+            {
                 while (totalAvailableSeats < sourceTickets.Count)
                 {
                     var expandable = recipientStates
-                        .Where(state => state.EffectiveMaxSeats < clampedCap)
+                        .Where(state => state.EffectiveMaxSeats < clampedExpandCap.Value)
                         .OrderBy(state => state.EffectiveMaxSeats)
                         .ThenBy(state => state.AssignedBefore)
                         .ThenBy(state => state.OrderIndex)
@@ -726,31 +802,186 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
                 }
             }
 
-            var assignableCount = Math.Min(sourceTickets.Count, totalAvailableSeats);
             for (var index = 0; index < recipientStates.Count; index++)
             {
                 recipientStates[index].BuildAvailableSeatList();
             }
 
-            for (var step = 0; step < assignableCount; step++)
+            if (sourceTickets.Count > 0 && totalAvailableSeats >= sourceTickets.Count)
             {
-                RecipientRoomAllocationState? bestRoom = null;
-                foreach (var candidate in recipientStates)
+                var shuffledTickets = sourceTickets.ToList();
+                if (!request.DryRun)
                 {
-                    if (candidate.AssignedNow >= candidate.AvailableSeats.Count)
-                    {
-                        continue;
-                    }
-
-                    if (bestRoom is null || candidate.TotalAfter < bestRoom.TotalAfter)
-                    {
-                        bestRoom = candidate;
-                    }
+                    OfficialExamSchedulingHelper.ShuffleInPlace(shuffledTickets, _randomGenerator);
                 }
 
-                if (bestRoom is not null)
+                static bool RoomOverlaps(RecipientRoomAllocationState room, OfficialExamSchedulingHelper.StudentBusyExamWindow w)
                 {
-                    bestRoom.AssignedNow++;
+                    var rs = OfficialExamSchedulingHelper.NormalizeUtc(room.Shift.StartTime);
+                    var re = OfficialExamSchedulingHelper.NormalizeUtc(room.Shift.EndTime);
+                    return rs < w.EffectiveEndUtc && w.StartTimeUtc < re;
+                }
+
+                while (true)
+                {
+                    foreach (var state in recipientStates)
+                    {
+                        state.AssignedNow = 0;
+                        state.BuildAvailableSeatList();
+                    }
+
+                    var constrainedTickets = new List<(StudentExamTicket Ticket, int Rank, List<int> ValidRooms)>();
+                    var unconstrainedTickets = new List<StudentExamTicket>(shuffledTickets.Count);
+
+                    for (var rank = 0; rank < shuffledTickets.Count; rank++)
+                    {
+                        var ticket = shuffledTickets[rank];
+                        if (!busyMap.TryGetValue(ticket.StudentId, out var windows) || windows.Count == 0)
+                        {
+                            unconstrainedTickets.Add(ticket);
+                            continue;
+                        }
+
+                        var validRoomIndices = new List<int>(recipientStates.Count);
+                        var blockedAny = false;
+                        for (var rIdx = 0; rIdx < recipientStates.Count; rIdx++)
+                        {
+                            if (windows.Any(w => RoomOverlaps(recipientStates[rIdx], w)))
+                            {
+                                blockedAny = true;
+                            }
+                            else
+                            {
+                                validRoomIndices.Add(rIdx);
+                            }
+                        }
+
+                        if (!blockedAny)
+                        {
+                            unconstrainedTickets.Add(ticket);
+                        }
+                        else
+                        {
+                            constrainedTickets.Add((ticket, rank, validRoomIndices));
+                        }
+                    }
+
+                    constrainedTickets = constrainedTickets
+                        .OrderBy(c => c.ValidRooms.Count)
+                        .ThenBy(c => c.Rank)
+                        .ToList();
+
+                    var capacities = recipientStates.Select(s => s.AvailableSeats.Count).ToArray();
+                    List<int>[]? currentMatches = null;
+                    var failedConstrainedIdx = -1;
+                    var matchedOk = constrainedTickets.Count == 0 || OfficialExamSchedulingHelper.TryMatchCapacitatedBuckets(
+                        constrainedTickets.Count,
+                        capacities,
+                        idx => constrainedTickets[idx].ValidRooms
+                            .OrderBy(rIdx => recipientStates[rIdx].AssignedBefore)
+                            .ThenBy(rIdx => rIdx)
+                            .ToList(),
+                        out currentMatches,
+                        out failedConstrainedIdx);
+
+                    if (!matchedOk)
+                    {
+                        var failedEntry = constrainedTickets[failedConstrainedIdx];
+                        if (clampedExpandCap.HasValue)
+                        {
+                            var expandableValidRoom = failedEntry.ValidRooms
+                                .Select(rIdx => recipientStates[rIdx])
+                                .Where(state => state.EffectiveMaxSeats < clampedExpandCap.Value)
+                                .OrderBy(state => state.EffectiveMaxSeats)
+                                .ThenBy(state => state.AssignedBefore)
+                                .ThenBy(state => state.OrderIndex)
+                                .FirstOrDefault();
+                            if (expandableValidRoom is not null)
+                            {
+                                expandableValidRoom.EffectiveMaxSeats++;
+                                continue;
+                            }
+                        }
+
+                        var firstBusy = busyMap[failedEntry.Ticket.StudentId].OrderBy(w => w.StartTimeUtc).First();
+                        var msg = $"STUDENT_SHIFT_TIME_CONFLICT: Không đủ ghế ở phòng nhận không trùng giờ cho thí sinh '{firstBusy.StudentCode}' (trùng lịch thi môn {firstBusy.CourseCode} tại {firstBusy.RoomLab}, {OfficialExamSchedulingHelper.FormatVietnamTimeRange(firstBusy.StartTimeUtc, firstBusy.EffectiveEndUtc)}).";
+                        conflicts.Add(new ReorganizeShiftConflictDto(recipientShifts[0].Id, "studentSchedule", msg));
+                        if (!request.DryRun)
+                        {
+                            return Result<ReorganizeSessionShiftsResponse>.Failure($"CONFLICT: {msg}");
+                        }
+                        break;
+                    }
+
+                    plannedTicketMoves.Clear();
+                    var seatCursorByRoom = new int[recipientStates.Count];
+                    if (currentMatches is not null)
+                    {
+                        for (var rIdx = 0; rIdx < recipientStates.Count; rIdx++)
+                        {
+                            foreach (var cIdx in currentMatches[rIdx].OrderBy(i => constrainedTickets[i].Rank))
+                            {
+                                var roomState = recipientStates[rIdx];
+                                var seat = roomState.AvailableSeats[seatCursorByRoom[rIdx]++];
+                                roomState.AssignedNow++;
+                                plannedTicketMoves.Add((constrainedTickets[cIdx].Ticket, roomState, seat));
+                            }
+                        }
+                    }
+
+                    foreach (var freeTicket in unconstrainedTickets)
+                    {
+                        RecipientRoomAllocationState? bestRoom = null;
+                        var bestIdx = -1;
+                        for (var rIdx = 0; rIdx < recipientStates.Count; rIdx++)
+                        {
+                            var candidate = recipientStates[rIdx];
+                            if (candidate.AssignedNow >= candidate.AvailableSeats.Count)
+                            {
+                                continue;
+                            }
+
+                            if (bestRoom is null || candidate.TotalAfter < bestRoom.TotalAfter)
+                            {
+                                bestRoom = candidate;
+                                bestIdx = rIdx;
+                            }
+                        }
+
+                        if (bestRoom is not null)
+                        {
+                            var seat = bestRoom.AvailableSeats[seatCursorByRoom[bestIdx]++];
+                            bestRoom.AssignedNow++;
+                            plannedTicketMoves.Add((freeTicket, bestRoom, seat));
+                        }
+                    }
+
+                    break;
+                }
+            }
+            else if (sourceTickets.Count > 0)
+            {
+                var assignableCount = Math.Min(sourceTickets.Count, totalAvailableSeats);
+                for (var step = 0; step < assignableCount; step++)
+                {
+                    RecipientRoomAllocationState? bestRoom = null;
+                    foreach (var candidate in recipientStates)
+                    {
+                        if (candidate.AssignedNow >= candidate.AvailableSeats.Count)
+                        {
+                            continue;
+                        }
+
+                        if (bestRoom is null || candidate.TotalAfter < bestRoom.TotalAfter)
+                        {
+                            bestRoom = candidate;
+                        }
+                    }
+
+                    if (bestRoom is not null)
+                    {
+                        bestRoom.AssignedNow++;
+                    }
                 }
             }
         }
@@ -840,9 +1071,6 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
             }
             else if (sourceTickets.Count > 0)
             {
-                var shuffledTickets = sourceTickets.ToList();
-                OfficialExamSchedulingHelper.ShuffleInPlace(shuffledTickets, _randomGenerator);
-
                 foreach (var recipientState in recipientStates)
                 {
                     if (recipientState.EffectiveMaxSeats != recipientState.Shift.MaxSeats)
@@ -851,20 +1079,14 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
                     }
                 }
 
-                var ticketCursor = 0;
-                foreach (var recipientState in recipientStates)
+                foreach (var (ticket, chosenRoom, assignedSeat) in plannedTicketMoves)
                 {
-                    for (var seatIndex = 0; seatIndex < recipientState.AssignedNow; seatIndex++)
-                    {
-                        var ticket = shuffledTickets[ticketCursor++];
-                        var assignedSeat = recipientState.AvailableSeats[seatIndex];
-                        ticket.ShiftId = recipientState.Shift.Id;
-                        ticket.Shift = recipientState.Shift;
-                        ticket.SeatNumber = assignedSeat;
-                        ticket.SessionSetId = null;
-                        ticket.SessionSet = null;
-                        ticket.ClearExamCodeForUnassignedPaper();
-                    }
+                    ticket.ShiftId = chosenRoom.Shift.Id;
+                    ticket.Shift = chosenRoom.Shift;
+                    ticket.SeatNumber = assignedSeat;
+                    ticket.SessionSetId = null;
+                    ticket.SessionSet = null;
+                    ticket.ClearExamCodeForUnassignedPaper();
                 }
 
                 await context.SaveChangesAsync(cancellationToken);
@@ -946,6 +1168,19 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
             await context.SaveChangesAsync(cancellationToken);
         }
 
+        var blueprintMinutes = await ExamPaperRules.ResolveBlueprintDurationMinutesAsync(
+            context,
+            session.Id,
+            session.ExamStructureId,
+            cancellationToken);
+        var bufferWarning = await ExamPaperRules.ResolveTightShiftBufferWarningAsync(
+            context,
+            session.Id,
+            blueprintMinutes,
+            session.CourseId,
+            simulatedRemainingShifts.Select(s => (s.EndTime - s.StartTime).TotalMinutes),
+            cancellationToken);
+
         return Result<ReorganizeSessionShiftsResponse>.Success(new ReorganizeSessionShiftsResponse(
             session.Id,
             ShiftReorganizeOperations.DissolveShifts,
@@ -960,7 +1195,8 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
             CurrentRequiredSetCount: demandSummary.CurrentRequiredSetCount,
             MinimumRequiredSetCount: demandSummary.MinimumRequiredSetCount,
             Conflicts: conflicts,
-            RoomPreviews: roomPreviews));
+            RoomPreviews: roomPreviews,
+            BufferWarning: bufferWarning));
     }
 
     private async Task<ConflictDetectionResult> DetectConflictsAndSuggestAsync(
@@ -1132,7 +1368,7 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
                 var message = roomDirectOverlap is not null
                     ? $"Phòng '{move.EffectiveRoomLab}' đang bận ở ca '{roomDirectOverlap.ShiftName}' ({roomDirectOverlap.CourseCode}, {OfficialExamSchedulingHelper.FormatVietnamTimeRange(roomDirectOverlap.StartTime, roomDirectOverlap.EffectiveOccupiedEndUtc)})."
                     : roomTurnaroundOverlap is not null
-                        ? $"Phòng '{move.EffectiveRoomLab}' cần cách ca '{roomTurnaroundOverlap.ShiftName}' ({roomTurnaroundOverlap.CourseCode}, {OfficialExamSchedulingHelper.FormatVietnamTimeRange(roomTurnaroundOverlap.StartTime, roomTurnaroundOverlap.EndTime)}) tối thiểu {OfficialExamRules.MinShiftTurnaroundMinutes} phút để chuyển ca."
+                        ? $"Phòng '{move.EffectiveRoomLab}' cần cách ca '{roomTurnaroundOverlap.ShiftName}' ({roomTurnaroundOverlap.CourseCode}, {OfficialExamSchedulingHelper.FormatVietnamTimeRange(roomTurnaroundOverlap.StartTime, roomTurnaroundOverlap.EffectiveOccupiedEndUtc)}) tối thiểu {OfficialExamRules.MinShiftTurnaroundMinutes} phút để chuyển ca."
                         : $"Phòng '{move.EffectiveRoomLab}' bị trùng lặp trong danh sách phòng chuyển.";
                 conflicts.Add(new ReorganizeShiftConflictDto(
                     move.Shift.Id,
@@ -1170,7 +1406,7 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
                     : proctorDirectOverlap is not null
                         ? $"{proctorLabel} đang bận ở ca '{proctorDirectOverlap.ShiftName}' tại {proctorDirectOverlap.RoomLab} ({proctorDirectOverlap.CourseCode}, {OfficialExamSchedulingHelper.FormatVietnamTimeRange(proctorDirectOverlap.StartTime, proctorDirectOverlap.EffectiveOccupiedEndUtc)})."
                         : proctorTurnaroundOverlap is not null
-                            ? $"{proctorLabel} cần cách ca '{proctorTurnaroundOverlap.ShiftName}' tại {proctorTurnaroundOverlap.RoomLab} ({proctorTurnaroundOverlap.CourseCode}, {OfficialExamSchedulingHelper.FormatVietnamTimeRange(proctorTurnaroundOverlap.StartTime, proctorTurnaroundOverlap.EndTime)}) tối thiểu {OfficialExamRules.MinShiftTurnaroundMinutes} phút để chuyển ca."
+                            ? $"{proctorLabel} cần cách ca '{proctorTurnaroundOverlap.ShiftName}' tại {proctorTurnaroundOverlap.RoomLab} ({proctorTurnaroundOverlap.CourseCode}, {OfficialExamSchedulingHelper.FormatVietnamTimeRange(proctorTurnaroundOverlap.StartTime, proctorTurnaroundOverlap.EffectiveOccupiedEndUtc)}) tối thiểu {OfficialExamRules.MinShiftTurnaroundMinutes} phút để chuyển ca."
                             : $"{proctorLabel} đang được phân công trùng ở nhiều phòng trong cùng ca.";
                 conflicts.Add(new ReorganizeShiftConflictDto(
                     move.Shift.Id,

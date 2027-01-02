@@ -49,7 +49,508 @@ internal static class OfficialExamSchedulingHelper
         _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
     };
 
-    private static readonly TimeSpan VietnamUtcOffset = TimeSpan.FromHours(7);
+    internal static readonly TimeSpan VietnamUtcOffset = TimeSpan.FromHours(7);
+
+    public static DateOnly GetTodayVietnam(TimeProvider? clock = null)
+    {
+        var utcNow = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+        return DateOnly.FromDateTime(NormalizeUtc(utcNow) + VietnamUtcOffset);
+    }
+
+    public static bool IsPreStartEditableShift(RealExamSessionShift? shift, DateTime nowUtc)
+    {
+        if (shift is null)
+        {
+            return false;
+        }
+
+        if (!string.Equals(shift.Status, ExamShiftWindow.Scheduled, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (shift.IsExamPublished || shift.PublishedAt.HasValue)
+        {
+            return false;
+        }
+
+        var normalizedNow = NormalizeUtc(nowUtc);
+        if (shift.EndTime != default && NormalizeUtc(shift.EndTime) <= normalizedNow)
+        {
+            return false;
+        }
+
+        if (shift.StartTime != default && NormalizeUtc(shift.StartTime) <= normalizedNow)
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    public static string? ValidatePreStartEditableShift(
+        RealExamSessionShift shift,
+        DateTime nowUtc,
+        string roomContextLabel = "Phòng thi")
+    {
+        if (!ExamShiftWindow.IsOpenStatus(shift.Status))
+        {
+            return $"CONFLICT: {roomContextLabel} đã kết thúc hoặc bị hủy, không thể thao tác danh sách vé thi.";
+        }
+
+        var normalizedNow = NormalizeUtc(nowUtc);
+        if (shift.EndTime != default && NormalizeUtc(shift.EndTime) <= normalizedNow)
+        {
+            return $"CONFLICT: {roomContextLabel} đã quá giờ kết thúc dự kiến, không thể thao tác danh sách vé thi.";
+        }
+
+        if (shift.IsExamPublished
+            || shift.PublishedAt.HasValue
+            || !string.Equals(shift.Status, ExamShiftWindow.Scheduled, StringComparison.OrdinalIgnoreCase))
+        {
+            return $"CONFLICT: SHIFT_LOCKED_AFTER_START_OR_PUBLISH: {roomContextLabel} đã mở đề hoặc đang diễn ra, không thể thêm, chuyển, đổi ghế hoặc xóa vé thí sinh.";
+        }
+
+        if (shift.StartTime != default && NormalizeUtc(shift.StartTime) <= normalizedNow)
+        {
+            return $"CONFLICT: SHIFT_LOCKED_AFTER_START_OR_PUBLISH: {roomContextLabel} đã bước vào giờ bắt đầu thi nên đã khóa danh sách phòng. Nếu phòng chưa thi, vui lòng dời giờ bắt đầu sang tương lai trước.";
+        }
+
+        return null;
+    }
+
+    internal sealed record StudentBusyExamWindow(
+        Guid TicketId,
+        Guid StudentId,
+        string StudentCode,
+        Guid SessionId,
+        string CourseCode,
+        Guid ShiftId,
+        string ShiftName,
+        string RoomLab,
+        DateTime StartTimeUtc,
+        DateTime EffectiveEndUtc);
+
+    public static async Task<Dictionary<Guid, List<StudentBusyExamWindow>>> LoadStudentsBusyWindowsAsync(
+        IApplicationDbContext context,
+        IReadOnlyCollection<Guid> studentIds,
+        Guid excludeSessionId,
+        DateTime windowStartUtc,
+        DateTime windowEndUtc,
+        Guid? excludeTicketId,
+        CancellationToken cancellationToken)
+    {
+        var result = new Dictionary<Guid, List<StudentBusyExamWindow>>();
+        if (studentIds.Count == 0 || windowEndUtc <= windowStartUtc)
+        {
+            return result;
+        }
+
+        var normalizedStart = NormalizeUtc(windowStartUtc);
+        var normalizedEnd = NormalizeUtc(windowEndUtc);
+        var distinctIds = studentIds.Where(id => id != Guid.Empty).Distinct().ToList();
+        if (distinctIds.Count == 0)
+        {
+            return result;
+        }
+
+        var query = context.StudentExamTickets
+            .AsNoTracking()
+            .Where(t =>
+                distinctIds.Contains(t.StudentId)
+                && t.Shift.SessionId != excludeSessionId
+                && t.Shift.Status.ToLower() != ExamShiftWindow.Cancelled
+                && t.Shift.Session.Status.ToLower() != "cancelled"
+                && t.Shift.StartTime < normalizedEnd
+                && t.Shift.EndTime > normalizedStart);
+
+        if (excludeTicketId.HasValue && excludeTicketId.Value != Guid.Empty)
+        {
+            var excluded = excludeTicketId.Value;
+            query = query.Where(t => t.Id != excluded);
+        }
+
+        var rows = await query
+            .Select(t => new
+            {
+                t.Id,
+                t.StudentId,
+                StudentCode = t.Student != null ? t.Student.StudentCode : null,
+                t.Shift.SessionId,
+                CourseCode = t.Shift.Session.Course != null ? t.Shift.Session.Course.Code : null,
+                t.ShiftId,
+                t.Shift.ShiftName,
+                t.Shift.RoomLab,
+                t.Shift.StartTime,
+                t.Shift.EndTime,
+                t.CompensatedSeconds,
+                t.ExamDeadlineUtc
+            })
+            .ToListAsync(cancellationToken);
+
+        foreach (var row in rows)
+        {
+            var startUtc = NormalizeUtc(row.StartTime);
+            var endUtc = NormalizeUtc(row.EndTime);
+
+            if (!(startUtc < normalizedEnd && normalizedStart < endUtc))
+            {
+                continue;
+            }
+
+            if (!result.TryGetValue(row.StudentId, out var list))
+            {
+                list = [];
+                result[row.StudentId] = list;
+            }
+
+            list.Add(new StudentBusyExamWindow(
+                row.Id,
+                row.StudentId,
+                string.IsNullOrWhiteSpace(row.StudentCode) ? row.StudentId.ToString("N")[..8].ToUpperInvariant() : row.StudentCode.Trim(),
+                row.SessionId,
+                string.IsNullOrWhiteSpace(row.CourseCode) ? "môn khác" : row.CourseCode.Trim(),
+                row.ShiftId,
+                row.ShiftName,
+                row.RoomLab,
+                startUtc,
+                endUtc));
+        }
+
+        return result;
+    }
+
+    public static async Task<string?> FindStudentScheduleConflictAsync(
+        IApplicationDbContext context,
+        Guid studentId,
+        Guid currentSessionId,
+        DateTime startTimeUtc,
+        DateTime endTimeUtc,
+        Guid? excludeTicketId,
+        CancellationToken cancellationToken)
+    {
+        if (studentId == Guid.Empty || startTimeUtc == default || endTimeUtc == default)
+        {
+            return null;
+        }
+
+        var busyMap = await LoadStudentsBusyWindowsAsync(
+            context,
+            [studentId],
+            currentSessionId,
+            startTimeUtc,
+            endTimeUtc,
+            excludeTicketId,
+            cancellationToken);
+
+        if (!busyMap.TryGetValue(studentId, out var conflicts) || conflicts.Count == 0)
+        {
+            return null;
+        }
+
+        var first = conflicts
+            .OrderBy(c => c.StartTimeUtc)
+            .First();
+        var window = FormatVietnamTimeRange(first.StartTimeUtc, first.EffectiveEndUtc);
+        return $"CONFLICT: STUDENT_SHIFT_TIME_CONFLICT: Sinh viên '{first.StudentCode}' đã có lịch thi môn {first.CourseCode} tại {first.RoomLab} ({first.ShiftName}, {window}) trùng khung giờ với phòng thi này.";
+    }
+
+    public static bool TryMatchCapacitatedBuckets(
+        int constrainedItemCount,
+        IReadOnlyList<int> bucketCapacities,
+        Func<int, IReadOnlyList<int>> getOrderedValidBucketsForItem,
+        out List<int>[] matchedItemsByBucket,
+        out int failedItemIndex)
+    {
+        var bucketCount = bucketCapacities.Count;
+        matchedItemsByBucket = new List<int>[bucketCount];
+        for (var b = 0; b < bucketCount; b++)
+        {
+            matchedItemsByBucket[b] = [];
+        }
+
+        var localMatches = matchedItemsByBucket;
+        bool TryAugment(int itemIdx, bool[] visitedBuckets)
+        {
+            var validBuckets = getOrderedValidBucketsForItem(itemIdx);
+            for (var i = 0; i < validBuckets.Count; i++)
+            {
+                var bucketIdx = validBuckets[i];
+                if (localMatches[bucketIdx].Count < bucketCapacities[bucketIdx])
+                {
+                    localMatches[bucketIdx].Add(itemIdx);
+                    return true;
+                }
+            }
+
+            for (var i = 0; i < validBuckets.Count; i++)
+            {
+                var bucketIdx = validBuckets[i];
+                if (visitedBuckets[bucketIdx] || bucketCapacities[bucketIdx] <= 0)
+                {
+                    continue;
+                }
+
+                visitedBuckets[bucketIdx] = true;
+                for (var slot = 0; slot < localMatches[bucketIdx].Count; slot++)
+                {
+                    var occupant = localMatches[bucketIdx][slot];
+                    if (TryAugment(occupant, visitedBuckets))
+                    {
+                        localMatches[bucketIdx][slot] = itemIdx;
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        for (var itemIdx = 0; itemIdx < constrainedItemCount; itemIdx++)
+        {
+            var visited = new bool[bucketCount];
+            if (!TryAugment(itemIdx, visited))
+            {
+                failedItemIndex = itemIdx;
+                return false;
+            }
+        }
+
+        failedItemIndex = -1;
+        return true;
+    }
+
+    public static (List<ShiftGroupAllocationPlan>? GroupPlans, List<Guid>? OrderedStudents, string? ConflictError)
+        AllocateAcrossShiftGroupsWithBusyWindows(
+            IReadOnlyList<ShiftRoomAllocationSlot> candidateRooms,
+            IReadOnlyList<Guid> shuffledStudents,
+            IReadOnlyDictionary<Guid, List<StudentBusyExamWindow>> busyByStudentId,
+            IReadOnlyDictionary<Guid, string>? studentCodeById = null)
+    {
+        if (shuffledStudents.Count == 0 || busyByStudentId.Count == 0)
+        {
+            var defaultPlans = AllocateAcrossShiftGroups(candidateRooms, shuffledStudents.Count);
+            return (defaultPlans, shuffledStudents.ToList(), null);
+        }
+
+        var groupedRooms = candidateRooms
+            .GroupBy(room => (
+                StartTime: room.GroupStartTime ?? room.StartTime,
+                EndTime: room.GroupEndTime ?? room.EndTime))
+            .OrderBy(group => group.Key.StartTime)
+            .ThenBy(group => group.Key.EndTime)
+            .Select(group => (
+                StartTime: group.Key.StartTime,
+                EndTime: group.Key.EndTime,
+                StartUtc: group.Key.StartTime == default ? default : NormalizeUtc(group.Key.StartTime),
+                EndUtc: group.Key.EndTime == default ? default : NormalizeUtc(group.Key.EndTime),
+                Rooms: group
+                    .OrderBy(room => room.RoomLab, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(room => room.ShiftId)
+                    .ToList()))
+            .ToList();
+
+        var groupCapacities = groupedRooms
+            .Select(g => g.Rooms.Sum(r => r.AvailableCapacity))
+            .ToArray();
+
+        static bool Overlaps(DateTime aStart, DateTime aEnd, DateTime bStart, DateTime bEnd) =>
+            aStart != default && aEnd != default && aStart < bEnd && bStart < aEnd;
+
+        var constrained = new List<(Guid StudentId, int ShuffleRank, List<int> ValidGroups)>();
+        var unconstrained = new List<Guid>(shuffledStudents.Count);
+
+        for (var rank = 0; rank < shuffledStudents.Count; rank++)
+        {
+            var studentId = shuffledStudents[rank];
+            if (!busyByStudentId.TryGetValue(studentId, out var busyList) || busyList.Count == 0)
+            {
+                unconstrained.Add(studentId);
+                continue;
+            }
+
+            var validGroups = new List<int>(groupedRooms.Count);
+            var blockedAtLeastOneAvailableGroup = false;
+            for (var g = 0; g < groupedRooms.Count; g++)
+            {
+                if (groupCapacities[g] <= 0)
+                {
+                    continue;
+                }
+
+                var hasOverlap = busyList.Any(b => Overlaps(groupedRooms[g].StartUtc, groupedRooms[g].EndUtc, b.StartTimeUtc, b.EffectiveEndUtc));
+                if (hasOverlap)
+                {
+                    blockedAtLeastOneAvailableGroup = true;
+                }
+                else
+                {
+                    validGroups.Add(g);
+                }
+            }
+
+            if (!blockedAtLeastOneAvailableGroup)
+            {
+                unconstrained.Add(studentId);
+            }
+            else
+            {
+                constrained.Add((studentId, rank, validGroups));
+            }
+        }
+
+        if (constrained.Count == 0)
+        {
+            var defaultPlans = AllocateAcrossShiftGroups(candidateRooms, shuffledStudents.Count);
+            return (defaultPlans, shuffledStudents.ToList(), null);
+        }
+
+        constrained = constrained
+            .OrderBy(c => c.ValidGroups.Count)
+            .ThenBy(c => c.ShuffleRank)
+            .ToList();
+
+        if (!TryMatchCapacitatedBuckets(
+                constrained.Count,
+                groupCapacities,
+                idx => constrained[idx].ValidGroups,
+                out var matchedByGroup,
+                out var failedIdx))
+        {
+            var failedStudentId = constrained[failedIdx].StudentId;
+            var studentLabel = studentCodeById is not null
+                && studentCodeById.TryGetValue(failedStudentId, out var knownCode)
+                && !string.IsNullOrWhiteSpace(knownCode)
+                    ? knownCode
+                    : (busyByStudentId.TryGetValue(failedStudentId, out var bList) && bList.Count > 0
+                        ? bList[0].StudentCode
+                        : failedStudentId.ToString("N")[..8].ToUpperInvariant());
+            var conflictDetail = busyByStudentId.TryGetValue(failedStudentId, out var conflicts) && conflicts.Count > 0
+                ? $" (trùng lịch thi môn {conflicts[0].CourseCode} tại {conflicts[0].RoomLab}, {FormatVietnamTimeRange(conflicts[0].StartTimeUtc, conflicts[0].EffectiveEndUtc)})"
+                : string.Empty;
+            return (
+                null,
+                null,
+                $"CONFLICT: STUDENT_SHIFT_TIME_CONFLICT: Không thể chia phòng tự động vì thí sinh '{studentLabel}' không còn đủ ghế ở các ca không trùng giờ thi{conflictDetail}. Vui lòng mở thêm ca thi ở khung giờ khác.");
+        }
+
+        var studentsPerGroup = new List<Guid>[groupedRooms.Count];
+        for (var g = 0; g < groupedRooms.Count; g++)
+        {
+            studentsPerGroup[g] = matchedByGroup[g]
+                .OrderBy(idx => constrained[idx].ShuffleRank)
+                .Select(idx => constrained[idx].StudentId)
+                .ToList();
+        }
+
+        var unconstrainedCursor = 0;
+        for (var g = 0; g < groupedRooms.Count && unconstrainedCursor < unconstrained.Count; g++)
+        {
+            while (studentsPerGroup[g].Count < groupCapacities[g] && unconstrainedCursor < unconstrained.Count)
+            {
+                studentsPerGroup[g].Add(unconstrained[unconstrainedCursor++]);
+            }
+        }
+
+        var lastNonEmptyGroup = -1;
+        for (var g = groupedRooms.Count - 1; g >= 0; g--)
+        {
+            if (studentsPerGroup[g].Count > 0)
+            {
+                lastNonEmptyGroup = g;
+                break;
+            }
+        }
+
+        var plans = new List<ShiftGroupAllocationPlan>(groupedRooms.Count);
+        var orderedStudents = new List<Guid>(shuffledStudents.Count);
+
+        for (var g = 0; g < groupedRooms.Count; g++)
+        {
+            var group = groupedRooms[g];
+            var countInGroup = studentsPerGroup[g].Count;
+            foreach (var room in group.Rooms)
+            {
+                room.AssignedNow = 0;
+            }
+
+            if (countInGroup <= 0)
+            {
+                plans.Add(new ShiftGroupAllocationPlan(group.StartTime, group.EndTime, false, group.Rooms));
+                continue;
+            }
+
+            var isFinalGroup = g == lastNonEmptyGroup;
+            if (countInGroup >= groupCapacities[g] && !isFinalGroup)
+            {
+                foreach (var room in group.Rooms)
+                {
+                    room.AssignedNow = room.AvailableCapacity;
+                }
+            }
+            else
+            {
+                DistributeBalancedWaterFilling(group.Rooms, countInGroup);
+            }
+
+            plans.Add(new ShiftGroupAllocationPlan(
+                group.StartTime,
+                group.EndTime,
+                isFinalGroup || countInGroup < groupCapacities[g],
+                group.Rooms));
+            orderedStudents.AddRange(studentsPerGroup[g]);
+        }
+
+        return (plans, orderedStudents, null);
+    }
+
+    public static async Task<string?> ValidateSemesterOpenForSetupAsync(
+        IApplicationDbContext context,
+        Guid semesterId,
+        Guid courseId,
+        CancellationToken cancellationToken,
+        TimeProvider? clock = null,
+        DateOnly? referenceTodayVn = null)
+    {
+        var effectiveSemesterId = semesterId;
+        if (effectiveSemesterId == Guid.Empty && courseId != Guid.Empty)
+        {
+            effectiveSemesterId = await context.Courses
+                .AsNoTracking()
+                .Where(c => c.Id == courseId)
+                .Select(c => c.SemesterId)
+                .FirstOrDefaultAsync(cancellationToken);
+        }
+
+        if (effectiveSemesterId == Guid.Empty)
+        {
+            return null;
+        }
+
+        var semester = await context.Semesters
+            .AsNoTracking()
+            .Where(s => s.Id == effectiveSemesterId)
+            .Select(s => new { s.Code, s.IsActive, s.EndDate })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (semester is null)
+        {
+            return null;
+        }
+
+        if (!semester.IsActive)
+        {
+            return $"UNPROCESSABLE: SEMESTER_CLOSED_OR_ENDED: Học kỳ {semester.Code} đã đóng nên không thể thiết lập hoặc thay đổi dữ liệu chuẩn bị thi.";
+        }
+
+        var effectiveTodayVn = referenceTodayVn ?? GetTodayVietnam(clock);
+        if (semester.EndDate != default && semester.EndDate < effectiveTodayVn)
+        {
+            return $"UNPROCESSABLE: SEMESTER_CLOSED_OR_ENDED: Học kỳ {semester.Code} đã kết thúc vào ngày {semester.EndDate:dd/MM/yyyy}, không thể thiết lập mới hoặc thay đổi dữ liệu chuẩn bị thi.";
+        }
+
+        return null;
+    }
 
     public static string FormatVietnamTimeRange(DateTime startTime, DateTime endTime)
     {
@@ -75,10 +576,20 @@ internal static class OfficialExamSchedulingHelper
         var semester = await context.Semesters
             .AsNoTracking()
             .Where(s => s.Id == semesterId)
-            .Select(s => new { s.Code, s.StartDate, s.EndDate })
+            .Select(s => new { s.Code, s.IsActive, s.StartDate, s.EndDate })
             .FirstOrDefaultAsync(cancellationToken);
 
-        if (semester is null || semester.StartDate == default || semester.EndDate == default)
+        if (semester is null)
+        {
+            return null;
+        }
+
+        if (!semester.IsActive)
+        {
+            return $"UNPROCESSABLE: SEMESTER_CLOSED_OR_ENDED: Học kỳ {semester.Code} đã đóng nên không thể tạo hoặc thay đổi ca thi.";
+        }
+
+        if (semester.StartDate == default || semester.EndDate == default)
         {
             return null;
         }
@@ -112,20 +623,12 @@ internal static class OfficialExamSchedulingHelper
         IReadOnlyCollection<Guid>? excludeShiftIds,
         CancellationToken cancellationToken)
     {
-        var compensatedCutoffUtc = windowStartUtc - ExamShiftWindow.SubmissionGracePeriod;
-
         var shiftsQuery = context.RealExamSessionShifts
             .AsNoTracking()
             .Where(existing =>
                 existing.Status.ToLower() != ExamShiftWindow.Cancelled &&
                 existing.StartTime < windowEndUtc &&
-                (existing.EndTime > windowStartUtc ||
-                    (existing.Status.ToLower() != ExamShiftWindow.Completed &&
-                     context.StudentExamTickets.Any(t =>
-                         t.ShiftId == existing.Id &&
-                         t.CompensatedSeconds > 0 &&
-                         t.ExamDeadlineUtc != null &&
-                         t.ExamDeadlineUtc.Value > compensatedCutoffUtc))));
+                existing.EndTime > windowStartUtc);
 
         if (excludeShiftIds is { Count: > 0 })
         {
@@ -147,34 +650,10 @@ internal static class OfficialExamSchedulingHelper
             })
             .ToListAsync(cancellationToken);
 
-        var activeIds = raw
-            .Where(item => !string.Equals(item.Status, ExamShiftWindow.Completed, StringComparison.OrdinalIgnoreCase))
-            .Select(item => item.Id)
-            .ToArray();
-
-        var maxCompensatedByShiftId = activeIds.Length == 0
-            ? new Dictionary<Guid, DateTime>()
-            : (await context.StudentExamTickets
-                .AsNoTracking()
-                .Where(t => activeIds.Contains(t.ShiftId) && t.CompensatedSeconds > 0 && t.ExamDeadlineUtc != null)
-                .GroupBy(t => t.ShiftId)
-                .Select(g => new { ShiftId = g.Key, MaxDeadline = g.Max(x => x.ExamDeadlineUtc!.Value) })
-                .ToListAsync(cancellationToken))
-                .ToDictionary(x => x.ShiftId, x => NormalizeUtc(x.MaxDeadline));
-
         return raw.Select(item =>
         {
             var startUtc = NormalizeUtc(item.StartTime);
             var endUtc = NormalizeUtc(item.EndTime);
-            var effectiveEndUtc = endUtc;
-            if (maxCompensatedByShiftId.TryGetValue(item.Id, out var maxDeadline) && maxDeadline > endUtc)
-            {
-                var occupiedWithGrace = maxDeadline + ExamShiftWindow.SubmissionGracePeriod;
-                if (occupiedWithGrace > effectiveEndUtc)
-                {
-                    effectiveEndUtc = occupiedWithGrace;
-                }
-            }
 
             return new NearbyShiftSchedule(
                 item.Id,
@@ -183,7 +662,7 @@ internal static class OfficialExamSchedulingHelper
                 item.RoomLab,
                 startUtc,
                 endUtc,
-                effectiveEndUtc,
+                endUtc,
                 item.ProctorUserId,
                 item.ExaminerUserId,
                 item.Status);

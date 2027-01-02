@@ -9,7 +9,9 @@ export interface RoomReview {
   decisionReason: string | null
 }
 export interface IncidentRow extends RoomReview {
-  cause?: 'SYSTEM' | 'PERSONAL' | 'UNKNOWN' | null
+  canSuspend?: boolean
+  pendingDisciplineId?: string | null
+  cause?: 'SYSTEM' | 'ROOM_INFRASTRUCTURE' | 'PERSONAL' | 'UNKNOWN' | null
   evidenceCode?: string | null
   shiftId: string
   shiftName: string
@@ -32,16 +34,13 @@ export interface IncidentRow extends RoomReview {
   bucket: 'pending' | 'waiting' | 'done' | 'denied'
 }
 export type BatchResult = { id: string; ok: boolean; error: string | null }
+export type PendingIncident = Pick<IncidentRow, 'id' | 'shiftId' | 'roomLab' | 'seatNumber' | 'kind' | 'queuedAt'>
 const url = '/official-exams/recovery/incidents'
 export async function listIncidents(history = false): Promise<IncidentRow[]> {
   return (await apiClient.get<IncidentRow[]>(url, { params: { history } })).data
 }
 export async function incidentSummary() {
-  return (
-    await apiClient.get<{ id: string; roomLab: string; seatNumber: number | null; kind: string }[]>(
-      url + '/summary',
-    )
-  ).data
+  return (await apiClient.get<PendingIncident[]>(url + '/summary')).data
 }
 export async function roomReviews(shiftId: string): Promise<RoomReview[]> {
   return (await apiClient.get<RoomReview[]>(url + '/room/' + encodeURIComponent(shiftId))).data

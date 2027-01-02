@@ -1,11 +1,36 @@
 import type {
+  InClassApprovedBasketQuestion,
   InClassCloPoolStat,
   InClassCreatePoolMode,
   InClassDifficulty,
   InClassDifficultyCounts,
+  InClassPoolQuestionTypeStats,
   InClassQuestionPoolMode,
   InClassShiftPoolStats,
+  InClassShiftTypeAllocationInput,
 } from '@/types/inClassShift.types'
+
+export const PART4_ARCHETYPES: ReadonlySet<string> = new Set([
+  'ORAL_REPRODUCTION',
+  'AI_ROLEPLAY',
+  'AUDIO_PROMPT_ORAL',
+])
+
+export function isPart4Archetype(archetypeCode?: string | null): boolean {
+  if (!archetypeCode) return false
+  return PART4_ARCHETYPES.has(archetypeCode.trim().toUpperCase())
+}
+
+export function isFollowUpCompatibleWithArchetype(archetypeCode?: string | null): boolean {
+  if (!archetypeCode) return true
+  const upper = archetypeCode.trim().toUpperCase()
+  if (isPart4Archetype(upper)) return false
+  return (
+    upper !== 'TEXT_WRITING' &&
+    upper !== 'ORAL_CLOZE_READ_ALOUD' &&
+    upper !== 'STIMULUS_MULTI_ORAL'
+  )
+}
 
 export const IN_CLASS_DIFFICULTIES: ReadonlyArray<{
   value: InClassDifficulty
@@ -36,6 +61,9 @@ export function formatPoolModeLabel(
   cloCodes?: readonly string[],
   cloCount = 0,
 ): string {
+  if (mode === 'QUESTION_TYPES') {
+    return 'Theo Loại câu hỏi (Part 1–2–3)'
+  }
   if (mode === 'SELECTED_CLOS') {
     const cleanCodes = (cloCodes ?? []).map((item) => item.trim()).filter(Boolean)
     if (cleanCodes.length > 0) return `Theo CLO (${cleanCodes.join(', ')})`
@@ -74,12 +102,21 @@ export interface DifficultyAllocationPreviewItem {
   allocatedCount: number
 }
 
+export interface QuestionTypeAllocationPreviewItem {
+  questionTypeId: string
+  name: string
+  archetypeCode: string
+  availableInSelectedDifficulties: number
+  allocatedCount: number
+}
+
 export interface InClassPoolEvaluation {
   isValid: boolean
   totalAvailable: number
   errors: string[]
   cloPreview: CloAllocationPreviewItem[]
   difficultyPreview: DifficultyAllocationPreviewItem[]
+  typePreview?: QuestionTypeAllocationPreviewItem[]
 }
 
 function distributeBalanced(
@@ -128,6 +165,9 @@ export function evaluateInClassPoolSelection(params: {
   totalQuestionsPerStudent: number
   selectedDifficulties: readonly InClassDifficulty[]
   selectedCloIds: readonly string[]
+  typeAllocations?: readonly InClassShiftTypeAllocationInput[]
+  selectedQuestionIds?: readonly string[]
+  basketQuestionsById?: ReadonlyMap<string, InClassApprovedBasketQuestion>
 }): InClassPoolEvaluation {
   const {
     poolStats,
@@ -135,6 +175,9 @@ export function evaluateInClassPoolSelection(params: {
     totalQuestionsPerStudent,
     selectedDifficulties,
     selectedCloIds,
+    typeAllocations = [],
+    selectedQuestionIds = [],
+    basketQuestionsById,
   } = params
 
   const errors: string[] = []
@@ -212,6 +255,130 @@ export function evaluateInClassPoolSelection(params: {
       errors,
       cloPreview: [],
       difficultyPreview,
+    }
+  }
+
+  if (poolMode === 'QUESTION_TYPES') {
+    const activeTypesMap = new Map<string, InClassPoolQuestionTypeStats>()
+    for (const qt of poolStats.questionTypes ?? []) {
+      activeTypesMap.set(qt.questionTypeId, qt)
+    }
+
+    const activeAllocations = typeAllocations.filter((item) => item.questionCount > 0)
+    if (activeAllocations.length === 0) {
+      errors.push('Vui lòng chọn ít nhất một loại câu hỏi (Part 1–2–3) và số bài mỗi loại.')
+      return {
+        isValid: false,
+        totalAvailable: 0,
+        errors,
+        cloPreview: [],
+        difficultyPreview: [],
+        typePreview: [],
+      }
+    }
+
+    const seenTypeIds = new Set<string>()
+    let allocatedSum = 0
+    const aggregatedByDiff: InClassDifficultyCounts = { easy: 0, medium: 0, hard: 0, total: 0 }
+    const typePreview: QuestionTypeAllocationPreviewItem[] = []
+
+    const uniqueSelectedQids = Array.from(
+      new Set(selectedQuestionIds.map((id) => id.trim()).filter(Boolean)),
+    )
+    const useBasket = uniqueSelectedQids.length > 0 && Boolean(basketQuestionsById)
+
+    for (const alloc of activeAllocations) {
+      if (seenTypeIds.has(alloc.questionTypeId)) {
+        errors.push('Không được cấu hình trùng loại câu hỏi trong cùng một ca.')
+        continue
+      }
+      seenTypeIds.add(alloc.questionTypeId)
+
+      const stat = activeTypesMap.get(alloc.questionTypeId)
+      if (!stat) {
+        errors.push('Có loại câu hỏi không tồn tại hoặc không thuộc môn học này.')
+        continue
+      }
+      if (isPart4Archetype(stat.archetypeCode)) {
+        errors.push(
+          `Loại "${stat.name}" thuộc Part 4 (thi thật) và không được phép dùng trong ca kiểm tra trên lớp (MF-05).`,
+        )
+        continue
+      }
+      if (!Number.isInteger(alloc.questionCount) || alloc.questionCount < 1 || alloc.questionCount > 10) {
+        errors.push(`Số bài cho "${stat.name}" phải là số nguyên từ 1 đến 10.`)
+      }
+      allocatedSum += Math.max(0, Math.trunc(alloc.questionCount))
+
+      let availableForType: number
+      if (useBasket && basketQuestionsById) {
+        const basketCounts: InClassDifficultyCounts = { easy: 0, medium: 0, hard: 0, total: 0 }
+        for (const qid of uniqueSelectedQids) {
+          const q = basketQuestionsById.get(qid)
+          if (!q || q.questionTypeId !== alloc.questionTypeId) continue
+          if (orderedDiffs.includes(q.difficulty)) {
+            basketCounts[q.difficulty] += 1
+            basketCounts.total += 1
+          }
+        }
+        availableForType = basketCounts.total
+        aggregatedByDiff.easy += basketCounts.easy
+        aggregatedByDiff.medium += basketCounts.medium
+        aggregatedByDiff.hard += basketCounts.hard
+      } else {
+        availableForType = sumCountsForDifficulties(stat.counts, orderedDiffs)
+        aggregatedByDiff.easy += Math.max(0, stat.counts.easy || 0)
+        aggregatedByDiff.medium += Math.max(0, stat.counts.medium || 0)
+        aggregatedByDiff.hard += Math.max(0, stat.counts.hard || 0)
+      }
+
+      if (orderedDiffs.length > 0 && availableForType < alloc.questionCount) {
+        errors.push(
+          useBasket
+            ? `Giỏ câu hỏi đã chọn cho "${stat.name}" chỉ có ${availableForType} câu hợp lệ, không đủ ${alloc.questionCount} câu.`
+            : `Ngân hàng "${stat.name}" không đủ câu đã duyệt: cần ${alloc.questionCount} câu nhưng chỉ có ${availableForType} câu.`,
+        )
+      }
+
+      typePreview.push({
+        questionTypeId: stat.questionTypeId,
+        name: stat.name,
+        archetypeCode: String(stat.archetypeCode),
+        availableInSelectedDifficulties: availableForType,
+        allocatedCount: alloc.questionCount,
+      })
+    }
+
+    if (targetCount >= 1 && allocatedSum !== targetCount) {
+      errors.push(
+        `Tổng số câu phân bổ theo loại (${allocatedSum}) phải bằng tổng số câu mỗi sinh viên (${targetCount}).`,
+      )
+    }
+
+    aggregatedByDiff.total = sumCountsForDifficulties(aggregatedByDiff, orderedDiffs)
+    const diffAlloc = distributeBalanced(
+      orderedDiffs.map((diff) => ({
+        id: diff,
+        available: aggregatedByDiff[diff],
+      })),
+      Math.min(targetCount, aggregatedByDiff.total),
+      false,
+    )
+
+    const difficultyPreview: DifficultyAllocationPreviewItem[] = orderedDiffs.map((diff) => ({
+      difficulty: diff,
+      label: getInClassDifficultyLabel(diff),
+      availableCount: aggregatedByDiff[diff],
+      allocatedCount: diffAlloc.get(diff) ?? 0,
+    }))
+
+    return {
+      isValid: errors.length === 0,
+      totalAvailable: aggregatedByDiff.total,
+      errors,
+      cloPreview: [],
+      difficultyPreview,
+      typePreview,
     }
   }
 

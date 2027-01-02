@@ -461,6 +461,9 @@ public sealed class Wave2ShiftReorganizeAndCleanupPostgresTests(PostgresFixture 
 
             start = DateTime.UtcNow.AddDays(5);
             end = start.AddHours(1);
+            var semester = await seed.Semesters.SingleAsync(item => item.Id == data.Academic.Course.SemesterId);
+            semester.StartDate = DateOnly.FromDateTime(start.AddDays(-1));
+            semester.EndDate = DateOnly.FromDateTime(end.AddDays(1));
             var shift = data.Ticket.Shift;
             shift.StartTime = start;
             shift.EndTime = end;

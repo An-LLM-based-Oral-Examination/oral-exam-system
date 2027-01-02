@@ -327,6 +327,8 @@ export function clearCompletedInClassShift(shiftId: string, userId?: string | nu
 function isServerSubmitted(status?: string | null) {
   const current = (status ?? '').toUpperCase()
   return (
+    current === 'SUSPENDED' ||
+    current === 'ABSENT' ||
     current === 'SUBMITTED' ||
     current === 'GRADING' ||
     current === 'AI_GRADED' ||

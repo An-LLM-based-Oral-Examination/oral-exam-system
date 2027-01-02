@@ -10,7 +10,6 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Moq;
 using OralExamination.Application.Common.Models;
-using OralExamination.Application.Features.MockExams.Commands;
 using OralExamination.Application.Features.MockExams.DTOs;
 using OralExamination.Application.Features.MockExams.Commands.StartMockExam;
 using OralExamination.Application.Features.MockExams.Queries.GetMockExamQuota;
@@ -137,45 +136,6 @@ public class MockExamsControllerTests
 
         var notFoundResult = actionResult.Should().BeOfType<NotFoundObjectResult>().Subject;
         notFoundResult.StatusCode.Should().Be(StatusCodes.Status404NotFound);
-    }
-
-    [Theory(DisplayName = "2c. PauseSession ánh xạ NOT_FOUND/FORBIDDEN/SESSION_EXPIRED/CONFLICT sang 404/403/410/409")]
-    [InlineData("NOT_FOUND: Không tìm thấy ca thi thử.", StatusCodes.Status404NotFound)]
-    [InlineData("FORBIDDEN: Bạn không có quyền tạm dừng ca thi thử của sinh viên khác.", StatusCodes.Status403Forbidden)]
-    [InlineData("SESSION_EXPIRED: Ca thi thử đã hết thời gian làm bài.", StatusCodes.Status410Gone)]
-    [InlineData("CONFLICT: Ca thi thử đã kết thúc.", StatusCodes.Status409Conflict)]
-    public async Task PauseSession_MapsErrors_ToProperStatusCodes(string error, int expectedStatus)
-    {
-        var sessionId = Guid.NewGuid();
-        var studentId = Guid.NewGuid();
-        SetUserContext(studentId);
-
-        _senderMock
-            .Setup(s => s.Send(It.IsAny<PauseMockExamSessionCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result<int>.Failure(error));
-
-        var actionResult = await _controller.PauseSession(sessionId);
-
-        var objectResult = actionResult.Should().BeAssignableTo<ObjectResult>().Subject;
-        objectResult.StatusCode.Should().Be(expectedStatus);
-    }
-
-    [Fact(DisplayName = "2d. PauseSession trả về 200 OK kèm remainingSeconds khi thành công")]
-    public async Task PauseSession_WhenSuccess_Returns200WithRemainingSeconds()
-    {
-        var sessionId = Guid.NewGuid();
-        var studentId = Guid.NewGuid();
-        SetUserContext(studentId);
-
-        _senderMock
-            .Setup(s => s.Send(It.IsAny<PauseMockExamSessionCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result<int>.Success(725));
-
-        var actionResult = await _controller.PauseSession(sessionId);
-
-        var okResult = actionResult.Should().BeOfType<OkObjectResult>().Subject;
-        okResult.StatusCode.Should().Be(StatusCodes.Status200OK);
-        okResult.Value.Should().BeEquivalentTo(new { remainingSeconds = 725 });
     }
 
     [Fact(DisplayName = "3. StartSession trả về 200 OK khi khởi tạo bài thi thử thành công")]

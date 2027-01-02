@@ -54,6 +54,7 @@ public sealed class GeminiAiGradingReliabilityTests
     {
         var payload = new
         {
+            modelVersion = "gemini-test-version",
             candidates = new[]
             {
                 new
@@ -388,7 +389,8 @@ public sealed class GeminiAiGradingReliabilityTests
         result.Score.Should().Be(4.5m);
         result.ConfidenceScore.Should().BeGreaterThan(0.85m);
         result.IsSuspicious.Should().BeFalse();
-        result.CotTrace.Should().Contain("[DUAL_PASS]");
+        result.CotTrace.Should().Contain("[GEMINI_PASS] Model=gemini-test-version Score=4.50");
+        result.CotTrace.Should().Contain("[DUAL_PASS]").And.EndWith("Model=gemini-test-version");
     }
 
     [Fact(DisplayName = "1A-DUAL-PASS-DIVERGE: Borderline 4.5 with pass 2 diverging >= 1.0 caps confidence <= 0.60 and flags suspicious")]

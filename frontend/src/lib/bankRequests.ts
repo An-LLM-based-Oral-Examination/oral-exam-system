@@ -9,6 +9,7 @@ export const bankStates = [
   { value: 'pending', label: 'Chờ duyệt', dotClass: 'bg-amber-500' },
   { value: 'revision', label: 'Cần bổ sung', dotClass: 'bg-rose-500' },
   { value: 'done', label: 'Hoàn thành', dotClass: 'bg-emerald-600' },
+  { value: 'processed', label: 'Đã xử lý', dotClass: 'bg-sky-600' },
   { value: 'all', label: 'Tất cả', dotClass: 'bg-slate-500' },
 ]
 export const isApproved = (p: Paper) => ['OFFICIAL', 'HANDED_OVER'].includes(p.status)
@@ -45,11 +46,11 @@ export function bankRequests(assignments: Assignment[], papers: Paper[]) {
       ? 'pending'
       : a && approved >= total
         ? 'done'
-        : revision || (a && (approved || rejected))
+        : a && (revision || approved || rejected || a.hasReturnedPapers)
           ? 'revision'
           : a
             ? 'draft'
-            : 'done'
+            : 'processed'
     const progress =
       state === 'draft'
         ? (a?.readyDraftCount ?? a?.draft ?? 0)
@@ -84,7 +85,8 @@ export function bankRequests(assignments: Assignment[], papers: Paper[]) {
       revision,
       rejected,
       state,
-      progress,
+      progress: Math.min(progress, total),
+      spare: Math.max(0, approved + pending + (a?.readyDraftCount ?? 0) - total),
       label,
     }
   })

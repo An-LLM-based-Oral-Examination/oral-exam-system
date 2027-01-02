@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, Scale } from 'lucide-react'
 import type { DualModelGradingSummary } from '@/types/officialExam.types'
 import {
@@ -35,10 +35,98 @@ function formatWeightedPoints(score: number | null, maxPoints?: number | null): 
   return `${converted.toFixed(2)} / ${maxPoints.toFixed(2)} đ`
 }
 
+function PreviousModels({ summary }: { summary: DualModelGradingSummary }) {
+  const { judgeARound1Model: a, judgeBRound1Model: b } = summary
+  if (!summary.hasRound2 || (!a && !b) || (a === summary.judgeAModel && b === summary.judgeBModel)) return null
+  return (
+    <p className="mt-1 text-xs wrap-anywhere text-[#345675]">
+      Vòng 1 · Gemini ({a ?? '—'}) · OpenAI ({b ?? '—'})
+    </p>
+  )
+}
+
+function isGeminiPass(summary: DualModelGradingSummary) {
+  return ['GEMINI_PASS', 'DUAL_PASS', 'DUAL_PASS_SKIPPED'].includes(summary.statusCode)
+}
+
+function GeminiPassSummary({ summary, hideVersion }: { summary: DualModelGradingSummary; hideVersion?: boolean }) {
+  const verified = summary.statusCode === 'DUAL_PASS'
+  const row = (label: string, model: string | null, score: number | null) => (
+    <div className="flex flex-wrap items-baseline justify-between gap-1">
+      <span className="min-w-0 wrap-anywhere">
+        <strong>{label}</strong>{!hideVersion && ' · ' + (model || 'Chưa lưu phiên bản mô hình')}
+      </span>
+      {score != null && <strong className="ml-auto whitespace-nowrap">{score.toFixed(2)} / 10</strong>}
+    </div>
+  )
+  return (
+    <div className="mt-2 space-y-1.5 rounded-xl border border-[#BFD4E8] bg-[#F5FAFF] px-3 py-2 text-sm text-[#183556] tabular-nums">
+      {row(verified ? 'Gemini · Lượt 1' : 'Gemini', summary.judgeAModel, summary.judgeAFinalScore)}
+      {verified && row('Gemini · Lượt kiểm chứng', summary.judgeBModel, summary.judgeBFinalScore)}
+      {verified && summary.round1Delta != null && (
+        <p className="border-t border-[#C6D9ED] pt-1 text-xs">
+          Chênh lệch {summary.round1Delta.toFixed(2)} đ · Dùng điểm lượt 1
+        </p>
+      )}
+      {summary.statusCode === 'DUAL_PASS_SKIPPED' && (
+        <p className="text-xs text-amber-800">Không thể kiểm chứng. Giữ điểm lượt 1 và giới hạn độ tin cậy ở 68%.</p>
+      )}
+    </div>
+  )
+}
+
 export function JudgeScoreSummary({ summary, maxPoints }: {
   summary: DualModelGradingSummary
   maxPoints: number | null
 }) {
+  const [expanded, setExpanded] = useState(false)
+  const detailsRef = useRef<HTMLDivElement>(null)
+  const origin = useRef<number | null>(null)
+
+  useLayoutEffect(() => {
+    const panel = detailsRef.current
+    const area = panel?.closest<HTMLElement>('.review-scroll-area')
+    if (!panel || !area || (!expanded && origin.current == null)) return
+
+    const start = area.scrollTop
+    if (expanded) origin.current ??= start
+    const initialHeight = panel.offsetHeight
+    const initialTop = panel.getBoundingClientRect().top - area.getBoundingClientRect().top
+    const headerHeight = panel.previousElementSibling?.getBoundingClientRect().height ?? 0
+    const navHeight = parseFloat(getComputedStyle(area).getPropertyValue('--review-navigation-height')) || 0
+    const limit = Math.max(0, initialTop - headerHeight - navHeight - 12)
+    const saved = origin.current ?? start
+
+    // Match the actual expanding grid, including interrupted or reduced-motion transitions.
+    function follow(height: number) {
+      if (!area) return
+      const overflow = Math.max(0, initialTop + height + 12 - area.clientHeight)
+      area.scrollTop = expanded
+        ? start + Math.min(limit, overflow)
+        : saved + (start - saved) * Math.min(1, height / Math.max(1, initialHeight))
+    }
+
+    if (!panel.getAnimations?.().length || typeof ResizeObserver === 'undefined') {
+      follow(expanded ? panel.scrollHeight : 0)
+      if (!expanded) origin.current = null
+      return
+    }
+    const observer = new ResizeObserver(() => follow(panel.offsetHeight))
+    observer.observe(panel)
+    function finish(event: TransitionEvent) {
+      if (!panel || event.target !== panel || event.propertyName !== 'grid-template-rows') return
+      observer.disconnect()
+      follow(panel.offsetHeight)
+      if (!expanded) origin.current = null
+    }
+    panel.addEventListener('transitionend', finish)
+    return () => {
+      observer.disconnect()
+      panel.removeEventListener('transitionend', finish)
+    }
+  }, [expanded])
+
+  if (isGeminiPass(summary)) return <GeminiPassSummary summary={summary} hideVersion />
   const points = (score: number | null) =>
     formatWeightedPoints(score, maxPoints) ?? (score == null ? '—' : formatScore(score) + ' / 10')
 
@@ -53,34 +141,44 @@ export function JudgeScoreSummary({ summary, maxPoints }: {
   }
 
   return (
-    <details className="mt-2">
-      <summary className="group flex cursor-pointer list-none flex-wrap items-center gap-2 text-xs font-semibold tabular-nums">
+    <div className="mt-2">
+      <div className="flex flex-wrap items-center gap-2 text-xs font-semibold tabular-nums">
         <span className="rounded-full bg-[#E7F3FB] px-2.5 py-1 text-[#174785]">
           Gemini · {points(summary.judgeAFinalScore)}
         </span>
         <span className="rounded-full bg-[#DDF5EE] px-2.5 py-1 text-[#106348]">
           OpenAI · {points(summary.judgeBFinalScore)}
         </span>
-        <span className="inline-flex items-center gap-1 text-[#1C4D8D] group-hover:underline">
-          Chi tiết <ChevronDown aria-hidden="true" className="size-3.5 group-open:rotate-180" />
-        </span>
-      </summary>
-      <div className="mt-2 space-y-1.5 rounded-xl bg-[#F4F8FC] px-3 py-2 text-sm leading-relaxed wrap-anywhere text-[#183556]">
-        <p>
-          <strong>Điểm AI tổng hợp · {points(summary.finalScore)}</strong>{' '}
-          {explanation}
-        </p>
-        {summary.judgeAReasoning && (
-          <p><strong className="text-[#174785]">Gemini</strong> · {summary.judgeAReasoning}</p>
-        )}
-        {summary.judgeBReasoning && (
-          <p><strong className="text-[#106348]">OpenAI</strong> · {summary.judgeBReasoning}</p>
-        )}
-        {!summary.judgeAReasoning && !summary.judgeBReasoning && (
-          <p>Chưa có nhận xét riêng của từng AI.</p>
-        )}
+        <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}
+          className="inline-flex items-center gap-1 rounded-md px-1 py-1 text-[#1C4D8D] hover:underline">
+          Chi tiết <ChevronDown aria-hidden="true" className={cn('size-3.5 motion-safe:transition-transform', expanded && 'rotate-180')} />
+        </button>
       </div>
-    </details>
+      <div ref={detailsRef} inert={!expanded} className={cn('grid motion-safe:transition-[grid-template-rows,opacity] motion-safe:duration-300',
+        expanded ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0')}>
+        <div className="min-h-0 overflow-hidden">
+          <div className="mt-2 space-y-1.5 rounded-xl bg-[#F4F8FC] px-3 py-2 text-sm leading-relaxed wrap-anywhere text-[#183556]">
+            <p>
+              <strong>Điểm AI tổng hợp · {points(summary.finalScore)}</strong>{' '}
+              {explanation}
+            </p>
+            {(summary.round2Delta ?? summary.round1Delta) != null && (
+              <p>Chênh lệch {(summary.round2Delta ?? summary.round1Delta)?.toFixed(2)} đ trên thang 10</p>
+            )}
+
+            {summary.judgeAReasoning && (
+              <p><strong className="text-[#174785]">Gemini</strong> · {summary.judgeAReasoning}</p>
+            )}
+            {summary.judgeBReasoning && (
+              <p><strong className="text-[#106348]">OpenAI</strong> · {summary.judgeBReasoning}</p>
+            )}
+            {!summary.judgeAReasoning && !summary.judgeBReasoning && (
+              <p>Chưa có nhận xét riêng của từng AI.</p>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
   )
 }
 
@@ -98,6 +196,7 @@ export function DualModelScoreCard({
     return null
   }
 
+  if (isGeminiPass(resolved)) return <GeminiPassSummary summary={resolved} />
   const statusMeta = getDualModelStatusMeta(resolved.statusCode)
   const activeDelta = resolved.hasRound2 ? resolved.round2Delta : resolved.round1Delta
   const hasReasonings = Boolean(resolved.judgeAReasoning || resolved.judgeBReasoning)
@@ -142,6 +241,7 @@ export function DualModelScoreCard({
             )}
           </div>
         </div>
+        <PreviousModels summary={resolved} />
         {hasReasonings && (
           <div className="mt-2">
             <button
@@ -244,6 +344,7 @@ export function DualModelScoreCard({
         )}
       </div>
 
+      <PreviousModels summary={resolved} />
       <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
         {/* Judge A — Gemini */}
         <div className="rounded-xl border border-[#C6DAEE] bg-white p-3">

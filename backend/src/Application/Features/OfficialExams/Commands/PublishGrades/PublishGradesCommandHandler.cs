@@ -6,6 +6,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.Notifications;
 using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Entities;
@@ -142,6 +143,20 @@ public sealed class PublishGradesCommandHandler : IRequestHandler<PublishGradesC
                     return Result<PublishGradesResponseDto>.Failure(PublishGradesErrors.AlreadyPublished);
                 }
 
+                var pending05AByTicket = await OfficialExamReconciliation05AHelper.GetPendingRequiredAuditIdsAsync(
+                    _context,
+                    tickets.Select(t => t.Id).ToList(),
+                    ct);
+                if (pending05AByTicket.Count > 0)
+                {
+                    var affected = tickets
+                        .Where(t => pending05AByTicket.ContainsKey(t.Id))
+                        .Select(t => $"{t.Student?.StudentCode ?? t.StudentId.ToString("N")[..8]} ({t.Id})")
+                        .ToList();
+                    return Result<PublishGradesResponseDto>.Failure(
+                        $"CONFLICT: UNRESOLVED_05A_RECONCILIATION — Không thể công bố điểm vì còn {pending05AByTicket.Count} hồ sơ bất thường 05-A chưa đối soát: {string.Join(", ", affected)}.");
+                }
+
                 // 5. CHỐT CHẶN 100%: Toàn bộ sinh viên trong ca thi bắt buộc phải có điểm hoàn chỉnh
                 var unscoredTickets = tickets.Where(t => !OfficialExamTicketScoreHelper.HasCompleteScore(t)).ToList();
                 if (unscoredTickets.Any())
@@ -153,6 +168,42 @@ public sealed class PublishGradesCommandHandler : IRequestHandler<PublishGradesC
                 if (!shift.GradingFinalizedAt.HasValue || tickets.Any(t => !t.IsLocked))
                 {
                     return Result<PublishGradesResponseDto>.Failure(PublishGradesErrors.GradingNotFinalized);
+                }
+
+                // 5c. KT-07: Cảnh báo sớm nếu cùng đợt thi còn phòng/ca khác chưa kết thúc giờ thi mà chưa có xác nhận công bố sớm.
+                if (shift.SessionId != Guid.Empty && !request.ConfirmEarlyPartialPublish)
+                {
+                    var otherShifts = await _context.RealExamSessionShifts
+                        .AsNoTracking()
+                        .Where(s => s.SessionId == shift.SessionId
+                            && s.Id != shift.Id
+                            && s.Status.ToLower() != ExamShiftWindow.Cancelled)
+                        .Select(s => new
+                        {
+                            s.Status,
+                            s.EndTime
+                        })
+                        .ToListAsync(ct);
+
+                    foreach (var otherShift in otherShifts)
+                    {
+                        if (string.Equals(otherShift.Status, ExamShiftWindow.Completed, StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        var otherMaxEnd = TicketSectionClockHelper.AsUtc(otherShift.EndTime);
+
+                        var isOtherEnded = string.Equals(otherShift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
+                            && otherShift.EndTime != default
+                            && nowUtc >= otherMaxEnd.Add(ExamShiftWindow.SubmissionGracePeriod);
+
+                        if (!isOtherEnded)
+                        {
+                            return Result<PublishGradesResponseDto>.Failure(
+                                "CONFLICT: EARLY_PARTIAL_PUBLISH_CONFIRMATION_REQUIRED: Đợt thi vẫn còn ca/phòng khác chưa kết thúc giờ thi. Vui lòng xác nhận nếu muốn công bố sớm riêng phòng này.");
+                        }
+                    }
                 }
 
                 // 6. Kích hoạt One-Way Lock & nâng cấp tất cả vé (kể cả vé đã khóa tay LOCKED chưa công bố) sang PUBLISHED
@@ -188,6 +239,41 @@ public sealed class PublishGradesCommandHandler : IRequestHandler<PublishGradesC
                 shift.CertificateHash = ExamShiftCertificateHashGenerator.ComputeCertificateHash(shift, gradeRows);
                 shift.CertificateThumbprint = _pdfSigner?.GetActiveCertificateThumbprint() ?? shift.CertificateThumbprint;
                 shift.CertificateSignedAt = publishedAt;
+
+                var ticketIds = tickets.Select(t => t.Id).ToList();
+                var existingNotifiedTicketIds = ticketIds.Count == 0
+                    ? new HashSet<Guid>()
+                    : (await _context.Notifications.AsNoTracking()
+                        .Where(n => n.Type == "OFFICIAL_GRADES_PUBLISHED"
+                            && n.RelatedEntityName == "student_exam_tickets"
+                            && n.RelatedEntityId.HasValue
+                            && ticketIds.Contains(n.RelatedEntityId.Value))
+                        .Select(n => n.RelatedEntityId!.Value)
+                        .ToListAsync(ct))
+                        .ToHashSet();
+
+                foreach (var ticket in tickets)
+                {
+                    if (existingNotifiedTicketIds.Contains(ticket.Id))
+                    {
+                        continue;
+                    }
+
+                    _context.Notifications.Add(WorkflowNotificationFactory.Create(
+                        ticket.StudentId,
+                        "OFFICIAL_GRADES_PUBLISHED",
+                        "Đã công bố điểm thi chính thức",
+                        $"Điểm thi chính thức phòng {shift.RoomLab} ({shift.ShiftName}) đã được công bố. Vui lòng kiểm tra kết quả trên cổng sinh viên.",
+                        relatedEntityName: "student_exam_tickets",
+                        relatedEntityId: ticket.Id,
+                        metadata: new Dictionary<string, string?>
+                        {
+                            ["sessionId"] = shift.SessionId.ToString("D"),
+                            ["shiftId"] = shift.Id.ToString("D"),
+                            ["ticketId"] = ticket.Id.ToString("D")
+                        },
+                        createdAtUtc: publishedAt));
+                }
 
                 if (shift.SessionId != Guid.Empty)
                 {

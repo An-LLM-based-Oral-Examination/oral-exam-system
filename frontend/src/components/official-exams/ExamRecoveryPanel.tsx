@@ -1,16 +1,23 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { RecoveryCause } from './RecoveryCause'
-import { formatViDateTime } from '@/lib/formatViDateTime'
+import { recoveryCauseLabel, signals } from './recoveryCauseLabels'
+import { formatViClock, formatViDateTime } from '@/lib/formatViDateTime'
 import { markViewed } from '@/services/incidentCenter.service'
 import { useEffect, useRef, useState } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import { FormDialog } from '@/design/overlays'
-import { RefreshCw, Ellipsis, ShieldAlert } from 'lucide-react'
+import { RefreshCw, ChevronRight, Ellipsis, ShieldAlert } from 'lucide-react'
 import { MonitoringEventList } from './room/StudentInspector'
 import type { ExamAntiCheatLog } from '@/types/officialExam.types'
 import { Button } from '@/components/common/Button'
+import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { TextareaField } from '@/components/common/TextareaField'
 import { toast } from '@/components/common/toastStore'
 import { userMessage } from '@/lib/userMessage'
 import {
+  deliveryLabels,
+  isDeliveryIncident,
+  requiresOfficerReview,
   hasOutstandingRecoveryIncident,
   isRecoveryDeviceTransferBlocked,
   isRecoveryTicketBlockingClose,
@@ -28,7 +35,7 @@ import type { ProctorSeatItem } from '@/types/proctor.types'
 
 const kinds: Record<string, string> = {
   SESSION_INTERRUPTED: 'Phiên thi gián đoạn',
-  SYNC_TIMEOUT: 'Quá hạn đồng bộ',
+  ...deliveryLabels,
   STORAGE_ERROR: 'Lỗi lưu trên máy thi',
   VERSION_CONFLICT: 'Xung đột bản nháp',
 }
@@ -38,18 +45,20 @@ const statuses = {
   DENIED: 'Từ chối, giữ khóa bài',
   RESUMED: 'Đã vào lại',
   OPEN: 'Chờ xử lý',
-  LATE_ALLOWED: 'Đã cho phép gửi trễ',
+  LATE_ALLOWED: 'Đã duyệt, chờ máy chủ nhận bài',
+  REJECTED: 'Đã từ chối',
+  UPLOAD_REJECTED: 'Gửi không thành công, cần duyệt lại',
   RESOLVED: 'Đã xử lý',
 }
 const actions = {
   FORWARD: 'Chuyển Khảo thí',
   APPROVE_RESUME: 'Cho thi tiếp',
   DENY_RESUME: 'Từ chối và giữ khóa',
-  ALLOW_LATE: 'Cho phép gửi trễ',
+  ALLOW_LATE: 'Cho phép gửi bản đã khóa',
+  REJECT: 'Từ chối',
   RESOLVE: 'Đánh dấu đã xử lý',
 }
 const formatTime = (value: string) => formatViDateTime(new Date(value))
-
 
 function RecordingHistory({ shiftId, ticketId }: { shiftId: string; ticketId: string }) {
   const [open, setOpen] = useState(false)
@@ -86,18 +95,18 @@ function RecordingHistory({ shiftId, ticketId }: { shiftId: string; ticketId: st
             setOpen(false)
           }}
         >
-          <span aria-hidden="true">{open ? '▾' : '▸'} </span>Lịch sử ghi âm
+          <ChevronRight aria-hidden="true" className={open ? 'mr-1 inline size-4 rotate-90' : 'mr-1 inline size-4'} />Lịch sử ghi âm
         </button>
-        {open && (failed || history) && (
+        {open && !failed && history && (
           <button type="button" className="cursor-pointer text-blue-800 underline" onClick={load}>
-            {failed ? 'Thử lại' : 'Cập nhật lịch sử'}
+            Cập nhật lịch sử
           </button>
         )}
       </div>
       {open && (
-        <div className="mt-1 rounded-md bg-slate-50 px-2 py-1">
+        <div className="exam-enter mt-1 rounded-md bg-slate-50 px-2 py-1">
           {failed ? (
-            <p role="alert">Không tải được lịch sử ghi âm.</p>
+            <ErrorState compact title="Không tải được lịch sử ghi âm." onRetry={load} />
           ) : !history ? (
             <p role="status">Đang tải lịch sử…</p>
           ) : !history.length ? (
@@ -163,6 +172,7 @@ function formatHistoryActor(action: string): string {
       return 'Giám thị'
     case 'APPROVE_RESUME':
     case 'DENY_RESUME':
+    case 'REJECT':
     case 'ALLOW_LATE':
     case 'RESOLVE':
       return 'Cán bộ Khảo thí'
@@ -174,12 +184,9 @@ function syncOnly(row: RecoveryTicket) {
   return row.resumeState === 'SYNC_ONLY' || row.resumeState === 'SEALED_SYNC'
 }
 const outstanding = hasOutstandingRecoveryIncident
+const receiptStatuses = new Set(['SUBMITTED', 'AI_GRADED', 'AUDITED', 'PUBLISHED'])
 function received(row: RecoveryTicket) {
-  return (
-    !outstanding(row) &&
-    row.pendingCount === 0 &&
-    ['SUBMITTED', 'AI_GRADED', 'AUDITED', 'PUBLISHED'].includes(row.status)
-  )
+  return !outstanding(row) && row.pendingCount === 0 && receiptStatuses.has(row.status)
 }
 
 // Kiosk normally reports every 15 seconds. Three missed reports need attention.
@@ -193,6 +200,7 @@ function stale(row: RecoveryTicket) {
 }
 
 function delivery(row: RecoveryTicket) {
+  if (row.hasUnverifiedIncidents) return 'Chờ Giám thị xác minh'
   if (row.resumeState === 'BLOCKED') return 'Đã từ chối vào lại'
   if (row.resumeState === 'RESUME_READY') return 'Chờ sinh viên vào lại'
   if (row.resumeState === 'HOLD')
@@ -207,6 +215,127 @@ function delivery(row: RecoveryTicket) {
   if (row.status === 'LOCKED') return 'Đã khóa'
   if (row.status === 'IN_PROGRESS') return 'Chưa nộp xong'
   return 'Chưa nhận bài'
+}
+
+function IncidentHistory({
+  item,
+  officer,
+  notifyViewed = false,
+  displayedReport,
+  displayedDecision,
+  separateLog = false,
+}: {
+  item: RecoveryIncident
+  officer: boolean
+  notifyViewed?: boolean
+  displayedReport?: RecoveryIncident['history'][number]
+  displayedDecision?: RecoveryIncident['history'][number]
+  separateLog?: boolean
+}) {
+  useEffect(() => {
+    if (
+      !notifyViewed ||
+      !officer ||
+      !['FORWARDED', 'OPEN', 'UPLOAD_REJECTED'].includes(item.status) ||
+      ((item.kind === 'SESSION_INTERRUPTED' || isDeliveryIncident(item.kind)) &&
+        item.status === 'OPEN')
+    )
+      return
+    void markViewed(item.id).catch(() => toast.error('Chưa cập nhật được trạng thái đã xem.'))
+  }, [notifyViewed, officer, item.id, item.kind, item.status])
+
+  return (
+    <details className="text-xs break-words">
+      <summary className="cursor-pointer font-semibold text-blue-800">Lịch sử xử lý</summary>
+      {item.history.length === 0 ? (
+        <p className="mt-2 text-slate-600">Chưa có lịch sử xử lý.</p>
+      ) : (
+        <ol className="mt-2 divide-y divide-slate-100">
+          {item.history.map((event, index) => (
+            <li key={index} className="grid gap-x-4 gap-y-1 py-2 sm:grid-cols-[auto_1fr]">
+              <time className="text-slate-600 tabular-nums" dateTime={event.at}>
+                {separateLog || new Date(event.at).toDateString() === new Date(item.detectedAt).toDateString()
+                  ? formatViClock(event.at)
+                  : formatTime(event.at)}
+              </time>
+              <div>
+                <p className="font-medium">{historyAction(item.history, index)}</p>
+                {event !== displayedReport && event !== displayedDecision && event.reason && (
+                  <p className="mt-1 whitespace-pre-line text-slate-600">{event.reason}</p>
+                )}
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+    </details>
+  )
+}
+
+function historyAction(history: RecoveryIncident['history'], index: number) {
+  const { action } = history[index]
+  if (action === 'POST_SHIFT_AUTO_ALLOWED') return 'Đã áp dụng quyền gửi bổ sung cho bản đã khóa'
+  if (action === 'POST_SHIFT_SEAL_VERIFIED') return 'Đã xác minh bài được khóa trước hạn'
+  if (action === 'FORWARD') return 'Giám thị chuyển yêu cầu đến Khảo thí'
+  if (action === 'RESUME') return 'Sinh viên vào lại'
+  if (action === 'UPLOAD_REJECTED') return 'Máy chủ chưa nhận được bản đã khóa'
+  if (action === 'ROOM_INFRASTRUCTURE_CONFIRMED') return 'Khảo thí xác nhận sự cố hạ tầng phòng thi'
+  if (
+    action === 'DENY_RESUME' &&
+    history.slice(0, index).some((h) => h.action === 'APPROVE_RESUME')
+  )
+    return 'Khảo thí thu hồi quyền thi tiếp'
+  if (!Object.hasOwn(actions, action)) return 'Hệ thống cập nhật sự cố'
+  const label = actions[action as Decision]
+  return formatHistoryActor(action) + ' · ' + label
+}
+
+function RecoveryTimes({ ticket, seconds }: { ticket: RecoveryTicket; seconds: number }) {
+  const [tick, setTick] = useState(0)
+  useEffect(() => {
+    const timer = window.setInterval(() => setTick(performance.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [ticket.serverNow])
+  const elapsed = Math.max(0, tick - (ticket.receivedAt ?? tick))
+  const untilEnd = Date.parse(ticket.shiftEndUtc ?? '') - Date.parse(ticket.serverNow ?? '')
+  const available = Math.max(0, Math.floor((untilEnd - elapsed) / 1000))
+  const format = (n: number) =>
+    String(Math.floor(n / 60)).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0')
+  return (
+    <dl className="flex divide-x divide-blue-100 rounded-xl bg-sky-50 py-3 text-center text-blue-950">
+      <div className="flex-1">
+        <dt className="text-xs font-medium">Còn lại khi gián đoạn</dt>
+        <dd className="mt-1 text-2xl font-bold tabular-nums">{format(seconds)}</dd>
+      </div>
+      {available < seconds && (
+        <div className="flex-1">
+          <dt className="text-xs font-medium">Nếu tiếp tục ngay</dt>
+          <dd className="mt-1 text-2xl font-bold tabular-nums">{format(available)}</dd>
+        </div>
+      )}
+    </dl>
+  )
+}
+
+function DisciplineHold({ requestId, interruptionId }: { requestId: string; interruptionId?: string }) {
+  const current = new URLSearchParams(useLocation().search)
+  const target = new URLSearchParams({ tab: 'incidents', incident: requestId })
+  for (const key of ['shiftId', 'semester']) {
+    const value = current.get(key)
+    if (value) target.set(key, value)
+  }
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-2 text-sm">
+      <Link
+        to={'/examination-officer/monitor?' + target.toString()}
+        state={{ interruptionId }}
+        onClick={() => window.dispatchEvent(new Event('oes:incidents'))}
+        className="rounded-xl bg-blue-900 px-3 py-2 font-semibold text-white hover:bg-blue-800"
+      >
+        Xem đề nghị đình chỉ
+      </Link>
+    </div>
+  )
 }
 
 function Incident({
@@ -226,53 +355,64 @@ function Incident({
   disabled: boolean
   refresh: () => void
 }) {
-  useEffect(() => {
-    if (
-      !notifyViewed ||
-      !officer ||
-      !['FORWARDED', 'OPEN'].includes(item.status) ||
-      (item.kind === 'SESSION_INTERRUPTED' && item.status === 'OPEN')
-    )
-      return
-    void markViewed(item.id).catch(() => toast.error('Chưa cập nhật được trạng thái đã xem.'))
-  }, [notifyViewed, officer, item.id, item.kind, item.status])
   const options: Decision[] = []
   const interrupted = item.kind === 'SESSION_INTERRUPTED'
-  if (interrupted) {
+  const deliveryIssue = isDeliveryIncident(item.kind)
+  if (deliveryIssue) {
+    if (officer && requiresOfficerReview(item.status))
+      options.push(item.kind === 'NO_VALID_RECORDING' ? 'RESOLVE' : 'ALLOW_LATE', 'REJECT')
+  } else if (interrupted) {
     if (officer && item.status === 'FORWARDED') options.push('APPROVE_RESUME', 'DENY_RESUME')
     else if (officer && item.status === 'APPROVED' && canDenyApproved) {
       options.push('DENY_RESUME')
     }
-  } else if (item.status === 'OPEN') {
-    if (officer) {
-      if (item.kind === 'SYNC_TIMEOUT') options.push('ALLOW_LATE')
-      options.push('RESOLVE')
-    }
-  } else if (officer && item.status === 'LATE_ALLOWED') {
+  } else if (officer && item.status === 'OPEN') {
     options.push('RESOLVE')
   }
   const report = item.history.find((event) => event.action === 'FORWARD')
+  const rejection = officer && deliveryIssue && item.status === 'REJECTED'
+    ? [...item.history].reverse().find(e => e.action === 'REJECT')
+    : undefined
   return (
     <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 text-sm text-blue-950">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h3 className="font-bold">{kinds[item.kind] ?? item.kind}</h3>
-          <p className="mt-1 text-xs text-slate-600">{formatTime(item.detectedAt)}</p>
+          <h3 className="font-bold">{kinds[item.kind] ?? 'Sự cố thi'}</h3>
+          {!item.history.some(e => e.action === 'POST_SHIFT_SEAL_VERIFIED' && formatTime(e.at) === formatTime(item.detectedAt)) && (
+            <p className="mt-1 text-xs text-slate-600">{formatViClock(item.detectedAt)}</p>
+          )}
         </div>
         <span
           className={
             'rounded-full px-2.5 py-1 text-xs font-semibold ' +
-            (item.status === 'DENIED'
+            (['DENIED', 'REJECTED', 'UPLOAD_REJECTED'].includes(item.status)
               ? 'bg-rose-50 text-rose-800'
-              : ['OPEN', 'FORWARDED'].includes(item.status)
+              : ['OPEN', 'FORWARDED', 'LATE_ALLOWED'].includes(item.status)
                 ? 'bg-amber-50 text-amber-900'
                 : 'bg-emerald-50 text-emerald-800')
           }
         >
-          {interrupted && item.status === 'OPEN' ? 'Chờ Giám thị xác minh' : statuses[item.status]}
+          {(deliveryIssue || interrupted) && item.status === 'OPEN'
+            ? 'Chờ Giám thị xác minh'
+            : statuses[item.status]}
         </span>
       </div>
-      {interrupted && report && (
+      {deliveryIssue && officer && (
+        <div className="space-y-1 text-slate-700">
+          {(item.affectedCount ?? 0) > 1 && <p>Số bản bị ảnh hưởng · {item.affectedCount}</p>}
+          {requiresOfficerReview(item.status) && (
+            <p>
+              {item.kind === 'NO_VALID_RECORDING'
+                ? 'Không có bản ghi hoàn chỉnh để gửi. Ghi nhận kết quả kiểm tra trước khi đóng sự cố.'
+                : 'Chỉ cho phép gửi lại dữ liệu đã khóa. Sinh viên không được sửa bài hoặc làm thêm.'}
+            </p>
+          )}
+          {item.status === 'REJECTED' && (
+            <p className="break-words">{rejection?.reason}</p>
+          )}
+        </div>
+      )}
+      {(interrupted || deliveryIssue) && report && (
         <div className="rounded-lg bg-sky-50 px-3 py-2.5">
           <p className="text-xs font-semibold text-blue-800">
             Xác minh của Giám thị
@@ -286,47 +426,34 @@ function Incident({
         </div>
       )}
       {interrupted && officer && (item.status === 'FORWARDED' || item.status === 'APPROVED') && (
-        <RecoveryCause cause={item.cause} evidenceCode={item.evidenceCode} />
+        <RecoveryCause
+          remaining={item.remainingAtInterruptionSeconds}
+          cause={item.cause}
+          evidenceCode={item.evidenceCode}
+        />
       )}
       {item.status === 'DENIED' && <p>Vé đã khóa. Sinh viên không thể vào lại.</p>}
-      {interrupted && item.status === 'RESUMED' && item.compensationSeconds != null && (
+      {interrupted && item.status === 'RESUMED' && item.recoveryMode === 'FREEZE' && (
+        <p className="text-xs text-slate-600">Đã đóng băng giờ từ {formatTime(item.detectedAt)} trong giới hạn ca thi.</p>
+      )}
+      {interrupted && item.status === 'RESUMED' && !item.recoveryMode && item.compensationSeconds != null && (
         <p>
-          Đã bù {Math.floor(item.compensationSeconds / 60)} phút {item.compensationSeconds % 60}{' '}
-          giây
+          Đã khôi phục {Math.floor(item.compensationSeconds / 60)} phút{' '}
+          {item.compensationSeconds % 60} giây
         </p>
       )}
-      <details className="text-xs break-words">
-        <summary className="cursor-pointer font-semibold text-blue-800">Lịch sử xử lý</summary>
-        <p className="mt-2">Máy chủ ghi nhận · {formatTime(item.reportedAt)}</p>
-        {item.questionId ? (
-          <p className="mt-2 text-slate-700">
-            {item.questionItemId
-              ? 'Liên quan đến câu hỏi và ý phụ trong bài thi.'
-              : 'Liên quan đến câu hỏi trong bài thi.'}
-          </p>
-        ) : null}
-        {item.history.length === 0 ? (
-          <p className="mt-2 text-slate-600">Chưa có lịch sử xử lý.</p>
-        ) : (
-          item.history.map((event, index) => (
-            <p key={index} className="mt-2">
-              {formatTime(event.at)} · {formatHistoryActor(event.action)} ·{' '}
-              {event.action === 'RESUME'
-                ? 'Sinh viên vào lại'
-                : Object.hasOwn(actions, event.action)
-                  ? event.action === 'DENY_RESUME' &&
-                    item.history.slice(0, index).some((h) => h.action === 'APPROVE_RESUME')
-                    ? 'Thu hồi quyền thi tiếp'
-                    : actions[event.action as Decision]
-                  : event.action}{' '}
-              {event.reason && ' · ' + event.reason}
-            </p>
-          ))
-        )}
-      </details>
-      {options.length > 0 && (
+      <IncidentHistory
+        item={item}
+        officer={officer}
+        notifyViewed={notifyViewed}
+        displayedReport={interrupted || deliveryIssue ? report : undefined}
+        displayedDecision={rejection}
+      />
+      {options.length > 0 && interrupted && item.pendingDisciplineId ? (
+        <DisciplineHold requestId={item.pendingDisciplineId} interruptionId={item.id} />
+      ) : options.length > 0 && (
         <DecisionForm
-          key={item.status}
+          key={item.status + ':' + item.affectedCount}
           revoke={interrupted && item.status === 'APPROVED'}
           options={options}
           disabled={disabled}
@@ -334,6 +461,30 @@ function Incident({
           submit={(action, reason) => decideIncident(item.id, action, reason)}
         />
       )}
+    </section>
+  )
+}
+
+export function DeliveryCheck({
+  item,
+  disabled,
+  refresh,
+}: {
+  item: RecoveryIncident
+  disabled: boolean
+  refresh: () => void
+}) {
+  if (!isDeliveryIncident(item.kind) || item.status !== 'OPEN') return null
+  return (
+    <section className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+      <h3 className="font-semibold">{deliveryLabels[item.kind]}</h3>
+      <p>Đối chiếu sinh viên và số ghế. Kiểm tra máy thi và kết nối mạng tại chỗ.</p>
+      <DecisionForm
+        options={['FORWARD']}
+        disabled={disabled}
+        refresh={refresh}
+        submit={(_, reason) => decideIncident(item.id, 'FORWARD', reason)}
+      />
     </section>
   )
 }
@@ -378,7 +529,7 @@ function DecisionForm({
     }
   }
   return choice && options.includes(choice) ? (
-    <div className="space-y-2">
+    <div className="exam-enter space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
       {revoke && (
         <div
           role="alert"
@@ -389,6 +540,11 @@ function DecisionForm({
             Vé thi sẽ bị khóa. Sinh viên sẽ không thể vào lại để tiếp tục làm bài.
           </p>
         </div>
+      )}
+      {choice === 'REJECT' && (
+        <p role="alert" className="font-semibold text-rose-800">
+          Sau khi từ chối, sinh viên không thể gửi lại dữ liệu thuộc sự cố này.
+        </p>
       )}
       <TextareaField
         label={
@@ -420,7 +576,7 @@ function DecisionForm({
           Hủy
         </Button>
         <Button
-          variant={choice === 'DENY_RESUME' ? 'danger' : 'primary'}
+          variant={choice === 'DENY_RESUME' || choice === 'REJECT' ? 'danger' : 'primary'}
           size="sm"
           type="button"
           disabled={busy || disabled || missingReason}
@@ -450,7 +606,7 @@ function DecisionForm({
       {options.map((option) => (
         <Button
           size="sm"
-          variant={option === 'APPROVE_RESUME' ? 'primary' : 'outline'}
+          variant={option === 'APPROVE_RESUME' || option === 'ALLOW_LATE' ? 'primary' : 'outline'}
           type="button"
           key={option}
           disabled={disabled}
@@ -485,6 +641,7 @@ type Props = {
   logs?: ExamAntiCheatLog[]
   proctor?: { id?: string | null; name?: string | null }
   focusIncident?: string
+  pendingDisciplineId?: string | null
   roomCaption?: string
   focusTicket?: string
   onCloseIssue?: () => void
@@ -505,6 +662,7 @@ export function ExamRecoveryPanel({
   logs = [],
   proctor,
   focusIncident,
+  pendingDisciplineId,
   roomCaption,
   focusTicket,
   onCloseIssue,
@@ -525,6 +683,13 @@ export function ExamRecoveryPanel({
   const notified = useRef<Set<string> | null>(null)
   const seenUrgentIncidentIdsRef = useRef<Set<string>>(new Set())
   const onMutatedRef = useRef(onMutated)
+  // Recheck receipts when the attendance poll sees a submission. A new
+  // array with unchanged tickets must not restart the recovery timer.
+  const submittedTickets = seats
+    .filter((seat) => seat.ticketId && receiptStatuses.has(seat.status?.toUpperCase() ?? ''))
+    .map((seat) => seat.ticketId)
+    .sort()
+    .join(',')
   useEffect(() => {
     onMutatedRef.current = onMutated
   }, [onMutated])
@@ -555,12 +720,12 @@ export function ExamRecoveryPanel({
         ) {
           throw new Error('Invalid recovery report')
         }
-        setRows(data)
+        setRows(data.map((row) => ({ ...row, receivedAt: performance.now() })))
         setUpdated(new Date().toLocaleTimeString('vi-VN'))
         setError('')
         const urgentIds = data.flatMap((row) =>
           row.incidents
-            .filter((inc) => inc.status === 'OPEN' || inc.status === 'FORWARDED')
+            .filter((inc) => inc.status === 'OPEN' || requiresOfficerReview(inc.status))
             .map((inc) => inc.id),
         )
         const hasNewUrgent = urgentIds.some((id) => !seenUrgentIncidentIdsRef.current.has(id))
@@ -568,9 +733,22 @@ export function ExamRecoveryPanel({
         if (hasNewUrgent) {
           setOpen(true)
         }
+        if (
+          !officer &&
+          !issueMode &&
+          hasNewUrgent &&
+          notified.current &&
+          data.some((row) =>
+            row.incidents.some(
+              (i) =>
+                isDeliveryIncident(i.kind) && i.status === 'OPEN' && !notified.current?.has(i.id),
+            ),
+          )
+        )
+          toast.info('Có sự cố mới cần xác minh tại ghế.')
         const requests = data.flatMap((row) =>
           row.incidents
-            .filter((i) => i.status === 'FORWARDED')
+            .filter((i) => requiresOfficerReview(i.status))
             .map((i) => ({
               ticketId: row.ticketId,
               id: i.id,
@@ -580,7 +758,7 @@ export function ExamRecoveryPanel({
         const seen = notified.current
         if (officer && !issueMode && seen && requests.some((i) => !seen.has(i.id)))
           toast.info('Có yêu cầu mới từ Giám thị.')
-        notified.current = new Set(requests.map((i) => i.id))
+        notified.current = new Set(officer ? requests.map((i) => i.id) : urgentIds)
         const count = data.filter((row) =>
           isRecoveryTicketBlockingClose(row, shiftEndTimeUtc),
         ).length
@@ -610,9 +788,7 @@ export function ExamRecoveryPanel({
               .map((row) => [row.ticketId, delivery(row)]),
           ),
           blockedDevices: new Set(
-            data
-              .filter((row) => isRecoveryDeviceTransferBlocked(row))
-              .map((row) => row.ticketId),
+            data.filter((row) => isRecoveryDeviceTransferBlocked(row)).map((row) => row.ticketId),
           ),
           reason: count
             ? `Chưa thể kết thúc ca. Còn ${count} vé chưa nộp xong, đang đồng bộ hoặc có sự cố.`
@@ -637,7 +813,18 @@ export function ExamRecoveryPanel({
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [shiftId, shiftEndTimeUtc, live, revision, onBlock, officer, snapshotOnly, issueMode, reloadKey])
+  }, [
+    shiftId,
+    shiftEndTimeUtc,
+    live,
+    revision,
+    onBlock,
+    officer,
+    snapshotOnly,
+    issueMode,
+    reloadKey,
+    submittedTickets,
+  ])
   if (snapshotOnly || (issueMode && !focusTicket)) return null
   const byTicket = new Map(seats.map((s) => [s.ticketId, s]))
   const pending = rows.filter((r) => r.pendingCount > 0).length
@@ -669,6 +856,151 @@ export function ExamRecoveryPanel({
     const incidents = (active?.incidents ?? [])
       .filter((item) => !focusIncident || item.id === focusIncident)
       .sort((a, b) => Date.parse(b.reportedAt) - Date.parse(a.reportedAt))
+    const issue = focusIncident && officer ? incidents[0] : undefined
+    if (active && issue?.kind === 'SESSION_INTERRUPTED') {
+      const report = issue.history.find((e) => e.action === 'FORWARD')
+      const pending = issue.status === 'FORWARDED'
+      const revoke = issue.status === 'APPROVED' && active.resumeState === 'RESUME_READY'
+      const hold = issue.pendingDisciplineId || pendingDisciplineId
+      return (
+        <FormDialog
+          title="Phiên thi gián đoạn"
+          contextName={roomCaption}
+          icon={ShieldAlert}
+          variant="calm"
+          size="xl"
+          align="center"
+          onClose={onCloseIssue}
+          bodyClassName="[scrollbar-gutter:stable]"
+          footer={
+            <div className="max-h-[45dvh] shrink-0 overflow-y-auto border-t border-slate-200 bg-white p-4">
+              {(pending || revoke) && active.hasUnresolvedRisk && (
+                <p
+                  role="alert"
+                  className="mb-3 rounded-lg bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-800"
+                >
+                  Có cảnh báo vi phạm nghiêm trọng chưa xử lý
+                </p>
+              )}
+              <div className="flex items-end justify-between gap-3">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label="Làm mới"
+                  title="Làm mới"
+                  disabled={refreshing}
+                  onClick={() => refresh(false)}
+                >
+                  <RefreshCw className={refreshing ? 'size-4 animate-spin' : 'size-4'} />
+                </Button>
+                {(pending || revoke) && hold ? (
+                  <DisciplineHold requestId={hold} interruptionId={issue.id} />
+                ) : (pending || revoke) && (
+                  <div className="min-w-0 flex-1 text-sm [&>div:last-child]:justify-end">
+                    <DecisionForm
+                      key={issue.id + issue.status}
+                      revoke={revoke}
+                      options={pending ? ['DENY_RESUME', 'APPROVE_RESUME'] : ['DENY_RESUME']}
+                      disabled={Boolean(error) || !live || refreshing}
+                      refresh={() => refresh(true)}
+                      submit={(action, reason) => decideIncident(issue.id, action, reason)}
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          }
+        >
+          <article key={issue.id} className="exam-enter space-y-3 text-sm break-words text-blue-950">
+            {error && (
+              <p role="alert" className="text-rose-800">
+                {error}
+              </p>
+            )}
+            <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+              <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3">
+                <span className="rounded-xl bg-blue-50 px-3 py-2 text-sm font-bold text-blue-900">
+                  Ghế {String(active.seatNumber ?? '—').padStart(2, '0')}
+                </span>
+                <div className="min-w-0 max-sm:order-last max-sm:basis-full sm:flex-1">
+                  <h2 className="text-lg font-bold">{seat?.fullName || 'Thí sinh'}</h2>
+                  <p className="text-sm text-slate-600">
+                    {formatStudentIdentifier(seat?.studentCode, active.studentId)}
+                  </p>
+                </div>
+                <span
+                  className={
+                    'shrink-0 rounded-full px-3 py-1 text-xs font-semibold ' +
+                    (pending ? 'bg-amber-50 text-amber-900' : 'bg-slate-100 text-blue-950')
+                  }
+                >
+                  {statuses[issue.status]}
+                </span>
+              </header>
+              <dl className="grid gap-3 border-t border-slate-200 bg-slate-50 px-4 py-3 sm:grid-cols-2">
+                <div>
+                  <dt className="text-xs text-slate-600">Nguyên nhân</dt>
+                  <dd className="mt-1 font-semibold">{recoveryCauseLabel(issue.cause)}</dd>
+                </div>
+                <div className="sm:border-l sm:border-slate-200 sm:pl-4">
+                  <dt className="text-xs text-slate-600">Thời điểm gián đoạn</dt>
+                  <dd className="mt-1 font-semibold tabular-nums">{formatViClock(issue.detectedAt)}</dd>
+                </div>
+              </dl>
+            </section>
+            {issue.status === 'RESUMED' && issue.compensationSeconds != null && (
+              <p className="rounded-lg bg-sky-50 p-3 font-semibold">
+                Đã khôi phục {Math.floor(issue.compensationSeconds / 60)} phút{' '}
+                {issue.compensationSeconds % 60} giây
+              </p>
+            )}
+            {report && (
+              <section className="space-y-2 rounded-xl border border-slate-200 bg-white px-4 py-3">
+                <div className="flex flex-wrap items-baseline justify-between gap-1">
+                  <h3 className="font-semibold">Xác minh của Giám thị</h3>
+                  {proctor && proctor.id === report.actorId && proctor.name && (
+                    <span className="text-xs text-slate-600">{proctor.name}</span>
+                  )}
+                </div>
+                {report.reason?.trim() &&
+                  report.reason.trim() !== recoveryCauseLabel(issue.cause) && (
+                    <p className="border-l-2 border-blue-200 pl-3 leading-relaxed whitespace-pre-line">
+                      {report.reason}
+                    </p>
+                  )}
+              </section>
+            )}
+            <div className="proctor-seat-detail divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white [&>details]:px-4 [&>details[open]]:pb-3 [&>details>summary]:py-3 [&>details>summary]:text-sm">
+              <IncidentHistory
+                item={issue}
+                officer
+                notifyViewed={!error}
+                displayedReport={report}
+                separateLog
+              />
+              <details className="text-xs">
+                <summary className="cursor-pointer font-semibold text-blue-800">
+                  Nhật ký hệ thống
+                </summary>
+                {issue.reportedAt !== issue.detectedAt && (
+                  <p className="mb-2">Máy chủ ghi nhận · {formatViClock(issue.reportedAt)}</p>
+                )}
+                {!error && issue.remainingAtInterruptionSeconds != null && (
+                  <RecoveryTimes ticket={active} seconds={issue.remainingAtInterruptionSeconds} />
+                )}
+                {issue.evidenceCode && signals[issue.evidenceCode] && (
+                  <p className="mt-2 text-slate-600">{signals[issue.evidenceCode]}</p>
+                )}
+                {alerts.length > 0 && <MonitoringEventList logs={alerts} />}
+              </details>
+              {issue.captureId && !error && (
+                <RecordingHistory shiftId={shiftId} ticketId={active.ticketId} />
+              )}
+            </div>
+          </article>
+        </FormDialog>
+      )
+    }
     return (
       <FormDialog
         contextName={roomCaption}
@@ -721,9 +1053,11 @@ export function ExamRecoveryPanel({
                 </div>
               </details>
             )}
-            {officer && !error && incidents.some((i) => i.captureId) && (
-              <RecordingHistory shiftId={shiftId} ticketId={active.ticketId} />
-            )}
+            {officer &&
+              !error &&
+              incidents.some((i) => i.captureId && !isDeliveryIncident(i.kind)) && (
+                <RecordingHistory shiftId={shiftId} ticketId={active.ticketId} />
+              )}
             {focusIncident && !incidents.length && (
               <p role="status">Không tìm thấy sự cố này. Hãy làm mới danh sách.</p>
             )}
@@ -769,7 +1103,7 @@ export function ExamRecoveryPanel({
             onClick={() => setOpen(!open)}
             className="flex flex-1 cursor-pointer flex-wrap items-center gap-3 text-left"
           >
-            <span className="font-bold text-blue-900">{open ? '▾' : '▸'} Nhận bài và sự cố</span>
+            <span className="inline-flex items-center gap-1 font-bold text-blue-900"><ChevronRight aria-hidden="true" className={open ? 'size-4 rotate-90' : 'size-4'} /> Nhận bài và sự cố</span>
             {updated && !error && (
               <>
                 <span className="font-medium text-emerald-800">
@@ -806,7 +1140,7 @@ export function ExamRecoveryPanel({
         </p>
       )}
       {(issueMode || open) && (
-        <div className="mt-2">
+        <div className="exam-enter mt-2">
           {!issueMode && rows.length > 1 && (
             <div className="mb-2 flex flex-wrap gap-2">
               <input
@@ -820,20 +1154,47 @@ export function ExamRecoveryPanel({
                   setQuery(event.target.value)
                 }}
               />
-              <select
-                aria-label="Lọc tình trạng nhận bài"
-                value={filter}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-2"
-                onChange={(event) => {
-                  setSelected(undefined)
-                  setFilter(event.target.value)
-                }}
-              >
-                <option value="all">Tất cả ({rows.length})</option>
-                <option value="attention">Cần chú ý ({rows.filter(needsAttention).length})</option>
-                <option value="pending">Đang đồng bộ ({pending})</option>
-                <option value="received">Đã nộp bài ({rows.filter(received).length})</option>
-              </select>
+              {officer ? (
+                <FilterDropMenu
+                  label="Lọc tình trạng nhận bài"
+                  value={filter}
+                  options={[
+                    { value: 'all', label: `Tất cả (${rows.length})` },
+                    {
+                      value: 'attention',
+                      label: `Cần chú ý (${rows.filter(needsAttention).length})`,
+                    },
+                    { value: 'pending', label: `Đang đồng bộ (${pending})` },
+                    {
+                      value: 'received',
+                      label: `Đã nộp bài (${rows.filter(received).length})`,
+                    },
+                  ]}
+                  className="min-w-[11rem]"
+                  buttonClassName="h-10"
+                  onChange={(nextFilter) => {
+                    setSelected(undefined)
+                    setFilter(nextFilter)
+                  }}
+                />
+              ) : (
+                <select
+                  aria-label="Lọc tình trạng nhận bài"
+                  value={filter}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2"
+                  onChange={(event) => {
+                    setSelected(undefined)
+                    setFilter(event.target.value)
+                  }}
+                >
+                  <option value="all">Tất cả ({rows.length})</option>
+                  <option value="attention">
+                    Cần chú ý ({rows.filter(needsAttention).length})
+                  </option>
+                  <option value="pending">Đang đồng bộ ({pending})</option>
+                  <option value="received">Đã nộp bài ({rows.filter(received).length})</option>
+                </select>
+              )}
             </div>
           )}
           <div
@@ -951,6 +1312,15 @@ export function ExamRecoveryPanel({
                       ticketId={row.ticketId}
                     />
                   )}
+                  {!officer &&
+                    row.incidents.map((item) => (
+                      <DeliveryCheck
+                        key={item.id}
+                        item={item}
+                        disabled={!live || !!error || !!seat?.isLocked || !!seat?.isSuspended}
+                        refresh={() => refresh(true)}
+                      />
+                    ))}
                   {canReport && (
                     <DecisionForm
                       options={['FORWARD']}
@@ -963,7 +1333,8 @@ export function ExamRecoveryPanel({
                       }
                     />
                   )}
-                  {[...row.incidents]
+                  {row.incidents
+                    .filter((item) => officer || !isDeliveryIncident(item.kind))
                     .sort((a, b) => Date.parse(b.reportedAt) - Date.parse(a.reportedAt))
                     .map((item) => (
                       <Incident

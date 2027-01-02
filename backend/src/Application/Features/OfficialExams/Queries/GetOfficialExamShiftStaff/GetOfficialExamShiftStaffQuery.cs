@@ -13,4 +13,6 @@ namespace OralExamination.Application.Features.OfficialExams.Queries.GetOfficial
 public sealed record GetOfficialExamShiftStaffQuery(
     Guid ActorUserId,
     Guid? CourseId = null,
-    Guid? SemesterId = null) : IRequest<Result<OfficialExamShiftStaffResponse>>;
+    Guid? SemesterId = null,
+    Guid? SessionId = null,
+    Guid? ShiftId = null) : IRequest<Result<OfficialExamShiftStaffResponse>>;

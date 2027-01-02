@@ -326,7 +326,7 @@ describe('Task 09 DLQ flows', () => {
 
     await waitFor(() => {
       expect(dialog.querySelector('[role="alert"]')).toHaveTextContent(
-        'Tác vụ DLQ đã được xử lý trước đó.',
+        'Bài chấm lỗi đã được xử lý trước đó.',
       )
     })
   })
@@ -401,7 +401,8 @@ describe('Task 09 publish controls', () => {
     fireEvent.click(screen.getByRole('tab', { name: /^Tất cả/ }))
     const canAudit = ['Instructor', 'DepartmentHead'].includes(role)
     expect(Boolean(screen.queryByRole('button', { name: 'Lưu điểm hậu kiểm' }))).toBe(canAudit)
-    expect(Boolean(screen.queryByRole('button', { name: 'Xác nhận' }))).toBe(canAudit)
+    expect(Boolean(screen.queryByRole('button', { name: 'Lưu xác nhận hậu kiểm' }))).toBe(canAudit)
+    expect(screen.queryByRole('button', { name: /^Xác nhận$/ })).toBeNull()
     expect(mocks.publish).not.toHaveBeenCalled()
   })
 

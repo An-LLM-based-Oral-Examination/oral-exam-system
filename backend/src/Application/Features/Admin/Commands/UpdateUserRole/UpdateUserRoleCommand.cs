@@ -37,14 +37,14 @@ public sealed class UpdateUserRoleCommandHandler
         if (string.IsNullOrWhiteSpace(request.Role))
         {
             return Result<AdminUserItemDto>.Failure(
-                "VALIDATION: Vai trò (Role) không được để trống.");
+                "VALIDATION: Vai trò không được để trống.");
         }
 
         var normalizedRole = request.Role.Trim().ToLowerInvariant();
         if (!UserRole.All.Contains(normalizedRole, StringComparer.Ordinal))
         {
             return Result<AdminUserItemDto>.Failure(
-                $"VALIDATION: Vai trò '{request.Role}' không hợp lệ. Chỉ chấp nhận: {string.Join(", ", UserRole.All)}.");
+                $"VALIDATION: Vai trò '{request.Role}' không hợp lệ.");
         }
 
         if (request.ActorAdminId == request.TargetUserId && normalizedRole != UserRole.Admin)
@@ -119,7 +119,7 @@ public sealed class UpdateUserRoleCommandHandler
             if (string.IsNullOrWhiteSpace(candidateCode))
             {
                 return Result<AdminUserItemDto>.Failure(
-                    "VALIDATION: Mã sinh viên là bắt buộc khi gán vai trò student.");
+                    "VALIDATION: Mã sinh viên là bắt buộc khi gán vai trò Sinh viên.");
             }
 
             if (candidateCode.Length > 20)

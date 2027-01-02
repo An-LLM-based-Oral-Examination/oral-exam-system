@@ -368,7 +368,7 @@ public class AdminController(ISender sender) : ControllerBase
     {
         if (!IsOfficialExamDataResetAllowed(environment, configuration))
         {
-            return AdminProblem("FORBIDDEN: Tính năng dọn dữ liệu thi thật đang tắt trên môi trường này (cần Development hoặc Admin:AllowDataReset=true).");
+            return AdminProblem("FORBIDDEN: Tính năng dọn dữ liệu thi thật hiện đang tắt trên môi trường này.");
         }
 
         var result = await _sender.Send(

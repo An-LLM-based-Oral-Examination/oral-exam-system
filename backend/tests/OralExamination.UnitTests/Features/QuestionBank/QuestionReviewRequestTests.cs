@@ -58,6 +58,39 @@ public sealed class QuestionReviewRequestTests
             new(course.Id, lecturer.Id, questions.Select(q => q.Id).ToList(), "Submission note"), default);
 
     [Fact]
+    public async Task ApproveLegacyRequest_ListsBothInvalidQuestionsAndLeavesValidQuestionPending()
+    {
+        await using var db = Context();
+        var (head, lecturer, course, questions) = await Seed(db);
+        var type = new CourseQuestionType { CourseId = course.Id, CreatedBy = lecturer.Id,
+            Name = "Roleplay", ArchetypeCode = QuestionArchetype.AiRoleplay };
+        var exam = questions.Select(q => new ExamQuestion
+        {
+            CourseId = course.Id, QuestionType = type, SubmittedBy = lecturer.Id, Title = q.Title,
+            Content = q.Content, SampleAnswer = q.SampleAnswer, Rubric = q.Rubric,
+            ApprovalStatus = ApprovalStatus.SubmittedForReview
+        }).ToArray();
+        exam[0].AuthoringConfigJson = """{"presentation":{"version":1,"studentRole":"Guest","examinerRole":"Host","cues":["Ask"]}}""";
+        var request = new QuestionReviewRequest
+        {
+            CourseId = course.Id, SubmittedBy = lecturer.Id,
+            Items = exam.Select(q => new QuestionReviewRequestItem { QuestionId = q.Id, UsageScope = "exam" }).ToList()
+        };
+        db.AddRange(exam);
+        db.Add(request);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var result = await new QuestionReviewRequestService(db).Decide(head.Id, request.Id,
+            new(request.Items.Select(i => i.Id).ToList(), ApprovalStatus.Approved, null, request.Version), default);
+        result.Error.Should().StartWith("UNPROCESSABLE:").And.Contain(exam[1].Id.ToString())
+            .And.Contain(exam[2].Id.ToString()).And.NotContain(exam[0].Id.ToString());
+        db.ChangeTracker.HasChanges().Should().BeFalse();
+        (await db.ExamQuestions.AsNoTracking().ToListAsync()).Should()
+            .OnlyContain(q => q.ApprovalStatus == ApprovalStatus.SubmittedForReview);
+    }
+
+    [Fact]
     public async Task LecturerHistory_OnlyReturnsOwnRequestsAndSupportsStatusAndCourseFilters()
     {
         await using var db = Context();
@@ -138,6 +171,9 @@ public sealed class QuestionReviewRequestTests
         (await service.Decide(head.Id, request.Id, new([second.Id], "NEEDS_REVISION", "Please improve reasoning.", 1), default)).IsSuccess.Should().BeTrue();
         (await service.Decide(head.Id, request.Id, new([third.Id], "REJECTED", "Question is out of scope.", 2), default)).IsSuccess.Should().BeTrue();
         (await service.List(head.Id, null, "COMPLETED", null, 1, default)).Items.Should().ContainSingle();
+        (await Submit(db, lecturer, course, [questions[1]])).IsSuccess.Should().BeFalse();
+        (await Submit(db, lecturer, course, [questions[2]])).IsSuccess.Should().BeFalse();
+        questions[1].ApprovalStatus = ApprovalStatus.Draft;
         questions[1].Title = "Revised question";
         await db.SaveChangesAsync();
         (await Submit(db, lecturer, course, [questions[1]])).IsSuccess.Should().BeTrue();

@@ -88,16 +88,15 @@ public sealed class SubmitExamSetForReviewCommandHandler(IApplicationDbContext c
         if (!examSet.IsActive)
             return Result.Failure("CONFLICT: Bộ đề đã bị xóa mềm, không thể gửi duyệt.");
 
-        if (examSet.IsSampleSet)
-            return Result.Failure("UNPROCESSABLE: Bộ đề mẫu không đi qua quy trình gửi duyệt.");
-
         if (request.ChangeAssignment)
         {
-            if (examSet.Status is ExamSetStatus.Rejected or ExamSetStatus.NeedsRevision)
+            if (examSet.Status == ExamSetStatus.Rejected)
+                return Result.Failure("UNPROCESSABLE: EXAM_SET_REJECTED: Bộ đề đã bị từ chối. Hãy chọn bộ đề khác.");
+            if (examSet.Status == ExamSetStatus.NeedsRevision)
                 return Result.Failure(
-                    "UNPROCESSABLE: EXAM_SET_REJECTED_REQUIRES_EDIT: Bộ đề đã bị trả về/từ chối. Vui lòng chỉnh sửa và lưu lại bản nháp trước khi gửi duyệt lại.");
+                    "UNPROCESSABLE: EXAM_SET_NEEDS_REVISION: Bộ đề cần chỉnh sửa. Vui lòng chỉnh sửa và lưu lại bản nháp trước khi gửi duyệt lại.");
 
-            if (actor.Role != UserRole.Lecturer || examSet.IsSampleSet ||
+            if (actor.Role != UserRole.Lecturer ||
                 examSet.Status != ExamSetStatus.Draft ||
                 await context.OfficialExamSessionSets.AnyAsync(s => s.ExamSetId == examSet.Id, cancellationToken))
                 return Result.Failure(OfficialExamErrors.Forbidden);
@@ -113,11 +112,6 @@ public sealed class SubmitExamSetForReviewCommandHandler(IApplicationDbContext c
                     (target.SessionId.HasValue && target.Session?.Status != "scheduled")))
                 return Result.Failure("VALIDATION: Yêu cầu không phù hợp hoặc đã đóng.");
 
-            if (target is not null && await context.ExamSets.CountAsync(p => p.AssignmentId == target.Id &&
-                p.IsActive && (p.Status == ExamSetStatus.SubmittedForReview || p.Status == ExamSetStatus.Official),
-                cancellationToken) >= target.SetCount)
-                return Result.Failure("CONFLICT: Yêu cầu đã nhận đủ bộ đề.");
-
             examSet.Assignment = target;
             examSet.AssignmentId = target?.Id;
         }
@@ -127,21 +121,43 @@ public sealed class SubmitExamSetForReviewCommandHandler(IApplicationDbContext c
 
         if (examSet.AssignmentId.HasValue
             && examSet.Assignment is not null
+            && examSet.Assignment.SessionId.HasValue
+            && examSet.Assignment.Session is not null
+            && examSet.Assignment.Session.ExamStructureId.HasValue
+            && (examSet.Assignment.StructureId != examSet.Assignment.Session.ExamStructureId.Value
+                || examSet.StructureId != examSet.Assignment.Session.ExamStructureId.Value))
+        {
+            return Result.Failure(
+                "CONFLICT: ASSIGNMENT_BLUEPRINT_OUTDATED: Bộ đề/phân công thuộc phiên bản Khung đề cũ không còn khớp với Khung đề hiện tại của kỳ thi.");
+        }
+
+        if (examSet.AssignmentId.HasValue
+            && examSet.Assignment is not null
             && (examSet.Assignment.Deadline <= DateTime.UtcNow
                 || (examSet.Assignment.SessionId.HasValue && examSet.Assignment.Session?.Status != "scheduled")))
         {
             return Result.Failure("VALIDATION: Phân công soạn đề đã quá hạn nộp hoặc kỳ thi đã đóng.");
         }
 
-        if (examSet.Status is ExamSetStatus.Rejected or ExamSetStatus.NeedsRevision)
+        if (examSet.Status == ExamSetStatus.Rejected)
+            return Result.Failure("UNPROCESSABLE: EXAM_SET_REJECTED: Bộ đề đã bị từ chối. Hãy chọn bộ đề khác.");
+        if (examSet.Status == ExamSetStatus.NeedsRevision)
         {
             return Result.Failure(
-                "UNPROCESSABLE: EXAM_SET_REJECTED_REQUIRES_EDIT: Bộ đề đã bị trả về/từ chối. Vui lòng chỉnh sửa và lưu lại bản nháp trước khi gửi duyệt lại.");
+                "UNPROCESSABLE: EXAM_SET_NEEDS_REVISION: Bộ đề cần chỉnh sửa. Vui lòng chỉnh sửa và lưu lại bản nháp trước khi gửi duyệt lại.");
         }
 
         if (examSet.Status != ExamSetStatus.Draft)
         {
             return Result.Failure(OfficialExamErrors.ExamSetStatusInvalid);
+        }
+
+        if (examSet.AssignmentId.HasValue)
+        {
+            if (examSet.Assignment is null) return Result.Failure(OfficialExamErrors.Forbidden);
+            var countError = await ExamPaperRules.ValidateSubmissionCountAsync(
+                context, examSet.Assignment, 1, cancellationToken);
+            if (countError is not null) return Result.Failure(countError);
         }
 
         if (examSet.ExamSetQuestions.Any(esq =>
@@ -170,7 +186,7 @@ public sealed class SubmitExamSetForReviewCommandHandler(IApplicationDbContext c
 
         // Chế độ soạn MF-03 độc lập hoặc phân công bổ sung kho đầu kỳ (SessionId == null): khóa bypass sau duyệt & loại trừ nội bộ GV
         var isBankAuthoringMode = !examSet.AssignmentId.HasValue || examSet.Assignment?.SessionId == null;
-        if (!examSet.IsSampleSet && isBankAuthoringMode)
+        if (isBankAuthoringMode)
         {
             var itemSourceIds = examSet.ExamSetQuestions
                 .Select(esq => esq.SourceQuestionId ?? esq.ExamQuestion?.OriginQuestionId ?? esq.ExamQuestionId)
@@ -182,7 +198,6 @@ public sealed class SubmitExamSetForReviewCommandHandler(IApplicationDbContext c
                 var usedInApproved = await context.ExamSetQuestions.AsNoTracking().AnyAsync(esq =>
                     esq.ExamSet.StructureId == examSet.StructureId
                     && esq.ExamSetId != examSet.Id
-                    && !esq.ExamSet.IsSampleSet
                     && esq.ExamSet.IsActive
                     && esq.ExamSet.Status == ExamSetStatus.Official
                     && itemSourceIds.Contains(esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId),
@@ -196,7 +211,6 @@ public sealed class SubmitExamSetForReviewCommandHandler(IApplicationDbContext c
                 var usedInOwnOtherSet = await context.ExamSetQuestions.AsNoTracking().AnyAsync(esq =>
                     esq.ExamSet.StructureId == examSet.StructureId
                     && esq.ExamSetId != examSet.Id
-                    && !esq.ExamSet.IsSampleSet
                     && esq.ExamSet.IsActive
                     && esq.ExamSet.Status != ExamSetStatus.Rejected
                     && esq.ExamSet.CreatedBy == ownerId

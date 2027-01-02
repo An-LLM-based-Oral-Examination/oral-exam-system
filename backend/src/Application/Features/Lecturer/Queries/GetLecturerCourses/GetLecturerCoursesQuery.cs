@@ -16,7 +16,8 @@ public sealed record LecturerCourseDto(
     string Code,
     string Name,
     int Credits,
-    bool IsActive);
+    bool IsActive,
+    string? AcademicProgramCode = null);
 
 public sealed record GetLecturerCoursesQuery(Guid LecturerUserId)
     : IRequest<Result<IReadOnlyList<LecturerCourseDto>>>;
@@ -58,7 +59,8 @@ public sealed class GetLecturerCoursesQueryHandler(IApplicationDbContext context
                     (c.AcademicProgram != null && c.AcademicProgram.DepartmentHeadUserId != null && c.AcademicProgram.DepartmentHeadUserId != Guid.Empty
                         ? c.AcademicProgram.DepartmentHeadUserId : c.DepartmentHeadUserId) == user.Id)
                 .OrderBy(c => c.Code)
-                .Select(c => new LecturerCourseDto(c.Id, c.Code, c.Name, c.Credits, c.IsActive))
+                .Select(c => new LecturerCourseDto(c.Id, c.Code, c.Name, c.Credits, c.IsActive,
+                c.AcademicProgram == null ? null : c.AcademicProgram.Code))
                 .ToListAsync(cancellationToken);
 
             return Result<IReadOnlyList<LecturerCourseDto>>.Success(allCourses);
@@ -73,7 +75,8 @@ public sealed class GetLecturerCoursesQueryHandler(IApplicationDbContext context
                     && cl.IsActive
                     && (cl.CourseOffering == null || cl.CourseOffering.IsEnabled)))
             .OrderBy(c => c.Code)
-            .Select(c => new LecturerCourseDto(c.Id, c.Code, c.Name, c.Credits, c.IsActive))
+            .Select(c => new LecturerCourseDto(c.Id, c.Code, c.Name, c.Credits, c.IsActive,
+                c.AcademicProgram == null ? null : c.AcademicProgram.Code))
             .ToListAsync(cancellationToken);
 
         return Result<IReadOnlyList<LecturerCourseDto>>.Success(assigned);

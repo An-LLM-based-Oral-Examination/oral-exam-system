@@ -1,3 +1,4 @@
+import { toast } from '@/components/common/toastStore'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { DialogScope } from '@/design/DialogContext'
 import { BookOpenCheck, LoaderCircle, Pencil, Plus, ShieldAlert, Trash2 } from 'lucide-react'
@@ -11,6 +12,7 @@ import { ds } from '@/design/system'
 import {
   extractProblemDetails,
   mapProblemFieldErrors,
+  omitRedundantFieldProblem,
   type NormalizedProblem,
 } from '@/lib/problemDetails'
 import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
@@ -50,7 +52,6 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<NormalizedProblem | null>(null)
-  const [statusMessage, setStatusMessage] = useState('')
   const [editing, setEditing] = useState<CourseClo | 'new' | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<CourseClo | null>(null)
   const [conflictedClo, setConflictedClo] = useState<CourseClo | null>(null)
@@ -106,7 +107,6 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
 
   const openEditor = (clo?: CourseClo) => {
     setProblem(null)
-    setStatusMessage('')
     setConflictedClo(null)
     setConfirmDelete(null)
     setFieldErrors({})
@@ -166,7 +166,6 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
     setBusy(true)
     setProblem(null)
     setFieldErrors({})
-    setStatusMessage('')
     setConflictedClo(null)
     try {
       const saved =
@@ -194,19 +193,18 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
         editing === 'new'
           ? `Đã tạo chuẩn đầu ra [${saved.cloCode}] cho môn ${course.code}.`
           : `Đã cập nhật chuẩn đầu ra [${saved.cloCode}].`
-      setStatusMessage(msg)
+      toast.success(msg)
       setEditing(null)
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Không lưu được chuẩn đầu ra (CLO).')
-      setFieldErrors(
-        mapProblemFieldErrors(err, CLO_FIELDS, {
-          cloCode: 'cloCode',
-          description: 'description',
-          bloomLevel: 'bloomLevel',
-          orderIndex: 'orderIndex',
-        }),
-      )
-      setProblem(parsed)
+      const mapped = mapProblemFieldErrors(err, CLO_FIELDS, {
+        cloCode: 'cloCode',
+        description: 'description',
+        bloomLevel: 'bloomLevel',
+        orderIndex: 'orderIndex',
+      })
+      setFieldErrors(mapped)
+      setProblem(omitRedundantFieldProblem(parsed, mapped))
     } finally {
       actionPendingRef.current = false
       setBusy(false)
@@ -219,26 +217,29 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
     actionPendingRef.current = true
     setBusy(true)
     setProblem(null)
-    setStatusMessage('')
     setConflictedClo(null)
     try {
       await courseCloService.remove(course.id, target.id)
       setClos((prev) => prev.filter((item) => item.id !== target.id))
       const msg = `Đã xóa chuẩn đầu ra [${target.cloCode}].`
-      setStatusMessage(msg)
+      toast.success(msg)
       setConfirmDelete(null)
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Không xóa được chuẩn đầu ra.')
       setConfirmDelete(null)
       if (parsed.isConflict || parsed.status === 409) {
-        setConflictedClo(target)
-        const conflictDetail = `${parsed.detail} (Chuẩn đầu ra [${target.cloCode}] đang được câu hỏi hoặc cấu trúc đề tham chiếu — chỉ có thể chuyển sang trạng thái Ngừng hoạt động để giữ nguyên lịch sử bài thi.)`
-        setProblem({
-          ...parsed,
-          status: 409,
-          isConflict: true,
-          detail: conflictDetail,
-        })
+        if (target.isActive) {
+          setProblem(null)
+          setConflictedClo(target)
+        } else {
+          setConflictedClo(null)
+          setProblem({
+            ...parsed,
+            status: 409,
+            isConflict: true,
+            detail: `Không thể xóa chuẩn đầu ra [${target.cloCode}] vì đang được sử dụng trong câu hỏi hoặc đề thi.`,
+          })
+        }
       } else {
         setProblem(parsed)
       }
@@ -254,7 +255,6 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
     actionPendingRef.current = true
     setBusy(true)
     setProblem(null)
-    setStatusMessage('')
     try {
       const updated = await courseCloService.update(course.id, target.id, {
         cloCode: target.cloCode,
@@ -268,12 +268,13 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
       )
       setConflictedClo(null)
       const msg = `Đã chuyển chuẩn đầu ra [${updated.cloCode}] sang trạng thái Ngừng hoạt động.`
-      setStatusMessage(msg)
+      toast.success(msg)
     } catch (err: unknown) {
       const parsed = extractProblemDetails(
         err,
         `Không thể chuyển [${target.cloCode}] sang trạng thái Ngừng hoạt động.`,
       )
+      setConflictedClo(null)
       setProblem(parsed)
     } finally {
       actionPendingRef.current = false
@@ -309,49 +310,59 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
       >
         <div className="space-y-3">
           <div className={adminUi.infoBox}>
-            Chuẩn đầu ra đã được câu hỏi hoặc cấu trúc đề tham chiếu sẽ không thể xóa trực tiếp để
-            giữ nguyên lịch sử bài thi; hãy chuyển sang trạng thái{' '}
-            <strong className="font-semibold text-[#0F2854]">Ngừng hoạt động</strong>.
+            Chuẩn đầu ra đang dùng trong câu hỏi hoặc đề thi sẽ không thể xóa; hãy chuyển sang{' '}
+            <strong className="font-semibold text-[#0F2854]">Ngừng hoạt động</strong> để giữ lịch sử bài thi.
           </div>
 
           <AdminStateBanner
             problem={problem}
-            statusMessage={statusMessage}
             onRetry={problem && !problem.isConflict ? () => void loadClos() : undefined}
             onDismiss={() => {
               setProblem(null)
-              setStatusMessage('')
               setConflictedClo(null)
             }}
           />
 
           {conflictedClo && conflictedClo.isActive ? (
-            <div className="flex flex-col gap-3 rounded-xl border border-amber-400 bg-amber-50 p-3.5 text-sm text-amber-900 sm:flex-row sm:items-center sm:justify-between">
+            <div
+              role="alert"
+              className="flex flex-col gap-3 rounded-xl border border-amber-400 bg-amber-50 p-3.5 text-sm text-amber-900 sm:flex-row sm:items-center sm:justify-between"
+            >
               <div className="flex items-start gap-2.5">
                 <ShieldAlert className="mt-0.5 size-4 shrink-0 text-amber-700" strokeWidth={1.9} aria-hidden="true" />
                 <div>
                   <p className="font-semibold text-[#0F2854]">
-                    Không thể xóa [{conflictedClo.cloCode}] vì đang được sử dụng trong câu hỏi hoặc đề thi.
+                    Không thể xóa [{conflictedClo.cloCode}] vì đang được sử dụng.
                   </p>
                   <p className="mt-0.5 text-xs text-[#1E3A5F]">
-                    Chuyển chuẩn đầu ra này sang Ngừng hoạt động để ẩn khỏi các câu hỏi mới mà vẫn giữ nguyên lịch sử bài thi.
+                    Hãy chuyển sang Ngừng hoạt động để ẩn khỏi câu hỏi mới mà vẫn giữ lịch sử bài thi.
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleDeactivateConflictedClo()}
-                className={cn(adminUi.btnSecondary, 'shrink-0')}
-              >
-                {busy && (
-                  <LoaderCircle
-                    className="size-4 animate-spin motion-reduce:animate-none"
-                    aria-hidden="true"
-                  />
-                )}
-                Chuyển sang Ngừng hoạt động
-              </button>
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleDeactivateConflictedClo()}
+                  className={adminUi.btnSecondary}
+                >
+                  {busy && (
+                    <LoaderCircle
+                      className="size-4 animate-spin motion-reduce:animate-none"
+                      aria-hidden="true"
+                    />
+                  )}
+                  Chuyển sang Ngừng hoạt động
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setConflictedClo(null)}
+                  className="inline-flex min-h-10 items-center justify-center rounded-xl px-2.5 text-xs font-semibold text-amber-900 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-700"
+                >
+                  Đóng
+                </button>
+              </div>
             </div>
           ) : null}
 
@@ -660,7 +671,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
           tone="danger"
           eyebrow="Xác nhận xóa chuẩn đầu ra"
           title={`Xóa chuẩn đầu ra [${confirmDelete.cloCode}]?`}
-          message="Nếu chuẩn đầu ra đã được câu hỏi hoặc cấu trúc đề tham chiếu, hệ thống sẽ không cho phép xóa để giữ nguyên lịch sử bài thi và gợi ý chuyển sang trạng thái Ngừng hoạt động."
+          message="Nếu chuẩn đầu ra đang được sử dụng trong câu hỏi hoặc đề thi, hệ thống sẽ giữ lại và gợi ý chuyển sang Ngừng hoạt động."
           confirmLabel="Xác nhận xóa CLO"
           cancelLabel="Hủy"
           pending={busy}

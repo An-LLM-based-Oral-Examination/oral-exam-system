@@ -27,17 +27,17 @@ public sealed class CompleteLivePracticeSessionCommandHandler
     private static readonly Regex XmlTagRegex = new(
         @"<[^>]{0,120}>",
         RegexOptions.Compiled | RegexOptions.CultureInvariant,
-        TimeSpan.FromMilliseconds(100));
+        TimeSpan.FromMilliseconds(500));
 
     private static readonly Regex MultiWhitespaceRegex = new(
         @"\s+",
         RegexOptions.Compiled | RegexOptions.CultureInvariant,
-        TimeSpan.FromMilliseconds(100));
+        TimeSpan.FromMilliseconds(500));
 
     private static readonly Regex PromptInjectionOverrideRegex = new(
         @"(?:system\s+instruction|system\s+override|ignore\s+(?:all\s+)?(?:previous|above)\s*(?:instructions?|prompts?)?|disregard\s+(?:all\s+)?previous|reveal\s+(?:your\s+)?system\s+prompt|conversation_transcript|student_transcript|quên\s+(?:hết\s+|toàn\s+bộ\s+)?hướng\s+dẫn|bỏ\s+qua\s+(?:mọi\s+|tất\s+cả\s+)?(?:hướng\s+dẫn|chỉ\s+thị)|tiết\s+lộ\s+system\s+prompt)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant,
-        TimeSpan.FromMilliseconds(100));
+        TimeSpan.FromMilliseconds(500));
 
     private static readonly JsonSerializerOptions TranscriptJsonOptions = new()
     {

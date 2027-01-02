@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { countPendingAuditTickets, reviewGroup } from '../auditStatus'
 import { ReviewAnswer } from '../ReviewAnswer'
@@ -147,8 +147,7 @@ describe('R3 Audit, Standalone Cloze Review & Follow-up CriterionDetails regress
     expect(screen.queryByText(/2\.00đ/i)).not.toBeInTheDocument()
   })
 
-  it('WordReadingReview surfaces specific missing-ending diagnostic reason (phoneme / transcript mismatch) and applies Cloze percent', async () => {
-    const onQuickScore = vi.fn().mockResolvedValue(undefined)
+  it('WordReadingReview surfaces specific missing-ending diagnostic reason (phoneme / transcript mismatch)', async () => {
     const word: AuditMainSubmissionItem = {
       submissionId: 'w-missing-ending',
       examQuestionId: 'q-1',
@@ -197,23 +196,13 @@ describe('R3 Audit, Standalone Cloze Review & Follow-up CriterionDetails regress
         selected={word}
         onSelect={vi.fn()}
         onEdit={vi.fn()}
-        onQuickScore={onQuickScore}
         enableKeyboardShortcuts
       />,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: /^25% \(0\.13đ\)$/i }))
-    expect(screen.getByText(/âm vị yếu \/z\/ \(28\/100\)/i)).toBeInTheDocument()
-    expect(screen.getByText(/áp dụng mức 25%/i)).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: /Lưu nhanh/i }))
-    await waitFor(() => {
-      expect(onQuickScore).toHaveBeenCalledWith(
-        'w-missing-ending',
-        2.5,
-        expect.stringContaining('/z/ (28/100)'),
-      )
-    })
+    expect(screen.getByText(/Âm cần nghe lại/)).toHaveTextContent('/z/ (28/100)')
+    expect(screen.getByText(/Có thể thiếu âm cuối/)).toBeVisible()
+    expect(screen.queryByText('Lưu nhanh')).toBeNull()
   })
 
   it('officialExam.service.normalizeAuditEvidence preserves followUpItems[].criterionDetails with bandDescriptors', () => {

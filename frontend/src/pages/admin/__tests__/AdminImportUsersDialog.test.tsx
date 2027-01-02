@@ -232,7 +232,8 @@ describe('AdminImportUsersDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: /Kiểm tra dữ liệu/i }))
 
     const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('[422]')
+    expect(alert).not.toHaveTextContent(/\[\d{3}\]/)
+    expect(alert).not.toHaveTextContent(/Trace ID/i)
     expect(alert).toHaveTextContent(/Thiếu cột bắt buộc/i)
 
     fireEvent.click(screen.getByRole('button', { name: /Kiểm tra dữ liệu/i }))

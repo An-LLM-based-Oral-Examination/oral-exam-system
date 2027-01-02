@@ -1,3 +1,4 @@
+import { toast } from '@/components/common/toastStore'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
@@ -32,6 +33,7 @@ import { useUrlQueryState } from '@/hooks/useUrlQueryState'
 import {
   extractProblemDetails,
   mapProblemFieldErrors,
+  omitRedundantFieldProblem,
   type NormalizedProblem,
 } from '@/lib/problemDetails'
 import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
@@ -117,7 +119,6 @@ export function AdminUsersPage() {
   const [totalPages, setTotalPages] = useState(0)
   const [loading, setLoading] = useState(true)
   const [listProblem, setListProblem] = useState<NormalizedProblem | null>(null)
-  const [statusMessage, setStatusMessage] = useState('')
   const requestIdRef = useRef(0)
 
   // Create user dialog
@@ -299,7 +300,7 @@ export function AdminUsersPage() {
       }
       await adminService.createUser(payload)
       const successMsg = `Đã tạo tài khoản ${normalizedEmail} (buộc đổi mật khẩu lần đầu).`
-      setStatusMessage(successMsg)
+      toast.success(successMsg)
       setShowCreateDialog(false)
       if (page !== 1) {
         setParams({ page: 1 })
@@ -308,17 +309,16 @@ export function AdminUsersPage() {
       }
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Không thể tạo tài khoản người dùng.')
-      setCreateFieldErrors(
-        mapProblemFieldErrors(err, CREATE_FIELDS, {
-          email: 'email',
-          fullName: 'fullName',
-          password: 'password',
-          role: 'role',
-          studentCode: 'studentCode',
-          username: 'username',
-        }),
-      )
-      setCreateDialogProblem(parsed)
+      const mapped = mapProblemFieldErrors(err, CREATE_FIELDS, {
+        email: 'email',
+        fullName: 'fullName',
+        password: 'password',
+        role: 'role',
+        studentCode: 'studentCode',
+        username: 'username',
+      })
+      setCreateFieldErrors(mapped)
+      setCreateDialogProblem(omitRedundantFieldProblem(parsed, mapped))
     } finally {
       mutationPendingRef.current = false
       setIsCreatingUser(false)
@@ -403,20 +403,19 @@ export function AdminUsersPage() {
           ? ' (đã thu hồi các phiên đăng nhập cũ)'
           : ''
       const successMsg = `Đã cập nhật hồ sơ cho ${updated.email}${authNotice}.`
-      setStatusMessage(successMsg)
+      toast.success(successMsg)
       setEditProfileUser(null)
       await loadUsers({ silent: true })
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Không thể cập nhật thông tin tài khoản.')
-      setEditProfileFieldErrors(
-        mapProblemFieldErrors(err, EDIT_PROFILE_FIELDS, {
-          email: 'email',
-          fullName: 'fullName',
-          username: 'username',
-          studentCode: 'studentCode',
-        }),
-      )
-      setEditProfileProblem(parsed)
+      const mapped = mapProblemFieldErrors(err, EDIT_PROFILE_FIELDS, {
+        email: 'email',
+        fullName: 'fullName',
+        username: 'username',
+        studentCode: 'studentCode',
+      })
+      setEditProfileFieldErrors(mapped)
+      setEditProfileProblem(omitRedundantFieldProblem(parsed, mapped))
     } finally {
       mutationPendingRef.current = false
       setIsUpdatingProfile(false)
@@ -467,7 +466,7 @@ export function AdminUsersPage() {
           : { role: nextRole },
       )
       const successMsg = `Đã đổi vai trò cho ${editRoleUser.fullName} thành ${getAdminRoleShortLabel(nextRole)} và thu hồi phiên đăng nhập cũ.`
-      setStatusMessage(successMsg)
+      toast.success(successMsg)
       setEditRoleUser(null)
       setNextRoleStudentCode('')
       setNextRoleStudentCodeError('')
@@ -480,7 +479,7 @@ export function AdminUsersPage() {
       if (mapped.studentCode) {
         setNextRoleStudentCodeError(mapped.studentCode)
       }
-      setRoleDialogProblem(parsed)
+      setRoleDialogProblem(omitRedundantFieldProblem(parsed, mapped))
     } finally {
       mutationPendingRef.current = false
       setIsUpdatingRole(false)
@@ -502,7 +501,7 @@ export function AdminUsersPage() {
       const successMsg = targetActive
         ? `Đã mở khóa tài khoản ${statusUser.email}.`
         : `Đã khóa tài khoản ${statusUser.email} và thu hồi các phiên đăng nhập hiện tại.`
-      setStatusMessage(successMsg)
+      toast.success(successMsg)
       setStatusUser(null)
       setStatusReason('')
       void loadUsers()
@@ -542,7 +541,7 @@ export function AdminUsersPage() {
         reason: resetReason.trim() || undefined,
       })
       const successMsg = `Đã cấp lại mật khẩu tạm thời cho ${resetPwdUser.email} (buộc đổi mật khẩu khi đăng nhập).`
-      setStatusMessage(successMsg)
+      toast.success(successMsg)
       setResetPwdUser(null)
       setTempPassword('')
       setShowResetPassword(false)
@@ -550,8 +549,9 @@ export function AdminUsersPage() {
       void loadUsers()
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Không thể cấp lại mật khẩu tạm thời.')
-      setResetFieldErrors(mapProblemFieldErrors(err, RESET_FIELDS))
-      setResetDialogProblem(parsed)
+      const mapped = mapProblemFieldErrors(err, RESET_FIELDS)
+      setResetFieldErrors(mapped)
+      setResetDialogProblem(omitRedundantFieldProblem(parsed, mapped))
     } finally {
       mutationPendingRef.current = false
       setIsResettingPwd(false)
@@ -586,11 +586,9 @@ export function AdminUsersPage() {
 
       <AdminStateBanner
         problem={listProblem}
-        statusMessage={statusMessage}
         onRetry={listProblem ? () => void loadUsers() : undefined}
         onDismiss={() => {
           setListProblem(null)
-          setStatusMessage('')
         }}
       />
 
@@ -1578,7 +1576,7 @@ export function AdminUsersPage() {
         onClose={() => setShowImportDialog(false)}
         onImported={(createdCount, skippedCount) => {
           const msg = `Đã import ${createdCount} tài khoản mới từ Excel/CSV${skippedCount > 0 ? ` (bỏ qua ${skippedCount} dòng lỗi/trùng)` : ''}.`
-          setStatusMessage(msg)
+          toast.success(msg)
           if (page !== 1) {
             setParams({ page: 1 })
           } else {

@@ -806,14 +806,6 @@ export function PaperQuestionFields({
                   )}
                 >
                   <span>Đáp án mẫu{!readOnly && <RequiredMark />}</span>
-                  <span
-                    className={cn(
-                      'normal-case',
-                      q.sampleAnswer.trim().length >= 50 ? 'text-[#0f765b]' : 'text-[#b03a46]',
-                    )}
-                  >
-                    {q.sampleAnswer.trim().length}/50 ký tự tối thiểu
-                  </span>
                 </span>
                 <textarea
                   rows={3}
@@ -849,17 +841,26 @@ export function PaperQuestionFields({
               </details>
               )}
               {hasLockedBlueprintRubric && slot.blueprintRubric && (
-                <details className="rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-3.5 py-2.5">
-                  <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 text-xs font-bold text-[#0F2854]">
-                    <span className="inline-flex items-center gap-1.5">
-                      <Lock className="size-3.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
-                      Barem chấm điểm theo Khung đề TBM: {slot.blueprintRubric.name}
+                <details key={slot.structureSlotId} className="group/rubric min-w-0 overflow-hidden rounded-xl border border-[#9EB7D2] bg-white">
+                  <summary className="flex cursor-pointer list-none items-center gap-2.5 bg-[#F4FBFD] px-3 py-2.5 text-sm text-[#0F2854] hover:bg-[#E7F3FB] [&::-webkit-details-marker]:hidden">
+                    <Lock className="size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-bold">
+                        {slot.hasSlotRubric ? 'Tiêu chí chấm riêng của câu' : 'Tiêu chí chấm chung của phần'}
+                      </span>
+                      <span className="block truncate text-xs text-[#49698C]" title={slot.blueprintRubric.name}>
+                        {slot.blueprintRubric.name}
+                      </span>
                     </span>
                     <span className={ds.successChip}>
                       {slot.blueprintRubric.criteria.length} tiêu chí · 10.00 đ
                     </span>
+                    <ChevronRight className="size-4 shrink-0 text-[#1C4D8D] transition-transform group-open/rubric:rotate-90" aria-hidden="true" />
                   </summary>
-                  <div className="mt-2.5 space-y-1.5 border-t border-[#D4E2F0] pt-2.5 text-xs text-[#1E3A5F]">
+                  <div className="space-y-2 border-t border-[#D4E2F0] p-3 text-sm text-[#1E3A5F]">
+                    <p className="text-xs leading-5 text-[#49698C]">
+                      Tiêu chí do trưởng bộ môn thiết lập và tự động áp dụng cho câu hỏi này.
+                    </p>
                     {slot.blueprintRubric.criteria.map((c, cIdx) => (
                       <div key={cIdx} className="rounded-lg border border-[#DCE8F2] bg-white px-2.5 py-1.5">
                         <div className="flex items-center justify-between gap-2 font-semibold text-[#0F2854]">
@@ -942,16 +943,16 @@ export function PaperQuestionFields({
                 ds.panelShadow,
               )}
             >
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
                 <div>
                   <h4 className="text-sm font-bold text-[#0F2854] sm:text-base">
                     Tiêu chí chấm điểm
                   </h4>
                   <p className="mt-0.5 text-xs text-[#1E3A5F]">
-                    Tối thiểu hai tiêu chí, tổng điểm bằng chính xác 10.00.
+                    Tối thiểu hai tiêu chí, tổng điểm bằng 10.00.
                   </p>
                 </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-2 whitespace-nowrap">
+                <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
                   <span
                     className={cn(
                       'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold tabular-nums',

@@ -11,8 +11,11 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using OralExamination.Application.Common;
 using OralExamination.Application.Common.Interfaces;
+using OralExamination.Application.Features.QuestionBank;
 using OralExamination.Application.Features.QuestionBank.DTOs;
+using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 using Polly;
 using OralExamination.Infrastructure.Resilience;
@@ -138,16 +141,31 @@ public class GeminiQuestionGenerationService : IAiQuestionGenerationService
         var candidateModels = ResolveCandidateModels();
         var prompt = QuestionGenerationPrompt.Build(parameters);
 
+        var parts = new List<object>
+        {
+            new { text = prompt }
+        };
+
+        if (!string.IsNullOrWhiteSpace(parameters.ImageMimeType) &&
+            !string.IsNullOrWhiteSpace(parameters.ImageBase64Data))
+        {
+            parts.Add(new
+            {
+                inline_data = new
+                {
+                    mime_type = parameters.ImageMimeType,
+                    data = parameters.ImageBase64Data
+                }
+            });
+        }
+
         var payload = new
         {
             contents = new[]
             {
                 new
                 {
-                    parts = new[]
-                    {
-                        new { text = prompt }
-                    }
+                    parts
                 }
             },
             generationConfig = new
@@ -271,6 +289,7 @@ public class GeminiQuestionGenerationService : IAiQuestionGenerationService
             : configuredLlamaModel.Trim();
         var url = $"https://api.cloudflare.com/client/v4/accounts/{accountId}/ai/run/{llamaModel}";
         var prompt = QuestionGenerationPrompt.Build(parameters);
+        var isSourceFirst = parameters.QuestionTypeId.HasValue;
 
         var payload = new
         {
@@ -279,7 +298,9 @@ public class GeminiQuestionGenerationService : IAiQuestionGenerationService
                 new
                 {
                     role = "system",
-                    content = "Bạn là chuyên gia khảo thí ĐH FPT. Chỉ trả về duy nhất một mảng JSON hợp lệ theo đúng cấu trúc được yêu cầu, không kèm lời dẫn hay markdown."
+                    content = isSourceFirst
+                        ? "You are an FPT University English assessment expert. Return ONLY a valid JSON array matching the requested schema, with no commentary or markdown."
+                        : "Bạn là chuyên gia khảo thí ĐH FPT. Chỉ trả về duy nhất một mảng JSON hợp lệ theo đúng cấu trúc được yêu cầu, không kèm lời dẫn hay markdown."
                 },
                 new
                 {
@@ -287,7 +308,7 @@ public class GeminiQuestionGenerationService : IAiQuestionGenerationService
                     content = prompt
                 }
             },
-            max_tokens = 2048,
+            max_tokens = isSourceFirst ? 4096 : 2048,
             temperature = 0.3
         };
 
@@ -331,19 +352,37 @@ public class GeminiQuestionGenerationService : IAiQuestionGenerationService
     private static void ValidateParameters(AiQuestionGenerationParams p)
     {
         ArgumentNullException.ThrowIfNull(p);
-        if (p.SelectedClos is null || p.SelectedCloCodes is null || p.SelectedClos.Count == 0 ||
-            p.SelectedClos.Any(c => c is null || string.IsNullOrWhiteSpace(c.Code) || string.IsNullOrWhiteSpace(c.Description)) ||
-            p.SelectedCloCodes.Any(string.IsNullOrWhiteSpace) ||
-            p.SelectedClos.Select(c => c.Code.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != p.SelectedClos.Count ||
-            !p.SelectedCloCodes.Select(c => c.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase)
-                .SetEquals(p.SelectedClos.Select(c => c.Code.Trim())))
-            throw new ArgumentException("AI generation requires complete descriptions for every selected CLO.", nameof(p));
+        var isSourceFirst = p.QuestionTypeId.HasValue;
+
+        if (!isSourceFirst)
+        {
+            if (p.SelectedClos is null || p.SelectedCloCodes is null || p.SelectedClos.Count == 0 ||
+                p.SelectedClos.Any(c => c is null || string.IsNullOrWhiteSpace(c.Code) || string.IsNullOrWhiteSpace(c.Description)) ||
+                p.SelectedCloCodes.Any(string.IsNullOrWhiteSpace) ||
+                p.SelectedClos.Select(c => c.Code.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != p.SelectedClos.Count ||
+                !p.SelectedCloCodes.Select(c => c.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase)
+                    .SetEquals(p.SelectedClos.Select(c => c.Code.Trim())))
+                throw new ArgumentException("AI generation requires complete descriptions for every selected CLO.", nameof(p));
+        }
+        else if ((p.SelectedClos is { Count: > 0 }) || (p.SelectedCloCodes is { Count: > 0 }))
+        {
+            if (p.SelectedClos is null || p.SelectedCloCodes is null ||
+                p.SelectedClos.Any(c => c is null || string.IsNullOrWhiteSpace(c.Code) || string.IsNullOrWhiteSpace(c.Description)) ||
+                p.SelectedCloCodes.Any(string.IsNullOrWhiteSpace) ||
+                p.SelectedClos.Select(c => c.Code.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != p.SelectedClos.Count ||
+                !p.SelectedCloCodes.Select(c => c.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase)
+                    .SetEquals(p.SelectedClos.Select(c => c.Code.Trim())))
+                throw new ArgumentException("AI generation requires complete descriptions for every selected CLO.", nameof(p));
+        }
 
         if (p.NumberOfQuestions is < 1 or > 10 || p.EasyCount < 0 || p.MediumCount < 0 || p.HardCount < 0 ||
             (long)p.EasyCount + p.MediumCount + p.HardCount != p.NumberOfQuestions ||
             !UsageScope.All.Contains(p.UsageScope) || p.TargetBloomLevels is null || p.TargetBloomLevels.Count == 0 ||
             p.TargetBloomLevels.Any(level => !BloomLevel.All.Contains(level)))
             throw new ArgumentException("Invalid question count, scope, Bloom levels or difficulty distribution.", nameof(p));
+
+        if (p.SubItemCount.HasValue && p.SubItemCount.Value is < 1 or > QuestionAuthoringV4Validator.MaxSubItemsPerQuestion)
+            throw new ArgumentException("SubItemCount must be between 1 and 20.", nameof(p));
     }
 
     private static List<GeneratedQuestionDraftDto> ParseAiResponse(string jsonText, AiQuestionGenerationParams parameters)
@@ -356,18 +395,49 @@ public class GeminiQuestionGenerationService : IAiQuestionGenerationService
             if (rawList is null || rawList.Count != parameters.NumberOfQuestions)
                 return new();
 
-            var selectedClos = parameters.SelectedClos.ToDictionary(c => c.Code.Trim(), StringComparer.OrdinalIgnoreCase);
+            var isSourceFirst = parameters.QuestionTypeId.HasValue;
+            var selectedClos = (parameters.SelectedClos ?? [])
+                .ToDictionary(c => c.Code.Trim(), StringComparer.OrdinalIgnoreCase);
+
             var result = new List<GeneratedQuestionDraftDto>();
             foreach (var item in rawList)
             {
-                if (item is null || string.IsNullOrWhiteSpace(item.CloCode) ||
-                    !selectedClos.TryGetValue(item.CloCode.Trim(), out var clo) ||
+                if (item is null ||
                     string.IsNullOrWhiteSpace(item.Title) || item.Title.Trim().Length > 300 ||
-                    string.IsNullOrWhiteSpace(item.Content) || string.IsNullOrWhiteSpace(item.ModelAnswer) ||
-                    item.ModelAnswer.Trim().Length < 50 || item.KeyPoints is null || item.KeyPoints.Count == 0 ||
+                    string.IsNullOrWhiteSpace(item.Content) ||
+                    item.ModelAnswer is null || item.ModelAnswer.Trim().Length < 50 ||
+                    item.KeyPoints is null || item.KeyPoints.Count == 0 ||
                     item.KeyPoints.Any(string.IsNullOrWhiteSpace) ||
                     item.HasFollowUp || !string.IsNullOrWhiteSpace(item.FollowUpPrompt))
                     return new();
+
+                string resolvedCloCode;
+                if (!isSourceFirst)
+                {
+                    if (string.IsNullOrWhiteSpace(item.CloCode) ||
+                        !selectedClos.TryGetValue(item.CloCode.Trim(), out var clo))
+                        return new();
+                    resolvedCloCode = clo.Code.Trim();
+                }
+                else if (selectedClos.Count > 0)
+                {
+                    if (string.IsNullOrWhiteSpace(item.CloCode))
+                    {
+                        resolvedCloCode = selectedClos.Values.First().Code.Trim();
+                    }
+                    else if (selectedClos.TryGetValue(item.CloCode.Trim(), out var clo))
+                    {
+                        resolvedCloCode = clo.Code.Trim();
+                    }
+                    else
+                    {
+                        return new();
+                    }
+                }
+                else
+                {
+                    resolvedCloCode = string.Empty;
+                }
 
                 var difficulty = item.Difficulty?.Trim().ToLowerInvariant();
                 var bloom = BloomLevel.All.FirstOrDefault(b => string.Equals(b, item.BloomLevel?.Trim(), StringComparison.OrdinalIgnoreCase));
@@ -388,15 +458,137 @@ public class GeminiQuestionGenerationService : IAiQuestionGenerationService
                     return new();
 
                 // Only derived metadata is normalized. Never invent content, add criteria or rescale scores.
-                var criteria = rubric.Criteria.Select((c, index) => new RubricCriterionDraftDto(
-                    c.CriterionName!.Trim(), c.MaxScore, c.MaxScore / 10m,
-                    BloomLevel.All.First(b => string.Equals(b, c.BloomLevel!.Trim(), StringComparison.OrdinalIgnoreCase)),
-                    c.Description!.Trim(), index + 1)).ToList();
+                var criteria = new List<RubricCriterionDraftDto>(rubric.Criteria.Count);
+                for (int index = 0; index < rubric.Criteria.Count; index++)
+                {
+                    var c = rubric.Criteria[index];
+                    var rawBandJson = NormalizeJsonField(c.BandDescriptorsJson);
+                    var (normalizedBands, bandErr) = RubricBandDescriptorHelper.NormalizeRawJson(rawBandJson);
+                    if (bandErr is not null)
+                    {
+                        return new();
+                    }
+
+                    criteria.Add(new RubricCriterionDraftDto(
+                        c.CriterionName!.Trim(),
+                        c.MaxScore,
+                        c.MaxScore / 10m,
+                        BloomLevel.All.First(b => string.Equals(b, c.BloomLevel!.Trim(), StringComparison.OrdinalIgnoreCase)),
+                        c.Description!.Trim(),
+                        index + 1,
+                        normalizedBands));
+                }
+
+                string? normalizedAuthoringConfig = null;
+                List<ExamQuestionItemInput>? normalizedItems = null;
+
+                if (isSourceFirst)
+                {
+                    var rawAuthoringJson = NormalizeJsonField(item.AuthoringConfigJson);
+                    var (validatedConfigJson, configErrCode, _) =
+                        QuestionAuthoringV4Validator.ValidateAuthoringConfigJson(rawAuthoringJson);
+                    if (configErrCode is not null)
+                    {
+                        return new();
+                    }
+
+                    normalizedAuthoringConfig = validatedConfigJson;
+
+                    var rawItems = item.Items ?? [];
+                    var itemInputs = new List<ExamQuestionItemInput>(rawItems.Count);
+                    foreach (var sub in rawItems)
+                    {
+                        if (sub is null || string.IsNullOrWhiteSpace(sub.PromptText))
+                        {
+                            return new();
+                        }
+
+                        var weight = sub.InternalWeight ?? 1.00m;
+                        itemInputs.Add(new ExamQuestionItemInput(
+                            sub.OrderIndex,
+                            sub.PromptText.Trim(),
+                            string.IsNullOrWhiteSpace(sub.ExpectedAnswer) ? null : sub.ExpectedAnswer.Trim(),
+                            string.IsNullOrWhiteSpace(sub.ScoringNotes) ? null : sub.ScoringNotes.Trim(),
+                            weight,
+                            string.IsNullOrWhiteSpace(sub.PromptTtsAudioKey) ? null : sub.PromptTtsAudioKey.Trim()));
+                    }
+
+                    if (parameters.SubItemCount.HasValue &&
+                        parameters.ArchetypeCode is QuestionArchetype.StimulusMultiOral
+                            or QuestionArchetype.OralClozeReadAloud
+                            or QuestionArchetype.AudioPromptOral &&
+                        itemInputs.Count != parameters.SubItemCount.Value)
+                    {
+                        return new();
+                    }
+
+                    if (parameters.ArchetypeCode == QuestionArchetype.AudioPromptOral && itemInputs.Count == 0)
+                    {
+                        return new();
+                    }
+
+                    var (builtItems, itemsErrCode, _) =
+                        QuestionAuthoringV4Validator.ValidateAndBuildItems(Guid.Empty, Guid.Empty, itemInputs);
+                    if (itemsErrCode is not null)
+                    {
+                        return new();
+                    }
+
+                    var syntheticQuestionType = new CourseQuestionType
+                    {
+                        Id = parameters.QuestionTypeId!.Value,
+                        CourseId = Guid.Empty,
+                        Code = parameters.QuestionTypeCode,
+                        Name = parameters.QuestionTypeName ?? string.Empty,
+                        ArchetypeCode = parameters.ArchetypeCode ?? QuestionArchetype.OralStandard
+                    };
+                    var ephemeralQuestion = new ExamQuestion
+                    {
+                        Id = Guid.NewGuid(),
+                        CourseId = Guid.Empty,
+                        QuestionTypeId = syntheticQuestionType.Id,
+                        Title = item.Title.Trim(),
+                        Content = item.Content.Trim(),
+                        SampleAnswer = item.ModelAnswer.Trim(),
+                        AudioObjectKey = parameters.AudioObjectKey,
+                        AuthoringConfigJson = normalizedAuthoringConfig,
+                        Items = builtItems
+                    };
+
+                    if (QuestionPresentationValidator.Check(ephemeralQuestion, syntheticQuestionType, complete: true) is not null)
+                    {
+                        return new();
+                    }
+
+                    normalizedItems = builtItems.Select(bi => new ExamQuestionItemInput(
+                        bi.OrderIndex,
+                        bi.PromptText,
+                        bi.ExpectedAnswer,
+                        bi.ScoringNotes,
+                        bi.InternalWeight,
+                        bi.PromptTtsAudioKey)).ToList();
+                }
+
                 result.Add(new GeneratedQuestionDraftDto(
-                    Guid.NewGuid().ToString(), clo.Code.Trim(), item.Title.Trim(), item.Content.Trim(),
-                    difficulty, bloom, QuestionSource.AiGenerated, parameters.UsageScope,
-                    item.ModelAnswer.Trim(), item.KeyPoints.Select(p => p.Trim()).ToList(), false, null,
-                    new RubricDraftDto(rubric.Name.Trim(), rubric.Description?.Trim(), 10m, criteria)));
+                    Guid.NewGuid().ToString(),
+                    resolvedCloCode,
+                    item.Title.Trim(),
+                    item.Content.Trim(),
+                    difficulty,
+                    bloom,
+                    QuestionSource.AiGenerated,
+                    parameters.UsageScope,
+                    item.ModelAnswer.Trim(),
+                    item.KeyPoints.Select(p => p.Trim()).ToList(),
+                    false,
+                    null,
+                    new RubricDraftDto(rubric.Name.Trim(), rubric.Description?.Trim(), 10m, criteria),
+                    QuestionTypeId: parameters.QuestionTypeId,
+                    ArchetypeCode: parameters.ArchetypeCode,
+                    CefrLevel: parameters.CefrLevel,
+                    AudioObjectKey: parameters.AudioObjectKey,
+                    AuthoringConfigJson: normalizedAuthoringConfig,
+                    Items: normalizedItems));
             }
 
             if (result.Count(q => q.Difficulty == "easy") != parameters.EasyCount ||
@@ -411,6 +603,22 @@ public class GeminiQuestionGenerationService : IAiQuestionGenerationService
         {
             return new();
         }
+    }
+
+    private static string? NormalizeJsonField(JsonElement? element)
+    {
+        if (!element.HasValue || element.Value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+        {
+            return null;
+        }
+
+        if (element.Value.ValueKind == JsonValueKind.String)
+        {
+            var raw = element.Value.GetString();
+            return string.IsNullOrWhiteSpace(raw) ? null : raw.Trim();
+        }
+
+        return element.Value.GetRawText();
     }
 
     private static string ExtractJsonArray(string raw)
@@ -439,7 +647,19 @@ public class GeminiQuestionGenerationService : IAiQuestionGenerationService
         public List<string>? KeyPoints { get; set; }
         public bool HasFollowUp { get; set; }
         public string? FollowUpPrompt { get; set; }
+        public JsonElement? AuthoringConfigJson { get; set; }
+        public List<GeminiQuestionSubItem>? Items { get; set; }
         public GeminiRubricItem? Rubric { get; set; }
+    }
+
+    private sealed class GeminiQuestionSubItem
+    {
+        public int OrderIndex { get; set; }
+        public string? PromptText { get; set; }
+        public string? ExpectedAnswer { get; set; }
+        public string? ScoringNotes { get; set; }
+        public decimal? InternalWeight { get; set; }
+        public string? PromptTtsAudioKey { get; set; }
     }
 
     private sealed class GeminiRubricItem
@@ -458,5 +678,6 @@ public class GeminiQuestionGenerationService : IAiQuestionGenerationService
         public string? BloomLevel { get; set; }
         public string? Description { get; set; }
         public int OrderIndex { get; set; }
+        public JsonElement? BandDescriptorsJson { get; set; }
     }
 }

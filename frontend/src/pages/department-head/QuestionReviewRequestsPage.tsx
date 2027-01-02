@@ -1,3 +1,5 @@
+import { isLanguageCourse } from '@/lib/courseLanguage'
+import { NotePopover } from '@/components/common/NotePopover'
 import { ErrorState } from '@/components/common/ErrorState'
 import { drawerButtons } from '@/design/drawerButtons'
 import { RefreshButton } from '@/components/common/RefreshButton'
@@ -19,7 +21,6 @@ import {
   BookOpenCheck,
   Clock3,
   Mail,
-  MessageSquareText,
   Check,
   CheckCheck,
   Eye,
@@ -127,12 +128,12 @@ export default function QuestionReviewRequestsPage() {
     (value) => changeFilter('keyword', value),
     params.get('keyword') ?? '',
   )
-  const [courses, setCourses] = useState<Array<{ value: string; label: string }>>([])
+  const [courses, setCourses] = useState<Array<{ value: string; label: string; academicProgramCode?: string | null }>>([])
+  const [statusCounts, setStatusCounts] = useState<Record<string, number>>({})
   const [data, setData] = useState<ReviewRequestPage>()
   const [detail, setDetail] = useState<ReviewRequestDetail>()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [endpointUnavailable, setEndpointUnavailable] = useState(false)
   const [revision, setRevision] = useState(0)
   useEffect(() => {
     if (revision) refreshBadge?.((value) => value + 1)
@@ -154,7 +155,7 @@ export default function QuestionReviewRequestsPage() {
       .then((rows) => {
         if (!controller.signal.aborted)
           setCourses(
-            rows.map((course) => ({ value: course.id, label: `${course.code} – ${course.name}` })),
+            rows.map((course) => ({ value: course.id, academicProgramCode: course.academicProgramCode, label: `${course.code} – ${course.name}` })),
           )
       })
       .catch(() => {})
@@ -168,7 +169,6 @@ export default function QuestionReviewRequestsPage() {
     const load = async () => {
       setLoading(true)
       setError('')
-      setEndpointUnavailable(false)
       setSelected([])
       setViewing(undefined)
       let redirected = false
@@ -199,16 +199,26 @@ export default function QuestionReviewRequestsPage() {
             return
           }
           setData(result)
+          setStatusCounts({ [status]: result.totalCount })
+          for (const { value } of statuses) {
+            if (value === status) continue
+            void service
+              .list(
+                { courseId: courseId || undefined, status: value, keyword: search.query || undefined, page: 1 },
+                controller.signal,
+              )
+              .then(({ totalCount }) => {
+                if (!controller.signal.aborted) {
+                  setStatusCounts((counts) => ({ ...counts, [value]: totalCount }))
+                }
+              })
+              .catch(() => {
+                // Keep the list usable and leave unavailable counts as a dash.
+              })
+          }
         }
       } catch (failure) {
         if (!controller.signal.aborted) {
-          setEndpointUnavailable(
-            !requestId &&
-              typeof failure === 'object' &&
-              failure !== null &&
-              'status' in failure &&
-              failure.status === 404,
-          )
           setError(userMessage(failure, 'Không tải được yêu cầu gửi duyệt.'))
         }
       } finally {
@@ -276,6 +286,10 @@ export default function QuestionReviewRequestsPage() {
   const viewableItems = visibleQuestions.filter((item) => item.question)
   const viewingIndex = viewableItems.findIndex((item) => item.id === viewing?.id)
   const summary = !loading && !error ? detail?.summary : undefined
+  const english = isLanguageCourse(
+    summary?.courseCode,
+    courses.find((course) => course.value === summary?.courseId)?.academicProgramCode,
+  )
   const filterQuery = params.size ? `?${params.toString()}` : ''
 
   return (
@@ -338,6 +352,9 @@ export default function QuestionReviewRequestsPage() {
                         {summary.submittedAt && 'Gửi '}
                         {dateLabel(summary.submittedAt)}
                       </span>
+                      {summary.notes?.trim() && (
+                        <NotePopover key={requestId} label="Ghi chú của giảng viên" notes={summary.notes} />
+                      )}
                     </div>
                   )
                 ) : (
@@ -384,15 +401,6 @@ export default function QuestionReviewRequestsPage() {
           </div>
           {requestId && summary && (
             <div className="space-y-2 border-b border-[#B7CBE0] bg-[#F4F8FC] px-4 py-3 sm:px-5">
-              {summary.notes?.trim() && (
-                <div className="flex items-start gap-2 text-sm leading-relaxed text-[#1E3A5F]">
-                  <MessageSquareText aria-hidden className="mt-1 size-4 shrink-0 text-[#1C4D8D]" />
-                  <div className="min-w-0">
-                    <span className="font-bold">Ghi chú của giảng viên · </span>
-                    <span className="wrap-anywhere whitespace-pre-wrap">{summary.notes}</span>
-                  </div>
-                </div>
-              )}
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                 <p className="text-sm font-semibold text-[#0F2854]">
                   Đã xử lý{' '}
@@ -415,7 +423,10 @@ export default function QuestionReviewRequestsPage() {
               <StatusTabs
                 label="Tiến độ xử lý"
                 value={status}
-                options={statuses}
+                options={statuses.map((tab) => ({
+                  ...tab,
+                  count: statusCounts[tab.value] ?? '—',
+                }))}
                 onChange={(value) => changeFilter('status', value)}
               />
             </div>
@@ -430,9 +441,8 @@ export default function QuestionReviewRequestsPage() {
             )}
           >
             {error ? (
-              <ErrorState
+              <ErrorState hasRefresh
                 title="Không tải được yêu cầu duyệt"
-                description={endpointUnavailable ? 'Dịch vụ yêu cầu duyệt chưa sẵn sàng. Vui lòng thử lại sau ít phút.' : error}
                 onRetry={() => setRevision((value) => value + 1)}
               />
             ) : loading ? (
@@ -474,7 +484,7 @@ export default function QuestionReviewRequestsPage() {
                           ds.listRowHover,
                         )}
                       >
-                        <div className="grid items-center gap-3 @lg:grid-cols-2 @lg:gap-x-5 @min-[58rem]:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)_8rem_clamp(12rem,18cqw,14rem)_max-content] @min-[72rem]:gap-x-7">
+                        <div className="grid items-center gap-3 @lg:grid-cols-2 @lg:gap-x-5 @min-[58rem]:grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)_9rem_clamp(12rem,18cqw,13rem)_max-content] @min-[72rem]:gap-x-7">
                           <div className="min-w-0 @lg:col-span-2 @min-[58rem]:col-span-1">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="font-mono text-xs font-bold text-[#1C4D8D]">
@@ -674,7 +684,7 @@ export default function QuestionReviewRequestsPage() {
                               {item.question?.cloCode && (
                                 <span className={ds.infoChip}>{item.question.cloCode}</span>
                               )}
-                              {item.question?.difficulty && (
+                              {!english && item.question?.difficulty && (
                                 <span className={ds.mutedChip}>
                                   {difficultyLabels[item.question.difficulty] ??
                                     item.question.difficulty}
@@ -717,11 +727,12 @@ export default function QuestionReviewRequestsPage() {
                           </div>
                           <QuestionRowMetrics
                             className={showSelection ? 'col-start-2 lg:col-start-auto' : undefined}
+                            hideBloom={english}
                             bloom={item.question?.bloomLevel}
                             score={
                               item.question
                                 ? (item.question.rubricTotalMaxScore ??
-                                  item.question.criteria.reduce(
+                                  item.question.criteria?.reduce(
                                     (sum, criterion) => sum + criterion.maxScore,
                                     0,
                                   ))
@@ -772,8 +783,10 @@ export default function QuestionReviewRequestsPage() {
               </>
             }
             meta={[
-              difficultyLabels[viewing.question.difficulty] ?? viewing.question.difficulty,
-              viewing.question.bloomLevel,
+              ...(english ? [] : [
+                difficultyLabels[viewing.question.difficulty] ?? viewing.question.difficulty,
+                viewing.question.bloomLevel,
+              ]),
               viewing.question.source
                 ? viewing.question.source === 'flm_api'
                   ? 'Nguồn AI'
@@ -843,11 +856,11 @@ export default function QuestionReviewRequestsPage() {
                     name: viewing.question.rubricName?.trim() || 'Tiêu chí chấm điểm',
                     totalMaxScore:
                       viewing.question.rubricTotalMaxScore ??
-                      viewing.question.criteria.reduce(
+                      (viewing.question.criteria ?? []).reduce(
                         (sum, criterion) => sum + criterion.maxScore,
                         0,
                       ),
-                    criteria: viewing.question.criteria.map((criterion, index) => ({
+                    criteria: (viewing.question.criteria ?? []).map((criterion, index) => ({
                       ...criterion,
                       id: criterion.id ?? String(index),
                       criterionName: criterion.name,

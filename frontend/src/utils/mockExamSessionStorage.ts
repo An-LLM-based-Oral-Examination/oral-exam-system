@@ -295,28 +295,11 @@ export function resolveInitialMockExamSeconds(session: StoredMockExamSession): n
 
   const maxPossibleSeconds = Math.max(60, Math.round((session.durationMinutes || 30) * 60))
   const expiresAtMs = Date.parse(session.expiresAt)
-  const startedAtMs = Date.parse(session.startedAt)
   const wallRemaining = Number.isFinite(expiresAtMs)
     ? Math.floor((expiresAtMs - Date.now()) / 1000)
     : Number.NaN
 
-  // Nếu máy chủ vừa trả về phiên đang mở nhưng đồng hồ client lệch nhanh (<= 0) hoặc chậm (> max + 60s),
-  // neo lại theo pausedRemainingSeconds / thời lượng cấu hình để tránh tự nộp bài 0đ oan khi vừa mở phòng.
-  if (!Number.isFinite(wallRemaining) || wallRemaining <= 0 || wallRemaining > maxPossibleSeconds + 60) {
-    if (
-      typeof session.pausedRemainingSeconds === 'number' &&
-      Number.isFinite(session.pausedRemainingSeconds) &&
-      session.pausedRemainingSeconds > 0
-    ) {
-      return Math.min(maxPossibleSeconds, Math.floor(session.pausedRemainingSeconds))
-    }
-    if (Number.isFinite(expiresAtMs) && Number.isFinite(startedAtMs) && expiresAtMs > startedAtMs) {
-      return Math.min(maxPossibleSeconds, Math.max(60, Math.floor((expiresAtMs - startedAtMs) / 1000)))
-    }
-    return maxPossibleSeconds
-  }
-
-  return Math.min(maxPossibleSeconds, wallRemaining)
+  return Number.isFinite(wallRemaining) ? Math.max(0, Math.min(maxPossibleSeconds, wallRemaining)) : 0
 }
 
 /** Last focused in-progress session (for lobby banner). */

@@ -376,6 +376,8 @@ public class ReviewAppealDecisionCommandHandlerTests
         Guid appealId;
         Guid lecturerId;
         Guid submissionId;
+        Guid firstQuestion;
+        var secondQuestion = Guid.NewGuid();
         Guid officerId;
 
         using (var seedContext = new OralExamDbContext(seedOptions))
@@ -391,6 +393,8 @@ public class ReviewAppealDecisionCommandHandlerTests
             };
             seedContext.Users.Add(officer);
 
+            firstQuestion = submission.ExamQuestionId;
+            AppealPaper.Assign(seedContext, ticket, firstQuestion, secondQuestion);
             appeal.SubmissionId = null; // Đơn phúc khảo toàn vé thi (Nhóm 2 tin cậy cao, không có LecturerAudit)
             appeal.Status = AppealStatus.InReview;
             appeal.AssignedTo = lecturer.Id;
@@ -410,8 +414,14 @@ public class ReviewAppealDecisionCommandHandlerTests
 
         using var activeContext = new OralExamDbContext(lockedOptions);
         var handler = new RegradeAppealCommandHandler(activeContext);
+        var command = new RegradeAppealCommand(appealId, lecturerId, 8.75m, "Chấm lại phúc khảo toàn vé thi Nhóm 2 sau khi nghe lại file ghi âm R2.");
+        (await handler.Handle(command, default)).IsSuccess.Should().BeFalse();
+        command = command with { NewScore = 0 };
+        (await handler.Handle(command with { AnswerScores = [new(firstQuestion, null, 9m)] }, default)).IsSuccess.Should().BeFalse();
+        (await handler.Handle(command with { AnswerScores = [new(firstQuestion, null, 9m), new(firstQuestion, null, 8m)] }, default)).IsSuccess.Should().BeFalse();
+        (await handler.Handle(command with { AnswerScores = [new(firstQuestion, null, 9m), new(secondQuestion, null, 11m)] }, default)).IsSuccess.Should().BeFalse();
         var result = await handler.Handle(
-            new RegradeAppealCommand(appealId, lecturerId, 8.75m, "Chấm lại phúc khảo toàn vé thi Nhóm 2 sau khi nghe lại file ghi âm R2."),
+            command with { NewScore = 0, AnswerScores = [new(firstQuestion, null, 9m), new(secondQuestion, null, 8.5m)] },
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue(result.Error);
@@ -424,9 +434,10 @@ public class ReviewAppealDecisionCommandHandlerTests
         createdAudit!.AuditedScore.Should().Be(8.75m);
         createdAudit.IsLocked.Should().BeTrue();
 
-        // Whole-ticket appeal updates ticket-level LecturerAudit.AuditedScore without overwriting child submissions
+        // The total includes the missing answer without fabricating a submission.
         var updatedSubmission = await activeContext.ExamQuestionSubmissions.FindAsync(submissionId);
-        updatedSubmission!.FinalScore.Should().Be(5.0m);
+        updatedSubmission!.FinalScore.Should().Be(9m);
+        activeContext.ExamQuestionSubmissions.Count().Should().Be(1);
 
         // Legacy /review sau khi đã chốt 3 bước phải trả CONFLICT
         var duplicateReview = await new ReviewAppealDecisionCommandHandler(activeContext).Handle(
@@ -502,5 +513,89 @@ public class ReviewAppealDecisionCommandHandlerTests
         sub1.FinalScore.Should().Be(7.0m);
         sub2.FinalScore.Should().Be(8.0m);
         audit.AuditedScore.Should().Be(7.50m);
+    }
+
+    [Fact(DisplayName = "R4: Đơn phúc khảo toàn vé trên vé chốt vắng không gắn bộ đề (0 ExamSetQuestions) cho phép chấm lại điểm tổng dưới OneWayLock")]
+    public async Task Regrade_WholeTicketAppeal_OnAbsentSetlessTicket_Should_AllowScalarNewScore_UnderOneWayLock()
+    {
+        var dbName = Guid.NewGuid().ToString();
+        var seedOptions = new DbContextOptionsBuilder<OralExamDbContext>()
+            .UseInMemoryDatabase(databaseName: dbName)
+            .Options;
+
+        Guid appealId;
+        Guid regraderId;
+        Guid ticketId;
+
+        using (var seedContext = new OralExamDbContext(seedOptions))
+        {
+            var (_, _, initialExaminer, ticket, submission, appeal) = await SeedDataAsync(seedContext);
+            seedContext.ExamQuestionSubmissions.Remove(submission);
+
+            var officer = new User
+            {
+                Id = Guid.NewGuid(),
+                Email = "officer.absentappeal@fpt.edu.vn",
+                FullName = "Cán bộ Khảo thí",
+                Role = UserRole.ExaminationOfficer,
+                IsActive = true
+            };
+            var independentRegrader = new User
+            {
+                Id = Guid.NewGuid(),
+                Email = "regrader.absentappeal@fpt.edu.vn",
+                FullName = "Giảng viên Phúc khảo Độc lập",
+                Role = UserRole.Lecturer,
+                IsActive = true
+            };
+            seedContext.Users.AddRange(officer, independentRegrader);
+            seedContext.LecturerAudits.Add(new LecturerAudit
+            {
+                Id = Guid.NewGuid(),
+                TicketId = ticket.Id,
+                LecturerId = initialExaminer.Id,
+                OriginalAiScore = 0m,
+                AuditedScore = 0m,
+                OverrideReason = "[ABSENT] Vắng mặt tại phòng thi.",
+                IsLocked = true,
+                AuditedAt = DateTime.UtcNow.AddHours(-2)
+            });
+
+            ticket.SessionSetId = null;
+            appeal.SubmissionId = null;
+            appeal.TargetQuestionId = null;
+            appeal.OriginalScore = 0m;
+            appeal.Status = AppealStatus.AssignedToLecturer;
+            appeal.AssignedTo = independentRegrader.Id;
+            appeal.ReviewedBy = officer.Id;
+            await seedContext.SaveChangesAsync();
+
+            appealId = appeal.Id;
+            regraderId = independentRegrader.Id;
+            ticketId = ticket.Id;
+        }
+
+        var lockedOptions = new DbContextOptionsBuilder<OralExamDbContext>()
+            .UseInMemoryDatabase(databaseName: dbName)
+            .AddInterceptors(new OralExamination.Infrastructure.Persistence.Interceptors.OneWayLockInterceptor())
+            .Options;
+
+        await using var activeContext = new OralExamDbContext(lockedOptions);
+        var handler = new RegradeAppealCommandHandler(activeContext);
+        var result = await handler.Handle(
+            new RegradeAppealCommand(
+                appealId,
+                regraderId,
+                7.25m,
+                "Đã đối chiếu biên bản thi dự phòng và cập nhật điểm phúc khảo cho vé bị ghi nhận vắng nhầm."),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        result.Value!.Status.Should().Be(AppealStatus.Approved);
+        result.Value.ProposedScore.Should().Be(7.25m);
+
+        var updatedAudit = await activeContext.LecturerAudits.SingleAsync(a => a.TicketId == ticketId);
+        updatedAudit.AuditedScore.Should().Be(7.25m);
+        updatedAudit.OverrideReason.Should().Contain("[ĐÃ ĐIỀU CHỈNH VẮNG THI]");
     }
 }

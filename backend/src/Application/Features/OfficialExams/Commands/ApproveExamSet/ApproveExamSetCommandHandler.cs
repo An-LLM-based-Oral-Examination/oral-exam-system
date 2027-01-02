@@ -43,6 +43,7 @@ public sealed class ApproveExamSetCommandHandler(IApplicationDbContext context)
         var examSet = await context.ExamSets
             .Include(es => es.Course)
             .Include(es => es.Assignment)
+                .ThenInclude(a => a!.Session)
             .Include(es => es.ExamSetQuestions)
                 .ThenInclude(esq => esq.ExamQuestion).ThenInclude(q => q.Rubric).ThenInclude(r => r.Criteria)
             .FirstOrDefaultAsync(es => es.Id == request.ExamSetId, cancellationToken);
@@ -59,8 +60,17 @@ public sealed class ApproveExamSetCommandHandler(IApplicationDbContext context)
 
         if (!examSet.IsActive)
             return Result<ApproveExamSetResultDto>.Failure("CONFLICT: Bộ đề đã bị xóa mềm, không thể phê duyệt.");
-        if (examSet.IsSampleSet)
-            return Result<ApproveExamSetResultDto>.Failure("UNPROCESSABLE: Bộ đề mẫu không đi qua quy trình phê duyệt.");
+        if (examSet.AssignmentId.HasValue
+            && examSet.Assignment is not null
+            && examSet.Assignment.SessionId.HasValue
+            && examSet.Assignment.Session is not null
+            && examSet.Assignment.Session.ExamStructureId.HasValue
+            && (examSet.Assignment.StructureId != examSet.Assignment.Session.ExamStructureId.Value
+                || examSet.StructureId != examSet.Assignment.Session.ExamStructureId.Value))
+        {
+            return Result<ApproveExamSetResultDto>.Failure(
+                "CONFLICT: ASSIGNMENT_BLUEPRINT_OUTDATED: Bộ đề/phân công thuộc phiên bản Khung đề cũ không còn khớp với Khung đề hiện tại của kỳ thi.");
+        }
         if (examSet.CreatedBy == request.ActorUserId)
             return Result<ApproveExamSetResultDto>.Failure("FORBIDDEN: Trưởng Bộ Môn không được tự phê duyệt bộ đề do chính mình tạo.");
 
@@ -75,11 +85,17 @@ public sealed class ApproveExamSetCommandHandler(IApplicationDbContext context)
         if (examSet.ExamSetQuestions.Count == 0)
             return Result<ApproveExamSetResultDto>.Failure("UNPROCESSABLE: Bộ đề phải có ít nhất một câu hỏi.");
 
-        // Chặn câu hỏi nguồn đã bị xóa mềm / EXCLUDED_FROM_BANK / thuộc SampleSet / tự duyệt câu hỏi lẻ chưa duyệt
+        // Chặn câu hỏi nguồn đã bị xóa mềm / EXCLUDED_FROM_BANK / tự duyệt câu hỏi lẻ chưa duyệt
         var allSourceIds = examSet.ExamSetQuestions
             .Select(esq => esq.SourceQuestionId ?? esq.ExamQuestion?.OriginQuestionId ?? esq.ExamQuestionId)
             .Distinct()
             .ToList();
+        if (examSet.Assignment?.Session is { } session)
+        {
+            var conflict = await Common.ExamReuseRules.ValidateAttemptAsync(context, session, [examSet], cancellationToken);
+            if (conflict is not null) return Result<ApproveExamSetResultDto>.Failure(conflict);
+        }
+
         var sourceQuestions = allSourceIds.Count > 0
             ? await context.ExamQuestions
                 .Where(q => allSourceIds.Contains(q.Id))
@@ -100,16 +116,6 @@ public sealed class ApproveExamSetCommandHandler(IApplicationDbContext context)
             || examSet.ExamSetQuestions.Any(esq => esq.ExamQuestion is not null && !esq.ExamQuestion.IsPaperCopy && esq.ExamQuestion.ApprovalStatus == ApprovalStatus.Approved && esq.ExamQuestion.BankCurationStatus != BankCurationStatus.PendingCuration && !esq.ExamQuestion.IsActive))
         {
             return Result<ApproveExamSetResultDto>.Failure("CONFLICT: Bộ đề chứa câu hỏi ngân hàng đã bị vô hiệu hóa (IsActive = false), không thể phê duyệt.");
-        }
-
-        if (allSourceIds.Count > 0 && await context.ExamSetQuestions.AsNoTracking().AnyAsync(esq =>
-                esq.ExamSet.CourseId == examSet.CourseId &&
-                esq.ExamSet.IsSampleSet &&
-                esq.ExamSet.IsActive &&
-                esq.ExamSet.Status != ExamSetStatus.Rejected &&
-                allSourceIds.Contains(esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId ?? esq.ExamQuestionId), cancellationToken))
-        {
-            return Result<ApproveExamSetResultDto>.Failure("CONFLICT: Bộ đề chứa câu hỏi thuộc Đề mẫu đang hoạt động. Vui lòng thay thế.");
         }
 
         var hasSelfAuthoredPendingQuestion = examSet.ExamSetQuestions.Any(esq =>

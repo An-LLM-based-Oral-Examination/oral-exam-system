@@ -24,7 +24,7 @@ internal static class AppealGradeApplicationHelper
         Guid fallbackLecturerId,
         string normalizedNotes,
         IPdfDigitalSigner? pdfSigner,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, IReadOnlyList<DTOs.AppealAnswerScore>? answerScores = null)
     {
         var ticketSubmissions = await context.ExamQuestionSubmissions
             .AsSplitQuery()
@@ -32,7 +32,7 @@ internal static class AppealGradeApplicationHelper
             .Include(s => s.AiEvaluations)
                 .ThenInclude(e => e.Details)
                     .ThenInclude(d => d.Criterion)
-            .Where(s => s.TicketId == appeal.TicketId)
+            .Where(s => s.TicketId == appeal.TicketId && (!s.IsFollowUp || s.RoleplayResponseMode == null))
             .ToListAsync(cancellationToken);
 
         if (appeal.SubmissionId.HasValue)
@@ -102,7 +102,39 @@ internal static class AppealGradeApplicationHelper
         var appealReasonEntry = $"[{appealScopeLabel} - GV chấm lại: {regraderLabel}] {appealDetailNote}";
 
         var auditedScore = approvedScore;
-        if (isPerQuestionAppeal)
+        if (answerScores != null)
+        {
+            var expected = ticketSetQuestions.SelectMany(q => q.ExamQuestion.Items
+                .Select(i => (Guid?)i.Id).DefaultIfEmpty()
+                .Select(item => (q.ExamQuestionId, item))).ToHashSet();
+            if (expected.Count == 0)
+                return Result.Failure("CONFLICT: Chưa có đề thi để xác định từng câu hoặc ý.");
+            if (expected.Count != answerScores.Count ||
+                answerScores.Any(row => row is null || row.Score is not (>= 0 and <= 10)
+                    || !expected.Remove((row.ExamQuestionId, row.QuestionItemId))))
+                return Result.Failure("VALIDATION: Cần điểm hợp lệ cho từng câu hoặc ý trong đề, không trùng lặp.");
+
+            var reviewed = new List<ReviewedAnswer>();
+            foreach (var row in answerScores)
+            {
+                var value = Math.Round(row.Score!.Value, 2, MidpointRounding.AwayFromZero);
+                var targets = ticketSubmissions.Where(s => s.ExamQuestionId == row.ExamQuestionId
+                    && s.QuestionItemId == row.QuestionItemId
+                    && !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase)
+                    && (!s.IsFollowUp || string.Equals(s.GradingStatus, "audited", StringComparison.OrdinalIgnoreCase)
+                        || (s.FinalScore.HasValue && s.FinalScore != s.AiScore))).ToArray();
+                if (!targets.Any(s => !s.IsFollowUp)) targets = [];
+                foreach (var target in targets)
+                {
+                    target.FinalScore = value;
+                    target.GradingStatus = "audited";
+                }
+                reviewed.Add(new(row.ExamQuestionId, row.QuestionItemId, value, targets.Select(s => s.Id).ToArray()));
+            }
+            appeal.AnswerScoresJson = JsonSerializer.Serialize(reviewed);
+        }
+
+        if (isPerQuestionAppeal || answerScores != null)
         {
             var decisions = await MissingAnswerScores.Approved(context)
                 .Where(a => a.TicketId == appeal.TicketId && a.Id != appeal.Id)
@@ -120,6 +152,7 @@ internal static class AppealGradeApplicationHelper
                 decisions.Add(appeal);
             }
 
+            if (answerScores != null) decisions.Add(appeal);
             var total = OfficialExamScoreAggregator.ComputeWeightedTicketFinalScore(
                 ticketSubmissions.Concat(MissingAnswerScores.Project(decisions)),
                 ticketSetQuestions,
@@ -130,6 +163,7 @@ internal static class AppealGradeApplicationHelper
             }
 
             auditedScore = total.Value;
+            if (answerScores != null) appeal.ProposedScore = auditedScore;
         }
 
         var audit = await context.LecturerAudits

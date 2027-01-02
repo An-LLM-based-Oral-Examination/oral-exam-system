@@ -28,13 +28,14 @@ public sealed class Mf04V4SchemaAndResiliencePostgresTests(PostgresFixture fixtu
         await using var database = await fixture.CreateDatabaseAsync();
         await using var context = database.CreateContext();
 
-        // 1. Fail-closed PostgresSchemaReconciler PASS trên lược đồ 57 bảng v4.1
+        // 1. Fail-closed PostgresSchemaReconciler PASS trên lược đồ 60 bảng v4.1 + CT-1
         await PostgresSchemaReconciler.VerifyOfficialExamSchemaInvariantsAsync(context);
+        await PostgresSchemaReconciler.VerifyEnglishPracticeBankSchemaInvariantsAsync(context);
 
         var conn = context.Database.GetDbConnection();
         await conn.OpenAsync();
 
-        // 2. Đếm chính xác 57 bảng người dùng trong schema public
+        // 2. Đếm chính xác 60 bảng người dùng trong schema public
         await using (var cmd = conn.CreateCommand())
         {
             cmd.CommandText = """
@@ -45,7 +46,7 @@ public sealed class Mf04V4SchemaAndResiliencePostgresTests(PostgresFixture fixtu
                   AND table_name <> '__EFMigrationsHistory';
                 """;
             var tableCount = Convert.ToInt32(await cmd.ExecuteScalarAsync());
-            tableCount.Should().Be(57);
+            tableCount.Should().Be(60);
         }
 
         // 3. Kiểm chứng đủ 12 Composite Foreign Keys đã validated (conkey >= 2 cột)
@@ -557,6 +558,29 @@ public sealed class Mf04V4SchemaAndResiliencePostgresTests(PostgresFixture fixtu
             .SingleAsync(s => s.TicketId == ticketId && s.SlotId == slotId);
         persistedState.AudioPlayCount.Should().Be(retrySameAttempt ? 1 : 2);
         persistedState.LastAudioPlayedAt.Should().NotBeNull();
+
+        if (retrySameAttempt)
+        {
+            // Two local journals racing for the final play must not each receive an allowance.
+            var grants = await Task.WhenAll(Enumerable.Range(0, 2).Select(async _ =>
+            {
+                await using var ctx = database.CreateContext();
+                return await new OfflineAudioCommandHandler(ctx).Handle(
+                    new(studentId, ticketId, new(Guid.NewGuid(), []), deviceId, sessionToken), default);
+            }));
+            var granted = grants.Single(r => r.IsSuccess).Value;
+            grants.Single(r => !r.IsSuccess).Error.Should().Contain("AUDIO_LEASE_CONFLICT");
+            granted.Slots.Single().Should().Be(new OfflineAudioCounter(slotId, 1, 2, 1));
+            var reports = await Task.WhenAll(Enumerable.Range(0, 3).Select(async _ =>
+            {
+                await using var ctx = database.CreateContext();
+                return await new OfflineAudioCommandHandler(ctx).Handle(
+                    new(studentId, ticketId, new(granted.LeaseId, [new(slotId, 2)]), deviceId, sessionToken), default);
+            }));
+            reports.Should().OnlyContain(r => r.IsSuccess && r.Value.Slots.Single().RemainingAudioPlays == 0);
+            (await verifyCtx.AuditLogs.CountAsync(a => a.EntityId == persistedState.Id &&
+                a.Action == "KIOSK_SLOT_AUDIO_RECONCILED")).Should().Be(1);
+        }
     }
 
     [Fact]

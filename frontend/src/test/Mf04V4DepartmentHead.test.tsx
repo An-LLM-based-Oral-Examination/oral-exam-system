@@ -270,8 +270,8 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     expect(await screen.findAllByRole('option')).toHaveLength(7)
     fireEvent.click(screen.getByRole('option', { name: 'Ngữ liệu & Nhiều câu con' }))
     expect(
-      within(createDialog).getByText(/Bài đọc, tình huống hoặc file nghe R2/i),
-    ).toBeInTheDocument()
+      within(createDialog).queryByText(/Bài đọc, tình huống hoặc file nghe R2/i),
+    ).not.toBeInTheDocument()
 
     fireEvent.click(within(createDialog).getByRole('button', { name: 'Tạo loại câu hỏi' }))
     await waitFor(() =>
@@ -386,6 +386,37 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
         }),
       ),
     )
+  })
+
+  it('rejects an earlier source in the same section even on a saved blueprint', async () => {
+    vi.mocked(courseQuestionTypeService.list).mockResolvedValue([
+      makeQuestionType('qt-oral', 'Vấn đáp', 'ORAL_STANDARD'),
+      makeQuestionType('qt-repro', 'Đối chiếu', 'ORAL_REPRODUCTION'),
+    ])
+    vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
+      hasBlueprint: true,
+      blueprint: makeBlueprint({
+        totalQuestions: 2,
+        sections: [{
+          id: 'sec-1', orderIndex: 1, title: 'Vấn đáp', description: null,
+          durationMinutes: 10, hasStrictSlotTimers: false, allowSlotCarryOver: false,
+          slots: [
+            makeSlot(1, { maxPoints: 5 }),
+            makeSlot(2, {
+              maxPoints: 5, questionTypeId: 'qt-repro', questionTypeName: 'Đối chiếu',
+              archetypeCode: 'ORAL_REPRODUCTION', gradingMode: 'CROSS_BLOCK_CHECK',
+              contextSourceGlobalOrderIndex: 1,
+            }),
+          ],
+        }],
+      }),
+    })
+    render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="ENT303" />)
+    expect(await screen.findByText('Cần có vị trí ở phần trước để đối chiếu.')).toBeInTheDocument()
+    expect(screen.queryByLabelText(/Vị trí nguồn đối chiếu/i)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Lưu khung đề/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/phần trước/i)
+    expect(officialBlueprintService.save).not.toHaveBeenCalled()
   })
 
   it('OfficialBlueprintEditorPanel expands contextual controls for STIMULUS_MULTI_ORAL, TEXT_WRITING, and ORAL_REPRODUCTION with DAG enforcement', async () => {
@@ -737,7 +768,7 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     expect(within(dialog).queryByText('Đồng hồ cứng vị trí · Chuyển giờ dư trong Phần')).toBeNull()
     expect(within(dialog).queryByText('Giờ cứng 300s')).toBeNull()
     expect(within(dialog).queryByText('Chuẩn bị 60s')).toBeNull()
-    expect(within(dialog).getByText(/Quy chế chấm chung Phần 1/i)).toBeInTheDocument()
+    expect(within(dialog).getAllByText(/Quy chế chấm chung Phần 1/i)).toHaveLength(2)
     expect(within(dialog).getByText(/Quy chuẩn soạn chung Phần 1/i)).toBeInTheDocument()
     expect(within(dialog).getByText(/Quy chế riêng Vị trí 1/i)).toBeInTheDocument()
     expect(within(dialog).getByText(/Quy chuẩn riêng Vị trí 1/i)).toBeInTheDocument()
@@ -967,6 +998,8 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     })
   })
 
+  // These full-editor fixtures render several sections and re-render them on
+  // each policy change. Use the same jsdom budget as the other PEN presets.
   it('PEN401 English Archetype Policy: Cloze/AudioQA/Roleplay lock VoiceOnly, hide irrelevant sub-items/follow-up/buffer controls, and switching STIMULUS_MULTI_ORAL to AUDIO_NATIVE_RUBRIC locks VoiceOnly', async () => {
     const qtCloze = makeQuestionType(
       'qt-cloze',
@@ -1143,7 +1176,7 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
       expect(buffer).toBeDisabled()
     expect(screen.queryByText(/VoiceOnly/)).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: /Lưu khung đề/i }))
+    fireEvent.click(screen.getByText('Lưu khung đề', { selector: 'button[type="submit"]' }))
     await waitFor(() =>
       expect(officialBlueprintService.save).toHaveBeenCalledWith(
         'course-1',
@@ -1192,7 +1225,7 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
         }),
       ),
     )
-  })
+  }, 15_000)
 
   it('hides CLO, Difficulty, and Bloom on English courses while keeping them on SE courses, and auto-rebalances sibling slot durations in multi-slot sections', async () => {
     const qtRead = makeQuestionType('qt-read', 'Đọc hiểu & Trả lời miệng', 'STIMULUS_MULTI_ORAL', {
@@ -1387,11 +1420,14 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     expect(screen.getAllByLabelText(/Hướng dẫn chấm điểm/i).length).toBeGreaterThanOrEqual(1)
 
     // Switch to Part 4 tab cleanly
-    fireEvent.click(screen.getByRole('button', { name: /Part 4: Speaking/i }))
+    const speaking = screen.getByText(/Part 4: Speaking/i, { selector: 'button span' }).closest('button')
+    if (!speaking) throw new Error('Missing speaking section')
+    expect(speaking).toHaveAccessibleName(/Part 4: Speaking/i)
+    fireEvent.click(speaking)
     expect(screen.getAllByLabelText('Loại câu hỏi').length).toBeGreaterThanOrEqual(3)
 
     // Save sends null cloId, null bloomLevel, and Part-only timing (hasStrictSlotTimers=false, durationSeconds=null)
-    fireEvent.click(screen.getByRole('button', { name: /Lưu khung đề/i }))
+    fireEvent.click(screen.getByText('Lưu khung đề', { selector: 'button[type="submit"]' }))
     await waitFor(() =>
       expect(officialBlueprintService.save).toHaveBeenCalledWith(
         'course-1',
@@ -1473,7 +1509,7 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     expect(await screen.findByLabelText('CLO mục tiêu')).toBeInTheDocument()
     expect(screen.getByLabelText('Độ khó')).toBeInTheDocument()
     expect(screen.getByLabelText('Mức Bloom')).toBeInTheDocument()
-  })
+  }, 15_000)
 
   it('keeps slot notes <details> open when clearing text instead of collapsing mid-edit', async () => {
     const qtOral = makeQuestionType('qt-oral', 'Vấn đáp lý thuyết', 'ORAL_STANDARD', {
@@ -1510,9 +1546,11 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     const notesTextarea = (await screen.findByLabelText(
       'Hướng dẫn chấm (Tùy chọn)',
     )) as HTMLTextAreaElement
+    expect(await screen.findByText('Tiêu chí chấm chung của phần')).toBeInTheDocument()
     expect(notesTextarea).not.toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: /^Câu 1\s*5\.0đ/ }))
     expect(notesTextarea).toBeVisible()
+    expect(screen.queryByText('Tiêu chí chấm riêng của câu')).not.toBeInTheDocument()
     const detailsEl = notesTextarea.closest('details')
     expect(detailsEl?.open).toBe(true)
 
@@ -1715,7 +1753,7 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     expect(officialBlueprintService.save).toHaveBeenCalledTimes(1)
   })
 
-  it('applies 1-click PEN 4-Part standard preset, defaults AI_ROLEPLAY maxReRecordings to 0 while allowing 0..2 edits, and preserves slot-level Interactive rubric on save', async () => {
+  it('defaults PEN roleplay to audio and text, hides recording limits and saves the response mode and rubric', async () => {
     const qtCloze = makeQuestionType('qt-cloze', 'Đọc từ khuyết (Part 1)', 'ORAL_CLOZE_READ_ALOUD', {
       code: 'READ_ALOUD_CLOZE',
     })
@@ -1765,12 +1803,22 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
 
     expect(await screen.findByText(/Tổng điểm: 10(?:\.0+)? \/ 10đ/)).toBeInTheDocument()
     for (const label of ['4 phần', '8 câu', '60 phút']) expect(screen.getAllByText(label).length).toBeGreaterThan(0)
-    const perTurn = screen.getByLabelText('Số lần ghi âm lại mỗi lượt hội thoại')
-    expect(perTurn).toHaveValue(0)
-    expect(perTurn).toBeEnabled()
-    fireEvent.change(perTurn, { target: { value: '2' } })
+    const label = screen.getByText<HTMLLabelElement>('Phản hồi của AI', { selector: 'label' })
+    const mode = label.control
+    if (!(mode instanceof HTMLSelectElement)) throw new Error('Missing AI response mode selector')
+    expect(mode).toHaveAccessibleName('Phản hồi của AI')
+    expect(mode).toHaveValue('AUDIO_AND_TEXT')
+    fireEvent.change(mode, { target: { value: 'TEXT_ONLY' } })
+    expect(mode).toHaveValue('TEXT_ONLY')
+    expect(screen.queryByText(/^Câu hỏi phụ$/)).toBeNull()
+    fireEvent.change(mode, { target: { value: 'AUDIO_ONLY' } })
+    expect(mode).toHaveValue('AUDIO_ONLY')
+    fireEvent.change(mode, { target: { value: 'AUDIO_AND_TEXT' } })
+    expect(screen.queryByText(/Số lần ghi âm( lại)? mỗi lượt hội thoại/, { selector: 'label' })).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: /Lưu khung đề/i }))
+    const save = screen.getByText('Lưu khung đề', { selector: 'button[type="submit"]' })
+    expect(save).toBeVisible()
+    fireEvent.click(save)
     await waitFor(() => expect(officialBlueprintService.save).toHaveBeenCalledTimes(1))
 
     const [, payload] = vi.mocked(officialBlueprintService.save).mock.calls[0]
@@ -1796,12 +1844,13 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
         allowRecordingPlayback: false,
       }),
     )
-    // Edited Roleplay uses three takes and a five-criterion Interactive rubric.
+    // Automatic Roleplay uses a single sealed answer per turn and a five-criterion Interactive rubric.
     expect(payload.sections[3].rubric?.criteria).toHaveLength(4)
     expect(payload.sections[3].slots[1]).toEqual(
       expect.objectContaining({
-        maxReRecordings: 2,
-        allowRecordingPlayback: true,
+        maxReRecordings: 0,
+        roleplayRules: expect.objectContaining({ responseMode: 'AUDIO_AND_TEXT' }),
+        allowRecordingPlayback: false,
         hasFollowUp: true,
         maxFollowUpQuestions: 2,
         rubric: expect.objectContaining({
@@ -1812,9 +1861,9 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
       }),
     )
     expect(payload.sections[3].slots[1].rubric?.criteria).toHaveLength(5)
-  })
+  }, 15_000)
 
-  it('hydrates and allows department head to edit AI_ROLEPLAY maxReRecordings between 0 and 2', async () => {
+  it('preserves editable recording limits on a legacy AI_ROLEPLAY blueprint without a response mode', async () => {
     const qtRole = makeQuestionType('qt-role', 'Đóng vai AI (Part 4B)', 'AI_ROLEPLAY', {
       code: 'AI_ROLEPLAY',
     })
