@@ -85,7 +85,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
             return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.TicketLocked);
         }
 
-        if (!string.Equals(preTicket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
+        if (!PostShiftDelivery.Candidate(preTicket) && !string.Equals(preTicket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
         {
             return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.TicketNotInProgress);
         }
@@ -102,7 +102,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
         if (await RecoveryGate.BlocksUpload(context, preTicket.Id, request.QuestionId, request.QuestionItemId, request.FollowUpIndex, proof, cancellationToken))
             return Result<SubmitOfficialQuestionAnswerResponse>.Failure("CONFLICT: DELIVERY_LOCKED");
         var approval = await OfflineDelivery.Check(context, preTicket, request.QuestionId, request.QuestionItemId, proof, request.Seal, preNowUtc, cancellationToken, request.FollowUpIndex);
-        if (preShiftWindowError is not null && (!ExamShiftWindow.IsOpenStatus(preTicket.Shift.Status) ||
+        if (approval?.PostShift != true && preShiftWindowError is not null && (!ExamShiftWindow.IsOpenStatus(preTicket.Shift.Status) ||
             (approval == null && request.WrittenAnswerText == null && string.IsNullOrWhiteSpace(request.RecordingLeaseToken))))
         {
             return Result<SubmitOfficialQuestionAnswerResponse>.Failure(preShiftWindowError);
@@ -505,7 +505,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.TicketLocked);
                 }
 
-                if (!string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
+                if (!PostShiftDelivery.Candidate(ticket) && !string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
                 {
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.TicketNotInProgress);
                 }
@@ -531,7 +531,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure("CONFLICT: DELIVERY_LOCKED");
                 var allowed = await OfflineDelivery.Check(context, ticket, request.QuestionId, request.QuestionItemId,
                     normalizedSha256, request.Seal, nowUtc, ct, request.FollowUpIndex);
-                if (shiftWindowError is not null && (!ExamShiftWindow.IsOpenStatus(ticket.Shift.Status) ||
+                if (allowed?.PostShift != true && shiftWindowError is not null && (!ExamShiftWindow.IsOpenStatus(ticket.Shift.Status) ||
                     (allowed == null && !hasValidPreShiftLease)))
                 {
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure(shiftWindowError);
@@ -551,6 +551,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                             && s.FollowUpIndex == request.FollowUpIndex,
                         ct);
 
+                if (allowed?.PostShift == true && existing != null) return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SubmissionAlreadyExists);
                 if (existing is not null)
                 {
                     if (existing.ParentSubmissionId == request.ParentSubmissionId && string.Equals(existing.AudioObjectKey ?? existing.AudioR2Url, expectedObjectKey, StringComparison.Ordinal)
@@ -735,7 +736,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                 if (request.EnableTakeSelection && existing?.SelectedTakeNumber is null)
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SubmissionAlreadyExists);
 
-                RecoveryGate.Consume(allowed?.Manual, nowUtc);
+                PostShiftDelivery.Consume(ticket, allowed, nowUtc);
                 // Only an unfinished server-side choice created before V3 may add a legacy option.
                 if (existing is not null)
                 {
@@ -766,6 +767,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     AuditRecording(existing, request, examSetQuestion.OrderIndex, itemOrderIndex, nowUtc, legacy: true);
                     await DequeueSubmittedRecordingKeyAsync(context, expectedObjectKey, ct);
                     await context.SaveChangesAsync(ct);
+                    if (allowed?.PostShift == true) await PostShiftDelivery.CompleteAsync(context, ticket, nowUtc, ct);
                     return Result<SubmitOfficialQuestionAnswerResponse>.Success(new SubmitOfficialQuestionAnswerResponse(
                         existing.Id, ticket.Id, request.QuestionId, existing.FollowUpIndex, expectedObjectKey,
                         normalizedSha256, "RECORDED", canRequestFollowUp, existing.QuestionItemId,
@@ -805,6 +807,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
 
                 await DequeueSubmittedRecordingKeyAsync(context, expectedObjectKey, ct);
                 await context.SaveChangesAsync(ct);
+                if (allowed?.PostShift == true) await PostShiftDelivery.CompleteAsync(context, ticket, nowUtc, ct);
 
                 return Result<SubmitOfficialQuestionAnswerResponse>.Success(new SubmitOfficialQuestionAnswerResponse(
                     submission.Id,
@@ -891,7 +894,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.TicketLocked);
                 }
 
-                if (!string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
+                if (!PostShiftDelivery.Candidate(ticket) && !string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
                 {
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.TicketNotInProgress);
                 }
@@ -907,7 +910,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure("CONFLICT: DELIVERY_LOCKED");
                 var allowed = await OfflineDelivery.Check(context, ticket, request.QuestionId, request.QuestionItemId,
                     request.WrittenAnswerText == null ? null : RecoveryGate.WritingHash(request.WrittenAnswerText), request.Seal, nowUtc, ct, request.FollowUpIndex);
-                if (shiftWindowError is not null && (!ticket.Shift.IsExamPublished || ticket.Shift.Status != ExamShiftWindow.InProgress))
+                if (allowed?.PostShift != true && shiftWindowError is not null && (!ticket.Shift.IsExamPublished || ticket.Shift.Status != ExamShiftWindow.InProgress))
                 {
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure(shiftWindowError);
                 }
@@ -925,6 +928,8 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                             && s.FollowUpIndex == 0,
                         ct);
 
+                if (allowed?.PostShift == true && existing != null && existing.GradingStatus != "draft")
+                    return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SubmissionAlreadyExists);
                 if (existing is not null && !string.Equals(existing.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
                 {
                     // Idempotent replay cho bài viết đã nộp chính thức — kiểm tra TRƯỚC đồng hồ khóa 2 tầng (khớp nhánh Oral)
@@ -996,7 +1001,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                             OfficialExamErrors.BuildStaleDraftVersionError(request.DraftVersion ?? 0, existing.DraftVersion));
                     }
 
-                    RecoveryGate.Consume(allowed?.Manual, nowUtc);
+                    PostShiftDelivery.Consume(ticket, allowed, nowUtc);
                     var finalText = request.WrittenAnswerText ?? existing.WrittenAnswerText ?? string.Empty;
                     existing.WrittenAnswerText = finalText;
                     existing.TranscriptWhisper = string.Empty;
@@ -1030,6 +1035,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     }
 
                     await context.SaveChangesAsync(ct);
+                    if (allowed?.PostShift == true) await PostShiftDelivery.CompleteAsync(context, ticket, nowUtc, ct);
 
                     return Result<SubmitOfficialQuestionAnswerResponse>.Success(new SubmitOfficialQuestionAnswerResponse(
                         existing.Id,
@@ -1070,7 +1076,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     SubmittedAt = nowUtc
                 };
 
-                RecoveryGate.Consume(allowed?.Manual, nowUtc);
+                PostShiftDelivery.Consume(ticket, allowed, nowUtc);
                 context.ExamQuestionSubmissions.Add(submission);
                 context.GradingJobs.Add(new GradingJob
                 {
@@ -1085,6 +1091,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                 });
 
                 await context.SaveChangesAsync(ct);
+                if (allowed?.PostShift == true) await PostShiftDelivery.CompleteAsync(context, ticket, nowUtc, ct);
 
                 return Result<SubmitOfficialQuestionAnswerResponse>.Success(new SubmitOfficialQuestionAnswerResponse(
                     submission.Id,

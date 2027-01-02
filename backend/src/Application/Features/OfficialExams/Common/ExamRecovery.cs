@@ -1,4 +1,5 @@
 using System.Text.Json;
+using OralExamination.Application.Features.Proctor.Commands.SuspendExamTicket;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
@@ -9,7 +10,7 @@ using OralExamination.Domain.Enums;
 namespace OralExamination.Application.Features.OfficialExams.Common;
 
 public sealed record IncidentReport(Guid Id, string Kind, DateTimeOffset DetectedAt,
-    Guid? QuestionId = null, Guid? QuestionItemId = null, string? CaptureId = null, string? EvidenceCode = null, int FollowUpIndex = 0);
+    Guid? QuestionId = null, Guid? QuestionItemId = null, string? CaptureId = null, string? EvidenceCode = null, int FollowUpIndex = 0, DTOs.OfflineSeal? Seal = null);
 public sealed record SyncReport(int PendingCount, IncidentReport? Incident = null, string? SealKey = null);
 public sealed record RecoveryDecision(string Action, string? Reason = null, bool IsRoomInfrastructureFault = false)
 {
@@ -194,7 +195,6 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
 
         var shift = await db.RealExamSessionShifts.AsNoTracking()
             .Where(s => s.Id == req.TargetId)
-            .Select(s => new { s.ProctorUserId })
             .SingleOrDefaultAsync(ct);
         if (shift is null) return Fail("NOT_FOUND");
         if (!eo && shift.ProctorUserId != req.ActorId) return Fail("FORBIDDEN");
@@ -213,7 +213,20 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
             .Select(l => new { l.EntityId, l.EntityName, l.Action }).ToListAsync(ct);
         var causes = evidence.Where(l => l.EntityName == CauseEvidence).ToLookup(l => l.EntityId, l => l.Action);
         var devices = evidence.Where(l => l.EntityName == DeviceEvidence).ToLookup(l => l.EntityId, l => l.Action);
+        var heldIds = tickets.Where(t => t.ResumeState is "HOLD" or "RESUME_READY").Select(t => t.Id).ToArray();
+        var serverNow = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+        var pendingDiscipline = eo && heldIds.Length > 0
+            ? (await DisciplineReview.Actionable(db, serverNow).Where(l => heldIds.Contains(l.TicketId))
+                .OrderBy(l => l.OccurredAt).ThenBy(l => l.Id)
+                .Select(l => new { l.TicketId, l.Id }).ToListAsync(ct))
+                .GroupBy(l => l.TicketId).ToDictionary(g => g.Key, g => g.First().Id)
+            : new Dictionary<Guid, Guid>();
+        var risks = eo && heldIds.Length > 0
+            ? (await RiskTickets().Where(id => heldIds.Contains(id)).Distinct().ToListAsync(ct)).ToHashSet()
+            : new HashSet<Guid>();
         return Result<object>.Success(tickets.Select(t => new {
+            serverNow, shiftEndUtc = TicketSectionClockHelper.AsUtc(shift.EndTime),
+            hasUnresolvedRisk = risks.Contains(t.Id),
             ticketId = t.Id, t.ResumeState, t.ExamDeadlineUtc, t.CompensatedSeconds, t.SeatNumber, t.StudentId, t.Status, pendingCount = t.PendingAnswerCount, t.LastSyncAt,
             hasUnverifiedIncidents = eo && incidents.Any(i => i.TicketId == t.Id && i.Status == "OPEN" &&
                 i.Kind is "SESSION_INTERRUPTED" or "SYNC_TIMEOUT" or "UPLOAD_PENDING" or "NO_VALID_RECORDING"),
@@ -226,6 +239,14 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
                 var resolvedCause = i.Kind == "SESSION_INTERRUPTED" ? causes[i.Id].FirstOrDefault() ?? "UNKNOWN" : null;
                 return new {
                 i.Id, i.Kind, affectedCount = row.Count,
+                pendingDisciplineId = i.Kind == "SESSION_INTERRUPTED" && i.Status is "FORWARDED" or "APPROVED"
+                    && pendingDiscipline.TryGetValue(t.Id, out var proposalId) ? (Guid?)proposalId : null,
+                remainingAtInterruptionSeconds = eo && i.Kind == "SESSION_INTERRUPTED" &&
+                    i.Status is "FORWARDED" or "APPROVED" && t.ResumeState is "HOLD" or "RESUME_READY" &&
+                    TicketSectionClockHelper.ResolveEffectiveExamDeadline(t, shift) is DateTime deadline
+                    ? (int?)Math.Max(0, (int)Math.Round((deadline - TicketSectionClockHelper.MaxUtc(
+                        i.DetectedAt, t.ExamStartedAt ?? i.DetectedAt)).TotalSeconds))
+                    : null,
                 questionId = eo ? i.QuestionId : null, questionItemId = eo ? i.QuestionItemId : null,
                 captureId = eo ? i.CaptureId : null, i.DetectedAt, i.ReportedAt,
                 i.Status, i.CompensationSeconds, i.ResolvedBy, i.ResolvedAt, i.Reason, i.ConsumedAt,
@@ -241,7 +262,7 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
         }));
     }
 
-    private static string SafeReadReason(string? json)
+    internal static string SafeReadReason(string? json)
     {
         if (string.IsNullOrWhiteSpace(json)) return string.Empty;
         try
@@ -276,13 +297,15 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
                 requireSessionToken: true, requireBoundDevice: true, allowRecovery: true) != null) return Fail("FORBIDDEN");
         var report = req.Report!;
         var now = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+        var postShift = req.ResumeId == null && ticket.Shift.Status == ExamShiftWindow.Completed
+            && PostShiftDelivery.Eligible(ticket);
         var blockedReadOnly = ticket.Status == ExamTicketStatus.Locked
             && ticket.ResumeState == "BLOCKED"
             && !ticket.IsLocked
             && ExamShiftWindow.IsOpenStatus(ticket.Shift.Status)
             && req.ResumeId is null
             && (report.Incident is null || report.Incident.Kind == "SESSION_INTERRUPTED");
-        if (!blockedReadOnly && (ticket.Status != ExamTicketStatus.InProgress || ticket.IsLocked || !ExamShiftWindow.IsOpenStatus(ticket.Shift.Status)))
+        if (!postShift && !blockedReadOnly && (ticket.Status != ExamTicketStatus.InProgress || ticket.IsLocked || !ExamShiftWindow.IsOpenStatus(ticket.Shift.Status)))
             return Fail("TICKET_NOT_IN_PROGRESS");
         if (ticket.ExamStartedAt is null) return Fail("EXAM_NOT_STARTED");
         if (report.PendingCount is < 0 or > 10000) return Fail("INVALID_COUNT");
@@ -292,7 +315,16 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
             var error = await ResumeAsync(ticket, incidents, resumeId, now, ct);
             if (error != null) return Fail(error);
         }
-        if (report.Incident is { Kind: "SESSION_INTERRUPTED" } interruption)
+        if (postShift)
+        {
+            if (report.Incident is { } proof)
+            {
+                var error = await ValidateIncidentQuestionAsync(ticket, proof.QuestionId, proof.QuestionItemId, ct)
+                    ?? await RegisterPostShift(ticket, incidents, proof, now, ct);
+                if (error != null) return Fail(error);
+            }
+        }
+        else if (report.Incident is { Kind: "SESSION_INTERRUPTED" } interruption)
         {
             if (ticket.ResumeState is not ("HOLD" or "BLOCKED" or "RESUME_READY" or "SEALED_SYNC")) return Fail("SESSION_NOT_HELD");
             if (interruption.Id == Guid.Empty || interruption.CaptureId?.Length > 128 || interruption.DetectedAt.UtcDateTime > now.AddMinutes(5))
@@ -508,7 +540,7 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
                 incidents.Add(incident);
             }
         }
-        if (!blockedReadOnly)
+        if (!blockedReadOnly && !postShift)
         {
             if (ticket.ResumeState == "ACTIVE" && report.SealKey != null)
                 await OfflineDelivery.Register(db, ticket, report.SealKey, now, ct);
@@ -516,6 +548,7 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
             ticket.LastSyncAt = now;
             await db.SaveChangesAsync(ct);
         }
+        var verifiedIds = postShift ? await PostShiftDelivery.VerifiedIds(db, incidents, ct) : [];
         var hasResumedSessionCapture = incidents.Any(i =>
             i.Kind == "SESSION_INTERRUPTED" && i.Status == "RESUMED" && i.CaptureId != null);
         var ticketSubmissions = hasResumedSessionCapture
@@ -560,6 +593,9 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
             && recoveryMode == "FREEZE"
             ? TicketSectionClockHelper.AsUtc(trackedSessionIncident.DetectedAt)
             : now;
+        // Keep an existing approval on the server, but do not offer Continue during a review.
+        var awaitingReview = ticket.ResumeState == "RESUME_READY" &&
+            await DisciplineReview.Actionable(db, now).AnyAsync(l => l.TicketId == ticket.Id, ct);
         int? frozenRemainingSeconds = trackedSessionIncident is null
             ? null
             : ComputeClampedFrozenRemainingSeconds(
@@ -576,10 +612,11 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
                 now);
 
         return Result<object>.Success(new {
-            ticketId = ticket.Id,
+            postShift, ticketId = ticket.Id,
             storageNamespace = TicketConfiguration.StorageNamespace(ticket),
             ticket.Status, pendingCount = ticket.PendingAnswerCount, ticket.LastSyncAt,
-            ticket.ResumeState, resumeIncidentId = PendingSession(incidents)?.Id ?? req.ResumeId,
+            ResumeState = awaitingReview ? "HOLD" : ticket.ResumeState,
+            resumeIncidentId = PendingSession(incidents)?.Id ?? req.ResumeId,
             compensationSeconds = incidents.FirstOrDefault(i => i.Id == req.ResumeId)?.CompensationSeconds ?? 0,
             compensatedSeconds = ticket.CompensatedSeconds,
             ticket.ExamDeadlineUtc,
@@ -591,7 +628,7 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
             serverNow = now,
             offlineSections = Schedule(ticket),
             incidents = incidents.Select(i => new { i.Id, i.Kind, i.QuestionId, i.QuestionItemId,
-                captureId = i.Kind is "SYNC_TIMEOUT" or "UPLOAD_PENDING" ? RecoveryGate.Hash(i.CaptureId) : i.CaptureId,
+                postShiftVerified = verifiedIds.Contains(i.Id), captureId = i.Kind is "SYNC_TIMEOUT" or "UPLOAD_PENDING" ? RecoveryGate.Hash(i.CaptureId) : i.CaptureId,
                 followUpIndex = i.Kind is "SYNC_TIMEOUT" or "UPLOAD_PENDING" ? RecoveryGate.Turn(i.CaptureId) :
                     i.Kind == "NO_VALID_RECORDING" && i.CaptureId?.StartsWith("turn-", StringComparison.Ordinal) == true &&
                     int.TryParse(i.CaptureId[5..], out var n) ? n : 0,
@@ -631,7 +668,7 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
         var ticket = await db.StudentExamTickets.Include(t => t.Shift).Include(t => t.SessionSet).SingleAsync(t => t.Id == ticketId, ct);
         var input = req.Decision!;
         if (!eo && (ticket.Shift.ProctorUserId != req.ActorId || input.Action != "FORWARD")) return Fail("FORBIDDEN");
-        var optionalNote = eo && input.Action == "APPROVE_RESUME" && !input.IsRoomInfrastructureFault;
+        var optionalNote = eo && (input.Action == "APPROVE_RESUME" || (input.Action == "ALLOW_LATE" && ticket.Shift.Status == ExamShiftWindow.Completed)) && !input.IsRoomInfrastructureFault;
         var reason = input.Reason?.Trim() ?? string.Empty;
         if (eo && input.Action == "APPROVE_RESUME" && input.IsRoomInfrastructureFault &&
             reason.Length < OfficialExamRules.MinRoomInfrastructureReasonLength)
