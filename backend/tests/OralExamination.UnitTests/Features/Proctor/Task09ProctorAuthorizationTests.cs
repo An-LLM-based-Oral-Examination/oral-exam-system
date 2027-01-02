@@ -141,12 +141,18 @@ public class Task09ProctorAuthorizationTests
     public async Task Suspend_OnlyActiveExaminationOfficer(string role, bool allowed)
     {
         await using var db = Create(); var actor = Actor(role);
-        var ticket = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = Guid.NewGuid(), StudentId = Guid.NewGuid(), SeatNumber = 1, Status = "in_progress" };
+        var ticket = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = Guid.NewGuid(), StudentId = Guid.NewGuid(), SeatNumber = 1, Status = "IN_PROGRESS" };
+        db.RealExamSessionShifts.Add(new RealExamSessionShift
+        {
+            Id = ticket.ShiftId, SessionId = Guid.NewGuid(), ShiftName = "QA", RoomLab = "QA",
+            Status = "in_progress", IsExamPublished = true,
+            StartTime = DateTime.UtcNow.AddMinutes(-1), EndTime = DateTime.UtcNow.AddMinutes(30)
+        });
         var student = Actor("student"); student.Id = ticket.StudentId;
         db.Users.AddRange(actor, student); db.StudentExamTickets.Add(ticket); await db.SaveChangesAsync();
         var result = await new SuspendExamTicketCommandHandler(db).Handle(new(actor.Id, ticket.Id, "A valid QA suspension reason"), default);
         result.IsSuccess.Should().Be(allowed);
-        if (!allowed) { ticket.Status.Should().Be("in_progress"); (await db.LecturerAudits.CountAsync()).Should().Be(0); }
+        if (!allowed) { ticket.Status.Should().Be("IN_PROGRESS"); (await db.LecturerAudits.CountAsync()).Should().Be(0); }
     }
 
     private static OralExamDbContext Create() => new(new DbContextOptionsBuilder<OralExamDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);

@@ -65,6 +65,10 @@ public partial class ResumeAndClozeTests
         (await handler.Handle(report, default)).IsSuccess.Should().BeTrue();
         (await handler.Handle(new RecoveryRequest(seed.Proctor.Id, id, Decision: new("FORWARD", "Checked")), default)).IsSuccess.Should().BeTrue();
         (await db.AuditLogs.CountAsync(l => l.EntityId == id && l.EntityName == "ExamRecoveryCause" && l.Action == "SYSTEM")).Should().Be(1);
+        var view = await handler.Handle(new RecoveryRequest(seed.Officer.Id, seed.Shift.Id), default);
+        var pending = System.Text.Json.JsonSerializer.SerializeToElement(view.Value)[0].GetProperty("incidents")[0];
+        pending.GetProperty("remainingAtInterruptionSeconds").GetInt32().Should().Be(
+            (int)(initialExamDeadline - pending.GetProperty("DetectedAt").GetDateTime()).TotalSeconds);
         (await handler.Handle(new RecoveryRequest(seed.Officer.Id, id, Decision: new("APPROVE_RESUME")), default)).IsSuccess.Should().BeTrue();
         clock.Advance(TimeSpan.FromSeconds(230)); // Total 240s elapsed since faultTime
         var resume = report with { ResumeId = id, Report = new SyncReport(0) };
